@@ -125,6 +125,24 @@ describe("mock weekly note", () => {
     expect(isDeadline({ ...entry("event-assignment-1", "Lab 3"), ...own })).toBe(true);
     expect(isDeadline({ ...entry("1", "Midterm 1"), ...own })).toBe(true);
     expect(isDeadline({ ...entry("1", "Pick up the parcel"), ...own })).toBe(false);
+    // Its kind can come from its description ("Payment due at the desk"): the title counts.
+    const named = (title: string) => ({ ...entry("1", title), ...own, kind: due.kind });
+    expect(["Dentist", "Lab 3 due"].map((title) => isDeadline(named(title)))).toEqual([
+      false,
+      true,
+    ]);
+    // Canvas says what the student keeps for themselves.
+    const exam = { ...entry("event-calendar-event-1", "Eye exam"), kind: "exam" as const };
+    const planned = {
+      ...exam,
+      id: "canvas:demo/planner/calendar_event/1",
+      source_id: "canvas:demo",
+    };
+    expect([exam, planned].map(isDeadline)).toEqual([true, true]);
+    expect([exam, planned].map((event) => isDeadline({ ...event, ...own }))).toEqual([
+      false,
+      false,
+    ]);
     const note = { ...due, kind: "planner_item" as const };
     expect([note, { ...note, ...own }].map(isDeadline)).toEqual([true, false]);
   });

@@ -130,8 +130,14 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     has at one time of a day without a length; not its other classes) in the days you plan and on
     the day after them, with PageLamp's ids for the course and those materials, which include your
     Canvas site's address or your folder and file names. The titles, kinds, dates and times of the
-    deadlines in your calendar that no course is linked to are sent too, for the same days; your own
-    planner notes and entries that don't look like graded work aren't. Of a break only its kind is
+    deadlines in your calendar that no course is linked to are sent too, for the same days. PageLamp
+    can't tell whether such an entry is for a course or your own, so it goes by the words: an entry
+    whose title (or the text in brackets behind it) has a word such as quiz, test, exam, due or
+    submit is sent, even if it is your own ("Eye exam"), and so is whatever Canvas's calendar feed
+    says is an assignment. Your own notes in Canvas's planner, the entries of your Canvas calendar
+    that are for no course, and entries without such a word aren't sent. An entry that names a
+    course you hid or removed is left out, but when it doesn't name its course, PageLamp can't tell
+    that it belongs to one of those, and sends it like the others. Of a break only its kind is
     sent, not the name your course gives it. Courses whose AI access is off, whose AI policy is "No
     AI" or that you haven't answered `allowed` for are planned from this structure too, also with a
     model in the cloud; hidden and removed courses are left out. If you hide or remove one while a

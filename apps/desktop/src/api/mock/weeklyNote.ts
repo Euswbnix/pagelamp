@@ -55,22 +55,36 @@ function feedUid(event: Deadline): string | null {
     : null;
 }
 
+/** Whether a title has a word for graded work (named_kind, looks_like_assessment). */
+function namesGradedWork(title: string): boolean {
+  const words =
+    /\b(?:(?:quiz|quizzes|test|assignments?|homework|hw|problem sets?|submissions?|exams?|midterms?|finals?)\d*|due|submit)\b/i;
+  return words.test(title) || looksLikeAssessment(title);
+}
+
 /**
  * Whether a note and a plan list an event among the deadlines (pagelamp-core's deadline_kind). A
  * class event can be one: Canvas's feed says in its UID that it is an assignment, its title looks
  * like graded work, or it is one moment of a day in another calendar (an all-day entry is stored at
- * the last second of its day). Of what no course is linked to, only what says it is graded work.
+ * the last second of its day). What no course is linked to counts when Canvas's UID or the title
+ * says that it is graded work, and never when Canvas says that it is the student's own. Not taken
+ * over: titles that only say what a class or a notice is about ("Midterm break"), and the text in
+ * brackets behind a title, which the API doesn't give away.
  */
 export function isDeadline(event: Deadline): boolean {
   const ofACourse = !!event.course_id;
+  const uid = feedUid(event);
+  const isAssignment = uid !== null && /^event-(sub-)?assignment-/.test(uid);
+  const isCanvasEntry =
+    uid?.startsWith("event-calendar-event-") ||
+    event.id.startsWith(`${event.source_id}/planner/calendar_event/`);
+  if (!ofACourse && !isAssignment && (isCanvasEntry || !namesGradedWork(event.title))) return false;
   if (event.kind === "planner_item") return ofACourse;
   if (event.kind !== "class_event") return event.kind !== "other";
-  const uid = feedUid(event);
-  if (uid !== null && /^event-(sub-)?assignment-/.test(uid)) return true;
-  if (looksLikeAssessment(event.title)) return true;
+  if (isAssignment || looksLikeAssessment(event.title)) return true;
   const isMoment =
     uid !== null &&
-    !uid.startsWith("event-calendar-event-") &&
+    !isCanvasEntry &&
     !!event.due_at &&
     new Date(event.due_at).getUTCSeconds() !== 59;
   return ofACourse && isMoment;

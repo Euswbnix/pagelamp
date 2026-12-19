@@ -69,8 +69,8 @@ mod titles;
 
 pub(crate) use builders::looks_like_assessment;
 pub use builders::{
-    ContextBudget, GateError, PlanScope, calendar_context, note_context, note_days, plan_context,
-    week_changed, week_context, week_context_including,
+    ContextBudget, GateError, PlanScope, calendar_context, note_context, note_days, one_line,
+    plan_context, week_changed, week_context, week_context_including,
 };
 pub use clearance::{course_block, text_block};
 

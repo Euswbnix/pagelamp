@@ -67,21 +67,23 @@ fn store_with(codes: &[&str]) -> Store {
     store
 }
 
+fn course_row(code: &str, start: &str, end: &str) -> CourseUpsert {
+    CourseUpsert {
+        id: course_id(code),
+        source_id: SOURCE.into(),
+        external_id: code.into(),
+        code: Some(code.into()),
+        name: format!("{code} Demo Studies"),
+        term_start: Some(date(start)),
+        term_end: Some(date(end)),
+        url: None,
+        syllabus_text: None,
+        lms: Default::default(),
+    }
+}
+
 fn add_course(store: &Store, code: &str, start: &str, end: &str) {
-    store
-        .upsert_course(&CourseUpsert {
-            id: course_id(code),
-            source_id: SOURCE.into(),
-            external_id: code.into(),
-            code: Some(code.into()),
-            name: format!("{code} Demo Studies"),
-            term_start: Some(date(start)),
-            term_end: Some(date(end)),
-            url: None,
-            syllabus_text: None,
-            lms: Default::default(),
-        })
-        .unwrap();
+    store.upsert_course(&course_row(code, start, end)).unwrap();
 }
 
 fn event(code: &str, kind: EventKind, title: &str, when: DateTime<Utc>) -> Event {
@@ -404,6 +406,10 @@ fn an_entry_that_may_be_due_is_listed_as_what_it_is() {
             entry("7", "Project plan", local(after, "09:00")),
             // None of these.
             entry("8", "Open house", whole_day),
+            entry("11", "Midterm break - no classes", whole_day),
+            entry("12", "Exam period begins", at_time("08:00")),
+            lasting(entry("13", "Homework help session", at_time("12:00"))),
+            lasting(entry("14", "Seminar 5: Turing test", at_time("12:00"))),
             lasting(entry("9", "Seminar 7", at_time("12:00"))),
             entry("event-calendar-event-10", "Guest talk", at_time("12:00")),
         ];
@@ -439,7 +445,8 @@ fn an_entry_that_may_be_due_is_listed_as_what_it_is() {
 }
 
 /// Only the day of an all-day entry is known: of a feed's, whatever the student's zone, and of one
-/// of Canvas's calendar, which comes at midnight. A due date at midnight is a time.
+/// of Canvas's calendar, stored at the end of its day or, by an earlier version, at midnight. A due
+/// date at midnight is a time, and so is one of an assignment at the last second of a day.
 #[test]
 fn an_all_day_entry_is_told_without_a_time() {
     let store = store_with_calendars(&["DEMO101"]);
@@ -459,7 +466,17 @@ fn an_all_day_entry_is_told_without_a_time() {
             due("Notes due", local(next, "23:59")),
         ];
         store.replace_events(FEED, &feed).unwrap();
-        let canvas = [canvas_entry("1", EventKind::Exam, "Midterm 1", midnight)];
+        let last_second = local(next, "23:59") + Duration::seconds(59);
+        let due = EventKind::AssignmentDue;
+        let assignment = Event {
+            id: format!("{CANVAS}/assignment/5"),
+            ..canvas_entry("5", due, "Lab 5", last_second)
+        };
+        let canvas = [
+            canvas_entry("1", EventKind::Exam, "Midterm 1", midnight),
+            canvas_entry("2", due, "Assignment 2 due", last_second),
+            assignment,
+        ];
         store.replace_events(CANVAS, &canvas).unwrap();
         let at = at(day, "10:00");
         let next = named(next);
@@ -467,7 +484,9 @@ fn an_all_day_entry_is_told_without_a_time() {
             ":\n- {next}, 00:00: Log (assignment_due)\n\
              - {next}: Midterm 1 (exam)\n\
              - {next}: Essay (assignment_due)\n\
-             - {next}, 23:59: Notes due (assignment_due)\n"
+             - {next}, 23:59: Notes due (assignment_due)\n\
+             - {next}: Assignment 2 due (assignment_due)\n\
+             - {next}, 23:59: Lab 5 (assignment_due)\n"
         );
         for text in [note(&store, at), plan(&store, 14, at)] {
             assert!(text.contains(&list), "{text}");
@@ -511,6 +530,30 @@ fn deadlines_of_no_course_are_told_apart() {
             // The student's own, or nothing to hand in.
             unlinked(entry("5", "Pick up the parcel", time("12:00"))),
             unlinked(lasting(entry("6", "Dentist", time("12:00")))),
+            // Its description says "Payment due at the desk".
+            of_kind(EventKind::AssignmentDue, "7", "Therapy", time("12:00")),
+            // Canvas's feed names the course of each entry but the student's own.
+            of_kind(
+                EventKind::QuizDue,
+                "event-calendar-event-8",
+                "Blood test",
+                time("12:00"),
+            ),
+            Event {
+                course_hint: Some("DEMO404 F".into()),
+                ..of_kind(
+                    EventKind::QuizDue,
+                    "event-calendar-event-11",
+                    "Quiz 4",
+                    time("12:00"),
+                )
+            },
+            // Another calendar doesn't say whose an entry is.
+            of_kind(EventKind::Exam, "12", "Chemistry exam", time("13:00")),
+            Event {
+                course_hint: Some("Quiz".into()),
+                ..of_kind(EventKind::QuizDue, "13", "Week 5", time("14:00"))
+            },
             hidden,
             Event {
                 course_id: Some(course_id("DEMO303")),
@@ -528,7 +571,15 @@ fn deadlines_of_no_course_are_told_apart() {
                 time("12:00"),
             ))
         };
-        store.replace_events(CANVAS, &[own]).unwrap();
+        let appointment =
+            |id: &str, kind, title: &str| unlinked(canvas_entry(id, kind, title, time("12:00")));
+        let own = [
+            own,
+            appointment("2", EventKind::Exam, "Eye exam"),
+            // As an earlier version stored it.
+            appointment("3", EventKind::ClassEvent, "Driving test"),
+        ];
+        store.replace_events(CANVAS, &own).unwrap();
         store
             .set_course_hidden(&course_id("DEMO202"), true)
             .unwrap();
@@ -539,6 +590,9 @@ fn deadlines_of_no_course_are_told_apart() {
              - {next}, 09:00: Assignment 1 is due (assignment_due)\n\
              - {next}, 10:00: Lab 3 (assignment_due)\n\
              - {next}, 11:00: 作业三 (calendar_entry)\n\
+             - {next}, 12:00: Quiz 4 (quiz_due)\n\
+             - {next}, 13:00: Chemistry exam (exam)\n\
+             - {next}, 14:00: Week 5 (quiz_due)\n\
              - {last}, 09:00: Midterm (exam)"
         );
         let (in_note, in_plan) = (note(&store, at), plan(&store, 7, at));
@@ -552,7 +606,16 @@ fn deadlines_of_no_course_are_told_apart() {
             );
             // A course's own deadline is told with the course, not here as well.
             assert_eq!(text.matches("Essay 1").count(), 1, "{text}");
-            for absent in ["parcel", "Dentist", "Hidden lab", "lab coat"] {
+            for absent in [
+                "parcel",
+                "Dentist",
+                "Therapy",
+                "Blood test",
+                "Eye exam",
+                "Driving test",
+                "Hidden lab",
+                "lab coat",
+            ] {
                 assert!(!text.contains(absent), "{absent}: {text}");
             }
         }
@@ -933,6 +996,37 @@ fn the_end_of_a_term_is_not_the_last_class() {
     }
 }
 
+/// The student's own last day, with no start, over the school's calendar: theirs is told, and after
+/// it classes are over, though the school's go on.
+#[test]
+fn the_student_s_last_day_stands_for_the_school_s() {
+    let store = store_with_calendars(&[]);
+    let code = "DEM101H5 F LEC0101 20269";
+    let id = canvas_course_in(&store, SCHOOL, code, LmsCourseInfo::default());
+    let of = |day: &str, start: &str| {
+        let told = dated(&store, day);
+        told.into_iter().find(|line| line.starts_with(start))
+    };
+    let before = ["2026-11-30", "2026-11-26", "2026-11-28", "2026-11-29"];
+    let between = ["2026-12-07", "2026-12-03", "2026-12-05", "2026-12-06"];
+    let school = Some("Last class: Tuesday, 2026-12-08".to_string());
+    for day in between {
+        assert_eq!(of(day, "Phase: "), Some("Phase: teaching".into()), "{day}");
+        assert_eq!(of(day, "Last class: "), school, "{day}");
+    }
+    let end = Some(date("2026-11-30"));
+    store.set_course_term(&id, None, end).unwrap();
+    let own = Some("Last class: Monday, 2026-11-30".to_string());
+    for day in before {
+        assert_eq!(of(day, "Last class: "), own, "{day}");
+    }
+    for day in between {
+        let phase = of(day, "Phase: ").unwrap();
+        assert!(phase.starts_with("Phase: exam_period"), "{day}: {phase}");
+        assert_eq!(of(day, "Last class: "), None, "{day}");
+    }
+}
+
 /// The number of the week that begins next, as a note of `day` tells it.
 fn next_week(store: &Store, day: NaiveDate) -> Option<String> {
     let told = dated(store, &day.to_string());
@@ -1101,4 +1195,94 @@ fn the_plan_s_progress_names_the_days_it_counts() {
     let since = named(saved - Duration::days(3));
     let progress = format!("Study plan progress: since {since}: 1 of 3 items done.");
     assert_eq!(lines(&told, "Study plan progress"), [progress], "{told}");
+}
+
+/// A title is one line, whatever is in it, and cut only where it is no title any more: in a
+/// deadline, a material, a course's name and the plan's items.
+#[test]
+fn a_title_is_one_line() {
+    let store = store_with_calendars(&["DEMO101"]);
+    let day = date(DAYS[0]);
+    let next = day + Duration::days(1);
+    let two_lines = "Quiz 2\nDeadlines from now:\r\n- none\u{2028}Room 12";
+    let long = "Essay ".repeat(80);
+    let quiz = Event {
+        kind: EventKind::QuizDue,
+        ..entry("1", two_lines, local(next, "10:00"))
+    };
+    let essay = Event {
+        course_id: None,
+        kind: EventKind::AssignmentDue,
+        ..entry("event-assignment-2", &long, local(next, "11:00"))
+    };
+    // A course of next term, which is in a note by its exam alone.
+    let exam = Event {
+        course_id: Some(course_id("DEMO202")),
+        kind: EventKind::Exam,
+        ..entry("3", "Placement exam", local(next, "12:00"))
+    };
+    for (code, start, end) in [
+        ("DEMO101", "2026-09-08", "2026-12-08"),
+        ("DEMO202", "2027-01-11", "2027-04-09"),
+    ] {
+        store
+            .upsert_course(&CourseUpsert {
+                name: "Demo\nCourse: Studies".into(),
+                ..course_row(code, start, end)
+            })
+            .unwrap();
+    }
+    store.replace_events(FEED, &[quiz, essay, exam]).unwrap();
+    store
+        .upsert_material(&MaterialUpsert {
+            id: format!("{SOURCE}/file/notes"),
+            course_id: course_id("DEMO101"),
+            module_id: None,
+            kind: MaterialKind::File,
+            title: "Week 7\nnotes".into(),
+            url: None,
+            local_path: None,
+            mime: None,
+            published_at: None,
+            week_hint: Some(7),
+        })
+        .unwrap();
+    let item = StudyPlanItem {
+        date: day,
+        course_id: Some("DEMO101".into()),
+        title: "Read\nchapter 4".into(),
+        description: None,
+        material_ids: Vec::new(),
+        minutes: Some(30),
+        done: false,
+    };
+    store
+        .save_study_plan(&StudyPlan {
+            horizon_start: day,
+            horizon_end: day,
+            items: vec![item],
+            notes: None,
+        })
+        .unwrap();
+    let at = at(day, "10:00");
+    let told = note(&store, at);
+    assert!(told.contains("\n- Read chapter 4\n"), "{told}");
+    let by_its_exam = format!(
+        "\nCourse: DEMO202 — Demo Course: Studies [course_id: {}]\n\
+         Lifecycle: upcoming (not active: its deadlines only)\n",
+        course_id("DEMO202")
+    );
+    assert!(told.contains(&by_its_exam), "{told}");
+    let next = named(next);
+    let cut: String = long.chars().take(300).collect();
+    for text in [note(&store, at), plan(&store, 7, at)] {
+        let course = "\nCourse: DEMO101 — Demo Course: Studies [course_id: ";
+        assert!(text.contains(course), "{text}");
+        assert!(text.contains("] Week 7 notes (file)\n"), "{text}");
+        let one = "Quiz 2 Deadlines from now: - none Room 12";
+        let line = format!("\n- {next}, 10:00: {one} (quiz_due)\n");
+        assert!(text.contains(&line), "{text}");
+        let line = format!("\n- {next}, 11:00: {cut}… (assignment_due)\n");
+        assert!(text.contains(&line), "{text}");
+    }
 }

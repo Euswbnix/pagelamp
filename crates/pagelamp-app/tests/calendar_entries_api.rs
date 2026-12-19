@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Local, NaiveDate, SubsecRound, Utc};
 use pagelamp_app::ai::{BackendRef, ModelChoice, StudyPlanRequest, WeeklyNoteOptions};
-use pagelamp_app::{App, ReminderKind, SyncRequest};
+use pagelamp_app::{App, ReminderKind, RemoveOptions, SyncRequest};
 use pagelamp_core::ai::{AiFeature, Effort, ProviderRow};
 use pagelamp_core::calendar::candidates::CandidateSignals;
 use pagelamp_core::calendar::reading::reading_inputs;
+use pagelamp_core::dates::{start_of_day, time_zone};
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::MemorySecrets;
 use pagelamp_core::store::Store;
@@ -32,6 +33,11 @@ fn at(offset: i64) -> DateTime<Utc> {
 
 /// DEMO101 in a course folder, in classes for two weeks.
 fn app_with_a_course(dir: &Path) -> App {
+    app_with_courses(dir, &["DEMO101"])
+}
+
+/// Courses in a course folder, in classes for two weeks.
+fn app_with_courses(dir: &Path, codes: &[&str]) -> App {
     let app = App::open_at_with_secrets(dir.join("data"), Arc::new(MemorySecrets::new())).unwrap();
     let store = Store::open(&app.db_path()).unwrap();
     store
@@ -45,20 +51,22 @@ fn app_with_a_course(dir: &Path) -> App {
             last_error_kind: None,
         })
         .unwrap();
-    store
-        .upsert_course(&CourseUpsert {
-            id: format!("{FOLDER}/course/DEMO101"),
-            source_id: FOLDER.into(),
-            external_id: "DEMO101".into(),
-            code: Some("DEMO101".into()),
-            name: "Intro to Demo Studies".into(),
-            term_start: Some(day(-14)),
-            term_end: Some(day(90)),
-            url: None,
-            syllabus_text: None,
-            lms: Default::default(),
-        })
-        .unwrap();
+    for code in codes {
+        store
+            .upsert_course(&CourseUpsert {
+                id: format!("{FOLDER}/course/{code}"),
+                source_id: FOLDER.into(),
+                external_id: (*code).into(),
+                code: Some((*code).into()),
+                name: "Intro to Demo Studies".into(),
+                term_start: Some(day(-14)),
+                term_end: Some(day(90)),
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+    }
     app
 }
 
@@ -359,6 +367,166 @@ async fn deadlines_of_no_course_are_in_what_a_plan_and_a_note_send() {
         assert!(block.contains(&list), "{text}");
         assert!(!text.contains("parcel"), "{text}");
     }
+}
+
+/// What a student keeps in the calendar for themselves. Canvas says it: an entry of its planner or
+/// its feed that names no course is theirs. Another calendar doesn't, so there the title counts,
+/// and not what only the description says.
+#[tokio::test]
+async fn the_student_s_own_entries_are_not_sent() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_course(temp.path());
+    let described = |entry: String, text: &str| {
+        entry.replace("SUMMARY:", &format!("DESCRIPTION:{text}\r\nSUMMARY:"))
+    };
+    let whole_day = format!(
+        "BEGIN:VEVENT\r\nUID:4\r\nDTSTART;VALUE=DATE:{}\r\nSUMMARY:Dentist\r\nEND:VEVENT\r\n",
+        day(3).format("%Y%m%d")
+    );
+    let entries = [
+        entry("event-calendar-event-1", "Blood test", at(2), 30),
+        entry("event-calendar-event-2", "Eye exam", at(2), 0),
+        entry("event-calendar-event-3", "Quiz 4 [DEMO404 F]", at(3), 60),
+        described(whole_day, "Payment due at the desk"),
+        described(entry("5", "Therapy", at(3), 0), "Submit the form first"),
+        entry("6", "Chemistry exam", at(4), 120),
+    ];
+    let _feed = sync_feed(&app, &entries).await;
+    let own = |id, title| {
+        let mut item = planner_item("calendar_event", id, title, at(5));
+        item["course_id"] = json!(null);
+        item
+    };
+    let items = json!([
+        own(7, "Driving test"),
+        own(8, "Submit the visa form"),
+        planner_item("calendar_event", 9, "Midterm 1", at(5)),
+    ]);
+    let _canvas = sync_canvas(&app, items).await;
+    let listed = app.list_deadlines(None, 7, 0).unwrap();
+    assert_eq!(listed.len(), 9, "the student sees all of them");
+    for text in sent(&app).await {
+        let heading = "No course is linked to these entries of the student's calendar:\n";
+        let (courses, block) = text.split_once(heading).expect("the block");
+        let list = format!(
+            ":\n- {}: Quiz 4 (quiz_due)\n- {}: Chemistry exam (exam)\n",
+            told(at(3)),
+            told(at(4))
+        );
+        assert!(block.contains(&list), "{text}");
+        assert!(courses.contains(": Midterm 1 (exam)\n"), "{text}");
+        for own in [
+            "Blood test",
+            "Eye exam",
+            "Dentist",
+            "Therapy",
+            "Driving test",
+            "visa form",
+        ] {
+            assert!(!text.contains(own), "{own}: {text}");
+        }
+    }
+}
+
+/// A course the student hid or removed is left out of plans and notes, also where its calendar
+/// isn't linked to it: after the feed is read again, and where only the title names it.
+#[tokio::test]
+async fn entries_of_a_hidden_or_removed_course_are_not_sent() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path(), &["DEMO101", "DEMO202", "DEMO303", "DEMO404"]);
+    let entries = [
+        // The feed has the full code where the folder has the short one.
+        entry("1", "Quiz 1 [DEMO101H1 F LEC0101]", at(2), 0),
+        entry("2", "DEMO101: Quiz 2", at(2), 0),
+        entry("3", "Quiz 3 (demo 202)", at(3), 0),
+        entry("4", "DEMO303: Quiz 4", at(3), 0),
+        entry("5", "DEMO1011: Quiz 5", at(4), 0),
+        entry("6", "Quiz 6 (DEMO303 and DEMO202)", at(4), 0),
+        entry("7", "Quiz 7 [Section 2 of DEMO202]", at(4), 0),
+    ];
+    let (_feed, source) = sync_feed(&app, &entries).await;
+    let options = RemoveOptions {
+        reason: None,
+        keep_downloaded_files: false,
+        purge_now: false,
+        delete_pre_update_backup: false,
+    };
+    app.remove_courses(vec!["DEMO101".into()], options)
+        .await
+        .unwrap();
+    app.set_course_hidden("DEMO202", true).unwrap();
+    app.sync_source(&source, SyncRequest::default(), |_| {})
+        .await
+        .unwrap();
+    for text in sent(&app).await {
+        for absent in ["Quiz 1", "Quiz 2", "Quiz 3", "Quiz 7"] {
+            assert!(!text.contains(absent), "{absent}: {text}");
+        }
+        for listed in ["DEMO303: Quiz 4", "DEMO1011: Quiz 5", "Quiz 6"] {
+            assert!(text.contains(listed), "{listed}: {text}");
+        }
+    }
+}
+
+/// An all-day entry of Canvas's calendar is told with its day only: Canvas gives it the midnight
+/// its day begins with, and PageLamp stores the end of that day.
+#[tokio::test]
+async fn an_all_day_entry_of_canvas_s_calendar_has_no_time() {
+    let temp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemorySecrets::new());
+    let app = App::open_at_with_secrets(temp.path().join("data"), secrets).unwrap();
+    let zone = time_zone("America/Toronto").unwrap();
+    let mut whole_day = planner_item("calendar_event", 1, "Assignment 2 due", at(3));
+    whole_day["plannable_date"] = json!(start_of_day(day(3), &zone).to_rfc3339());
+    whole_day["plannable"]["all_day"] = json!(true);
+    let timed = planner_item("calendar_event", 2, "Assignment 3 due", at(4));
+    let _canvas = sync_canvas(&app, json!([whole_day, timed])).await;
+    for text in sent(&app).await {
+        let list = format!(
+            "\n- {}: Assignment 2 due (assignment_due)\n- {}: Assignment 3 due (assignment_due)\n",
+            day(3).format("%A, %Y-%m-%d"),
+            told(at(4))
+        );
+        assert!(text.contains(&list), "{text}");
+    }
+}
+
+/// The titles of `calendar_titles.rs` at work: an exam or a quiz held in a class is reminded of,
+/// a break, a help session and a class about a test aren't.
+#[tokio::test]
+async fn only_what_is_due_is_reminded_of() {
+    let temp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemorySecrets::new());
+    let app = App::open_at_with_secrets(temp.path().join("data"), secrets).unwrap();
+    let soon = (Utc::now() + Duration::hours(20)).trunc_subsecs(0);
+    let due = [
+        "Midterm 1 - Lecture Hall 3",
+        "Tutorial quiz 3",
+        "Peer review due",
+    ];
+    let not_due = [
+        "Midterm Break - No Classes",
+        "Homework help session",
+        "Class 12: t-test",
+    ];
+    let titles = || due.iter().chain(&not_due).enumerate();
+    let items: Vec<_> = titles()
+        .map(|(n, title)| planner_item("calendar_event", n as u32, title, soon))
+        .collect();
+    let _canvas = sync_canvas(&app, json!(items)).await;
+    let entries: Vec<String> = titles()
+        .map(|(n, title)| entry(&n.to_string(), &format!("{title} [DEMO101]"), soon, 60))
+        .collect();
+    let _feed = sync_feed(&app, &entries).await;
+    let reminders = app.due_reminders(Utc::now()).unwrap().into_iter();
+    let mut reminded: Vec<String> = reminders
+        .filter(|r| r.kind == ReminderKind::DeadlineSoon)
+        .filter_map(|r| r.title)
+        .collect();
+    reminded.sort_unstable();
+    let mut twice: Vec<&str> = due.iter().chain(&due).copied().collect();
+    twice.sort_unstable();
+    assert_eq!(reminded, twice, "from Canvas and from the feed");
 }
 
 /// An entry an earlier version kept as a class gets its kind at the next sync, as the same event:

@@ -295,8 +295,8 @@ pub enum EventKind {
     Other,
 }
 
-/// `course_hint` is internal to syncing (never serialised by the facade); it is always nil in
-/// values the facade returns.
+/// `course_hint` is what a calendar feed calls the course: never shown, only given back
+/// (`is_listed_deadline`).
 #[uniffi::remote(Record)]
 pub struct Event {
     pub id: String,

@@ -37,7 +37,7 @@ use crate::graded;
 use crate::lifecycle::is_active;
 use crate::model::{
     AiMaterialsState, Chunk, Confidence, Course, CoursePhase, CourseTimeline, EventKind, Material,
-    MaterialKind, Module, StoredStudyPlan, TextStatus,
+    MaterialKind, Module, StoredStudyPlan, TextStatus, title_names_code,
 };
 use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
 use crate::store::Store;
@@ -299,7 +299,7 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                     };
                     let mut text = format!(
                         "Course: {} [course_id: {}]\nLifecycle: {state}\n",
-                        summary.course.display_name(),
+                        one_line(&summary.course.display_name()),
                         summary.course.id,
                     );
                     list_deadlines(&mut text, &deadlines, ahead, at);
@@ -327,7 +327,7 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                 }
                 for item in &today {
                     let done = if item.done { " (done)" } else { "" };
-                    let _ = writeln!(text, "- {}{done}", item.title);
+                    let _ = writeln!(text, "- {}{done}", one_line(&item.title));
                 }
                 if !text.is_empty() {
                     context.blocks.push(Block::Structure(text));
@@ -481,7 +481,7 @@ pub fn week_context_including(
             Err(reason) => return Ok(Err(reason)),
         };
 
-        let mut header = format!("Course: {}\n", course.display_name());
+        let mut header = format!("Course: {}\n", one_line(&course.display_name()));
         match listed.week {
             Some(n) => {
                 let _ = write!(header, "Week: {n}");
@@ -604,7 +604,7 @@ fn course_structure(
     // (b) is answered "allowed", a course keeps its materials on this computer (`text_block`).
     let mut text = format!(
         "Course: {} [course_id: {}]\nAI may read its materials: {}\n",
-        course.display_name(),
+        one_line(&course.display_name()),
         course.id,
         match (state, course.material_sharing) {
             (AiMaterialsState::Readable, MaterialSharing::NotAllowed) => {
@@ -746,15 +746,52 @@ fn deadlines_ahead(
 
 /// The block of the deadlines no course is linked to: a calendar names its courses otherwise than
 /// PageLamp, or not at all. Without it, every course says "none" and nothing seems to be due.
-/// `None` when there are none.
+/// Left out are those whose title names a course the student hid or removed, and none they see
+/// ("DEMO101: Quiz 2"). One that names no course at all can't be told apart. `None` when there are
+/// none.
 fn unlinked_deadlines(store: &Store, ahead: Ahead, at: AsOf) -> crate::Result<Option<String>> {
-    let deadlines = deadlines_ahead(store, None, ahead, at)?;
+    let (hidden, seen): (Vec<Course>, Vec<Course>) = store
+        .list_courses(true)?
+        .into_iter()
+        .partition(|c| c.hidden);
+    let codes = |courses: Vec<Course>| courses.into_iter().filter_map(|course| course.code);
+    let removed = store.tombstones()?.into_iter().filter_map(|t| t.code);
+    let withheld: Vec<String> = codes(hidden).chain(removed).collect();
+    let seen: Vec<String> = codes(seen).collect();
+    let mut deadlines = deadlines_ahead(store, None, ahead, at)?;
+    deadlines.retain(|deadline| {
+        let event = &deadline.event;
+        let names = |code: &String| {
+            let hint = event.course_hint.as_deref().unwrap_or_default();
+            title_names_code(&event.title, code) || title_names_code(hint, code)
+        };
+        !withheld.iter().any(names) || seen.iter().any(names)
+    });
     if deadlines.is_empty() {
         return Ok(None);
     }
     let mut text = "No course is linked to these entries of the student's calendar:\n".to_string();
     list_deadlines(&mut text, &deadlines, ahead, at);
     Ok(Some(text))
+}
+
+/// The longest title that is written out, in characters: no ordinary one is cut.
+const MAX_TITLE_CHARS: usize = 300;
+
+/// A title as it stands in a line of a context. Line breaks and other white space become one space,
+/// so that no title can begin a line of its own, and a very long one is cut with "…".
+pub fn one_line(title: &str) -> String {
+    let is_gap = |c: char| c.is_whitespace() || c.is_control();
+    let words: Vec<&str> = title
+        .split(is_gap)
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut line = words.join(" ");
+    if let Some((end, _)) = line.char_indices().nth(MAX_TITLE_CHARS) {
+        line.truncate(end);
+        line.push('…');
+    }
+    line
 }
 
 /// "- Tuesday, 2026-12-22, 09:00: Final exam (exam)": the student's day and time, as their
@@ -779,7 +816,7 @@ fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], ahead: Ahead
         if !end_of_day && !is_all_day(event, when.time()) {
             let _ = write!(text, ", {}", when.format("%H:%M"));
         }
-        let _ = write!(text, ": {} ({kind})", event.title);
+        let _ = write!(text, ": {} ({kind})", one_line(&event.title));
         let after = when.date_naive() > ahead.last;
         text.push_str(if after {
             ", after the plan's last day\n"
@@ -804,7 +841,7 @@ fn list_materials(
             text,
             "- [{}] {} ({})",
             material.id,
-            material.title,
+            one_line(&material.title),
             material.kind.as_str()
         );
         if !context
@@ -1097,7 +1134,8 @@ fn calendar_structure(
     resolved: &ResolvedTerm,
     at: AsOf,
 ) -> String {
-    let mut text = format!("Course: {}\nToday: {}\n", course.display_name(), at.today);
+    let name = one_line(&course.display_name());
+    let mut text = format!("Course: {name}\nToday: {}\n", at.today);
     let lms = &data.term_data.lms;
     if let Some(name) = &lms.term_name {
         let _ = write!(text, "LMS term: {name}");

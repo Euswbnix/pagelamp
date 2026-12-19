@@ -664,6 +664,17 @@ pub fn hint_names_code(hint: &str, code: &str) -> bool {
     !hint.peek().is_some_and(|c| c.is_alphanumeric())
 }
 
+/// Whether a title names the course with this `code` somewhere, as a whole token like
+/// `hint_names_code`: "DEMO101: Quiz 2" and "Quiz 2 (demo 101H1)" name DEMO101, "XDEMO101" and
+/// "DEMO1011" don't.
+pub fn title_names_code(title: &str, code: &str) -> bool {
+    let mut before = None;
+    title.char_indices().any(|(at, c)| {
+        let begins = !before.replace(c).is_some_and(char::is_alphanumeric);
+        begins && c.is_alphanumeric() && hint_names_code(&title[at..], code)
+    })
+}
+
 fn squash(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_whitespace())
@@ -876,7 +887,7 @@ pub struct StoredStudyPlan {
 
 #[cfg(test)]
 mod tests {
-    use super::hint_names_code;
+    use super::{hint_names_code, title_names_code};
 
     #[test]
     fn a_hint_names_a_code_only_as_a_whole_token() {
@@ -888,6 +899,29 @@ mod tests {
         assert!(!hint_names_code("MAT135 F", "MAT1"));
         assert!(!hint_names_code("MAT135", ""));
         assert!(!hint_names_code("MA", "MAT135"));
+    }
+
+    #[test]
+    fn a_title_names_a_code_anywhere() {
+        for title in [
+            "DEMO101: Quiz 2",
+            "Quiz 2 (DEMO101)",
+            "Quiz 2 - demo 101",
+            "Quiz 2 DEMO101H1 F",
+            "期中 DEMO101",
+        ] {
+            assert!(title_names_code(title, "DEMO101"), "{title}");
+        }
+        for title in [
+            "DEMO1011: Quiz 2",
+            "XDEMO101 Quiz 2",
+            "Quiz 101",
+            "DEMO 10 1x",
+            "",
+        ] {
+            assert!(!title_names_code(title, "DEMO101"), "{title}");
+        }
+        assert!(!title_names_code("Quiz 2", ""));
     }
 
     /// A folder is often called by the short code where the feed has the full one.

@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 
 use chrono::{NaiveDate, NaiveTime};
 use pagelamp_core::ai::Effort;
+use pagelamp_core::ai_gate::one_line;
 use pagelamp_core::ingest::sha256_hex;
 use pagelamp_core::model::Timestamp;
 use regex::Regex;
@@ -174,7 +175,7 @@ impl Facts {
         let mut lines = own.into_iter().chain(others).flat_map(str::lines);
         lines.find_map(|line| {
             let (date, title) = deadline_line(line)?;
-            (title == due.title).then_some(date)
+            (title == one_line(&due.title)).then_some(date)
         })
     }
 

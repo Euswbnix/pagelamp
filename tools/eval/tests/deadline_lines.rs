@@ -86,3 +86,26 @@ async fn an_exam_on_the_day_after_the_plan_is_understood() {
     assert_eq!(facts.sent_as(&facts.deadlines[0]), Some(day));
     assert_eq!(facts.sent_as(&facts.deadlines[1]), None);
 }
+
+/// A title with a line break is sent as one line, and found again as that.
+#[tokio::test]
+async fn a_title_with_a_line_break_is_found_again() {
+    for feature in [Feature::Plan, Feature::Note] {
+        let cases = case::load(&case::default_cases(), &[feature], &BTreeSet::new()).unwrap();
+        let mut case: Case = cases
+            .into_iter()
+            .find(|case| !case.given.deadlines.is_empty())
+            .unwrap();
+        case.given.deadlines[0].title = "Quiz 2\nRoom 12".into();
+        case.given.deadlines[0].in_days = 2;
+        let ready = Ready::prepare(&case, Default::default()).await.unwrap();
+        let facts = ready.facts(&case).unwrap();
+        let due = facts
+            .deadlines
+            .iter()
+            .find(|due| due.title.contains("Room 12"));
+        let due = due.expect("the quiz");
+        assert!(facts.sent.contains(": Quiz 2 Room 12 ("), "{}", facts.sent);
+        assert_eq!(facts.sent_as(due), Some(due.date));
+    }
+}

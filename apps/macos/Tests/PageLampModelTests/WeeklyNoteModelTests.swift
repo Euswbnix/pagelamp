@@ -490,6 +490,8 @@ struct WeeklyNoteModelTests {
         let left = [
             entry("event-calendar-event-5", "Guest talk"), entry("6", "Pick up the parcel", course: nil),
             entry("7", "Buy a lab coat", .plannerItem, course: nil),
+            entry("8", "Dentist", .assignmentDue, course: nil),
+            entry("event-calendar-event-9", "Eye exam", .exam, course: nil), entry("10", "Midterm break"),
         ]
         let key = WeeklyNoteModel.weekKey(
             courses: [], deadlines: listed + left, plan: nil, now: TestClock.now, calendar: TestClock.calendar

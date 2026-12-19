@@ -124,8 +124,8 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
   },
   "Study plan for today": { en: /what it has for today/, "zh-CN": /今天的计划项/ },
   "No course is linked to these entries of the student's calendar": {
-    en: /the deadlines in your calendar that no course is linked to/,
-    "zh-CN": /日历中没有对应课程的截止日期/,
+    en: /the deadlines in your calendar that no course is linked to.*even if it is your own/,
+    "zh-CN": /日历中没有对应课程的截止日期.*即使是你自己的事/,
   },
   "The plan": { en: /the days it covers/, "zh-CN": /要计划的日期/ },
   "Study time": { en: /your study hours/, "zh-CN": /学习时间/ },
@@ -292,9 +292,9 @@ describe("what the note says is sent", () => {
     // the cloud; a plan's own words.
     expect(rust).toContain("[course_id: {}]");
     const plansAndNotes = {
-      en: /whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. They also send the deadlines in your calendar that no course is linked to\. A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on;/,
+      en: /whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. They also send the deadlines in your calendar that no course is linked to\. An entry whose title has a word such as quiz, test, exam, due or submit counts as one, even if it is your own \(“Eye exam”\)\. A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on;/,
       "zh-CN":
-        /不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。两者还会发送日历中没有对应课程的截止日期。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；/,
+        /不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。两者还会发送日历中没有对应课程的截止日期。标题中有“考试”“作业”、quiz、test、exam、due 或 submit 等字样的日程都算截止日期，即使是你自己的事（例如“驾照考试”）。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；/,
     };
     expect(structure).toMatch(plansAndNotes[lang]);
     // An explanation: one week, or the last days when the weeks aren't known; graded work only
@@ -482,7 +482,7 @@ describe("the disclosure's wording", () => {
     // still change under it. From the first release with 5 on, every change raises it.
     expect({ version, sha256 }).toEqual({
       version: 5,
-      sha256: "19e2cc99adf31d4e157fd24dd10286a6a2209880a4d198b10f4e1f28629bcc08",
+      sha256: "1ffafe04148329a779017835e5509ef2ea8029e04105c5f117eddd7873823f89",
     });
   });
 

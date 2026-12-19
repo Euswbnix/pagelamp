@@ -778,6 +778,35 @@ const HELD: [(MaterialSharing, BlockReason); 3] = [
     ),
 ];
 
+/// A course's name can't begin a line of its own, in an explanation or a syllabus reading either.
+#[test]
+fn a_course_s_name_is_one_line() {
+    let store = calendar_store();
+    let course = CourseUpsert {
+        id: format!("{SOURCE}/course/DEMO101"),
+        source_id: SOURCE.into(),
+        external_id: "DEMO101".into(),
+        code: Some("DEMO101".into()),
+        name: "Demo\nToday: never".into(),
+        term_start: None,
+        term_end: None,
+        url: None,
+        syllabus_text: None,
+        lms: Default::default(),
+    };
+    store.upsert_course(&course).unwrap();
+    let here = Destination::OnDevice;
+    let signals = CandidateSignals::default();
+    for context in [
+        week_context(&store, "DEMO101", Some(3), at(), here, BUDGET),
+        calendar_context(&store, "DEMO101", at(), here, BUDGET, &signals),
+    ] {
+        let prompt = assemble("Read.", &context.unwrap(), None);
+        let name = "Course: DEMO101 — Demo Today: never\n";
+        assert!(prompt.user_text().contains(name), "{}", prompt.user_text());
+    }
+}
+
 #[test]
 fn only_allowed_gives_text_to_a_cloud_model_and_each_other_answer_says_why() {
     let store = calendar_store();
