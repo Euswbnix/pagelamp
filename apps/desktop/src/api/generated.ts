@@ -1126,6 +1126,7 @@ export interface PageLampAppTypes {
   model_provider_record: ModelProviderRecord;
   probe_report: ProbeReport;
   process_kind: ProcessKind;
+  proposal_preview: ProposalPreview;
   provider_preset: ProviderPreset;
   provider_wire: ProviderWire;
   purge_report: PurgeReport;
@@ -1578,9 +1579,19 @@ export interface CalendarRunOutcome {
   blocked?: BlockReason | null;
   course_id: string;
   /**
-   * The run failed, or was stopped (`cancelled`).
+   * The run failed, or was stopped (`cancelled`); `busy`: another run was reading this
+   * course's syllabus already, so it wasn't read twice.
    */
   error?: AppErrorKind | null;
+  /**
+   * Why the model call failed (error `model`).
+   */
+  model_error?: ModelErrorKind | null;
+  /**
+   * Nothing was sent for this course: the batch ended before it, at a failure that every
+   * further course would have met (a refused key, no credit, no connection).
+   */
+  not_tried?: boolean;
   /**
    * Its materials show every date, and nothing is left to choose
    * (`CalendarProposal::passing`): it can be ticked in the list, once the student has compared
@@ -1591,6 +1602,10 @@ export interface CalendarRunOutcome {
    * The proposal the run made; `None` when it was blocked, failed, stopped or found no dates.
    */
   proposal_id?: number | null;
+  /**
+   * How long the provider asked to wait before trying again.
+   */
+  retry_after_secs?: number | null;
 }
 /**
  * A material a syllabus reading would use, and whether it does.
@@ -2065,13 +2080,18 @@ export interface AcceptedCalendar {
    * estimate until the student saves or confirms the dates.
    */
   in_doubt?: boolean;
+  /**
+   * Titles of the ones a quote is gone from (also a material that is gone itself): what a
+   * `stale` calendar is about.
+   */
+  lost_quotes_in?: string[];
   origin: CalendarOrigin;
   /**
    * A quoted material changed and a quote is no longer in it (§7.8). Still in force.
    */
   stale: boolean;
   /**
-   * When the first such change was seen.
+   * When the first such change was seen, if that is known.
    */
   stale_since?: string | null;
 }
@@ -3092,6 +3112,24 @@ export interface ProbeReport {
   ok: boolean;
   structured_output_tier?: StructuredOutputTier | null;
   thinking_always_on: boolean;
+}
+/**
+ * What accepting a proposal with the student's answers would put in force; nothing is stored.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "ProposalPreview".
+ */
+export interface ProposalPreview {
+  calendar: CourseCalendar;
+  /**
+   * What accepting would change compared with the calendar in force.
+   */
+  changes: CalendarChange[];
+  resulting_phase: CoursePhase;
+  /**
+   * Today's week once accepted.
+   */
+  resulting_week_today?: number | null;
 }
 /**
  * A provider PageLamp can set up.

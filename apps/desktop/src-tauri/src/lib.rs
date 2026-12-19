@@ -71,6 +71,7 @@ pub fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Bu
         commands::scan_course_calendar,
         commands::accept_calendar_proposal,
         commands::save_proposal_dates,
+        commands::preview_calendar_proposal,
         commands::accept_passing_proposals,
         commands::dismiss_calendar_proposal,
         commands::syllabus_reading_offers,

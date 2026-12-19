@@ -1486,6 +1486,37 @@ fn the_dates_form_numbers_weeks_from_its_first_week() {
     assert_eq!(case.timeline("2026-09-09").current_week, Some(0));
 }
 
+/// Two breaks on one day would take its week out of the count twice.
+#[test]
+fn breaks_that_share_a_day_are_refused() {
+    let with = |second: (&str, &str)| {
+        calendar_from_dates(&DatesDraft {
+            first_class: date("2026-09-08"),
+            first_week_number: 1,
+            last_class: Some(date("2026-12-08")),
+            exams_end: None,
+            // Whichever the student wrote first.
+            breaks: vec![
+                a_break(BreakKind::ReadingWeek, second.0, second.1, false),
+                a_break(BreakKind::ReadingWeek, "2026-10-26", "2026-10-30", false),
+            ],
+            second_segment: None,
+        })
+    };
+    for overlapping in [
+        ("2026-10-26", "2026-10-30"),
+        ("2026-10-30", "2026-11-02"),
+        ("2026-10-28", "2026-10-28"),
+        ("2026-10-19", "2026-11-06"),
+    ] {
+        let refused = Err(vec![DatesProblem::BreaksOverlap]);
+        assert_eq!(with(overlapping), refused, "{overlapping:?}");
+    }
+    for apart in [("2026-10-31", "2026-11-03"), ("2026-10-12", "2026-10-12")] {
+        assert_eq!(with(apart).unwrap().breaks.len(), 2);
+    }
+}
+
 #[test]
 fn dates_form_problems_are_reported_together() {
     let draft = DatesDraft {

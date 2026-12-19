@@ -485,6 +485,36 @@ fn reading_offers_skip_hidden_withheld_and_empty_courses() {
     assert_eq!((offer.candidates, offer.has_text), (3, true));
 }
 
+/// A course whose dates the student set, in whichever form, needs no reading; one whose AI
+/// proposal waits has been read. A scan's proposal doesn't take the offer away.
+#[tokio::test]
+async fn reading_offers_skip_courses_with_the_student_s_dates_or_an_ai_proposal() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let offered = || !app.syllabus_reading_offers().unwrap().is_empty();
+    app.set_course_term("DEMO101", Some(day(-13)), None)
+        .unwrap();
+    assert!(!offered(), "the form of 0.3.0-alpha.1 and alpha.2");
+    app.set_course_term("DEMO101", None, None).unwrap();
+    assert!(app.scan_course_calendar("DEMO101").unwrap().is_some());
+    assert!(offered());
+
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let options = ReadCalendarOptions::default();
+    let proposal = app
+        .read_course_calendar("DEMO101", "gen-1", options, |_| {})
+        .await
+        .unwrap();
+    assert!(!offered());
+    app.dismiss_calendar_proposal(proposal.id).unwrap();
+    assert!(offered());
+}
+
 #[test]
 fn the_student_chooses_which_materials_are_read() {
     let temp = tempfile::tempdir().unwrap();
@@ -1880,6 +1910,162 @@ async fn a_batch_reads_course_by_course_and_can_be_stopped() {
     );
 }
 
+/// DEMO101, 202, 303 and 404 can all be read.
+fn app_with_four_outlines(dir: &Path) -> App {
+    let app = app_with_courses(dir);
+    let store = Store::open(&app.db_path()).unwrap();
+    for external in ["202", "303", "404"] {
+        let text = format!(
+            "{} {} {}",
+            first_class_words(),
+            last_class_words(),
+            "Office hours are posted on the course page every week. ".repeat(4)
+        );
+        let id = format!("syllabus/{external}");
+        let kind = MaterialKind::Syllabus;
+        add_material(&store, external, &id, kind, "Syllabus", &text);
+    }
+    app.set_course_hidden("DEMO303", false).unwrap();
+    app.set_course_policy("DEMO404", AiPolicy::Unknown, None)
+        .unwrap();
+    app
+}
+
+/// A second reading of a course would send, and bill, the same text again: whichever way both
+/// began, the second ends as `busy` and sends nothing.
+#[tokio::test]
+async fn a_course_is_read_by_one_reading_at_a_time() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_four_outlines(temp.path());
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&good_extraction()).set_delay(Duration::from_secs(30)))
+        .mount(&server)
+        .await;
+    let options = ReadCalendarOptions::default();
+    let single = |id: &'static str| app.read_course_calendar("DEMO202", id, options, |_| {});
+    let batch = {
+        let app = app.clone();
+        // A course named twice is read once.
+        let courses = ["DEMO101", "DEMO202", "DEMO101"].map(String::from).to_vec();
+        tokio::spawn(async move {
+            app.read_course_calendars(courses, "batch", options, |_| {})
+                .await
+        })
+    };
+    wait_for_request(&server).await;
+    // DEMO202 waits for its turn in the batch: it is taken too.
+    let err = single("gen-1").await.unwrap_err();
+    assert_eq!(err.kind, AppErrorKind::Busy);
+    let courses = ["DEMO202", "DEMO101"].map(String::from).to_vec();
+    let second = app
+        .read_course_calendars(courses, "batch-2", options, |_| {})
+        .await
+        .unwrap();
+    let errors: Vec<_> = second.iter().map(|o| (o.error, o.not_tried)).collect();
+    assert_eq!(errors, [(Some(AppErrorKind::Busy), false); 2]);
+    assert_eq!(chats(&server).await.len(), 1);
+    assert_eq!(running_generations(&app), ["batch"]);
+
+    app.cancel_generation("batch").unwrap();
+    let outcomes = tokio::time::timeout(Duration::from_secs(10), batch)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcomes.len(), 1);
+    // Free again.
+    reset_listing(&server).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    assert!(single("gen-2").await.is_ok());
+    assert!(single("gen-3").await.is_ok());
+}
+
+/// What a batch does after a failure: one that every course would meet ends it, and the others
+/// are told apart from those that failed; one about a course's own text doesn't; a service that
+/// stumbles twice in a row does.
+#[tokio::test]
+async fn a_batch_ends_at_a_failure_that_every_course_would_meet() {
+    let good = || answer(&good_extraction());
+    let empty = || {
+        answer(&json!({
+            "stated_term": {"text": null, "quote": null, "source": null},
+            "claims": [], "weeks": [], "not_found": []
+        }))
+    };
+    let failing = ResponseTemplate::new;
+    let (bad, missing, slow) = (
+        Some(ModelErrorKind::BadOutput),
+        Some(ModelErrorKind::ModelNotFound),
+        Some(ModelErrorKind::Overloaded),
+    );
+    let limited = || failing(429).insert_header("retry-after", "600");
+    let wait = Some(ModelErrorKind::RateLimited);
+    // For each course its answer, and what its outcome says; `None`: never asked.
+    type Case = (Vec<ResponseTemplate>, Vec<Option<Option<ModelErrorKind>>>);
+    let cases: Vec<Case> = vec![
+        (
+            vec![good(), failing(404)],
+            vec![Some(None), Some(missing), None, None],
+        ),
+        (
+            vec![empty(), limited()],
+            vec![Some(bad), Some(wait), None, None],
+        ),
+        (
+            vec![failing(503), good(), failing(503), failing(503)],
+            vec![Some(slow), Some(None), Some(slow), Some(slow)],
+        ),
+        (
+            vec![failing(503), failing(503)],
+            vec![Some(slow), Some(slow), None, None],
+        ),
+    ];
+    for (n, (answers, expected)) in cases.into_iter().enumerate() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_four_outlines(temp.path());
+        let server = with_local_model(&app).await;
+        let answers = Arc::new(answers);
+        // Told apart by course: a failing one may be asked more than once.
+        let order = ["101", "202", "303", "404"];
+        for (external, reply) in order.iter().zip(answers.iter()) {
+            Mock::given(method("POST"))
+                .and(path("/api/chat"))
+                .and(wiremock::matchers::body_string_contains(format!(
+                    "DEMO{external}"
+                )))
+                .respond_with(reply.clone())
+                .mount(&server)
+                .await;
+        }
+        let outcomes = app
+            .read_course_calendars(
+                order.map(|external| format!("DEMO{external}")).to_vec(),
+                "batch",
+                ReadCalendarOptions::default(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+        let ended: Vec<_> = outcomes
+            .iter()
+            .map(|o| (!o.not_tried).then_some(o.model_error))
+            .collect();
+        assert_eq!(ended, expected, "case {n}: {outcomes:?}");
+        for outcome in &outcomes {
+            let fine = outcome.proposal_id.is_some();
+            let failed = outcome.error == Some(AppErrorKind::Model);
+            assert!(fine != (failed || outcome.not_tried), "case {n}");
+            assert_eq!(failed, outcome.model_error.is_some(), "case {n}");
+            let asked_to_wait = outcome.model_error == wait;
+            assert_eq!(outcome.retry_after_secs, asked_to_wait.then_some(600));
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_sync_scans_changed_outlines_into_proposals_once() {
     let temp = tempfile::tempdir().unwrap();
@@ -2089,8 +2275,9 @@ fn dates_saved_in_a_proposals_form_are_the_students_own() {
     }
 }
 
-/// Once the student took a proposal and saved the dates, a sync doesn't offer it again; the scan
-/// the student asks for still says what it finds, and a changed outline is news.
+/// Once the student took a proposal and saved the dates, a sync doesn't offer it again, nor the
+/// same dates from a changed outline; the scan the student asks for still says what it finds, and
+/// other dates are news.
 #[tokio::test]
 async fn a_sync_doesnt_offer_again_what_the_student_settled() {
     let temp = tempfile::tempdir().unwrap();
@@ -2113,12 +2300,18 @@ async fn a_sync_doesnt_offer_again_what_the_student_settled() {
     assert!(proposals().is_empty());
     assert!(app.scan_course_calendar("DEMO707").unwrap().is_some());
     app.dismiss_calendar_proposal(proposals()[0].id).unwrap();
-    let more = "Office hours move to Thursdays.";
-    std::fs::write(
-        &outline,
-        format!("# DEMO707 Course Outline\n\n{words}{more}\n"),
-    )
-    .unwrap();
+    let edited = |words: &str| {
+        let more = "Office hours move to Thursdays.";
+        std::fs::write(
+            &outline,
+            format!("# DEMO707 Course Outline\n\n{words}{more}\n"),
+        )
+        .unwrap();
+    };
+    edited(&words);
+    sync().await.unwrap();
+    assert!(proposals().is_empty());
+    edited(&words.replace(&spoken(day(70)), &spoken(day(69))));
     sync().await.unwrap();
     assert_eq!(proposals().len(), 1);
 }
@@ -2204,6 +2397,106 @@ fn a_waiting_scan_proposal_follows_the_scan() {
     let again = scan();
     assert_ne!(again.id, first.id);
     assert_eq!(again.calendar, first.calendar);
+}
+
+/// The AI and the scan find the same dates: once one is accepted, the other has nothing to ask,
+/// now or after a sync.
+#[tokio::test]
+async fn accepting_one_reading_settles_the_other_with_the_same_dates() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let root = temp.path().join("Courses");
+    let outline = root.join("DEMO707 Field Methods/Course outline.md");
+    std::fs::create_dir_all(outline.parent().unwrap()).unwrap();
+    let dates = format!(
+        "{}\n{}\n\n{}",
+        first_class_words(),
+        last_class_words(),
+        week_rows()
+    );
+    let filler = "Office hours are posted on the course page every week. ".repeat(4);
+    std::fs::write(
+        &outline,
+        format!("# DEMO707 Outline\n\n{dates}\n{filler}\n"),
+    )
+    .unwrap();
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    let proposals = || app.course_calendar("DEMO707").unwrap().proposals;
+    sync().await.unwrap();
+    assert_eq!(proposals().len(), 1);
+    let course = app.course_calendar("DEMO707").unwrap().course_id;
+    app.set_course_material_sharing(&course, MaterialSharing::Allowed)
+        .unwrap();
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let options = ReadCalendarOptions::default();
+    let read = app
+        .read_course_calendar("DEMO707", "gen-1", options, |_| {})
+        .await
+        .unwrap();
+    assert_eq!(proposals().len(), 2);
+    let view = app.accept_calendar_proposal(read.id, None).unwrap();
+    assert!(view.proposals.is_empty(), "{:?}", view.proposals);
+    sync().await.unwrap();
+    assert!(proposals().is_empty());
+    // So does saving the same dates by hand. The student's own "Scan" still says what it finds;
+    // the next sync settles that.
+    app.set_course_dates("DEMO707", Some(plain_form())).unwrap();
+    assert!(app.scan_course_calendar("DEMO707").unwrap().is_some());
+    assert_eq!(proposals().len(), 1);
+    sync().await.unwrap();
+    assert!(proposals().is_empty());
+}
+
+/// The card shows what accepting with the student's answers would do: nothing is stored, and
+/// accepting them does that.
+#[test]
+fn a_proposal_is_previewed_with_the_student_s_answers() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_bare_outline(temp.path());
+    let proposal = app.scan_course_calendar("DEMO202").unwrap().unwrap();
+    let before = app.course_calendar("DEMO202").unwrap();
+    let preview = |edits| app.preview_calendar_proposal(proposal.id, edits);
+    let plain = preview(None).unwrap();
+    assert_eq!(plain.calendar, proposal.calendar);
+    assert_eq!(plain.changes, before.proposals[0].changes);
+    assert_eq!(preview(Some(plain_form())).unwrap(), plain);
+
+    let later = CourseDatesInput {
+        first_class: Some(day(-6)),
+        ..plain_form()
+    };
+    let other = preview(Some(later.clone())).unwrap();
+    assert_eq!(other.calendar.segments[0].first_class, day(-6));
+    let week = plain.resulting_week_today.unwrap();
+    assert_eq!(other.resulting_week_today, Some(week - 1));
+    let after = app.course_calendar("DEMO202").unwrap();
+    assert_eq!((after.accepted, after.proposals), (None, before.proposals));
+    let reversed = CourseDatesInput {
+        last_class: Some(day(-20)),
+        ..plain_form()
+    };
+    assert_eq!(
+        preview(Some(reversed)).unwrap_err().kind,
+        AppErrorKind::Invalid
+    );
+
+    let view = app
+        .accept_calendar_proposal(proposal.id, Some(later))
+        .unwrap();
+    assert_eq!(view.accepted.unwrap().calendar, other.calendar);
+    let timeline = app.course_timeline("DEMO202").unwrap();
+    assert_eq!(
+        (timeline.current_week, timeline.phase),
+        (other.resulting_week_today, other.resulting_phase)
+    );
+    assert_eq!(preview(None).unwrap_err().kind, AppErrorKind::NotFound);
 }
 
 #[test]

@@ -21,7 +21,8 @@ use pagelamp_core::ai::{AiFeature, BlockReason, Destination, ModelErrorKind};
 use pagelamp_core::ai_gate::{
     ContextManifest, GateError, GatedContext, assemble, calendar_context, course_block, text_block,
 };
-use pagelamp_core::calendar::assemble::{Assembled, CurrentCalendar, outcome_of};
+use pagelamp_core::calendar::CourseCalendar;
+use pagelamp_core::calendar::assemble::{Assembled, CalendarChange, CurrentCalendar, outcome_of};
 use pagelamp_core::calendar::candidates::{
     CalendarCandidate, ScoredCandidate, content_key, course_candidates, course_sources,
     dated_part_ids,
@@ -29,7 +30,9 @@ use pagelamp_core::calendar::candidates::{
 use pagelamp_core::calendar::extraction::CalendarExtraction;
 use pagelamp_core::calendar::proposal::{AcceptedCalendar, CalendarProposal};
 use pagelamp_core::calendar::reading::reading_inputs;
-use pagelamp_core::model::{AiLabel, CalendarOrigin, Course, CourseGroup, CoursePhase, Material};
+use pagelamp_core::model::{
+    AiLabel, CalendarOrigin, Course, CourseGroup, CoursePhase, CourseTimeline, Material,
+};
 use pagelamp_core::store::{
     CalendarChecks, CalendarProvenance, CalendarRow, CalendarState, GenerationRecord,
     GenerationStatus, NewCalendarRow, Staleness, Store,
@@ -102,8 +105,45 @@ pub struct CalendarRunOutcome {
     pub passing: bool,
     /// The gate stopped this course (each course is gated on its own).
     pub blocked: Option<BlockReason>,
-    /// The run failed, or was stopped (`cancelled`).
+    /// The run failed, or was stopped (`cancelled`); `busy`: another run was reading this
+    /// course's syllabus already, so it wasn't read twice.
     pub error: Option<AppErrorKind>,
+    /// Why the model call failed (error `model`).
+    #[serde(default)]
+    pub model_error: Option<ModelErrorKind>,
+    /// How long the provider asked to wait before trying again.
+    #[serde(default)]
+    pub retry_after_secs: Option<u32>,
+    /// Nothing was sent for this course: the batch ended before it, at a failure that every
+    /// further course would have met (a refused key, no credit, no connection).
+    #[serde(default)]
+    pub not_tried: bool,
+}
+
+impl CalendarRunOutcome {
+    fn new(course_id: &str) -> Self {
+        CalendarRunOutcome {
+            course_id: course_id.to_string(),
+            proposal_id: None,
+            passing: false,
+            blocked: None,
+            error: None,
+            model_error: None,
+            retry_after_secs: None,
+            not_tried: false,
+        }
+    }
+}
+
+/// What accepting a proposal with the student's answers would put in force; nothing is stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProposalPreview {
+    pub calendar: CourseCalendar,
+    /// Today's week once accepted.
+    pub resulting_week_today: Option<u32>,
+    pub resulting_phase: CoursePhase,
+    /// What accepting would change compared with the calendar in force.
+    pub changes: Vec<CalendarChange>,
 }
 
 /// Progress of `read_course_calendars`: one course after another, each with its `GenEvent`s.
@@ -338,11 +378,7 @@ impl App {
     ) -> Result<CourseCalendarView> {
         let store = self.write_store()?;
         let row = pending(&store, proposal_id)?;
-        let edited = edits
-            .filter(|edits| !edits.is_of(&row.calendar))
-            .map(|edits| edits.with_choices(&row.calendar))
-            .transpose()?
-            .map(|calendar| (calendar, row.dates.clone()));
+        let edited = chosen(&row, edits)?.map(|calendar| (calendar, row.dates.clone()));
         let accepted = store.in_transaction(|store| {
             if own {
                 let settled = CalendarChecks {
@@ -359,6 +395,31 @@ impl App {
         })?;
         let course = store.resolve_course_with(&accepted.course_id, true)?;
         self.calendar_view(&store, &course, AsOf::now_local())
+    }
+
+    /// What accepting proposal `proposal_id` with these answers to its questions would put in
+    /// force: the calendar, today's week and what changes. Nothing is stored. `Invalid` as
+    /// accepting them would be.
+    pub fn preview_calendar_proposal(
+        &self,
+        proposal_id: i64,
+        edits: Option<CourseDatesInput>,
+    ) -> Result<ProposalPreview> {
+        let store = self.read_store()?;
+        let row = pending(&store, proposal_id)?;
+        let course = store.resolve_course_with(&row.course_id, true)?;
+        let calendar = chosen(&row, edits)?.unwrap_or(row.calendar);
+        let at = AsOf::now_local();
+        let timeline = views::course_timeline(&store, &course, at)?;
+        let in_force = store.accepted_calendar(&course.id)?;
+        let current = current_calendar(in_force.as_ref(), &timeline);
+        let outcome = outcome_of(&calendar, &current, at.today, false);
+        Ok(ProposalPreview {
+            calendar,
+            resulting_week_today: outcome.resulting_week_today,
+            resulting_phase: outcome.resulting_phase,
+            changes: outcome.changes,
+        })
     }
 
     /// Accept the proposals the student ticked after comparing them with their outlines. Only
@@ -393,9 +454,10 @@ impl App {
     }
 
     /// The courses "Read syllabi for N courses" would read: current, upcoming or unknown
-    /// courses, not hidden, without a calendar in force, whose materials AI may read and that
-    /// have a candidate to read. Model setup doesn't matter here (the button then says "Set up
-    /// AI to read syllabi").
+    /// courses, not hidden, without dates the student confirmed (a calendar in force, or term
+    /// dates of their own), whose materials AI may read and that have a candidate to read. One
+    /// whose AI proposal waits for the student has been read: the Timeline tab reads it again.
+    /// Model setup doesn't matter here (the button then says "Set up AI to read syllabi").
     pub fn syllabus_reading_offers(&self) -> Result<Vec<SyllabusOffer>> {
         let store = self.read_store()?;
         let at = AsOf::now_local();
@@ -410,6 +472,14 @@ impl App {
                 || !without_calendar
                 || !course.ai_materials().is_readable()
             {
+                continue;
+            }
+            let term = store.course_term_data(&course.id)?;
+            if term.is_some_and(|term| term.user_term_start.is_some()) {
+                continue;
+            }
+            let proposals = store.calendar_proposals(&course.id)?;
+            if proposals.iter().any(|row| row.origin == CalendarOrigin::Ai) {
                 continue;
             }
             let signals = store.calendar_signals(&course.id)?;
@@ -446,7 +516,9 @@ impl App {
 
     /// "Read syllabi for N courses": one course after another, each gated on its own. Stopping
     /// the batch (`cancel_generation(batch_id)`) stops the course being read and the rest; a
-    /// change to one course's settings or sources stops that course's reading only.
+    /// change to one course's settings or sources stops that course's reading only. A course
+    /// that another run is reading ends as `busy`. At a failure that the next course would meet
+    /// as well the batch ends: the rest are `not_tried`.
     pub async fn read_course_calendars(
         &self,
         courses: Vec<String>,
@@ -456,14 +528,22 @@ impl App {
     ) -> Result<Vec<CalendarRunOutcome>> {
         let resolved = {
             let store = self.read_store()?;
-            courses
-                .iter()
-                .map(|course| store.resolve_course_with(course, true))
-                .collect::<std::result::Result<Vec<Course>, _>>()?
+            let mut resolved: Vec<Course> = Vec::with_capacity(courses.len());
+            for course in &courses {
+                let course = store.resolve_course_with(course, true)?;
+                // Named twice, it is read once.
+                if !resolved.iter().any(|other| other.id == course.id) {
+                    resolved.push(course);
+                }
+            }
+            resolved
         };
         let (_batch, batch_cancel) = self.register_run(batch_id, None)?;
+        let ids: Vec<&str> = resolved.iter().map(|course| course.id.as_str()).collect();
+        let taken = self.state.runs.claim_calendars(batch_id, &ids);
         let total = u32::try_from(resolved.len()).unwrap_or(u32::MAX);
         let mut outcomes = Vec::with_capacity(resolved.len());
+        let mut stumbled = false;
         for (index, course) in resolved.iter().enumerate() {
             if batch_cancel.is_cancelled() {
                 break;
@@ -481,36 +561,56 @@ impl App {
                     event,
                 })
             };
-            let result = self
-                .read_one_calendar(
+            let result = if taken.contains(&course.id) {
+                Err(already_read())
+            } else {
+                self.read_one_calendar(
                     &course.id,
                     &generation_id,
                     options,
                     Some(&batch_cancel),
                     &forward,
                 )
-                .await;
+                .await
+            };
+            self.state.runs.release_calendar(batch_id, &course.id);
             forward(GenEvent::Finished { ok: result.is_ok() });
+            let new = CalendarRunOutcome::new(&course.id);
             let outcome = match result {
                 Ok(proposal) => CalendarRunOutcome {
-                    course_id: course.id.clone(),
                     proposal_id: Some(proposal.id),
                     passing: proposal.passing,
-                    blocked: None,
-                    error: None,
+                    ..new
                 },
                 Err(err) => CalendarRunOutcome {
-                    course_id: course.id.clone(),
-                    proposal_id: None,
-                    passing: false,
                     blocked: err.blocked,
                     error: (err.kind != AppErrorKind::Blocked).then_some(err.kind),
+                    model_error: err.model_error,
+                    retry_after_secs: err.retry_after_secs,
+                    ..new
                 },
             };
             on_event(CalendarBatchEvent::CourseFinished {
                 outcome: outcome.clone(),
             });
+            let failure = outcome.model_error.map(batch_failure);
             outcomes.push(outcome);
+            match failure {
+                Some(BatchFailure::EveryCourse) => break,
+                Some(BatchFailure::Service) if stumbled => break,
+                Some(BatchFailure::Service) => stumbled = true,
+                // The service answered.
+                Some(BatchFailure::ThisCourse) => stumbled = false,
+                None => stumbled &= outcomes.last().is_some_and(|o| o.proposal_id.is_none()),
+            }
+        }
+        if !batch_cancel.is_cancelled() {
+            for course in &resolved[outcomes.len()..] {
+                outcomes.push(CalendarRunOutcome {
+                    not_tried: true,
+                    ..CalendarRunOutcome::new(&course.id)
+                });
+            }
         }
         Ok(outcomes)
     }
@@ -541,6 +641,16 @@ impl App {
         let (course, choice) = {
             let store = self.read_store()?;
             let course = store.resolve_course_with(course, true)?;
+            // A batch took its courses when it began.
+            if parent.is_none() {
+                let runs = &self.state.runs;
+                if !runs
+                    .claim_calendars(generation_id, &[&course.id])
+                    .is_empty()
+                {
+                    return Err(already_read());
+                }
+            }
             // From here a change to the course's AI settings stops this reading; the gate
             // reads them again after that, so no change slips between the two.
             self.run_reads_course(generation_id, &course.id, None);
@@ -810,11 +920,7 @@ impl App {
         let accepted_row = store.accepted_calendar(&course.id)?;
         // What accepting each proposal would change, against the calendar in force now (another
         // proposal may have been accepted since it was made).
-        let current = CurrentCalendar {
-            calendar: accepted_row.as_ref().map(|row| &row.calendar),
-            week: timeline.current_week,
-            phase: timeline.phase,
-        };
+        let current = current_calendar(accepted_row.as_ref(), &timeline);
         let proposals = store
             .calendar_proposals(&course.id)?
             .into_iter()
@@ -886,6 +992,70 @@ impl App {
     }
 }
 
+/// Another run reads this course's syllabus, or a batch will.
+fn already_read() -> AppError {
+    AppError::new(
+        AppErrorKind::Busy,
+        "This course's syllabus is being read already: wait for it, or stop it first.",
+    )
+}
+
+/// Whom a model error concerns, for a batch.
+enum BatchFailure {
+    /// The key, the plan, the account, the model or the connection: the next course would meet
+    /// it as well.
+    EveryCourse,
+    /// The service stumbled, perhaps over this course's text (a long one, on a slow computer):
+    /// twice in a row it is the service.
+    Service,
+    ThisCourse,
+}
+
+fn batch_failure(kind: ModelErrorKind) -> BatchFailure {
+    use ModelErrorKind as Kind;
+    match kind {
+        Kind::NotSignedIn
+        | Kind::AuthRejected
+        | Kind::KeyNeedsWorkspace
+        | Kind::BillingOrQuota
+        | Kind::UsageLimit
+        | Kind::RateLimited
+        | Kind::ModelNotFound
+        | Kind::Network
+        | Kind::RuntimeMissing
+        | Kind::RuntimeVerifyFailed
+        | Kind::RuntimeOutdated
+        | Kind::Unsupported => BatchFailure::EveryCourse,
+        Kind::Overloaded | Kind::Timeout => BatchFailure::Service,
+        Kind::InvalidRequest
+        | Kind::ContextTooLong
+        | Kind::Refused
+        | Kind::ContentFiltered
+        | Kind::CutOff
+        | Kind::BadOutput => BatchFailure::ThisCourse,
+    }
+}
+
+/// The calendar proposal `row` becomes with the student's answers; `None`: as it is.
+fn chosen(row: &CalendarRow, edits: Option<CourseDatesInput>) -> Result<Option<CourseCalendar>> {
+    edits
+        .filter(|edits| !edits.is_of(&row.calendar))
+        .map(|edits| edits.with_choices(&row.calendar))
+        .transpose()
+}
+
+/// What accepting a proposal is compared with.
+fn current_calendar<'a>(
+    in_force: Option<&'a CalendarRow>,
+    timeline: &CourseTimeline,
+) -> CurrentCalendar<'a> {
+    CurrentCalendar {
+        calendar: in_force.map(|row| &row.calendar),
+        week: timeline.current_week,
+        phase: timeline.phase,
+    }
+}
+
 /// Why no model, wherever it runs, can read `course`'s syllabus: its own state, source choices
 /// that can't be read, or nothing to read among its `sources` (`sources_of`).
 pub(crate) fn unreadable(
@@ -933,6 +1103,9 @@ fn scan_course(
     at: AsOf,
     automatic: bool,
 ) -> Result<Option<CalendarProposal>> {
+    if automatic {
+        store.settle_calendar_proposals(&course.id, Utc::now())?;
+    }
     let signals = store.calendar_signals(&course.id)?;
     let inputs = reading_inputs(store, course, at, &signals)?;
     if inputs.sources.is_empty() {
@@ -963,8 +1136,7 @@ fn scan_course(
     {
         return Ok(None);
     }
-    let current = current.map(|row| row.calendar);
-    let found = inputs.scan(current.as_ref());
+    let found = inputs.scan(current.as_ref().map(|row| &row.calendar));
     if let Some(mut row) = waiting {
         match &found {
             None => return Ok((!automatic).then(|| proposal_of(row))),
@@ -983,7 +1155,15 @@ fn scan_course(
     let Some(assembled) = found else {
         return Ok(None);
     };
-    if current.as_ref() == Some(&assembled.calendar) {
+    if let Some(row) = &current
+        && (row.calendar == assembled.calendar
+            || (automatic
+                && row.leaves_nothing_to_ask(
+                    &store.calendar_staleness(row)?,
+                    &assembled.calendar,
+                    assembled.passing,
+                )))
+    {
         return Ok(None);
     }
     let row = NewCalendarRow {
@@ -1103,6 +1283,7 @@ fn accepted_of(row: CalendarRow, staleness: Staleness) -> AcceptedCalendar {
         // materials.updated_at moves with every sync, so no date says when the text changed.
         stale_since: None,
         changed_materials: staleness.changed_materials,
+        lost_quotes_in: staleness.lost_quotes_in,
     }
 }
 

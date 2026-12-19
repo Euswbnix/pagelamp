@@ -62,10 +62,14 @@ pub struct AcceptedCalendar {
     pub accepted_at: Timestamp,
     /// A quoted material changed and a quote is no longer in it (§7.8). Still in force.
     pub stale: bool,
-    /// When the first such change was seen.
+    /// When the first such change was seen, if that is known.
     pub stale_since: Option<NaiveDate>,
     /// Ids of the quoted materials that changed.
     pub changed_materials: Vec<String>,
+    /// Titles of the ones a quote is gone from (also a material that is gone itself): what a
+    /// `stale` calendar is about.
+    #[serde(default)]
+    pub lost_quotes_in: Vec<String>,
     /// PageLamp isn't sure about these dates (`CalendarInForce::in_doubt`): the weeks count as an
     /// estimate until the student saves or confirms the dates.
     #[serde(default)]

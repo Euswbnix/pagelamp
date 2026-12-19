@@ -62,6 +62,39 @@ impl CourseCalendar {
                 .iter()
                 .all(|b| b.numbered || !crate::term::phase::skips_a_week(b))
     }
+
+    /// Whether a proposal with `self`'s dates would change nothing about `in_force`: the same
+    /// classes, week numbers, breaks and end of exams. Two readers name a break differently, and
+    /// the dates form knows neither the first day of exams (the day after the last class stands
+    /// for it) nor the final exam nor a schedule's topics: none of these makes other dates.
+    pub fn same_dates(&self, in_force: &CourseCalendar) -> bool {
+        let breaks = |calendar: &CourseCalendar| -> Vec<(DateSpan, bool)> {
+            let mut days: Vec<_> = calendar
+                .breaks
+                .iter()
+                .map(|b| (b.span, b.numbered))
+                .collect();
+            days.sort_by_key(|(span, _)| (span.start, span.end));
+            days
+        };
+        let last_class = in_force.segments.last().and_then(|s| s.last_class);
+        let same_exams = match (self.exam_period, in_force.exam_period) {
+            (None, None) => true,
+            (Some(own), Some(other)) => {
+                let typed = last_class.is_some_and(|last| other.start == add_days(last, 1));
+                own.end == other.end && (own.start == other.start || typed)
+            }
+            _ => false,
+        };
+        let same_final = match (self.final_exam_on, in_force.final_exam_on) {
+            (Some(own), Some(other)) => own == other,
+            _ => true,
+        };
+        self.segments == in_force.segments
+            && breaks(self) == breaks(in_force)
+            && same_exams
+            && same_final
+    }
 }
 
 /// One row of a schedule table.
@@ -154,6 +187,8 @@ pub enum DatesProblem {
     BreakTooLong,
     /// More than 4 breaks of 3 or more weekdays.
     TooManyBreaks,
+    /// Two breaks share a day: their weeks would be counted out twice.
+    BreaksOverlap,
     /// The first week has a number past the longest course (36 weeks), or the second half's
     /// first week one more than 36 past that.
     FirstWeekTooHigh,
@@ -181,6 +216,7 @@ impl DatesProblem {
             DatesProblem::BreakOutsideCourse => "a break lies outside the course's dates",
             DatesProblem::BreakTooLong => "a break is longer than 5 weeks",
             DatesProblem::TooManyBreaks => "more than 4 breaks of 3 or more weekdays",
+            DatesProblem::BreaksOverlap => "two breaks share the same days: make them one",
             DatesProblem::FirstWeekTooHigh => {
                 "a first week's number is higher than a course can have"
             }
@@ -331,11 +367,17 @@ fn from_dates(
     if long_breaks > MAX_BREAKS {
         problems.push(DatesProblem::TooManyBreaks);
     }
+    breaks.sort_by_key(|b| b.span.start);
+    if breaks
+        .windows(2)
+        .any(|pair| pair[1].span.start <= pair[0].span.end)
+    {
+        problems.push(DatesProblem::BreaksOverlap);
+    }
     problems.dedup();
     if !problems.is_empty() {
         return Err(problems);
     }
-    breaks.sort_by_key(|b| b.span.start);
     // A second half that continues the numbering starts after the first half's last week.
     if let Some(second) = &draft.second_segment
         && !second.restart_numbering
