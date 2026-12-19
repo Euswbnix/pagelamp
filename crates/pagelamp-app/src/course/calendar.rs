@@ -2273,10 +2273,15 @@ mod tests {
     fn the_words_of_one_day_dont_keep_a_week() {
         let week = "Reading week: October 26-30, 2026 (no classes).";
         let text = format!("{DATES}No class on Monday, October 26, 2026.\n");
-        for again in [false, true] {
+        for change in ["none", "again", "edited"] {
             for accepted in [false, true] {
                 let (store, course) = demo();
                 outline(&store, &text);
+                let (kind, title) = (MaterialKind::File, "Course schedule.pdf");
+                let plan = format!("{BARE}Monday, October 26, 2026: no class.\n");
+                if change == "edited" {
+                    put(&store, "file/plan", kind, title, &plan, "2026-09-01");
+                }
                 announce(&store, "1", week, "2026-09-02");
                 let row = after_a_sync(&store, &course).remove(0);
                 let span = |row: &CalendarRow| row.calendar.breaks[0].span;
@@ -2285,13 +2290,16 @@ mod tests {
                     accept(&store, row.id);
                 }
                 remove(&store, "announcement/1");
-                if again {
+                if change == "again" {
                     remove(&store, OUTLINE);
                     let (kind, title) = (MaterialKind::File, "Course outline (1).pdf");
                     put(&store, "file/again", kind, title, &text, "2026-09-01");
                 }
+                if change == "edited" {
+                    outline(&store, &format!("{text}Office hours move."));
+                }
                 let left = after_a_sync(&store, &course).remove(0);
-                assert_eq!(span(&left).end, date("2026-10-26"), "{again} {accepted}");
+                assert_eq!(span(&left).end, date("2026-10-26"), "{change} {accepted}");
             }
         }
     }
@@ -2639,6 +2647,34 @@ mod tests {
         assert_eq!(asked.calendar.final_exam_on, Some(date("2026-12-15")));
     }
 
+    /// The student dismissed the outline's dates, and others are in force. An announcement says
+    /// their first class: no news to a sync if they are the course's own answer, which a copy of
+    /// another course's dates isn't, nor are those of 0.1. The student's own scan says it.
+    #[test]
+    fn a_day_in_force_answers_for_the_courses_own_dates_only() {
+        for (fingerprint, news) in [
+            ("user", false),
+            ("copied", true),
+            (MIGRATED_FINGERPRINT, true),
+        ] {
+            let (store, course) = demo();
+            let row = after_a_sync(&store, &course).remove(0);
+            store.dismiss_calendar_proposal(row.id, later()).unwrap();
+            let mut calendar = corrected_to("2026-09-10", &row);
+            calendar.segments[0].last_class = Some(date("2026-12-09"));
+            let saved = store.set_student_calendar(COURSE, Some(&calendar), later());
+            let id = saved.unwrap().unwrap().id;
+            let sql = "UPDATE course_calendars SET fingerprint = ?2 WHERE id = ?1";
+            assert_eq!(store.conn().execute(sql, (id, fingerprint)).unwrap(), 1);
+            assert!(after_a_sync(&store, &course).is_empty());
+            let first = "Classes begin Thursday, September 10, 2026.";
+            announce(&store, "1", first, "2026-09-04");
+            let asked = !after_a_sync(&store, &course).is_empty();
+            assert_eq!(asked, news, "{fingerprint}");
+            assert!(own_scan(&store, &course).is_some(), "{fingerprint}");
+        }
+    }
+
     const WEEK: &str = "Reading week: October 26-30, 2026 (no classes).";
 
     /// The student accepted a reading week that only the AI found, and saved another one since.
@@ -2666,6 +2702,195 @@ mod tests {
         }
     }
 
+    /// Two readings with AI gave two weeks, and the student accepted one after the other. The
+    /// first one is asked about when an announcement names it: the dates aren't their own.
+    #[test]
+    fn an_earlier_reading_doesnt_answer_next_to_a_later_one() {
+        let (store, course) = demo();
+        let more = "We don't meet in the last full week of October.\n";
+        outline(&store, &format!("{BARE}{more}"));
+        let found = after_a_sync(&store, &course).remove(0);
+        dismiss(&store, found.id);
+        let first = read_by_ai_with_a_week(&store, &found, more.trim());
+        let first = accept(&store, first);
+        let mut second = first.clone();
+        let week = second.dates.iter_mut().find(|d| d.end.is_some()).unwrap();
+        (week.date, week.end) = (date("2026-11-09"), Some(date("2026-11-13")));
+        second.calendar.breaks[0].span = DateSpan {
+            start: date("2026-11-09"),
+            end: date("2026-11-13"),
+        };
+        let read = read_by_ai(&store, &second, second.calendar.clone());
+        accept(&store, read);
+        assert!(after_a_sync(&store, &course).is_empty());
+        announce(&store, "1", WEEK, "2026-09-04");
+        let asked = after_a_sync(&store, &course).remove(0);
+        let named = first.calendar.breaks[0].span;
+        assert!(asked.calendar.breaks.iter().any(|b| b.span == named));
+    }
+
+    /// The scan's question about its own dates waits when the student accepts an AI's, and when
+    /// they save others. An announcement takes its week back: the rest of it is still asked about.
+    #[test]
+    fn a_question_of_the_scan_goes_on_next_to_dates_made_from_an_ais() {
+        let (store, course) = demo();
+        let words = "We don't meet in the last full week of October.";
+        outline(&store, &format!("{BARE}{words}\n"));
+        let found = after_a_sync(&store, &course).remove(0);
+        let other = "Reading week: November 2-6, 2026 (no classes).";
+        announce(&store, "1", other, "2026-09-02");
+        let asked = after_a_sync(&store, &course).remove(0);
+        assert_eq!(asked.calendar.breaks.len(), 1);
+        let read = read_by_ai_with_a_week(&store, &found, words);
+        let current = accept(&store, read);
+        let own = corrected_to("2026-09-10", &current);
+        let saved = store.set_student_calendar(COURSE, Some(&own), later());
+        assert!(saved.unwrap().is_some());
+        assert_eq!(after_a_sync(&store, &course)[0].id, asked.id);
+        let edited = "The midterm covers weeks 1 to 5.";
+        announce(&store, "1", edited, "2026-09-02");
+        let left = after_a_sync(&store, &course).remove(0);
+        assert!(left.calendar.breaks.is_empty());
+    }
+
+    /// An outline in which an AI found more than the scan does is uploaded again, and another one
+    /// changes: the file still says the AI's week, so a sync doesn't offer to drop it.
+    #[test]
+    fn an_outline_uploaded_again_keeps_what_an_ai_read_in_it() {
+        let (store, course) = demo();
+        let words = "We don't meet in the last full week of October.";
+        let text = format!("{BARE}{words}\n");
+        outline(&store, &text);
+        let kind = MaterialKind::File;
+        let plan = |more: &str| {
+            let text = format!("Week 1: Basics\nWeek 2: Cells\n{more}");
+            put(
+                &store,
+                "file/plan",
+                kind,
+                "Course schedule.pdf",
+                &text,
+                "2026-09-01",
+            );
+        };
+        plan("");
+        let found = after_a_sync(&store, &course).remove(0);
+        assert_eq!(found.manifest.len(), 2);
+        dismiss(&store, found.id);
+        let read = read_by_ai_with_a_week(&store, &found, words);
+        accept(&store, read);
+        remove(&store, OUTLINE);
+        let title = "Course outline (1).pdf";
+        put(&store, "file/again", kind, title, &text, "2026-09-01");
+        plan("Bring a calculator.");
+        assert!(after_a_sync(&store, &course).is_empty());
+        // Once no file says it, it is asked about.
+        put(&store, "file/again", kind, title, BARE, "2026-09-01");
+        assert_eq!(after_a_sync(&store, &course).len(), 1);
+    }
+
+    /// The student's own scan asks about the outline's first class, which they had dismissed.
+    /// An announcement then says the one in force: both days are decided, and the question goes.
+    #[test]
+    fn the_day_in_force_ends_a_question_of_the_own_scan() {
+        let (store, course) = demo();
+        outline(&store, BARE);
+        let other = "Classes begin Tuesday, September 15, 2026.";
+        announce(&store, "1", other, "2026-09-02");
+        let row = after_a_sync(&store, &course).remove(0);
+        dismiss(&store, row.id);
+        let mut own = corrected_to("2026-09-10", &row);
+        own.segments[0].last_class = Some(date("2026-12-09"));
+        let saved = store.set_student_calendar(COURSE, Some(&own), later());
+        assert!(saved.unwrap().is_some());
+        tick(&store, "announcement/1", false);
+        assert!(after_a_sync(&store, &course).is_empty());
+        let asked = own_scan(&store, &course).unwrap();
+        assert_eq!(after_a_sync(&store, &course)[0].id, asked.id);
+        let confirms = "Classes begin Thursday, September 10, 2026.";
+        announce(&store, "2", confirms, "2026-09-04");
+        assert!(after_a_sync(&store, &course).is_empty());
+    }
+
+    /// The outline in force can't be read, and the student's own scan asks about what another
+    /// page gives. That goes on when an exam day comes, and goes when the page loses its week.
+    #[test]
+    fn a_question_about_a_part_goes_on_while_the_outline_cant_be_read() {
+        let (store, course) = demo();
+        let begins = "Classes begin Tuesday, September 8, 2026.";
+        let (kind, title) = (MaterialKind::Page, "Course schedule");
+        let page = |text: &str| put(&store, "page/plan", kind, title, text, "2026-09-01");
+        page(&format!("{begins}\n{WEEK}"));
+        let row = after_a_sync(&store, &course).remove(0);
+        accept(&store, row.id);
+        unreadable(&store, OUTLINE, "another file");
+        assert!(after_a_sync(&store, &course).is_empty());
+        let asked = own_scan(&store, &course).unwrap();
+        assert!(asked.calendar.segments[0].last_class.is_none());
+        announce(&store, "1", "Final exam: December 15, 2026.", "2026-09-04");
+        assert_eq!(after_a_sync(&store, &course)[0].id, asked.id);
+        page(begins);
+        assert!(after_a_sync(&store, &course).is_empty());
+    }
+
+    /// The student dismissed the outline's dates. Later ones they corrected while accepting them,
+    /// and left their reading week out. When an announcement is gone, that week isn't news next
+    /// to the dismissed dates: the dates in force told it.
+    #[test]
+    fn what_the_dates_in_force_told_is_no_news_next_to_dismissed_ones() {
+        let (store, course) = demo();
+        let first = after_a_sync(&store, &course).remove(0);
+        dismiss(&store, first.id);
+        let other = "Classes begin Tuesday, September 15, 2026.";
+        announce(&store, "1", other, "2026-09-02");
+        announce(&store, "2", WEEK, "2026-09-03");
+        let row = after_a_sync(&store, &course).remove(0);
+        let mut calendar = corrected_to("2026-09-10", &row);
+        assert_eq!(calendar.breaks.len(), 1);
+        calendar.breaks.clear();
+        let edits = Some((calendar, row.dates.clone()));
+        store
+            .accept_calendar_proposal(row.id, edits, later())
+            .unwrap();
+        assert!(after_a_sync(&store, &course).is_empty());
+        remove(&store, "announcement/1");
+        assert!(after_a_sync(&store, &course).is_empty());
+    }
+
+    /// The file with the winter's first class can't be read, and an announcement gives another
+    /// day for the fall's. A proposal of the fall alone doesn't take the place of both.
+    #[test]
+    fn a_proposal_of_two_halves_waits_while_one_cant_be_read() {
+        let (store, course) = demo();
+        outline(&store, YEAR);
+        let winter = "Winter classes begin Monday, January 11, 2027.";
+        let (kind, title) = (MaterialKind::File, "Course schedule.pdf");
+        put(&store, "file/winter", kind, title, winter, "2026-09-01");
+        let row = after_a_sync(&store, &course).remove(0);
+        assert_eq!(row.calendar.segments.len(), 2);
+        unreadable(&store, "file/winter", "another file");
+        assert_eq!(after_a_sync(&store, &course)[0].id, row.id);
+        let moved = "Classes begin Wednesday, September 9, 2026.";
+        announce(&store, "1", moved, "2026-09-04");
+        assert_eq!(after_a_sync(&store, &course)[0].id, row.id);
+    }
+
+    /// The student accepted the outline's dates and saved others since: a sync doesn't come back
+    /// to it, and their own scan says what the outline has.
+    #[test]
+    fn the_own_scan_says_what_was_accepted_before() {
+        let (store, course) = demo();
+        let row = after_a_sync(&store, &course).remove(0);
+        accept(&store, row.id);
+        let calendar = corrected_to("2026-09-10", &row);
+        let saved = store.set_student_calendar(COURSE, Some(&calendar), later());
+        assert!(saved.unwrap().is_some());
+        announce(&store, "1", "Welcome to the course.", "2026-09-04");
+        assert!(after_a_sync(&store, &course).is_empty());
+        let asked = own_scan(&store, &course).unwrap();
+        assert_eq!(asked.calendar, row.calendar);
+    }
+
     /// A second reading week in the outline is asked about, and gone before the student answers:
     /// the proposal has the dates in force then, and the same sync takes it away.
     #[test]
@@ -2685,6 +2910,29 @@ mod tests {
         assert_eq!(asked.checks.conflicts.len(), 1);
         outline(&store, DATES);
         assert!(after_a_sync(&store, &course).is_empty());
+    }
+
+    /// Another reading week waits for an answer when its announcement is edited: that week goes,
+    /// and the day of the final exam comes. The proposal told no exam, so a sync asks nothing.
+    #[test]
+    fn a_first_final_exam_is_no_news_next_to_a_proposal_without_one() {
+        let (store, course) = demo();
+        let row = after_a_sync(&store, &course).remove(0);
+        accept(&store, row.id);
+        let week = "Reading week is November 2-6, 2026.";
+        announce(&store, "1", week, "2026-09-02");
+        let waiting = after_a_sync(&store, &course);
+        assert_eq!(waiting.len(), 1);
+        assert!(
+            !waiting[0]
+                .dates
+                .iter()
+                .any(|d| d.kind == DateKind::FinalExam)
+        );
+        announce(&store, "1", "Final exam: December 15, 2026.", "2026-09-02");
+        assert!(after_a_sync(&store, &course).is_empty());
+        let asked = own_scan(&store, &course).unwrap();
+        assert_eq!(asked.calendar.final_exam_on, Some(date("2026-12-15")));
     }
 
     /// An announcement says the exam days that the student's own dates have, next to a first
@@ -3100,9 +3348,13 @@ mod tests {
     /// asked about again, also once the dates are the student's own.
     #[test]
     fn other_dates_than_an_ai_read_in_the_same_words_are_asked_about() {
-        for own in [false, true] {
+        for (own, another) in [(false, false), (true, false), (false, true), (true, true)] {
             let (store, course) = demo();
+            let (kind, title) = (MaterialKind::File, "Course schedule.pdf");
+            let plan = "Week 1: Basics\nWeek 2: Cells\n";
+            put(&store, "file/plan", kind, title, plan, "2026-09-01");
             let found = after_a_sync(&store, &course).remove(0);
+            assert_eq!(found.manifest.len(), 2);
             dismiss(&store, found.id);
             let read = read_by_ai(&store, &found, corrected_to("2026-09-15", &found));
             let current = accept(&store, read);
@@ -3111,9 +3363,14 @@ mod tests {
                 assert!(own.unwrap().is_some());
             }
             assert!(after_a_sync(&store, &course).is_empty());
-            outline(&store, &format!("{DATES}Office hours move."));
+            if another {
+                let plan = format!("{plan}Bring a calculator.");
+                put(&store, "file/plan", kind, title, &plan, "2026-09-01");
+            } else {
+                outline(&store, &format!("{DATES}Office hours move."));
+            }
             let asked = after_a_sync(&store, &course).remove(0);
-            assert_eq!(first_class(&asked), date("2026-09-08"), "{own}");
+            assert_eq!(first_class(&asked), date("2026-09-08"), "{own} {another}");
         }
     }
 
@@ -3627,6 +3884,42 @@ mod tests {
         assert!(after_a_sync(&store, &course).is_empty());
     }
 
+    /// The student added the reading week, with a number of its own. An announcement that the
+    /// proposal read, and that gave no date, is deleted, and a new one says the days of that week
+    /// without a number: the proposal told none, so nothing that it said is gone.
+    #[test]
+    fn a_number_that_only_the_student_gave_isnt_asked_again() {
+        let (store, course) = demo();
+        outline(&store, BARE);
+        announce(
+            &store,
+            "1",
+            "The midterm covers weeks 1 to 5.",
+            "2026-09-02",
+        );
+        let row = after_a_sync(&store, &course).remove(0);
+        assert_eq!(row.manifest.len(), 2);
+        let mut calendar = row.calendar.clone();
+        calendar.breaks.push(CalendarBreak {
+            span: DateSpan {
+                start: date("2026-10-26"),
+                end: date("2026-10-30"),
+            },
+            kind: BreakKind::ReadingWeek,
+            label: "Reading week".into(),
+            numbered: true,
+        });
+        let edits = Some((calendar, row.dates.clone()));
+        store
+            .accept_calendar_proposal(row.id, edits, later())
+            .unwrap();
+        assert!(after_a_sync(&store, &course).is_empty());
+        remove(&store, "announcement/1");
+        let week = "Reading week: October 26-30, 2026 (no classes).";
+        announce(&store, "2", week, "2026-09-04");
+        assert!(after_a_sync(&store, &course).is_empty());
+    }
+
     /// The schedule numbers the reading week as the student's dates do, with the first class they
     /// corrected, and not as the scan's would: an announcement of its days asks nothing.
     #[test]
@@ -3814,6 +4107,12 @@ mod tests {
         for state in ["accepted", "corrected", "dismissed"] {
             let (store, course) = demo();
             outline(&store, &day_off);
+            announce(
+                &store,
+                "1",
+                "The midterm covers weeks 1 to 5.",
+                "2026-09-02",
+            );
             let row = after_a_sync(&store, &course).remove(0);
             assert!(!row.calendar.breaks[0].numbered);
             match state {
@@ -3823,6 +4122,9 @@ mod tests {
             }
             let (kind, title) = (MaterialKind::Page, "Course schedule");
             put(&store, "page/plan", kind, title, table, "2026-09-18");
+            assert!(after_a_sync(&store, &course).is_empty(), "{state}");
+            // Nor once something else that the proposal read is gone.
+            remove(&store, "announcement/1");
             assert!(after_a_sync(&store, &course).is_empty(), "{state}");
             // Nor in a changed outline, next to the same dates.
             if state == "accepted" {
