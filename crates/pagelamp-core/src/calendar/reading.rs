@@ -312,7 +312,7 @@ impl ReadingInputs {
             let checks = self.second_look(&validated, sources);
             self.assemble(&validated, checks, current).ok()
         };
-        of(&without_earlier_years(&self.sources)).or_else(|| of(&self.sources))
+        of(&without_earlier_years(&self.sources, &self.validation)).or_else(|| of(&self.sources))
     }
 }
 
@@ -921,6 +921,83 @@ pub(super) mod tests {
         let both = [("new", no_dates), ("a old", old)];
         let proposal = inputs(&both, FALL).scan(None).unwrap();
         assert_eq!(proposal.calendar.segments[0].first_class, day("2026-09-08"));
+    }
+
+    /// An outline of last year beside this year's is left out; one of this year that only names
+    /// an older term is read.
+    #[test]
+    fn only_an_outline_headed_by_an_older_term_is_left_out() {
+        let this_year = format!(
+            "Fall 2026\n{FALL_DATES}{BREAK_IN_TEXT}{}",
+            tuesdays("", false, |_| true)
+        );
+        let beside = |title: &str, text: &str| {
+            let both = [("outline", this_year.as_str()), (title, text)];
+            let proposal = inputs(&both, FALL).scan(None).unwrap();
+            let off = breaks(&proposal).len();
+            (off, proposal.passing, open(&proposal))
+        };
+        let dates = "First class: Tuesday, September 9\nLast class: Tuesday, December 2\n\
+            No class on November 11.\n";
+        for (title, heading) in [
+            ("old", "DEMO101 Landscapes, Fall 2025"),
+            (
+                "old",
+                "# DEMO101 Landscapes\n\n**Fall 2025** — Mondays, 1:10 to 2:30",
+            ),
+            ("old", "Course outline DEMO101 Fall 2025"),
+            ("old", "Fall 2025 important dates"),
+            ("old", "风景导论 2025年秋季教学大纲"),
+            ("old", "2025—2026学年第一学期"),
+            ("Syllabus Fall 2025.pdf", "DEMO101 Landscapes"),
+        ] {
+            assert_eq!(
+                beside(title, &format!("{heading}\n{dates}")),
+                (1, true, vec![]),
+                "{heading}"
+            );
+            // A day of this year in it, or this year's term: the heading may be a leftover.
+            for more in ["There is no class on November 10, 2026.", "Fall 2026"] {
+                let (_, passing, _) = beside(title, &format!("{heading}\n{dates}{more}\n"));
+                assert!(!passing, "{heading} {more}");
+            }
+        }
+        for heading in [
+            "Outline (based on the Fall 2025 outline, revised in August)",
+            "Changes to the schedule compared with Fall 2025",
+            "Main text: Larkin, Stones and Rivers (2nd printing, Spring 2019)",
+            "DEMO101 Landscapes (DEMO100 before Fall 2024)",
+            "DEMO101 Landscapes (was DEMO100, Fall 2024)",
+            "Fall 2024 students asked for shorter readings.",
+            "Course approved Spring 2019",
+            "First taught: Fall 2024",
+            "Instructor: R. Vale, winner of the Fall 2024 teaching award",
+            "Seminar (Prüfungsordnung ab WiSe 2019/20)",
+            "2023—2024学年第一学期制定",
+            "本大纲在2025年秋季版本的基础上修订",
+            // Every term before the last one named isn't an earlier one.
+            "The course is offered again in Fall 2027.",
+            "DEMO101 Landscapes, Fall 2027",
+        ] {
+            // It isn't clear which year its days are of: that is listed.
+            let (_, passing, open) =
+                beside("page", &format!("{heading}\nNo class on November 10.\n"));
+            assert!(!passing, "{heading}");
+            let year = [NotShownCode::AnotherYear, NotShownCode::Year];
+            assert!(
+                open.iter().any(|code| year.contains(code)),
+                "{heading} {open:?}"
+            );
+        }
+        // This year's term is named, after an older one.
+        for heading in [
+            "This outline replaces the one of Fall 2025.\nFall 2026",
+            "2023—2024学年第一学期制定，2026年秋季使用",
+            "Students admitted before Fall 2024 need a form.\n2026-2027 Fall Semester",
+        ] {
+            let text = format!("{heading}\nNo class on November 10.\n");
+            assert_eq!(beside("page", &text).0, 2, "{heading}");
+        }
     }
 
     #[test]

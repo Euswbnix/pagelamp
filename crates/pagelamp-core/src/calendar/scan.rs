@@ -33,7 +33,8 @@ use super::extraction::{
 };
 use super::text::TextPart;
 use super::validate::{
-    MAX_QUOTE_CHARS, MIN_QUOTE_CHARS, SourceMaterial, days_to, parse_claimed, stated_term_start,
+    MAX_QUOTE_CHARS, MIN_QUOTE_CHARS, SourceMaterial, ValidationContext, days_to,
+    is_earlier_outline, parse_claimed,
 };
 use super::wording;
 use crate::dates::parse::{
@@ -51,8 +52,6 @@ const MAX_HEADER_CELL_CHARS: usize = 40;
 const MAX_LABEL_LINE_CHARS: usize = 60;
 /// How far before a keyword (in characters) "the university's" may stand.
 const SCHOOL_REACH: usize = 40;
-/// Two outlines whose terms are this far apart are of different years.
-const EARLIER_YEAR_DAYS: i64 = 300;
 /// Highest week a scanned row may name.
 const MAX_ROW_WEEK: u32 = 40;
 
@@ -247,7 +246,7 @@ static STATED_TERM: LazyLock<Regex> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)(?:(?-u:\b)(?:(?:fall|autumn|automne)\s*(?:/|-|–|&|and|et)\s*)?(?:fall|autumn|winter|spring|summer|automne|hiver|printemps)|été)",
         r"(?:\s+(?:term|semester|session|trimester|quarter))?\s+(?:19|20)\d{2}(?:\s?[-–/]\s?(?:20)?\d{2})?(?-u:\b)",
-        r"|(?-u:\b)(?:19|20)\d{2}\s+(?:fall|autumn|winter|spring|summer)(?-u:\b)|(?:19|20)\d{2}\s*年?\s*[秋冬春夏]季?",
+        r"|(?-u:\b)(?:19|20)\d{2}(?:\s?[-–—/]\s?(?:20)?\d{2})?\s+(?:fall|autumn|winter|spring|summer)(?-u:\b)|(?:19|20)\d{2}\s*年?\s*[秋冬春夏]季?",
         r"|(?-u:\b)(?:wintersemester|wise|sommersemester|sose)\s+(?:19|20)\d{2}(?:\s*/\s*(?:20)?\d{2})?(?-u:\b)",
         r"|(?:19|20)\d{2}\s*[-–—/]\s*(?:19|20)\d{2}\s*[学學]年\s*第[一二12][学學]期",
     ))
@@ -494,20 +493,14 @@ static NO_FINAL_EXAM: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The sources without the outlines of an earlier year: a course's folder may still hold last
-/// year's. Each outline says its own term.
+/// year's.
 pub(super) fn without_earlier_years(
     sources: &HashMap<String, SourceMaterial>,
+    ctx: &ValidationContext,
 ) -> HashMap<String, SourceMaterial> {
-    let term =
-        |source: &SourceMaterial| stated_term_start(STATED_TERM.find(&all_text(source))?.as_str());
-    let latest = sources.values().filter_map(term).max();
-    let is_earlier = |source: &SourceMaterial| {
-        let days = latest.zip(term(source)).map(|(latest, own)| latest - own);
-        days.is_some_and(|days| days.num_days() >= EARLIER_YEAR_DAYS)
-    };
     sources
         .iter()
-        .filter(|(_, source)| !is_earlier(source))
+        .filter(|(_, source)| !is_earlier_outline(source, ctx))
         .map(|(key, source)| (key.clone(), source.clone()))
         .collect()
 }
@@ -1786,7 +1779,8 @@ mod tests {
             assert!(claims.contains(&expected), "{expected:?} in {claims:?}");
         }
         // The same with each kind of mark where the quote is cut.
-        let filler = "我们阅读关于城市、河流和茶馆的文章，讨论作者的观点，并写出自己的看法，".repeat(9);
+        let filler =
+            "我们阅读关于城市、河流和茶馆的文章，讨论作者的观点，并写出自己的看法，".repeat(9);
         for mark in ["–", "·", "é", "至"] {
             for pad in 0..40 {
                 let pad = "x".repeat(pad);
