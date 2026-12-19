@@ -1350,6 +1350,28 @@ fn a_proposal_is_compared_with_the_outline_before_it_is_accepted() {
     let first = format!("first class {}", on(0).format("%Y-%m-%d (%a)"));
     assert!(shown.contains(&first), "{shown}");
 
+    // The other course's number decides nothing, with or without `--yes`.
+    for (course, other) in [("DEMO101", &all), ("DEMO202", &some)] {
+        for more in [
+            &["--accept", other][..],
+            &["--accept", other, "--yes"],
+            &["--dismiss", other],
+        ] {
+            let refused = calendar(course, more);
+            assert!(!refused.status.success(), "{course} {more:?}");
+            let err = String::from_utf8(refused.stderr).unwrap();
+            let says = format!("Proposal #{other} isn't one that waits for {course}");
+            assert!(err.contains(&says), "{err}");
+        }
+    }
+    assert_eq!(
+        (proposal("DEMO101"), proposal("DEMO202")),
+        (some.clone(), all.clone())
+    );
+    for course in ["DEMO101", "DEMO202"] {
+        assert!(ok(&calendar(course, &[])).contains("No calendar in force."));
+    }
+
     // What the outline leaves open comes first, and nothing is accepted.
     let refused = calendar("DEMO101", &["--accept", &some]);
     assert!(!refused.status.success());

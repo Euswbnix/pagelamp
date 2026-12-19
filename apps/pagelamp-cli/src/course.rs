@@ -437,13 +437,10 @@ pub async fn calendar(
             }
         }
         CalendarAction::Accept { id, yes } => {
-            let view = app.course_calendar(course)?;
-            if let Some(proposal) = view.proposals.iter().find(|p| p.id == id)
-                && !proposal.passing
-                && !yes
-            {
+            let proposal = waiting_proposal(app, course, id)?;
+            if !proposal.passing && !yes {
                 if !json {
-                    print_proposal(proposal);
+                    print_proposal(&proposal);
                 }
                 let command = format!(
                     "The outline doesn't show all of proposal #{id}. Compare its dates with the \
@@ -454,7 +451,10 @@ pub async fn calendar(
             }
             app.accept_calendar_proposal(id, None)?;
         }
-        CalendarAction::Dismiss(id) => app.dismiss_calendar_proposal(id)?,
+        CalendarAction::Dismiss(id) => {
+            waiting_proposal(app, course, id)?;
+            app.dismiss_calendar_proposal(id)?;
+        }
         CalendarAction::Confirm => {
             app.confirm_course_calendar(course)?;
         }
@@ -465,6 +465,22 @@ pub async fn calendar(
     }
     print_calendar_view(&view, course);
     Ok(())
+}
+
+/// Proposal `id` of this course: another course's number is refused, so that nothing is decided
+/// for a course the command doesn't name.
+fn waiting_proposal(app: &App, course: &str, id: i64) -> anyhow::Result<CalendarProposal> {
+    let mut waiting = app.course_calendar(course)?.proposals.into_iter();
+    if let Some(proposal) = waiting.find(|proposal| proposal.id == id) {
+        return Ok(proposal);
+    }
+    let found = app.course_overview(course)?.course;
+    let text = format!(
+        "Proposal #{id} isn't one that waits for {}. Its own are in: `{CLI_NAME} course calendar \
+         <course>`",
+        found.display_name()
+    );
+    anyhow::bail!(crate::text::for_course(&text, course))
 }
 
 /// Ctrl-C stops run `id` and waits for its end, so what it used is counted. A second one ends the
