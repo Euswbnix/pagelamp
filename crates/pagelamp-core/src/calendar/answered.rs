@@ -13,6 +13,7 @@ use chrono::{Datelike, NaiveDate, Weekday};
 
 use super::CourseCalendar;
 use super::assemble::{Assembled, CalendarConflict, DateKind, ProposedDate};
+use super::proof::{NotShown, NotShownCode};
 use super::reading::ReadingInputs;
 use super::text::{find_quote, rebuild_parts};
 use super::validate::{DateEvidence, SourceMaterial};
@@ -535,6 +536,29 @@ fn had_said(row: &CalendarRow, day: &Day, now: &ManifestEntry) -> bool {
     let mut words = days.get(day).into_iter().flatten();
     row.manifest.iter().any(|then| is_same_text(then, now))
         || words.any(|words| words.material_id == now.material_id)
+}
+
+/// Whether a schedule counts a week in another way than the dates that were found, and no row
+/// that the student has `answered` said so, nor was made from this text. (The dates can be the
+/// ones in force.)
+pub fn counts_other_weeks(
+    not_shown: &[NotShown],
+    manifest: &[ManifestEntry],
+    answered: &[CalendarRow],
+) -> bool {
+    let is_new = |words: &DateEvidence| {
+        let now = manifest.iter().find(|e| e.material_id == words.material_id);
+        let mut read = answered.iter().flat_map(|row| &row.manifest);
+        now.is_some_and(|now| !read.any(|then| is_same_text(then, now)))
+    };
+    let said = |now: &NotShown| {
+        let mut then = answered.iter().flat_map(|row| &row.checks.not_shown);
+        then.any(|then| (then.code, then.date, then.week) == (now.code, now.date, now.week))
+    };
+    let mut misfits = not_shown
+        .iter()
+        .filter(|what| what.code == NotShownCode::WeekDoesNotFit);
+    misfits.any(|what| what.evidence.iter().any(is_new) && !said(what))
 }
 
 /// Whether a reading of the dates `in_force` names another day to choose from, with words that

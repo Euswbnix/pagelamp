@@ -24,7 +24,7 @@ use super::migrate_v4::MIGRATED_FINGERPRINT;
 use super::{Store, TextValue, expect_changed, get_opt_value, get_value, opt_date_text, ts_text};
 use crate::Result;
 use crate::ai_gate::ManifestEntry;
-use crate::calendar::answered::{names_another_day, says_a_day_again};
+use crate::calendar::answered::{counts_other_weeks, names_another_day, says_a_day_again};
 use crate::calendar::assemble::{CalendarChange, CalendarConflict, DateKind, ProposedDate};
 use crate::calendar::candidates::{CandidateSignals, content_key};
 use crate::calendar::proof::NotShown;
@@ -360,11 +360,19 @@ pub struct Staleness {
 impl Store {
     /// §7.8 for `row`: a quoted material whose content hash changed is searched again for each
     /// of its quotes. A calendar without quotes (the student's own, a legacy one) never goes
-    /// stale.
+    /// stale. A proposal that waits has also the words of a material that has another id now (a
+    /// file that was renamed, or uploaded again as it was). The calendar in force hasn't: a scan
+    /// offers it the new words.
     pub fn calendar_staleness(&self, row: &CalendarRow) -> Result<Staleness> {
         let mut staleness = Staleness::default();
         for entry in &row.manifest {
             let current = self.get_material(&entry.material_id)?;
+            if current.is_none()
+                && row.state == CalendarState::Proposed
+                && self.has_same_text(&row.course_id, entry)?
+            {
+                continue;
+            }
             if current.as_ref().map(|m| &m.content_hash) == Some(&entry.content_hash) {
                 continue;
             }
@@ -399,6 +407,26 @@ impl Store {
             }
         }
         Ok(staleness)
+    }
+
+    /// Whether a material of the course has this text, and the student hasn't taken it out of the
+    /// readings.
+    fn has_same_text(&self, course_id: &str, entry: &ManifestEntry) -> Result<bool> {
+        let Some(hash) = entry.content_hash.as_deref() else {
+            return Ok(false);
+        };
+        let ids: Vec<String> = self.query_list(
+            "SELECT id FROM materials
+             WHERE course_id = ?1 AND content_hash = ?2 AND text_status = 'ok'",
+            params![course_id, hash],
+            |row| row.get(0),
+        )?;
+        if ids.is_empty() {
+            return Ok(false);
+        }
+        let signals = self.calendar_signals(course_id)?;
+        let is_read = |id: &String| signals.choice(id, Some(hash)) != Some(false);
+        Ok(ids.iter().any(is_read))
     }
 
     /// The candidate signals schema 4 stores for a course: files the syllabus links to, the
@@ -583,7 +611,8 @@ impl Store {
     /// (`CalendarRow::leaves_nothing_to_ask`) count as accepted with it: superseded, so a sync
     /// doesn't propose the same again once the student changes the dates. This one runs before a
     /// scan, for what was left waiting: one that names another day to choose from, says one again,
-    /// or has the first day of a final exam goes on waiting. Returns how many.
+    /// counts the weeks in another way, or has the first day of a final exam goes on waiting.
+    /// Returns how many.
     pub fn settle_calendar_proposals(&self, course_id: &str, now: Timestamp) -> Result<usize> {
         self.settle_proposals(course_id, false, now)
     }
@@ -603,10 +632,12 @@ impl Store {
             };
             let asks = |row: &CalendarRow| {
                 let (dates, conflicts) = (&row.dates, &row.checks.conflicts);
+                let (manifest, not_shown) = (&row.manifest, &row.checks.not_shown);
                 let own = &in_force.calendar;
                 in_force.has_no_exam_of(dates)
                     || names_another_day(dates, conflicts, own, [&in_force], &answered)
-                    || says_a_day_again(dates, conflicts, &row.manifest, Some(own), &answered)
+                    || says_a_day_again(dates, conflicts, manifest, Some(own), &answered)
+                    || counts_other_weeks(not_shown, manifest, &answered)
             };
             let mut settled = 0;
             for row in self.calendar_proposals(course_id)? {

@@ -567,6 +567,92 @@ async fn an_ai_proposal_whose_words_are_gone_waits_and_says_so() {
     assert!(view.accepted.unwrap().stale);
 }
 
+/// The outline gets another id while an AI's proposal waits: its file was renamed, or uploaded
+/// again as it was. All its words are there, so the proposal stays as it is and no second reading
+/// is offered. Another text under another id has them no more, nor has one the student took out.
+#[tokio::test]
+async fn an_ai_proposal_waits_unchanged_while_its_outline_gets_another_id() {
+    for own in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let server = with_local_model(&app).await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(answer(&good_extraction()))
+            .mount(&server)
+            .await;
+        let options = ReadCalendarOptions::default();
+        let read = app
+            .read_course_calendar("DEMO101", "gen-1", options, |_| {})
+            .await
+            .unwrap();
+        let waiting = || app.course_calendar("DEMO101").unwrap().proposals.remove(0);
+        let offers = || app.syllabus_reading_offers().unwrap().len();
+        assert_eq!((waiting(), offers()), (read.clone(), 0));
+
+        let store = Store::open(&app.db_path()).unwrap();
+        let (old, new) = ("syllabus/101", "file/syllabus-again");
+        let sql = "UPDATE materials SET id = ?2 WHERE id = ?1";
+        let ids = (format!("{SOURCE}/{old}"), format!("{SOURCE}/{new}"));
+        let text = store.get_chunks(&ids.0, 0, None).unwrap();
+        store.replace_chunks(&ids.0, &[]).unwrap();
+        assert_eq!(store.conn().execute(sql, ids.clone()).unwrap(), 1);
+        let moved = text.into_iter().map(|chunk| Chunk {
+            material_id: ids.1.clone(),
+            ..chunk
+        });
+        let moved: Vec<Chunk> = moved.collect();
+        store.replace_chunks(&ids.1, &moved).unwrap();
+        assert!(waiting().passing);
+        assert_eq!((waiting(), offers()), (read.clone(), 0));
+
+        app.set_calendar_sources("DEMO101", vec![], vec![ids.1.clone()])
+            .unwrap();
+        assert_eq!(waiting().lost_quotes_in, ["Syllabus"]);
+        app.set_calendar_sources("DEMO101", vec![ids.1.clone()], vec![])
+            .unwrap();
+        assert!(waiting().passing);
+
+        // The dates in force are offered the new words, so there the old ones count as gone. Dates that
+        // the student saved in the form don't need them.
+        let view = match own {
+            true => app.save_proposal_dates(read.id, plain_form()),
+            false => app.accept_calendar_proposal(read.id, None),
+        };
+        let accepted = view.unwrap().accepted.unwrap();
+        assert_eq!((accepted.stale, accepted.in_doubt), (!own, !own));
+    }
+}
+
+/// The same when the file under the new id has another text.
+#[tokio::test]
+async fn an_ai_proposal_says_so_when_another_outline_replaced_its_own() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let options = ReadCalendarOptions::default();
+    app.read_course_calendar("DEMO101", "gen-1", options, |_| {})
+        .await
+        .unwrap();
+    let store = Store::open(&app.db_path()).unwrap();
+    let (old, new) = (
+        format!("{SOURCE}/syllabus/101"),
+        format!("{SOURCE}/file/syllabus-again"),
+    );
+    store.replace_chunks(&old, &[]).unwrap();
+    let sql = "UPDATE materials SET id = ?2, content_hash = 'another text' WHERE id = ?1";
+    assert_eq!(store.conn().execute(sql, (&old, &new)).unwrap(), 1);
+    let left = app.course_calendar("DEMO101").unwrap().proposals.remove(0);
+    assert_eq!(left.lost_quotes_in, ["Syllabus"]);
+    assert!(!left.passing);
+    assert_eq!(app.syllabus_reading_offers().unwrap().len(), 1);
+}
+
 #[test]
 fn the_student_chooses_which_materials_are_read() {
     let temp = tempfile::tempdir().unwrap();

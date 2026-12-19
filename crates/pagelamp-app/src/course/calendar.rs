@@ -23,7 +23,8 @@ use pagelamp_core::ai_gate::{
 };
 use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::answered::{
-    Since, is_part_of, is_the_same_proposal, names_another_day, quoted_materials, says_a_day_again,
+    Since, counts_other_weeks, is_part_of, is_the_same_proposal, names_another_day,
+    quoted_materials, says_a_day_again,
 };
 use pagelamp_core::calendar::assemble::{
     Assembled, CalendarChange, CurrentCalendar, DateKind, ProposedDate, outcome_of,
@@ -384,8 +385,13 @@ impl App {
         let store = self.write_store()?;
         let row = pending(&store, proposal_id)?;
         let mut edited = chosen(&row, edits)?.map(|calendar| (calendar, row.dates.clone()));
-        // Words that are gone already say nothing against dates that are the student's own.
-        if own && store.calendar_staleness(&row)?.stale {
+        // Words that are gone already say nothing against dates that are the student's own, nor do
+        // those that the course has under another id.
+        let in_force = CalendarRow {
+            state: CalendarState::Accepted,
+            ..row.clone()
+        };
+        if own && store.calendar_staleness(&in_force)?.stale {
             let calendar = edited.map_or_else(|| row.calendar.clone(), |(calendar, _)| calendar);
             edited = Some((calendar, Vec::new()));
         }
@@ -1167,6 +1173,11 @@ fn scan_course(
         let calendar = current.as_ref().map(|row| &row.calendar);
         says_a_day_again(dates, conflicts, &inputs.manifest, calendar, &answered)
     });
+    // A sync doesn't ask about the dates in force because a schedule counts other weeks.
+    let counts_other_weeks = !automatic
+        && found
+            .as_ref()
+            .is_some_and(|found| counts_other_weeks(&found.not_shown, &inputs.manifest, &answered));
     // A first final exam is no news to a sync, unless the scan's proposal that waits has told one
     // (an AI's is asked about once it is accepted). The student's own scan says it.
     let is_exam = |date: &ProposedDate| date.kind == DateKind::FinalExam;
@@ -1175,7 +1186,7 @@ fn scan_course(
         let waits = row.state == CalendarState::Proposed;
         let in_force = in_force.filter(|_| !waits);
         let mut since = inputs.since(store, row, found.as_ref(), in_force)?;
-        since.news |= !waits && (since.exam && says_exams || again);
+        since.news |= !waits && (since.exam && says_exams || again || counts_other_weeks);
         Ok(since)
     };
     let is_by_ai =
@@ -1290,7 +1301,9 @@ fn scan_course(
         let (calendar, passing) = (&assembled.calendar, assembled.passing);
         let (dates, conflicts) = (&assembled.dates, &assembled.conflicts);
         let told = rows.iter().filter(|row| is_decided(row)).chain([row]);
-        let asks = again || names_another_day(dates, conflicts, &row.calendar, told, &answered);
+        let asks = again
+            || counts_other_weeks
+            || names_another_day(dates, conflicts, &row.calendar, told, &answered);
         let same = || {
             row.calendar == *calendar
                 || (automatic || is_by_ai(row))
@@ -4135,6 +4148,120 @@ mod tests {
             outline(&store, &format!("{DATES}Office hours move."));
             assert_eq!(after_a_sync(&store, &course).len(), 1, "{how}");
         }
+    }
+
+    /// A schedule leaves out a week without a word, so its numbers contradict the dates in force.
+    /// The student's own scan says so, once; a sync doesn't ask about the same dates.
+    #[test]
+    fn the_own_scan_says_that_a_schedule_counts_other_weeks() {
+        let row =
+            |(number, day): (u32, &str)| format!("Week {number} ({day}, 2026): Part {number}\n");
+        let table: String = [
+            (1, "September 8"),
+            (2, "September 15"),
+            (7, "October 20"),
+            (8, "November 3"),
+            (9, "November 10"),
+            (13, "December 8"),
+        ]
+        .map(row)
+        .concat();
+        for how in ["accepted", "dismissed", "an AI's"] {
+            let (store, course) = demo();
+            outline(&store, BARE);
+            let first = after_a_sync(&store, &course).remove(0);
+            match how {
+                "accepted" => drop(accept(&store, first.id)),
+                "dismissed" => dismiss(&store, first.id),
+                _ => {
+                    let read = read_by_ai(&store, &first, first.calendar.clone());
+                    accept(&store, read);
+                }
+            }
+            assert!(after_a_sync(&store, &course).is_empty(), "{how}");
+            let (kind, title) = (MaterialKind::File, "Class schedule.pdf");
+            put(&store, "file/schedule", kind, title, &table, "2026-09-18");
+            assert!(after_a_sync(&store, &course).is_empty(), "{how}");
+            let asked = own_scan(&store, &course).unwrap();
+            let misfits = |what: &NotShown| what.code == NotShownCode::WeekDoesNotFit;
+            assert!(asked.not_shown.iter().any(misfits), "{how}");
+            // It waits for an answer, and isn't said twice.
+            assert_eq!(after_a_sync(&store, &course)[0].id, asked.id, "{how}");
+            match how {
+                "accepted" => drop(accept(&store, asked.id)),
+                _ => dismiss(&store, asked.id),
+            }
+            assert!(after_a_sync(&store, &course).is_empty(), "{how}");
+            assert_eq!(own_scan(&store, &course), None, "{how}");
+            if how == "accepted" {
+                // Nor when the student makes these dates their own.
+                let own = store.accepted_calendar(COURSE).unwrap().unwrap().calendar;
+                let saved = store.set_student_calendar(COURSE, Some(&own), later());
+                assert!(saved.unwrap().is_some());
+            } else {
+                // Nor when another topic changes in it.
+                let edited = table.replace("Part 9", "Review");
+                put(&store, "file/schedule", kind, title, &edited, "2026-09-18");
+            }
+            assert_eq!(own_scan(&store, &course), None, "{how}");
+        }
+    }
+
+    /// What isn't said again: a schedule that the AI had read for the dates, one with the same gap
+    /// that only changed in another place, and other words that the new material leaves open.
+    #[test]
+    fn the_own_scan_says_nothing_new_about_the_weeks() {
+        let table = "Week 1 (September 8, 2026): Cells\n\
+                     Week 2 (September 15, 2026): Genes\n\
+                     Week 7 (October 20, 2026): Membranes\n\
+                     Week 8 (November 3, 2026): Proteins\n\
+                     Week 13 (December 8, 2026): Review\n";
+        let (kind, title) = (MaterialKind::File, "Class schedule.pdf");
+        let is_misfit = |what: &NotShown| what.code == NotShownCode::WeekDoesNotFit;
+        for by_ai in [true, false] {
+            let (store, course) = demo();
+            outline(&store, BARE);
+            put(&store, "file/schedule", kind, title, table, "2026-09-01");
+            let mut row = after_a_sync(&store, &course).remove(0);
+            assert!(row.checks.not_shown.iter().any(is_misfit));
+            if by_ai {
+                // (It goes when the next proposal is made.)
+                let long_ago = later() - TimeDelta::days(31);
+                store.dismiss_calendar_proposal(row.id, long_ago).unwrap();
+                row.checks.not_shown.clear();
+                let read = read_by_ai(&store, &row, row.calendar.clone());
+                accept(&store, read);
+                assert_eq!(store.answered_calendars(COURSE).unwrap().len(), 1);
+                assert_eq!(own_scan(&store, &course), None);
+                // Also once the student has made these dates their own.
+                let own = store.set_student_calendar(COURSE, Some(&row.calendar), later());
+                assert!(own.unwrap().is_some());
+            } else {
+                accept(&store, row.id);
+                let text = format!("{table}Bring a calculator.\n");
+                put(&store, "file/schedule", kind, title, &text, "2026-09-01");
+            }
+            assert_eq!(own_scan(&store, &course), None, "{by_ai}");
+        }
+        let (store, course) = demo();
+        outline(&store, BARE);
+        let row = after_a_sync(&store, &course).remove(0);
+        let calendar = accept(&store, row.id).calendar;
+        let text = "There are no classes on the Monday after the midterm.\n";
+        put(&store, "file/schedule", kind, title, text, "2026-09-01");
+        let signals = store.calendar_signals(COURSE).unwrap();
+        let inputs = reading_inputs(&store, &course, at(), &signals).unwrap();
+        let found = inputs.scan(Some(&calendar)).unwrap();
+        let schedule = material("file/schedule");
+        let of_it = |what: &&NotShown| what.evidence.iter().any(|e| e.material_id == schedule);
+        assert!(
+            found
+                .not_shown
+                .iter()
+                .find(of_it)
+                .is_some_and(|what| !is_misfit(what))
+        );
+        assert_eq!(own_scan(&store, &course), None);
     }
 
     /// A day that the student corrected, and one that is in force, are no other days: an
