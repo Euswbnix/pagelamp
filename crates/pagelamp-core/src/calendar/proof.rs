@@ -58,6 +58,9 @@ const SAME_START_DAYS: i64 = 21;
 const LONG_BREAK_DAYS: i64 = 21;
 /// A day off this near to the first or the last class may be outside the course.
 const NEAR_COURSE_DAYS: i64 = 45;
+/// So many lines that open with a date on one weekday, each with a topic, are a schedule of class
+/// days.
+const SCHEDULE_ROWS: usize = 3;
 /// At most this many places of one kind are listed.
 const MAX_PLACES: usize = 3;
 /// A quoted place is at most this long.
@@ -89,8 +92,12 @@ pub enum NotShownCode {
     BreakNotStated,
     /// Words that name days off which the calendar doesn't have, or that say more about them.
     DaysOff,
-    /// A week number beside a date (`week`, `date`) that the count doesn't give.
+    /// A week number beside a date (`week`, `date`) that the count doesn't give; without a date,
+    /// the number of a week after the last class.
     WeekDoesNotFit,
+    /// A class (`date`) in a reading week of the school's calendar: the dates don't have that
+    /// week.
+    ClassInReadingWeek,
     /// A row of the schedule whose date can't be read.
     UnreadDate,
     /// Dates that don't fit each other: a half that is too short or too long, an exam period
@@ -149,6 +156,13 @@ impl NotShown {
     }
 }
 
+/// A day of class, by words that give it no week number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DatedClass {
+    pub on: NaiveDate,
+    pub evidence: DateEvidence,
+}
+
 /// A week number beside a date.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WeekMark {
@@ -160,6 +174,9 @@ pub struct WeekMark {
     /// The number is right beside the date, or in its row, and nothing is due then; else it is
     /// only in the same statement.
     pub beside: bool,
+    /// The number is right beside the date, and there is a class then: also a test, whose day
+    /// proves no number.
+    pub class: bool,
     pub evidence: DateEvidence,
 }
 
@@ -168,6 +185,14 @@ impl WeekMark {
     pub(super) fn proves(&self) -> Option<NaiveDate> {
         match self.mondays[..] {
             [monday] if self.beside => Some(monday),
+            _ => None,
+        }
+    }
+
+    /// The week it has a class in.
+    pub(super) fn has_class(&self) -> Option<NaiveDate> {
+        match self.mondays[..] {
+            [monday] if self.class => Some(monday),
             _ => None,
         }
     }
@@ -210,6 +235,9 @@ pub struct Facts {
     /// The weekdays on which the class meets, where the text says so.
     pub weekdays: Vec<Weekday>,
     pub marks: Vec<WeekMark>,
+    /// Classes dated without a week number: the rows of a schedule of class days, and
+    /// statements about one.
+    pub dated_classes: Vec<DatedClass>,
     pub days_off: Vec<DaysOff>,
     /// Rows whose dates can't be read.
     pub unread: Vec<DateEvidence>,
@@ -251,6 +279,7 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         }
         facts.classes.append(&mut own.classes);
         facts.marks.append(&mut own.marks);
+        facts.dated_classes.append(&mut own.dated_classes);
         facts.days_off.append(&mut own.days_off);
         facts.unread.append(&mut own.unread);
         facts.other_years.append(&mut own.other_years);
@@ -272,6 +301,7 @@ impl Place<'_> {
     fn read(&self, text: &str, facts: &mut Facts) -> Vec<NaiveDate> {
         let lines: Vec<&str> = text.lines().collect();
         let mut days = Vec::new();
+        let mut schedule: Vec<DatedClass> = Vec::new();
         let mut headings: Option<Vec<String>> = None;
         let mut title: Option<&str> = None;
         let mut at = 0;
@@ -318,6 +348,8 @@ impl Place<'_> {
                 let listed = rest.iter().take_while(goes_on).count() + 1;
                 self.read_list_of_days_off(&rest[..listed.min(rest.len())], facts);
             }
+            let next = lines.get(at + count).copied().unwrap_or_default();
+            schedule.extend(self.dated_row(&text, next));
             let heading = at + count - 1;
             let is_date = |line: &&&str| wording::is_date_cell(line, self.order);
             // "Last class" on one line and its day on the next; or on the one before, in a list
@@ -341,7 +373,42 @@ impl Place<'_> {
             }
             at += count;
         }
+        // A schedule of class days: one of its rows stands for a class.
+        for row in &schedule {
+            let same_day = |other: &&DatedClass| other.on.weekday() == row.on.weekday();
+            if schedule.iter().filter(same_day).count() >= SCHEDULE_ROWS {
+                facts.dated_classes.push(row.clone());
+            }
+        }
         days
+    }
+
+    /// A line that opens with a date and says what the class is about, in its other words or on
+    /// the next line.
+    fn dated_row(&self, line: &str, next: &str) -> Option<DatedClass> {
+        let dates = find_dates(line, self.order);
+        let date = dates.first()?;
+        if !wording::opens_with_date(line, self.order) {
+            return None;
+        }
+        let words = &line[date.range.end..];
+        let alone = !words.chars().any(char::is_alphanumeric);
+        let row = match alone && find_dates(next, self.order).is_empty() {
+            true => format!("{line}: {}", next.trim()),
+            false => line.to_string(),
+        };
+        let words = row.get(date.range.end..)?;
+        Some(DatedClass {
+            on: self.day_of_class(date)?,
+            evidence: self.quote(&row),
+        })
+        .filter(|_| forms::holds_class(words))
+    }
+
+    /// The day a class is on, or the first of its week.
+    fn day_of_class(&self, date: &DateMention) -> Option<NaiveDate> {
+        let span = self.span(date)?;
+        (days_between(span.start, span.end) < 7).then_some(span.start)
     }
 
     /// The words, when a term or a full date in them is of another year than the course.
@@ -398,7 +465,8 @@ impl Place<'_> {
         let found = wording::week_dates(row, columns, self.order);
         let own = found.dates.first();
         if let Some((week, date)) = week.zip(own) {
-            facts.marks.extend(self.mark(week, date, found.own, row));
+            let on_its_own = (found.own, found.own);
+            facts.marks.extend(self.mark(week, date, on_its_own, row));
         }
         if wording::has_unread_date(row, &dates) {
             facts.unread.push(self.quote(row));
@@ -415,7 +483,9 @@ impl Place<'_> {
             let others = dates.iter().filter(outside).filter(in_statement);
             if others.count() > 0 {
                 let words = &row[statement];
-                self.read_classes(words, &find_dates(words, self.order), facts);
+                let dates = find_dates(words, self.order);
+                self.read_classes(words, &dates, facts);
+                self.read_dated_classes(words, &dates, facts);
             } else if let Some(day) = class_day
                 && let Some(last) = forms::names_class(&row[statement])
             {
@@ -443,16 +513,32 @@ impl Place<'_> {
         for date in &dates {
             if let Some(week) = wording::week_beside(sentence, date) {
                 let beside = !wording::is_due(sentence, date);
-                facts.marks.extend(self.mark(week, date, beside, sentence));
+                let class = beside || forms::holds_class(sentence);
+                let mark = self.mark(week, date, (beside, class), sentence);
+                facts.marks.extend(mark);
             } else if let ([(week, _)], 1) = (&weeks[..], dates.len()) {
-                facts.marks.extend(self.mark(*week, date, false, sentence));
+                let mark = self.mark(*week, date, (false, false), sentence);
+                facts.marks.extend(mark);
             }
         }
+        self.read_dated_classes(sentence, &dates, facts);
         let week = match &weeks[..] {
             [(week, _)] => Some(*week),
             _ => None,
         };
         self.read_days_off(sentence, &dates, None, week, facts);
+    }
+
+    /// "Midterm test: October 28, in class".
+    fn read_dated_classes(&self, text: &str, dates: &[DateMention], facts: &mut Facts) {
+        let said = dates.iter().filter(|date| forms::says_class_on(text, date));
+        let classes = said.filter_map(|date| {
+            Some(DatedClass {
+                on: self.day_of_class(date)?,
+                evidence: self.quote(text),
+            })
+        });
+        facts.dated_classes.extend(classes);
     }
 
     fn read_classes(&self, text: &str, dates: &[DateMention], facts: &mut Facts) {
@@ -551,7 +637,13 @@ impl Place<'_> {
         Some(DateSpan { start, end })
     }
 
-    fn mark(&self, week: u32, date: &DateMention, beside: bool, text: &str) -> Option<WeekMark> {
+    fn mark(
+        &self,
+        week: u32,
+        date: &DateMention,
+        (beside, class): (bool, bool),
+        text: &str,
+    ) -> Option<WeekMark> {
         let span = self.span(date)?;
         let monday = monday_of(span.start);
         let next = add_days(monday, 7);
@@ -571,6 +663,7 @@ impl Place<'_> {
             on: span.start,
             mondays,
             beside,
+            class,
             evidence: self.quote(text),
         })
     }
@@ -741,9 +834,11 @@ impl Claimed<'_> {
     fn numbers(&self) -> Vec<NotShown> {
         let shown = self.shown_weeks();
         let is_shown = |monday: NaiveDate| shown.contains(&monday);
+        // The week beside a break may be the one that only the school takes off: then nothing
+        // shows which of the two has a number.
         let is_break = |monday: NaiveDate| {
-            let mut breaks = self.breaks.iter();
-            breaks.any(|(span, _)| makes_break_week(span, monday))
+            let mut named = self.breaks.iter().filter(|(_, words)| !words.is_empty());
+            named.any(|(span, _)| makes_break_week(span, monday))
         };
         let mut out = Vec::new();
         for half in 0..self.classes.len() {
@@ -858,12 +953,10 @@ impl Claimed<'_> {
                 .iter()
                 .any(|monday| self.number(*monday) == Some(*week))
         });
-        list(
-            NotShownCode::WeekDoesNotFit,
-            misfits
-                .map(|(on, _, week, evidence)| (Some(on), Some(week), evidence))
-                .collect(),
-        );
+        let misfits = misfits.map(|(on, _, week, evidence)| (Some(on), Some(week), evidence));
+        let late = self.rows_after_the_end();
+        let late = late.map(|row| (None, Some(row.week), &row.evidence));
+        list(NotShownCode::WeekDoesNotFit, misfits.chain(late).collect());
         let classes = self.facts.classes.iter();
         let classes = classes.filter(|said| said.clear && self.is_of_another_half(said));
         list(
@@ -889,6 +982,24 @@ impl Claimed<'_> {
                 .collect(),
         );
         out
+    }
+
+    /// Rows of classes without a date whose number comes after the last class: "Week 14" of a
+    /// course that ends in week 13.
+    fn rows_after_the_end(&self) -> impl Iterator<Item = &ValidWeek> {
+        let restarts = self.rows.iter().any(|row| row.run > 0);
+        let last = move |run: u32| {
+            let half = match restarts {
+                true => usize::try_from(run).ok()?,
+                false => self.classes.len() - 1,
+            };
+            let (date, _) = self.classes.get(half).copied()?[1]?;
+            self.number(monday_of(date))
+        };
+        let undated = self.rows.iter().copied().filter(|row| {
+            row.starts_on.is_none() && row.kind == WeekKind::Teaching && row.week_off != Some(true)
+        });
+        undated.filter(move |row| last(row.run).is_some_and(|last| row.week > last))
     }
 
     /// Whether a day called the first or the last class belongs to a half that the calendar
@@ -1043,13 +1154,34 @@ pub(super) fn last_before_exams(
     (exams, words): (DateSpan, &[DateEvidence]),
 ) -> Option<NaiveDate> {
     let days = rows.iter().filter(|row| row.own_date && has_class(row));
-    let days = days.filter_map(|row| Some((row.starts_on?, row.week_of)));
-    let (last, stands_for_week) = days.max()?;
+    let days = days.filter_map(|row| Some((row.starts_on?, row.week_of, *row)));
+    let (last, stands_for_week, row) = days.max_by_key(|(day, week_of, _)| (*day, *week_of))?;
     let gap = days_between(last, exams.start);
     (says(words, forms::names_final_exams)
         && !stands_for_week
+        && !has_second_day(row)
         && (1..=TO_EXAMS_DAYS).contains(&gap))
     .then_some(last)
+}
+
+/// Whether a row's words hold another date than its own: "Week 12 (December 1 & 3)" may be two
+/// classes, two sections, or a class and a lab.
+fn has_second_day(row: &ValidWeek) -> bool {
+    let quote = row.evidence.quote.as_deref().unwrap_or_default();
+    // (The order of "12/1 & 12/3" is the material's; here they only have to be two.)
+    let orders = [
+        None,
+        Some(NumericOrder::MonthFirst),
+        Some(NumericOrder::DayFirst),
+    ];
+    orders.into_iter().any(|order| {
+        let dates = find_dates(quote, order);
+        let days = dates.iter().flat_map(|date| [Some(date.start), date.end]);
+        let mut days: Vec<(u32, u32)> = days.flatten().map(|day| (day.month, day.day)).collect();
+        days.sort_unstable();
+        days.dedup();
+        days.len() > 1
+    })
 }
 
 #[cfg(test)]

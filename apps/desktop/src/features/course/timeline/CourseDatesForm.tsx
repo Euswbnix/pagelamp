@@ -294,8 +294,11 @@ export function CourseDatesForm({
   const unconfirmed = !term.student_dates_confirmed;
   // A calendar PageLamp isn't sure about (read from materials that don't show all of it, or
   // copied): saving the dates here, as they are too, is the student's word for them.
-  const inDoubt =
-    !edit && term.own_calendar && term.teaching.length > 0 && term.anchor_confidence !== "high";
+  const inForce = !edit && term.own_calendar && term.teaching.length > 0;
+  const inDoubt = inForce && term.anchor_confidence !== "high";
+  // Or one without a break where the school has a reading week: saved as it is, it has none.
+  const breaksUnknown =
+    inForce && timeline.evidence_items.some(({ code }) => code === "breaks_unknown");
   const session = useSameSession(course.id, { ownCalendar: false });
   const applyToSession = useApplyToSession(course.id, { changedInApp: true });
 
@@ -334,9 +337,9 @@ export function CourseDatesForm({
   // What goes to the courses ticked: what is saved here, or else the dates the student already
   // has (not a calendar the facade can't copy).
   const applying = !edit && session.ticked.length > 0 && (changed || (own && !session.copyRefused));
-  const canSave = changed || applying || inDoubt;
+  const canSave = changed || applying || inDoubt || breaksUnknown;
   // Saved as the dates form's calendar; else Save only confirms or gives on what there is.
-  const savesDates = changed || inDoubt;
+  const savesDates = changed || inDoubt || breaksUnknown;
   const invalid = problem !== null || saveError?.kind === "invalid";
 
   function clearErrors() {
@@ -492,6 +495,8 @@ export function CourseDatesForm({
           <p className="text-sm text-muted-foreground">
             {t(term.copied_calendar ? "form.copyInDoubt" : "form.inDoubt")}
           </p>
+        ) : breaksUnknown ? (
+          <p className="text-sm text-muted-foreground">{t("form.breaksUnknown")}</p>
         ) : null}
       </div>
 

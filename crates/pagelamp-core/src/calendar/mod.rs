@@ -96,6 +96,8 @@ pub struct CalendarInForce {
     /// Read from the materials, and then saved or changed by the student: the breaks it has or
     /// doesn't have are theirs.
     pub saved: bool,
+    /// The school's reading weeks were known when it was proposed (`CalendarChecks`).
+    pub school_weeks_known: bool,
 }
 
 impl CalendarInForce {
@@ -109,13 +111,15 @@ impl CalendarInForce {
 
     /// Whether a reading week may be missing: a reader found no break at all, the student took
     /// the dates as they were, and the school's calendar has a reading week inside the course
-    /// that no row of the week table lies in. (Proposals now take that week themselves.)
+    /// that no row of the week table lies in. Not when the reader knew the school's weeks: then
+    /// it took them, or the materials have classes then.
     pub(crate) fn may_miss_a_break(&self, school: Option<&InstitutionTerm>) -> bool {
         let read = matches!(
             self.origin,
             CalendarOrigin::Scan | CalendarOrigin::Ai | CalendarOrigin::AiApp
         );
-        if !read || self.saved || !self.calendar.breaks.is_empty() {
+        let settled = self.saved || self.school_weeks_known;
+        if !read || settled || !self.calendar.breaks.is_empty() {
             return false;
         }
         let exams = self.calendar.exam_period.map(|exams| exams.start);

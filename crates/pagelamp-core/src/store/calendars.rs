@@ -114,6 +114,9 @@ pub struct CalendarChecks {
     pub disagrees_with_notes: bool,
     /// The student saved the dates of the proposal in its form, or changed them.
     pub saved: bool,
+    /// The school's reading weeks were known when the proposal was made: it has them, or its
+    /// materials say otherwise.
+    pub school_weeks_known: bool,
     /// Today's week and phase once accepted, and what accepting changes, as computed when the
     /// proposal was made.
     pub resulting_week_today: Option<u32>,
@@ -669,13 +672,15 @@ impl Store {
 
     /// Put a copy of `source`, the calendar in force of another course of the session, in force
     /// for `course_id`: `copied_dates` as the student's own calendar, without quotes or a
-    /// model's label. A doubt about `source` (`CalendarInForce::in_doubt`) goes along as it is
-    /// now: the copy counts weeks at Medium too, until the student saves the dates there. The
-    /// calendar in force becomes superseded.
+    /// model's label. A doubt about `source` goes along as it is now (`in_doubt`:
+    /// `CalendarInForce::in_doubt`, or a reading week it may miss): the copy counts weeks at
+    /// Medium too, until the student saves the dates there. The calendar in force becomes
+    /// superseded.
     pub fn copy_calendar(
         &self,
         course_id: &str,
         source: &CalendarInForce,
+        in_doubt: bool,
         now: Timestamp,
     ) -> Result<CalendarCopy> {
         self.atomic(|| {
@@ -691,7 +696,7 @@ impl Store {
                     dates: Vec::new(),
                     checks: CalendarChecks {
                         passing: true,
-                        disagrees_with_notes: source.in_doubt(),
+                        disagrees_with_notes: in_doubt,
                         ..CalendarChecks::default()
                     },
                     manifest: Vec::new(),
@@ -1227,6 +1232,7 @@ mod tests {
             stale: true,
             copied: false,
             saved: false,
+            school_weeks_known: false,
         }
     }
 
@@ -1238,7 +1244,7 @@ mod tests {
         let store = demo_store();
         let source = read_calendar(CalendarOrigin::Ai);
         let copy = store
-            .copy_calendar(COURSE, &source, at("2026-09-21"))
+            .copy_calendar(COURSE, &source, false, at("2026-09-21"))
             .unwrap();
         assert_eq!(copy.replaced, None);
         let row = store.accepted_calendar(COURSE).unwrap().unwrap();
@@ -1261,7 +1267,9 @@ mod tests {
         // The dates form gives a label back as it got it, so the student's own calendar can
         // hold the materials' words too.
         let own = read_calendar(CalendarOrigin::User);
-        let copy = store.copy_calendar(COURSE, &own, at("2026-09-22")).unwrap();
+        let copy = store
+            .copy_calendar(COURSE, &own, false, at("2026-09-22"))
+            .unwrap();
         assert_eq!(copy.replaced, Some(row.id));
         let again = store.accepted_calendar(COURSE).unwrap().unwrap();
         assert_eq!(again.calendar.breaks[0].label, "");
@@ -1280,17 +1288,28 @@ mod tests {
                 ..read_calendar(CalendarOrigin::Scan)
             };
             store
-                .copy_calendar(COURSE, &source, at("2026-09-21"))
+                .copy_calendar(COURSE, &source, source.in_doubt(), at("2026-09-21"))
                 .unwrap();
             let copy = crate::views::calendar_of(&store, COURSE).unwrap().unwrap();
             assert!(copy.copied);
             assert_eq!(copy.in_doubt(), doubt > 0);
             store
-                .copy_calendar(COURSE, &copy, at("2026-09-22"))
+                .copy_calendar(COURSE, &copy, copy.in_doubt(), at("2026-09-22"))
                 .unwrap();
             let again = crate::views::calendar_of(&store, COURSE).unwrap().unwrap();
             assert_eq!(again.in_doubt(), doubt > 0);
         }
+        // Or one that its course only knows to miss a break.
+        let source = CalendarInForce {
+            disagrees_with_notes: false,
+            stale: false,
+            ..read_calendar(CalendarOrigin::Scan)
+        };
+        store
+            .copy_calendar(COURSE, &source, true, at("2026-09-22"))
+            .unwrap();
+        let copy = crate::views::calendar_of(&store, COURSE).unwrap().unwrap();
+        assert!(!source.in_doubt() && copy.in_doubt());
         // Saved in the course itself, it is the student's word.
         let calendar = read_calendar(CalendarOrigin::User).calendar;
         store
@@ -1307,7 +1326,11 @@ mod tests {
     fn undoing_a_copy_puts_back_the_calendar_it_replaced() {
         let store = demo_store();
         let source = read_calendar(CalendarOrigin::User);
-        let copy = |day: &str| store.copy_calendar(COURSE, &source, at(day)).unwrap();
+        let copy = |day: &str| {
+            store
+                .copy_calendar(COURSE, &source, false, at(day))
+                .unwrap()
+        };
         let undo = |id: Option<i64>, replaced: Option<i64>| {
             store.undo_calendar_copy(COURSE, id, replaced).unwrap()
         };

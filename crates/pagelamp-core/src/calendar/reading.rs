@@ -2153,4 +2153,469 @@ pub(super) mod tests {
         }
         assert!(proposals > TEXTS / 50, "{proposals}");
     }
+
+    const SCHOOL_WEEK: (&str, &str) = ("2026-10-26", "2026-10-30");
+
+    /// What the scan makes of an outline of a school that has `SCHOOL_WEEK` off.
+    fn scanned_at_school(text: &str) -> Assembled {
+        let mut inputs = inputs(&[("outline", text)], FALL);
+        inputs.checks.school_reading_weeks = vec![span(SCHOOL_WEEK.0, SCHOOL_WEEK.1)];
+        inputs
+            .scan(None)
+            .unwrap_or_else(|| panic!("no proposal: {text}"))
+    }
+
+    /// Whether the proposal has the school's week, and whether that week has a number.
+    fn schools_week(proposal: &Assembled) -> Option<bool> {
+        let mut dates = proposal.dates.iter();
+        let own = dates.find(|date| date.from_institution)?;
+        assert_eq!(own.date, day(SCHOOL_WEEK.0));
+        own.numbered
+    }
+
+    /// Wednesdays from September 9 to December 2: 13 weeks, October 28 is in the eighth.
+    const WEDNESDAYS: &str = "The first class is on September 9, 2026.\n\
+                              The last class is on December 2, 2026.\n";
+
+    /// A line for each Wednesday.
+    fn wednesdays(line: impl Fn(u32, &str) -> Option<String>) -> String {
+        let mut text = WEDNESDAYS.to_string();
+        for week in 1..=13 {
+            let on = add_days(day("2026-09-09"), 7 * (i64::from(week) - 1));
+            if let Some(line) = line(week, &on.format("%b %-d").to_string()) {
+                text.push_str(&line);
+                text.push('\n');
+            }
+        }
+        text
+    }
+
+    const TOPICS: [&str; 13] = [
+        "Rivers", "Maps", "Soils", "Hills", "Wind", "Rain", "Coasts", "Stones", "Climate",
+        "Forests", "Towns", "Roads", "Harbours",
+    ];
+
+    fn topic(week: u32) -> &'static str {
+        TOPICS[week as usize - 1]
+    }
+
+    /// An outline whose own week off isn't the school's, called "no classes" as well: it keeps its
+    /// name, so which of the two it is becomes a question.
+    #[test]
+    fn a_week_off_called_no_classes_keeps_its_name() {
+        // The course's own numbers: October 28 is a class, in week 7.
+        let numbers = "Week 1 (September 9)\nWeek 2 (September 16)\nWeek 6 (October 14)\n\
+                       Week 8 (November 4)\nWeek 11 (November 25)\nWeek 12 (December 2)\n";
+        let label = |p: &Assembled| p.calendar.breaks[0].label.to_lowercase();
+        for (words, name) in [
+            ("Term break: October 19-23, no classes.", "term break"),
+            ("Fall recess: October 19-23, no classes.", "fall recess"),
+            (
+                "Semester break: October 19-23 (no classes).",
+                "semester break",
+            ),
+            ("No classes October 19-23 (reading week).", "reading week"),
+            (
+                "No classes during reading week (October 19-23).",
+                "reading week",
+            ),
+            (
+                "No classes October 19-23 (fall reading week).",
+                "reading week",
+            ),
+            ("Term break: October 19-23.", "term break"),
+        ] {
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{numbers}{words}\n"));
+            assert_eq!(schools_week(&p), None, "{words}");
+            assert_eq!(breaks(&p), [(span("2026-10-19", "2026-10-23"), false)]);
+            assert_eq!(
+                asks(&p, DateKind::BreakSpan),
+                [["2026-10-19", "2026-10-26"]],
+                "{words}"
+            );
+            assert_eq!(week(&p, "2026-10-28"), Some(7), "{words}");
+            assert!(!p.passing, "{words}");
+            assert_eq!(label(&p), name, "{words}");
+        }
+        // Also in a row of the table.
+        let p = scanned_at_school(&wednesdays(|week, on| {
+            Some(match week {
+                7 => "October 19-23 | No classes (reading week)".to_string(),
+                _ => format!("{on} | {}", topic(week)),
+            })
+        }));
+        assert_eq!(schools_week(&p), None);
+        assert_eq!(label(&p), "reading week");
+        assert_eq!(
+            asks(&p, DateKind::BreakSpan),
+            [["2026-10-19", "2026-10-26"]]
+        );
+        // Days off without a name say nothing about the school's week. Which of the two weeks has
+        // no number isn't shown then.
+        let p = scanned_at_school(&format!("{WEDNESDAYS}{numbers}No classes October 19-23.\n"));
+        assert!(!p.passing);
+        assert!(open(&p).contains(&NotShownCode::WeekAfterBreak));
+        // The one number that is skipped is taken for the week off that the outline names.
+        let off = [
+            (span("2026-10-19", "2026-10-23"), false),
+            (span(SCHOOL_WEEK.0, SCHOOL_WEEK.1), true),
+        ];
+        assert_eq!(breaks(&p), off);
+        assert_eq!(week(&p, "2026-11-04"), Some(8));
+    }
+
+    /// A class that the outline dates in the school's week, without the number of its week: the
+    /// school's week stays out, and the place is listed.
+    #[test]
+    fn a_class_dated_in_the_schools_week_keeps_it_out() {
+        let listed = |p: &Assembled| {
+            let mut places = p.not_shown.iter();
+            let place = places.find(|what| what.code == NotShownCode::ClassInReadingWeek)?;
+            assert_eq!(place.evidence.len(), 1);
+            Some((place.date?, place.evidence[0].quote.clone()?))
+        };
+        let test = |week: u32| {
+            if week == 8 {
+                "Midterm test"
+            } else {
+                topic(week)
+            }
+        };
+        let rows = [
+            wednesdays(|week, on| Some(format!("Wed {on} | {}", test(week)))),
+            wednesdays(|week, on| Some(format!("{on}: {}", test(week)))),
+            wednesdays(|week, on| Some(format!("{on}\n{}", test(week)))),
+        ];
+        for text in &rows {
+            let p = scanned_at_school(text);
+            assert_eq!(schools_week(&p), None, "{text}");
+            assert!(p.calendar.breaks.is_empty());
+            let (on, words) = listed(&p).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(on, day("2026-10-28"));
+            assert!(words.contains("Midterm test"), "{words}");
+            assert_eq!(week(&p, "2026-11-04"), Some(9));
+            assert!(!p.passing);
+        }
+        for words in [
+            "Class on October 28 is online.",
+            "Midterm test: October 28, in class.",
+            "Guest lecture on October 28.",
+            "The seminar meets on October 28 in the library.",
+        ] {
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
+            assert_eq!(schools_week(&p), None, "{words}");
+            let place = Some((day("2026-10-28"), words.to_string()));
+            assert_eq!(listed(&p), place, "{words}");
+            assert_eq!(week(&p, "2026-11-04"), Some(9), "{words}");
+        }
+        // The Saturday of that week is in it too.
+        let words = "Midterm test: October 31, in class.";
+        let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
+        assert_eq!(schools_week(&p), None);
+        assert_eq!(listed(&p), Some((day("2026-10-31"), words.to_string())));
+    }
+
+    /// One day off is no reading week, whatever its sentence says about one.
+    #[test]
+    fn a_day_off_beside_the_words_reading_week_is_a_day_off() {
+        for words in [
+            "No class on October 12; that is two weeks ahead of reading week.",
+            "No class on October 12; reading week comes later in the term.",
+        ] {
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
+            assert_eq!(p.calendar.breaks.len(), 2, "{words}");
+            assert_eq!(p.calendar.breaks[0].label, "No class", "{words}");
+            assert!(p.conflicts.is_empty(), "{words} {:?}", p.conflicts);
+            assert!(schools_week(&p).is_some(), "{words}");
+        }
+    }
+
+    /// Tables may begin their weeks on a Sunday: a number beside one doesn't say which of two
+    /// weeks has its class.
+    #[test]
+    fn a_number_beside_a_sunday_names_no_week_with_a_class() {
+        for (on, has) in [("October 28", Some("2026-10-26")), ("November 1", None)] {
+            let inputs = inputs(&[("outline", &format!("Week 8 ({on}): Stones\n"))], FALL);
+            let facts = proof::facts(&inputs.sources, day("2026-09-09"));
+            let [mark] = &facts.marks[..] else {
+                panic!("{on}: {:?}", facts.marks);
+            };
+            assert_eq!(mark.has_class(), has.map(day), "{on}");
+        }
+    }
+
+    /// What is due in the school's week, and a row that is off or says nothing, is no class.
+    #[test]
+    fn no_class_in_the_schools_week_leaves_it_in() {
+        for words in [
+            "Oct 28: Essay 2 due",
+            "Essay 2 is due on October 28.",
+            "The drop deadline is October 28.",
+            "No class on October 28.",
+            "There is no lecture on October 28.",
+            "The seminar doesn't meet on October 28.",
+            "We never meet in class on October 28.",
+            "The class of October 28 is off.",
+            "October 28 is a holiday for this class.",
+            "Essay 2 is due in class on October 28.",
+            "Hand in your lab report in the lab on October 28.",
+            "Lectures run until October 28 in room 5.",
+        ] {
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
+            assert_eq!(schools_week(&p), Some(false), "{words}");
+            assert_eq!(week(&p, "2026-11-04"), Some(8), "{words}");
+        }
+        for eighth in [
+            "No class",
+            "Reading week",
+            "Essay 2 due",
+            "Essay 2",
+            "Founders Day",
+            "",
+        ] {
+            let text = wednesdays(|week, on| {
+                let words = if week == 8 { eighth } else { topic(week) };
+                Some(format!("Wed {on} | {words}"))
+            });
+            let p = scanned_at_school(&text);
+            let off = breaks(&p)
+                .iter()
+                .any(|(span, _)| span.contains(day("2026-10-28")));
+            assert!(off, "{eighth}: {:?}", p.calendar.breaks);
+            assert_eq!(week(&p, "2026-11-04"), Some(8), "{eighth}");
+        }
+        // Two dated lines are no schedule of class days, nor are three of different weekdays; in
+        // doubt, three on one weekday are.
+        for (lines, week) in [
+            ("Oct 28: Stones\nNov 18: Roads\n", Some(false)),
+            (
+                "Sep 30: Rivers\nOct 28: Stones\nNov 19: Roads\n",
+                Some(false),
+            ),
+            ("Sep 30: Rivers\nOct 28: Stones\nNov 18: Roads\n", None),
+            // Nor is a list of graded work that gives each its day.
+            (
+                "Essay 1 | Sep 30 | 20 pages\nEssay 2 | Oct 28 | 20 pages\n\
+                 Essay 3 | Nov 18 | 20 pages\n",
+                Some(false),
+            ),
+        ] {
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{lines}"));
+            assert_eq!(schools_week(&p), week, "{lines}");
+        }
+    }
+
+    /// A numbered line that starts with its date counts like any other: a test is held then, and
+    /// work that is due isn't.
+    #[test]
+    fn a_test_in_the_schools_week_is_a_class_also_where_the_date_comes_first() {
+        for (words, count) in [
+            ("Midterm test", true),
+            ("Midterm", true),
+            ("Test 1 (in class)", true),
+            ("Quiz 1", true),
+            ("Stones (midterm in tutorial)", true),
+            ("Lecture, quiz 2", true),
+            ("Presentations; essay 1 due", true),
+            ("Stones", true),
+            ("Essay 1 due", false),
+            ("Assignment 2 due", false),
+        ] {
+            let text = wednesdays(|week, on| {
+                let words = if week == 8 { words } else { topic(week) };
+                Some(format!("{on} - Week {week}: {words}"))
+            });
+            let p = scanned_at_school(&text);
+            assert_eq!(schools_week(&p), (!count).then_some(true), "{words}");
+            assert_eq!(week(&p, "2026-11-04"), Some(9), "{words}");
+        }
+        // Also with few other numbers.
+        let p = scanned_at_school(&format!(
+            "{WEDNESDAYS}Sep 9 - Week 1: Rivers\nOct 28 - Week 8: Midterm test\n\
+             Nov 18 - Week 11: Essay 1 due\n"
+        ));
+        assert_eq!(schools_week(&p), None);
+        assert_eq!(week(&p, "2026-11-18"), Some(11));
+    }
+
+    /// A list of some weeks says nothing about a break's number; one without a gap does.
+    #[test]
+    fn a_list_with_gaps_gives_a_break_no_number() {
+        let lists: [(&[u32], bool); 7] = [
+            (&[4, 9], false),
+            (&[3, 6, 10, 12], false),
+            (&[1, 3, 5, 7, 9, 11], false),
+            (&[3, 6, 9, 12], false),
+            (&[5, 10], false),
+            (&[1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13], true),
+            (&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], false),
+        ];
+        for (weeks, numbered) in lists {
+            let list: String = weeks
+                .iter()
+                .map(|week| format!("Week {week}: {}\n", topic(*week)))
+                .collect();
+            let after = Some(if numbered { 9 } else { 8 });
+            let named = format!("{WEDNESDAYS}Reading week: October 26-30.\n{list}");
+            let p = scanned(&named);
+            let off = span(SCHOOL_WEEK.0, SCHOOL_WEEK.1);
+            assert_eq!(breaks(&p), [(off, numbered)], "{weeks:?}");
+            assert_eq!(week(&p, "2026-11-04"), after, "{weeks:?}");
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{list}"));
+            assert_eq!(schools_week(&p), Some(numbered), "{weeks:?}");
+            assert_eq!(week(&p, "2026-11-04"), after, "{weeks:?}");
+        }
+        // The one number that a list leaves out, also where no last class is stated.
+        let weeks = (1..=13).filter(|week| *week != 8);
+        let list: String = weeks
+            .map(|week| format!("Week {week}: {}\n", topic(week)))
+            .collect();
+        let p = scanned(&format!(
+            "The first class is on September 9, 2026.\nReading week: October 26-30.\n{list}"
+        ));
+        assert_eq!(breaks(&p), [(span(SCHOOL_WEEK.0, SCHOOL_WEEK.1), true)]);
+        assert_eq!(week(&p, "2026-11-04"), Some(9));
+    }
+
+    /// A class for every calendar week, without dates: no week is off. Only a whole list up to a
+    /// stated last class says so.
+    #[test]
+    fn a_list_with_a_class_for_every_week_leaves_no_week_off() {
+        let list = |last: u32| -> String {
+            let weeks = 1..=last;
+            weeks
+                .map(|week| format!("Week {week}: {}\n", topic(week)))
+                .collect()
+        };
+        let p = scanned_at_school(&format!("{WEDNESDAYS}{}", list(13)));
+        assert_eq!(schools_week(&p), None);
+        assert_eq!(week(&p, "2026-11-04"), Some(9));
+        assert_eq!(open(&p), [NotShownCode::WeekNumbers]);
+
+        let p = scanned_at_school(&format!("{WEDNESDAYS}{}", list(12)));
+        assert_eq!(schools_week(&p), Some(false));
+        assert_eq!(week(&p, "2026-12-02"), Some(12));
+
+        // One of its weeks is off, or has no row.
+        let off = list(13).replace("Stones", "No class");
+        let gap = list(13).replace("Week 8: Stones\n", "");
+        for text in [off, gap] {
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{text}"));
+            assert_eq!(schools_week(&p), Some(true), "{text}");
+        }
+        // Without a last class the list's end says nothing.
+        let first = "The first class is on September 9, 2026.\n";
+        let p = scanned_at_school(&format!(
+            "{first}Final exam period: December 10-22, 2026.\n{}",
+            list(13)
+        ));
+        assert_eq!(schools_week(&p), Some(false));
+    }
+
+    /// Such a list also fills the weeks that the outline's own breaks leave, with another row off,
+    /// from a Week 0 on, and through both halves of a year.
+    #[test]
+    fn a_whole_list_says_what_the_schools_week_has() {
+        let list = |weeks: std::ops::RangeInclusive<u32>| -> String {
+            weeks
+                .map(|week| format!("Week {week}: Topic {week}\n"))
+                .collect()
+        };
+        for (own, weeks, off, after) in [
+            ("No classes October 5-9.\n", list(1..=12), 1, 8),
+            ("", list(1..=13).replace("Topic 5\n", "No class\n"), 0, 9),
+            ("", list(0..=12), 0, 8),
+        ] {
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{own}{weeks}"));
+            assert_eq!(schools_week(&p), None, "{own}{weeks}");
+            assert_eq!(p.calendar.breaks.len(), off, "{own}{weeks}");
+            assert_eq!(week(&p, "2026-11-04"), Some(after), "{own}{weeks}");
+        }
+        // The row of that week is off: then it is the school's, with that number.
+        let weeks = list(1..=13).replace("Topic 8\n", "Reading week\n");
+        let p = scanned_at_school(&format!("{WEDNESDAYS}{weeks}"));
+        let schools = (span(SCHOOL_WEEK.0, SCHOOL_WEEK.1), true);
+        assert_eq!(breaks(&p), [schools]);
+        // So it is beside a week off of the outline's own that has a row as well.
+        let weeks = weeks.replace("Topic 5\n", "No class\n");
+        let own = "No classes October 5-9.\n";
+        let p = scanned_at_school(&format!("{WEDNESDAYS}{own}{weeks}"));
+        assert_eq!(
+            breaks(&p),
+            [(span("2026-10-05", "2026-10-09"), true), schools]
+        );
+        // A list that doesn't begin with the first week doesn't say which week a row is.
+        let p = scanned_at_school(&format!("{WEDNESDAYS}{own}{}", list(2..=13)));
+        assert!(schools_week(&p).is_some());
+
+        let year = "First class: September 10, 2026.\n\
+                    Last class of the fall term: December 3, 2026.\n\
+                    First class of the winter term: January 14, 2027.\n\
+                    Last class: April 8, 2027.\nMid-term break: February 15-19.\n";
+        for (weeks, count) in [(list(1..=25), 1), (list(1..=24), 2)] {
+            let mut inputs = inputs(&[("outline", &format!("{year}{weeks}"))], FALL);
+            let winter = span("2027-02-15", "2027-02-19");
+            inputs.checks.school_reading_weeks = vec![span(SCHOOL_WEEK.0, SCHOOL_WEEK.1), winter];
+            let p = inputs.scan(None).unwrap();
+            assert_eq!(p.calendar.breaks.len(), count, "{:?}", p.calendar.breaks);
+            let after = if count == 1 { 9 } else { 8 };
+            assert_eq!(week(&p, "2026-11-05"), Some(after));
+        }
+        // Where the second half counts from 1 again, each half is a list of its own.
+        let year = year.replace("Mid-term break: February 15-19.\n", "");
+        let weeks = format!("{}{}", list(1..=13), list(1..=12));
+        let mut inputs = inputs(&[("outline", &format!("{year}{weeks}"))], FALL);
+        let winter = span("2027-02-15", "2027-02-19");
+        inputs.checks.school_reading_weeks = vec![span(SCHOOL_WEEK.0, SCHOOL_WEEK.1), winter];
+        assert_eq!(breaks(&inputs.scan(None).unwrap()), [(winter, false)]);
+    }
+
+    /// A row whose number comes after the last class is listed.
+    #[test]
+    fn a_week_after_the_last_class_is_listed() {
+        let text = format!(
+            "{WEDNESDAYS}Reading week: October 26-30.\nWeek 1 (September 9): Rivers\n\
+             Week 7 (October 21): Coasts\nWeek 8 (November 4): Stones\n\
+             Week 12 (December 2): Roads\n"
+        );
+        let p = scanned(&text);
+        assert!(p.passing, "{:?}", p.not_shown);
+        let p = scanned(&format!("{text}Week 13: Review\n"));
+        let late: Vec<_> = p
+            .not_shown
+            .iter()
+            .map(|what| (what.code, what.week, what.date))
+            .collect();
+        assert_eq!(late, [(NotShownCode::WeekDoesNotFit, Some(13), None)]);
+        assert!(!p.passing);
+        // One that is off there is no class.
+        let p = scanned(&format!("{text}Week 13: No class\n"));
+        assert!(!open(&p).contains(&NotShownCode::WeekDoesNotFit));
+    }
+
+    /// Two class days in the last row: which of them is the last class isn't shown.
+    #[test]
+    fn two_days_in_the_last_row_show_no_last_class() {
+        let joins = [" & ", " and ", ", ", " / "].map(|join| (join, "%B %-d"));
+        for (join, format) in joins.into_iter().chain([(" & ", "%-m/%-d")]) {
+            let mut text = "The first class is on September 8, 2026.\n\
+                            Reading week: October 26-30.\n\
+                            Final exam period: December 10-22, 2026.\n"
+                .to_string();
+            let mut number = 0;
+            for at in (0..13).filter(|at| *at != 7) {
+                number += 1;
+                let tuesday = add_days(day("2026-09-08"), 7 * at);
+                let days = [tuesday, add_days(tuesday, 2)].map(|on| on.format(format).to_string());
+                let days = days.join(join);
+                text.push_str(&format!("Week {number} ({days}): {}\n", topic(number)));
+            }
+            let p = scanned(&text);
+            assert_eq!(p.calendar.segments[0].last_class, None, "{join}");
+            assert_eq!(open(&p), [NotShownCode::LastClass], "{join}");
+            let p = scanned(&format!("{text}Last class: December 3, 2026.\n"));
+            assert_eq!(p.calendar.segments[0].last_class, Some(day("2026-12-03")));
+            assert!(p.passing, "{join} {:?} {:?}", p.not_shown, p.conflicts);
+        }
+    }
 }

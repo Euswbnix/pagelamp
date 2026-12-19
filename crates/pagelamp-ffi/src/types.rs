@@ -2256,6 +2256,7 @@ pub enum NotShownCode {
     BreakNotStated,
     DaysOff,
     WeekDoesNotFit,
+    ClassInReadingWeek,
     UnreadDate,
     DatesDontFit,
     NotesDisagree,

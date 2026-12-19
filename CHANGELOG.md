@@ -291,9 +291,14 @@ On the main branch for the next pre-release; in no release yet.
   doesn't number, also in the second half of a full-year course.
 - When your outline names no reading week, accepting its dates no longer takes away the one of the
   university's calendar, which made every later week one too high. It comes with the proposal, marked
-  as the university calendar's, and you can take it out with *Edit…*. A full-year outline that names
-  only the fall's reading week is no longer asked about the winter's. A course whose dates you
-  accepted before, without any break, says that breaks aren't known.
+  as the university calendar's, and you can take it out with *Edit…*. If your outline has a class or
+  a test in that week, the week stays out and PageLamp shows you the place. A full-year outline that
+  names only the fall's reading week is no longer asked about the winter's. A course whose dates you
+  accepted before, without any break, says that breaks aren't known; saving its dates as they are
+  ends that.
+- A list of only some weeks ("Week 4: Quiz 1", "Week 9: Quiz 2") no longer gives a reading week a
+  number, which made the weeks after it one too high. When the last row of a schedule names two
+  days, PageLamp asks you to compare the last day of classes instead of taking the first of them.
 - Dates from an outline no longer disagree with your professor's materials only because next week's
   slides are posted on Thursdays or Fridays.
 - When an outline gives two dates for the same thing, the proposal asks you which one is right.

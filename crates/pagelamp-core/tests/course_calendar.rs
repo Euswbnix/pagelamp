@@ -1422,6 +1422,7 @@ fn user_calendar(draft: &DatesDraft) -> CalendarInForce {
         stale: false,
         copied: false,
         saved: false,
+        school_weeks_known: false,
     }
 }
 
@@ -2285,6 +2286,8 @@ fn a_calendar_read_without_a_break_says_where_the_school_has_one() {
         assert_eq!(says(&|c| c.origin = origin), expected, "{origin:?}");
     }
     assert!(!says(&|c| c.saved = true));
+    // Read when the school's weeks were known: it has them, or classes then.
+    assert!(!says(&|c| c.school_weeks_known = true));
     // A break it has, a class in that week, or an end before it: nothing is missing.
     let own = a_break(BreakKind::Other, "2026-11-09", "2026-11-13", false);
     assert!(!says(&|c| c.calendar.breaks = vec![own.clone()]));

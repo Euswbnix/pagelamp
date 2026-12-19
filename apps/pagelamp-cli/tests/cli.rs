@@ -1817,7 +1817,7 @@ fn a_proposal_says_which_reading_week_is_the_universitys() {
     );
     assert_eq!(
         lines.next().unwrap_or_default().trim(),
-        "from the university's calendar; your materials don't name it",
+        "from the university's calendar; no dates for it in your materials",
         "{said}"
     );
 }
