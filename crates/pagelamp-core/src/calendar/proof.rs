@@ -897,26 +897,38 @@ impl Claimed<'_> {
         out
     }
 
-    /// The weeks of a half that only the school takes off, where two of them count differently and
-    /// no number is shown between them: the numbers around both don't say which one has a number.
+    /// The weeks of a half that only the school takes off, where the numbers around them don't say
+    /// that it is this one that is left out, or isn't: another such week, or the week of a day off
+    /// that the outline names, counts differently, and no number is shown between the two.
     fn unsettled_school_weeks(&self, half: &[NaiveDate], shown: &[NaiveDate]) -> Vec<DateSpan> {
-        let is_inside = |span: &DateSpan| half.iter().any(|week| makes_break_week(span, *week));
-        let school = self.breaks.iter().filter(|(_, words)| words.is_empty());
-        let mut school: Vec<DateSpan> = school.map(|(span, _)| *span).filter(is_inside).collect();
-        school.sort_by_key(|span| span.start);
-        let is_open = |pair: &&[DateSpan]| {
-            let (first, second) = (&pair[0], &pair[1]);
-            let between =
-                |week: &&NaiveDate| first.end < **week && **week < monday_of(second.start);
-            self.is_numbered(first) != self.is_numbered(second)
-                && !shown.iter().any(|w| between(&w))
+        let is_off = |week: NaiveDate| {
+            let mut breaks = self.breaks.iter();
+            breaks.any(|(span, _)| makes_break_week(span, week))
         };
-        school
-            .windows(2)
-            .filter(is_open)
-            .flatten()
-            .copied()
-            .collect()
+        // In the order of their dates, each with whether its week counts.
+        let places = self.breaks.iter().filter_map(|(span, words)| {
+            let takes_week = half.iter().any(|week| makes_break_week(span, *week));
+            let week = monday_of(span.start);
+            match (words.is_empty(), takes_week) {
+                (true, true) => Some((*span, self.is_numbered(span))),
+                // It counts, unless it is what the outline leaves out. (One in a week off is in
+                // the same place.)
+                (false, false)
+                    if half.contains(&week) && !shown.contains(&week) && !is_off(week) =>
+                {
+                    Some((*span, true))
+                }
+                _ => None,
+            }
+        });
+        let places: Vec<(DateSpan, bool)> = places.collect();
+        let is_open = |pair: &&[(DateSpan, bool)]| {
+            let ((first, counts), (second, other)) = (pair[0], pair[1]);
+            let between = |week: &NaiveDate| first.end < *week && *week < monday_of(second.start);
+            counts != other && !shown.iter().any(between)
+        };
+        let open = places.windows(2).filter(is_open).flatten();
+        open.map(|(span, _)| *span).collect()
     }
 
     fn is_numbered(&self, span: &DateSpan) -> bool {

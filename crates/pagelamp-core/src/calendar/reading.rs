@@ -2518,6 +2518,8 @@ pub(super) mod tests {
                 let places = p.not_shown.iter().map(|what| (what.date, what.end));
                 let weeks = [october, november].map(|week| (Some(week.start), Some(week.end)));
                 assert!(places.eq(weeks), "{off} {shown:?}");
+                let after = ["2026-11-04", "2026-11-18"].map(|on| week(&p, on));
+                assert!(p.not_shown.iter().map(|what| what.week).eq(after));
             }
             // With the week between them: what is left out before it and after it is known, so
             // each of the two is, also where nothing else stands beside one of them.
@@ -2560,6 +2562,81 @@ pub(super) mod tests {
         assert_eq!(breaks(&p), [(october, true), (winter, false)]);
         assert_eq!((open(&p), p.passing), (vec![], true));
         assert_eq!(week(&p, "2027-02-25"), Some(19));
+    }
+
+    /// One number left out, and a day off of the outline's own in another week of the gap: the
+    /// number may be that week's and not the one of the school's week.
+    #[test]
+    fn a_day_off_of_the_outline_may_be_the_week_that_is_left_out() {
+        // Wednesdays from September 9 to December 2 without week 9 (November 4): November 2 is
+        // the Monday of that week.
+        let numbered = |shown: &[usize]| -> String {
+            let row = |at: &usize| {
+                let on = add_days(day("2026-09-07"), 7 * *at as i64).format("%b %-d");
+                let number = at + 1 - usize::from(*at > 8);
+                format!("Week {number} ({on}): {}\n", TOPICS[*at])
+            };
+            shown.iter().map(row).collect()
+        };
+        let (around, all) = ([0, 1, 5, 6, 10, 11, 12], [0, 1, 5, 6, 7, 9, 10, 11, 12]);
+        for own in [
+            "Nov 2: Recess\n",
+            "Nov 2: No class\n",
+            "No class on November 2.\n",
+            "No class on November 4 (holiday).\n",
+        ] {
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{}{own}", numbered(&around)));
+            assert!(!p.passing, "{own}");
+            let place = p
+                .not_shown
+                .iter()
+                .find(|what| what.date == Some(day(SCHOOL_WEEK.0)));
+            let code = place.map(|what| what.code);
+            assert_eq!(
+                code,
+                Some(NotShownCode::WeekAfterBreak),
+                "{own} {:?}",
+                p.not_shown
+            );
+            // The numbers beside it show that the school's week has a class.
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{}{own}", numbered(&all)));
+            assert_eq!(schools_week(&p), None, "{own}");
+        }
+        // A day off whose week has a number, or with a number between it and the school's week,
+        // takes nothing from it; nor does one in that week, or where no number is left out.
+        for (rows, own) in [
+            (
+                "Week 6 (Oct 14): Rain\n",
+                "No class on October 12 (holiday).\n",
+            ),
+            (
+                "Week 7 (Oct 21): Rain\n",
+                "No class on October 12 (holiday).\n",
+            ),
+            ("", "Oct 28: Recess\n"),
+            ("", ""),
+        ] {
+            let text = format!(
+                "{WEDNESDAYS}Week 1 (Sep 9): Rivers\nWeek 2 (Sep 16): Maps\n{rows}\
+                 Week 11 (Nov 25): Roads\nWeek 12 (Dec 2): Harbours\n{own}"
+            );
+            let p = scanned_at_school(&text);
+            assert_eq!((open(&p), p.passing), (vec![], true), "{rows}{own}");
+            assert_eq!(schools_week(&p), Some(false), "{rows}{own}");
+        }
+        let rows = "Week 1 (Sep 9): Rivers\nWeek 13 (Dec 2): Harbours\n";
+        let own = "No class on October 12 (holiday).\n";
+        let p = scanned_at_school(&format!("{WEDNESDAYS}{rows}{own}"));
+        assert_eq!((open(&p), p.passing), (vec![], true));
+        assert_eq!(schools_week(&p), Some(true));
+        // One in the other half of a year has nothing to do with it.
+        let p = scanned_at_school(
+            "First class: September 10, 2026.\nLast class of the fall term: December 3, 2026.\n\
+             First class of the winter term: January 14, 2027.\nLast class: April 8, 2027.\n\
+             Week 1 (Sep 10): Rivers\nNo class on January 21 (holiday).\n",
+        );
+        assert_eq!(schools_week(&p), Some(false));
+        assert!(!open(&p).contains(&NotShownCode::WeekAfterBreak));
     }
 
     /// A row with a number and a date in the school's week is a week with classes, also where the
