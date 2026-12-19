@@ -315,25 +315,30 @@ describe("course dates form v2 — the student's own dates are in the fields", (
 
 describe("course dates form v2 — a calendar PageLamp isn't sure about", () => {
   const IN_DOUBT =
-    "PageLamp isn't sure about this calendar, so the weeks of the courses it is copied to will be estimates too. Check the dates first.";
+    "PageLamp isn't sure about all of these dates. If they match your outline, save them.";
   const COPY_IN_DOUBT =
     "PageLamp isn't sure about these dates, which were copied from another course. If they're right for this one, save them.";
   /** DEM205's calendar is in force there, and its syllabus changed since. */
   const stale = () => createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
 
-  it("says so before copying it, until the dates are saved here", async () => {
+  it("lets its dates be saved as they are: the student's word, here and where they go", async () => {
     const api = stale();
-    const { user } = await openOver(api, LEGACY);
-    const group = await others();
-    expect(within(group).getByText(IN_DOUBT)).toBeInTheDocument();
-    // Saved here with a change, the dates are the student's own word: no doubt to give along.
-    const form = screen.getByRole("form", { name: "Course dates" });
-    const exams = within(form).getByLabelText("End of exams (optional)");
-    await user.clear(exams);
-    expect(within(group).queryByText(IN_DOUBT)).toBeNull();
+    const before = await termOf(api, LEGACY);
+    const { user, form } = await openOver(api, LEGACY);
+    await others();
+    expect(within(form).getByText(IN_DOUBT)).toBeInTheDocument();
+    expect(within(form).queryByText(COPY_IN_DOUBT)).toBeNull();
+    const ticked = within(await others()).getAllByRole("checkbox", { checked: true });
+    expect(ticked.length).toBeGreaterThan(0);
     await user.click(saveButton());
-    await screen.findByText(/^(Saved, and used in|Course dates saved)/);
+    await screen.findByText(/^Saved, and used in/);
     await waitFor(() => expect(screen.queryByText(IN_DOUBT)).toBeNull());
+    expect(await termOf(api, LEGACY)).toMatchObject({
+      anchor_confidence: "high",
+      teaching: before.teaching,
+      breaks: before.breaks,
+    });
+    expect((await termOf(api, UNLABELLED)).anchor_confidence).toBe("high");
   });
 
   it("lets the copy be saved as it is, which settles it", async () => {
@@ -682,7 +687,7 @@ describe("course dates form v2 — also use these dates in", () => {
     const group = await others();
     expect(edited).not.toContainElement(group);
     expect(within(group).getByRole("checkbox", { name: /DEM240H5/ })).toBeChecked();
-    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const accept = vi.spyOn(api, "saveProposalDates");
     const apply = vi.spyOn(api, "applyCourseDatesTo");
     await user.click(within(edited).getByRole("button", { name: "Accept these dates" }));
     expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
@@ -873,7 +878,7 @@ describe("course dates form v2 — what goes wrong", () => {
     await i18n.changeLanguage("en");
   });
 
-  const TOO_LONG = "a break is longer than 3 weeks (5 weeks for a winter break)";
+  const TOO_LONG = "a break is longer than 5 weeks";
 
   it.each([
     [

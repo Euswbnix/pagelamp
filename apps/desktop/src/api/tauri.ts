@@ -128,6 +128,7 @@ export function createTauriApi(): PageLampApi {
     scanCourseCalendar: (courseId) => call("scan_course_calendar", { course: courseId }),
     acceptCalendarProposal: (proposalId, edits) =>
       call("accept_calendar_proposal", { proposalId, edits }),
+    saveProposalDates: (proposalId, dates) => call("save_proposal_dates", { proposalId, dates }),
     acceptPassingProposals: (proposalIds) => call("accept_passing_proposals", { proposalIds }),
     dismissCalendarProposal: (proposalId) => call("dismiss_calendar_proposal", { proposalId }),
     syllabusReadingOffers: () => call("syllabus_reading_offers"),

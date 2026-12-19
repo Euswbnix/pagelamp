@@ -177,6 +177,7 @@
     "breaksNote": "Reading weeks and exam dates can't be set here yet.",
     "ownCalendar": "These dates come from this course's own calendar, which counts its weeks: they can't be changed here. Change that calendar with the {{command}} command.",
     "copiedCalendar": "These dates come from a calendar copied from another course. Saving here replaces that copy, its breaks, week numbers and end of exams included, with the two dates below.",
+    "inDoubt": "{{product}} isn't sure about all of these dates. If they match your outline, save them.",
     "copyInDoubt": "{{product}} isn't sure about these dates, which were copied from another course. If they're right for this one, save them.",
     "copiedCalendarInDoubt": "{{product}} isn't sure about this calendar, which was copied from another course. Check that the week shown is right.",
     "start": "First day of classes",
@@ -219,7 +220,7 @@
     "needsLast": "Set the last day of classes too: the end of exams comes after it.",
     "needsBreakDates": "Set the first and last day of this break (the same day for a one-day break), or remove it.",
     "invalid": "These dates are out of order. Each date must come after the one before it, and no break can end before it starts.",
-    "refused": "These dates can't be saved as they are. A course lasts at most 36 weeks. Every break lies inside it and lasts at most 3 weeks (5 for a winter break), and at most 4 breaks have 3 or more weekdays. The end of exams comes at most 8 weeks after the last day of classes."
+    "refused": "These dates can't be saved as they are. A course lasts at most 36 weeks. Every break lies inside it and lasts at most 5 weeks, and at most 4 breaks have 3 or more weekdays. The end of exams comes at most 12 weeks after the last day of classes."
   },
   "groups": {
     "current": "Current",

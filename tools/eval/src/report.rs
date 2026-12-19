@@ -459,6 +459,14 @@ fn checks(record: &RunRecord) -> Vec<(String, u32)> {
         };
         fired.push((check.to_string(), 1));
     }
+    for what in &proposal.not_shown {
+        let code = serde_json::to_value(what.code).unwrap_or_default();
+        let check = format!(
+            "Not shown by the materials: {}",
+            code.as_str().unwrap_or("?")
+        );
+        fired.push((check, 1));
+    }
     let choices = proposal
         .dates
         .iter()
@@ -869,8 +877,8 @@ fn field_table(out: &mut String, report: &Report) {
          \"Invented\" is of the proposals for outlines that don't state the field; \"extra\" \
          counts what proposals held beyond what the other outlines state, one by one. Week \
          numbers are scored where dated schedule rows tell them: elsewhere PageLamp counts by \
-         itself whatever the model answers. The exception is year-prose (†), where PageLamp \
-         counts wrongly: a perfect answer gets one wrong number there.\n\n",
+         itself whatever the model answers. The exception is year-prose: it tests that the \
+         winter half goes on from the fall's count.\n\n",
     );
 }
 

@@ -11,7 +11,7 @@
 
 use chrono::NaiveDate;
 
-use super::{BreakKind, CalendarBreak, CoursePhase, TeachingSegment, TermResolution};
+use super::{BreakKind, CalendarBreak, CoursePhase, DateSpan, TeachingSegment, TermResolution};
 use crate::dates::{add_days, days_between, monday_of, week_one_monday};
 use crate::model::Confidence;
 
@@ -107,7 +107,12 @@ pub(crate) fn phase_on(
     let segments = &term.teaching;
     for (index, segment) in segments.iter().enumerate() {
         let next = segments.get(index + 1);
-        let in_segment = segment.last_class.is_none_or(|last| today <= last);
+        let in_segment = match (segment.last_class, next) {
+            (Some(last), _) => today <= last,
+            // Not known: up to the next one's first week, as the weeks are counted.
+            (None, Some(next)) => today < week_one_monday(next.first_class),
+            (None, None) => true,
+        };
         if in_segment {
             return inside_segment(term, segment, confidence, today, full_year);
         }
@@ -258,13 +263,16 @@ pub fn skips_a_week(b: &CalendarBreak) -> bool {
 
 /// The break that makes the week starting `monday` a break week, if any.
 fn break_of_week(breaks: &[CalendarBreak], monday: NaiveDate) -> Option<&CalendarBreak> {
-    breaks.iter().find(|b| {
-        (0..5)
-            .map(|i| add_days(monday, i))
-            .filter(|day| b.span.contains(*day))
-            .count() as u32
-            >= BREAK_WEEKDAYS
-    })
+    breaks.iter().find(|b| makes_break_week(&b.span, monday))
+}
+
+/// Whether `span` takes enough weekdays of the week starting `monday` to make it a break week.
+pub(crate) fn makes_break_week(span: &DateSpan, monday: NaiveDate) -> bool {
+    (0..5)
+        .map(|i| add_days(monday, i))
+        .filter(|day| span.contains(*day))
+        .count() as u32
+        >= BREAK_WEEKDAYS
 }
 
 /// The teaching week that `date` falls in, by the resolution's segments (None outside them or
@@ -284,7 +292,7 @@ pub fn teaching_week_on(term: &TermResolution, date: NaiveDate) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::term::{DateSpan, TermAnchorSource};
+    use crate::term::TermAnchorSource;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
@@ -319,6 +327,21 @@ mod tests {
         let before = phase(&t, date(2026, 9, 6));
         assert_eq!(before.phase, CoursePhase::NotStarted);
         assert_eq!(before.starts_on, Some(date(2026, 9, 10)));
+    }
+
+    /// A first half whose last class nobody stated lasts until the second one starts.
+    #[test]
+    fn a_half_without_a_last_class_ends_where_the_next_one_starts() {
+        let mut t = term(date(2026, 9, 8), None);
+        t.teaching.push(TeachingSegment {
+            first_class: date(2027, 1, 11),
+            last_class: Some(date(2027, 4, 9)),
+            first_week_number: 1,
+        });
+        assert_eq!(phase(&t, date(2026, 10, 6)).week, Some(5));
+        assert_eq!(phase(&t, date(2027, 1, 12)).week, Some(1));
+        assert_eq!(phase(&t, date(2027, 2, 2)).week, Some(4));
+        assert_eq!(phase(&t, date(2027, 4, 20)).phase, CoursePhase::ExamPeriod);
     }
 
     /// CAL-9 `end_only_anchor_gives_exam_period`: a plausible end and no exam dates.

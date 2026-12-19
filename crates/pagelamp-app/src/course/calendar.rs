@@ -96,7 +96,9 @@ pub struct CalendarRunOutcome {
     pub course_id: String,
     /// The proposal the run made; `None` when it was blocked, failed, stopped or found no dates.
     pub proposal_id: Option<i64>,
-    /// The proposal has no conflicts and isn't low quality (`accept_passing_proposals`).
+    /// Its materials show every date, and nothing is left to choose
+    /// (`CalendarProposal::passing`): it can be ticked in the list, once the student has compared
+    /// its dates with the outline.
     pub passing: bool,
     /// The gate stopped this course (each course is gated on its own).
     pub blocked: Option<BlockReason>,
@@ -284,22 +286,72 @@ impl App {
         self.calendar_view(&store, &course, AsOf::now_local())
     }
 
-    /// Accept a proposal, optionally with the student's edits and conflict choices (as the
-    /// dates form). The calendar in force becomes superseded, and the course's dates are no
-    /// longer ones copied from another course.
+    /// "These dates are right": the calendar in force, as it is, becomes the student's own, so
+    /// its weeks no longer count as an estimate (`AcceptedCalendar::in_doubt`). One that isn't
+    /// in doubt stays as it is; `NotFound` without one.
+    pub fn confirm_course_calendar(&self, course: &str) -> Result<CourseCalendarView> {
+        let store = self.write_store()?;
+        let course = store.resolve_course_with(course, true)?;
+        let Some(row) = store.accepted_calendar(&course.id)? else {
+            return Err(AppError::new(
+                AppErrorKind::NotFound,
+                format!("{} has no calendar to confirm.", course.display_name()),
+            ));
+        };
+        if row.in_doubt(&store.calendar_staleness(&row)?) {
+            store.in_transaction(|store| {
+                store.set_student_calendar(&course.id, Some(&row.calendar), Utc::now())?;
+                super::session::forget_copied(store, &course.id)?;
+                super::set_dates_confirmed(store, &course.id, true)
+            })?;
+        }
+        self.calendar_view(&store, &course, AsOf::now_local())
+    }
+
+    /// Accept a proposal, optionally with the student's answers to its questions (as the dates
+    /// form; the proposal's own dates are the same as none, and a last class it doesn't have may
+    /// stay open). What its materials don't show stays in doubt. The calendar in force becomes
+    /// superseded, and the course's dates are no longer ones copied from another course.
     pub fn accept_calendar_proposal(
         &self,
         proposal_id: i64,
         edits: Option<CourseDatesInput>,
     ) -> Result<CourseCalendarView> {
+        self.accept(proposal_id, edits, false)
+    }
+
+    /// Accept a proposal with the dates the student saved in the form it fills in, changed or
+    /// not: they are the student's own, so nothing about them is in doubt.
+    pub fn save_proposal_dates(
+        &self,
+        proposal_id: i64,
+        dates: CourseDatesInput,
+    ) -> Result<CourseCalendarView> {
+        self.accept(proposal_id, Some(dates), true)
+    }
+
+    fn accept(
+        &self,
+        proposal_id: i64,
+        edits: Option<CourseDatesInput>,
+        own: bool,
+    ) -> Result<CourseCalendarView> {
         let store = self.write_store()?;
         let row = pending(&store, proposal_id)?;
         let edited = edits
-            .as_ref()
-            .map(CourseDatesInput::to_calendar)
+            .filter(|edits| !edits.is_of(&row.calendar))
+            .map(|edits| edits.with_choices(&row.calendar))
             .transpose()?
             .map(|calendar| (calendar, row.dates.clone()));
         let accepted = store.in_transaction(|store| {
+            if own {
+                let settled = CalendarChecks {
+                    not_shown: Vec::new(),
+                    disagrees_with_notes: false,
+                    ..row.checks.clone()
+                };
+                store.set_calendar_checks(proposal_id, &settled)?;
+            }
             let accepted = store.accept_calendar_proposal(proposal_id, edited, Utc::now())?;
             super::session::forget_copied(store, &accepted.course_id)?;
             super::set_dates_confirmed(store, &accepted.course_id, true)?;
@@ -309,8 +361,9 @@ impl App {
         self.calendar_view(&store, &course, AsOf::now_local())
     }
 
-    /// Accept several proposals that have no conflicts and aren't low quality; `Invalid`
-    /// (accepting none) if one of them isn't passing.
+    /// Accept the proposals the student ticked after comparing them with their outlines. Only
+    /// ones whose materials show every date (`CalendarProposal::passing`) can be ticked:
+    /// `Invalid` (accepting none) if one of them isn't passing.
     pub fn accept_passing_proposals(
         &self,
         proposal_ids: Vec<i64>,
@@ -321,7 +374,7 @@ impl App {
                 if !pending(&store, *id)?.checks.passing {
                     return Err(AppError::new(
                         AppErrorKind::Invalid,
-                        "This proposal has conflicts to choose between first.",
+                        "This proposal has to be compared with the outline first.",
                     ));
                 }
             }
@@ -870,9 +923,10 @@ fn reading_allowed(
 }
 
 /// The deterministic scan of one course (§7.2). Nothing new → `None`: the student dismissed a
-/// scan of these materials, or the calendar in force came from them or says the same. The
-/// student's own "Scan" returns a waiting scan proposal of the same materials again;
-/// `automatic` (after a sync) doesn't.
+/// scan of these materials, or the calendar in force came from them or says the same. While a
+/// scan proposal of the same materials waits, it stays as long as the scan finds the same (the
+/// student's own "Scan" returns it again; `automatic`, after a sync, doesn't); what an earlier
+/// version of the scan found is replaced.
 fn scan_course(
     store: &Store,
     course: &Course,
@@ -892,18 +946,41 @@ fn scan_course(
         .calendar_proposals(&course.id)?
         .into_iter()
         .find(|row| row.origin == CalendarOrigin::Scan && row.fingerprint == fingerprint);
-    if let Some(row) = waiting {
-        return Ok((!automatic).then(|| proposal_of(row)));
-    }
     let current = store.accepted_calendar(&course.id)?;
-    if current
-        .as_ref()
-        .is_some_and(|row| row.fingerprint == fingerprint)
+    if waiting.is_none()
+        && current
+            .as_ref()
+            .is_some_and(|row| row.fingerprint == fingerprint)
+    {
+        return Ok(None);
+    }
+    // Accepted once, and the student's own dates are in force since: not offered again by
+    // itself (a scan the student asks for still says what it finds).
+    if automatic
+        && waiting.is_none()
+        && current.as_ref().is_some_and(CalendarRow::is_students_own)
+        && store.calendar_fingerprint_accepted(&course.id, CalendarOrigin::Scan, &fingerprint)?
     {
         return Ok(None);
     }
     let current = current.map(|row| row.calendar);
-    let Some(assembled) = inputs.scan(current.as_ref()) else {
+    let found = inputs.scan(current.as_ref());
+    if let Some(mut row) = waiting {
+        match &found {
+            None => return Ok((!automatic).then(|| proposal_of(row))),
+            // The same dates: the proposal the student may be looking at stays, with what is
+            // known about it now.
+            Some(found) if row.calendar == found.calendar && row.dates == found.dates => {
+                if !finds_the_same(&row, found) {
+                    row.checks = checks_of(found);
+                    store.set_calendar_checks(row.id, &row.checks)?;
+                }
+                return Ok((!automatic).then(|| proposal_of(row)));
+            }
+            Some(_) => {}
+        }
+    }
+    let Some(assembled) = found else {
         return Ok(None);
     };
     if current.as_ref() == Some(&assembled.calendar) {
@@ -956,10 +1033,20 @@ enum Ending {
     Proposal(i64),
 }
 
+/// Whether a scan that found the waiting row's dates says the same about them. (Today's week
+/// and the changes to the calendar in force differ from day to day.)
+fn finds_the_same(row: &CalendarRow, found: &Assembled) -> bool {
+    let checks = &row.checks;
+    checks.conflicts == found.conflicts
+        && checks.not_shown == found.not_shown
+        && checks.passing == found.passing
+}
+
 /// The checks a proposal is stored with.
 fn checks_of(assembled: &Assembled) -> CalendarChecks {
     CalendarChecks {
         conflicts: assembled.conflicts.clone(),
+        not_shown: assembled.not_shown.clone(),
         dropped: assembled.dropped.clone(),
         low_quality: assembled.low_quality,
         passing: assembled.passing,
@@ -989,6 +1076,7 @@ fn proposal_of(row: CalendarRow) -> CalendarProposal {
         calendar: row.calendar,
         dates: row.dates,
         conflicts: row.checks.conflicts,
+        not_shown: row.checks.not_shown,
         dropped: row.checks.dropped,
         low_quality: row.checks.low_quality,
         passing: row.checks.passing,
@@ -1004,6 +1092,7 @@ fn proposal_of(row: CalendarRow) -> CalendarProposal {
 fn accepted_of(row: CalendarRow, staleness: Staleness) -> AcceptedCalendar {
     let ai_label = ai_label_of(&row);
     AcceptedCalendar {
+        in_doubt: row.in_doubt(&staleness),
         id: row.id,
         origin: row.origin,
         calendar: row.calendar,
