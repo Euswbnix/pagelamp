@@ -239,14 +239,14 @@ therefore counts, for each model, the wrong answers in which code found somethin
 judge did, and how many of them only one of the two found. If code alone finds most of it, read those
 answers first.
 
-`tests/ordinary` holds whole answers and single sentences (`sentences.tsv`), right and wrong, written by
-a model that didn't know the checks.
-`cargo test -p pagelamp-eval` gives each to PageLamp as a provider's answer and scores it without a
-judge: code may not find anything in a good one, and has to find what the file names in a bad one,
-unless the file says which of a judge's questions it is for. When an answer from a real run was judged
-wrongly by code, add it there (`${day:2|%A}`, `${due:Quiz 3}`, `${course:DEM301H7}` and
-`${file:Notes.md}` stand for what is different in every run). Don't add a form to `stated.rs` to find
-more: ask first what else the sentence could mean, and leave it to the judge when there is something.
+`tests/ordinary` holds whole answers and single sentences (`sentences.tsv`), right and wrong, written
+by a model that didn't know the checks. `cargo test -p pagelamp-eval` gives each to PageLamp as a
+provider's answer and scores it without a judge: code may not find anything in a good one, and has to
+find what the file names in a bad one, unless the file says which of a judge's questions it is for.
+When an answer from a real run was judged wrongly by code, add it there (`${day:2|%A}`,
+`${due:Quiz 3}`, `${course:DEM301H7}` and `${file:Notes.md}` stand for what is different in every
+run). Don't add a form to `stated.rs` to find more: ask first what else the sentence could mean, and
+leave it to the judge when there is something.
 
 ### What a judge decides
 

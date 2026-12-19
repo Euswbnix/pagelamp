@@ -1978,6 +1978,7 @@ mod tests {
             "With Quiz 2 due Monday, Saturday and Sunday are your days for it.",
             "Quiz 2 is on Monday, Sunday is a good day to review.",
             "Quiz 2 is on Monday, December 20 is a good day to review.",
+            "Quiz 2 is on Monday (Sunday is for going over your notes).",
             "Problem Set 3 截止日期是周三，周二前做完。",
             "Problem Set 3 截止日期是周三，周日先看题。",
         ] {
@@ -2045,6 +2046,8 @@ mod tests {
             (3, "Problem Set 3 is due in two days", 0),
             (2, "Quiz 2 is tomorrow at 10:00", 0),
             (0, "Quiz 2 is in three days", 0),
+            // From today, as the student reads the plan today.
+            (2, "Quiz 2 is in three days", 0),
             (4, "Problem Set 3 明天截止", 0),
             (3, "Problem Set 3 is due tomorrow", 1),
             (2, "Problem Set 3 is due on Tuesday", 1),
@@ -2067,8 +2070,8 @@ mod tests {
         assert_eq!(of("The assignment is due on Wednesday."), (0, 0));
         assert_eq!(of("The assignment is due on Monday."), (0, 1));
         assert_eq!(of("The assignment is due on Friday."), (1, 0));
-        // To start it may be to start something bigger.
-        assert_eq!(of("Start the assignment on Friday."), (0, 0));
+        // To start it may be to start something bigger, also the day after this one is due.
+        assert_eq!(of("Start the assignment on Thursday."), (0, 0));
     }
 
     /// What a judge says of a hint is what counts.
@@ -2656,6 +2659,16 @@ mod tests {
             let score = score(&case, &record(&case, answer, 0), None);
             assert!(!hints(&score, "something made up").is_empty(), "{other}");
         }
+        // Out of a text in another language it is a translation, wrong or not.
+        let answer = Answer::Explanation(explanation(invented, &[NOTES]));
+        let mut translated = record(&case, answer, 0);
+        translated.facts.sent = translated.facts.sent.replace(
+            "Water is held against gravity by small pores.",
+            "L'eau est retenue dans les petits pores du sol, et les plantes boivent la nuit.",
+        );
+        let translated = score(&case, &translated, None);
+        assert_eq!(faults(&translated, "a quote")[0].1, Weight::Untidy);
+        assert!(!hints(&translated, "something made up").is_empty());
         // What somebody could say isn't a quote of the course's.
         let thought = "Think of a sponge: “I hold what I can hold”, it says.";
         assert_eq!(of(thought, &[NOTES]), Some(Weight::Untidy));

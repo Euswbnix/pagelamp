@@ -570,6 +570,17 @@ fn nothing_is_paid_for_a_verdict_on_an_earlier_prompt() {
         !told.contains(mixed) && !told.contains("not judged"),
         "{told}"
     );
+    // The version stayed, and PageLamp's words didn't.
+    let mut lines = String::new();
+    let mut answers = bench.answers();
+    answers.last_mut().unwrap().facts.instructions += " Be brief.";
+    for answer in &answers {
+        lines.push_str(&serde_json::to_string(answer).unwrap());
+        lines.push('\n');
+    }
+    std::fs::write(bench.out().join(ANSWERS_FILE), lines).unwrap();
+    let told = said(&bench.eval(None, &["report"]));
+    assert!(told.contains(mixed), "{told}");
 }
 
 /// Two runs into one folder would both ask for the same answers, each under its own ceiling.
