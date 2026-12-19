@@ -5331,6 +5331,49 @@ mod tests {
         }
     }
 
+    /// A second announcement that is changed to say it too repeats it as well, also when the outline
+    /// says something else that is new.
+    #[test]
+    fn another_note_that_repeats_a_dismissed_day_is_no_news() {
+        let exams = "The exam period is December 11-22, 2026.";
+        let hours = "Office hours: Mondays.";
+        let (store, course) = demo();
+        outline(&store, BARE);
+        announce(&store, "2", hours, "2026-09-02");
+        accept(&store, after_a_sync(&store, &course)[0].id);
+        announce(&store, "1", exams, "2026-09-03");
+        let card = after_a_sync(&store, &course).remove(0);
+        let read = store.calendar_row(card.id).unwrap().unwrap().manifest;
+        assert!(
+            read.iter()
+                .any(|m| m.material_id.ends_with("/announcement/2"))
+        );
+        dismiss(&store, card.id);
+        announce(&store, "2", &format!("{hours} {exams}"), "2026-09-02");
+        outline(&store, &format!("{BARE}{hours}\n"));
+        assert!(after_a_sync(&store, &course).is_empty());
+        assert_eq!(own_scan(&store, &course), None);
+    }
+
+    /// The dates in force have a day from a note, and the student has dismissed a card with another
+    /// one. The outline that now says the day in force gives no reason to ask about the other.
+    #[test]
+    fn an_outline_that_takes_over_a_day_in_force_is_no_news() {
+        let exams = "The exam period is December 11-22, 2026.";
+        for (in_force, dismissed) in [(exams, A_WEEK), (A_WEEK, exams)] {
+            let (store, course) = demo();
+            outline(&store, BARE);
+            announce(&store, "1", in_force, "2026-09-02");
+            accept(&store, after_a_sync(&store, &course)[0].id);
+            announce(&store, "2", dismissed, "2026-09-03");
+            let card = after_a_sync(&store, &course).remove(0);
+            dismiss(&store, card.id);
+            outline(&store, &format!("{BARE}{in_force}\n"));
+            assert!(after_a_sync(&store, &course).is_empty(), "{in_force}");
+            assert_eq!(own_scan(&store, &course), None, "{in_force}");
+        }
+    }
+
     /// The question of a dismissed card has the row of a week among its options. The row is there
     /// with its number and its day, whatever its topic is now.
     #[test]
