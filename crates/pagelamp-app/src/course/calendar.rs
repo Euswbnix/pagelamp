@@ -5355,6 +5355,22 @@ mod tests {
         assert_eq!(own_scan(&store, &course), None);
     }
 
+    /// So does a file that is new.
+    #[test]
+    fn a_new_file_that_repeats_a_dismissed_day_is_no_news() {
+        let exams = "The exam period is December 11-22, 2026.";
+        let (store, course) = demo();
+        outline(&store, BARE);
+        accept(&store, after_a_sync(&store, &course)[0].id);
+        announce(&store, "1", exams, "2026-09-03");
+        dismiss(&store, after_a_sync(&store, &course)[0].id);
+        let (kind, title) = (MaterialKind::File, "Key dates.pdf");
+        put(&store, "file/dates", kind, title, exams, "2026-09-18");
+        outline(&store, &format!("{BARE}Office hours: Mondays.\n"));
+        assert!(after_a_sync(&store, &course).is_empty());
+        assert_eq!(own_scan(&store, &course), None);
+    }
+
     /// The dates in force have a day from a note, and the student has dismissed a card with another
     /// one. The outline that now says the day in force gives no reason to ask about the other.
     #[test]
@@ -5445,6 +5461,26 @@ mod tests {
         file(&store, &rows("tba"));
         dismiss(&store, after_a_sync(&store, &course)[0].id);
         file(&store, &rows("Stones"));
+        assert!(after_a_sync(&store, &course).is_empty());
+        assert_eq!(own_scan(&store, &course), None);
+    }
+
+    /// Who accepted one of the two has that one. The other may go.
+    #[test]
+    fn the_other_day_of_an_accepted_question_may_go() {
+        let file = |store: &Store, text: &str| {
+            let (kind, title) = (MaterialKind::File, "Course schedule.pdf");
+            put(store, "file/schedule", kind, title, text, "2026-09-18");
+        };
+        let (store, course) = demo();
+        let week = "Reading week: October 26-30, 2026 (no classes).";
+        outline(&store, &format!("{BARE}{week}\n"));
+        file(&store, &format!("{A_WEEK}\nEssay 1 is about rocks."));
+        let card = after_a_sync(&store, &course).remove(0);
+        assert!(card.checks.conflicts.iter().any(|c| c.options.len() == 2));
+        let in_force = accept(&store, card.id);
+        assert!(has_the_schools_week(&in_force.calendar));
+        file(&store, "Essay 1 is about rocks.");
         assert!(after_a_sync(&store, &course).is_empty());
         assert_eq!(own_scan(&store, &course), None);
     }

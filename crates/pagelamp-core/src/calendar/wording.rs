@@ -1836,6 +1836,7 @@ mod tests {
             "釉料；討論課暫停",
             "釉料；上机课程取消",
             // Another week, or one day.
+            "Holidays, feasts and glazes",
             "Reading week is next week",
             "Reading week, next week",
             "Next week: reading week",
