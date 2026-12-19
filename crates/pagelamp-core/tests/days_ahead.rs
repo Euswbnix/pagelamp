@@ -821,6 +821,11 @@ fn dates_that_are_hardly_known_are_not_told() {
     for day in days {
         assert!(told_on(&store, day).contains(last), "{day}");
     }
+    let in_plan = |store: &Store| {
+        let told = plan(store, 14, at(date(days[0]), "09:00"));
+        new_weeks(&told).concat()
+    };
+    assert!(in_plan(&store).ends_with("(from Monday, 2026-12-07)"));
     let slides = |week: u32, posted: &str| MaterialUpsert {
         id: format!("{SOURCE}/course/DEMO101/file/week-{week}.pdf"),
         course_id: course_id("DEMO101"),
@@ -841,6 +846,7 @@ fn dates_that_are_hardly_known_are_not_told() {
         assert_eq!(confidence, Confidence::Low, "{day}");
         assert_eq!(told_on(&store, day), "Phase: teaching", "{day}");
     }
+    assert!(in_plan(&store).ends_with("] none"));
 }
 
 /// A plan is told the same for the days it covers, the last of them included.

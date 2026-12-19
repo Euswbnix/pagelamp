@@ -403,6 +403,38 @@ async fn the_last_review_is_the_day_before_the_quiz() {
     }
 }
 
+/// The task for materials that aren't there yet comes without a course. In a plan of one course it
+/// is shown as that course's.
+#[tokio::test]
+async fn a_task_for_new_materials_gets_the_plan_s_only_course() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&json!({"tasks": [
+            task(None, "read", "Go through the new materials", &[], 20),
+            task(None, "practice", "Solve problems from each course", &[], 20),
+        ]})))
+        .mount(&server)
+        .await;
+    let one = Some(course_id("101"));
+    for (codes, of_the_reading) in [(&["DEMO101"][..], one), (&["DEMO101", "DEMO202"], None)] {
+        let request = StudyPlanRequest {
+            courses: codes.iter().map(ToString::to_string).collect(),
+            horizon_days: Some(21),
+            ..StudyPlanRequest::default()
+        };
+        let draft = app.generate_study_plan(request, "plan", |_| {}).await;
+        let items = draft.unwrap().plan.items;
+        let course_of = |title: &str| {
+            let mut items = items.iter();
+            items.find(|i| i.title == title).unwrap().course_id.clone()
+        };
+        assert_eq!(course_of("Go through the new materials"), of_the_reading);
+        assert_eq!(course_of("Solve problems from each course"), None);
+    }
+}
+
 /// Removing a source takes the tasks of its hidden and removed courses out of the saved plans. A
 /// draft with such a course goes too: accepted later, it would bring them back, and nothing would
 /// say any more that they are withheld.

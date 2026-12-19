@@ -5491,6 +5491,7 @@ mod tests {
         for goes in [
             "Solve Assignment 3 on your own (answers: B, C, D) || Due Friday.",
             "Solve Assignment 3 on your own (answers B, C, D)",
+            "Solve Assignment 3 on your own (answers: true, false, true)",
             "Solve Assignment 3 on your own [solutions: x = 4, y = 2]",
             "Solve Assignment 3 on your own – answers: B, C, D",
             "Solve Assignment 3 on your own — answers: B, C, D",
