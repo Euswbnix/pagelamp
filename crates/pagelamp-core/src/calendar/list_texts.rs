@@ -824,6 +824,23 @@ fn a_models_order_of_the_rows_changes_nothing() {
     }
 }
 
+/// A model may give a point without a day too: its number isn't a later week of the course.
+#[test]
+fn a_models_point_without_a_day_is_no_later_week() {
+    let table = schedule("2026-09-09", FORMS[1]);
+    let points = list("2026-09-11", &[1, 5, 9, 13], "Grelbin {n}", FORMS[2]);
+    let last = "- Week 14: Grelbin 5";
+    let text = format!("DEMO101 Demo, Fall 2026\n{EXAMS}{table}\n{points}{last}\n");
+    let inputs = inputs(&[("outline", &text)], FALL);
+    let mut answer = scan::scan(&inputs.sources);
+    let mut row = answer.weeks.last().unwrap().clone();
+    (row.week, row.starts_on, row.quote) = (14, None, last.to_string());
+    answer.weeks.retain(|row| row.week != 14);
+    answer.weeks.push(row);
+    let found = result(inputs.propose(&answer, &inputs.sources, None).ok());
+    assert_eq!(found, WEDNESDAYS);
+}
+
 /// Two readers that give the same rows: an odd one that stands apart isn't the schedule's for
 /// that, though one of them has it.
 #[test]
