@@ -142,8 +142,8 @@ again.
 ## When to run it
 
 The outlines are for the school year 2026-27. PageLamp drops dates that are too far from today, so the
-whole set can be read from November 2026 to May 2027. Outside of that the tool says so and doesn't
-start. With `--only` you can still read the outlines that fit.
+whole set can be read from November 8, 2026 to the end of May 2027. Outside of that the tool says so
+and doesn't start. With `--only` you can still read the outlines that fit.
 
 ## What it can't tell
 
@@ -158,10 +158,10 @@ start. With `--only` you can still read the outlines that fit.
 ## Adding an outline
 
 Make a folder in `tests/outlines` with a `truth.toml` and a `course` folder (what a student's course
-folder would hold). Copy a similar one. Invent everything: no real course, school or person. Every
-date needs the exact words it comes from, and everything the outline doesn't say goes under
-`not_stated`. Where a schedule gives its weeks' dates, say which week the first class is in
-(`first_week`) and whether a break has a number (`numbered`); elsewhere PageLamp counts the weeks by
-itself, and they aren't scored (but for `year-prose`, which tests that the winter half goes on from the
-fall's count). `cargo test -p pagelamp-eval` checks that the words are really in the text PageLamp
-reads, and that a perfect answer would be right.
+folder would hold). Copy a similar one. Invent everything: no real course, school or person, and no
+address but one that ends in `.example`. Every date needs the exact words it comes from, and
+everything the outline doesn't say goes under `not_stated`. Where a schedule gives its weeks' dates,
+say which week the first class is in (`first_week`) and whether a break has a number (`numbered`);
+elsewhere PageLamp counts the weeks by itself, and they aren't scored (but for `year-prose`, which
+tests that the winter half goes on from the fall's count). `cargo test -p pagelamp-eval` checks that
+the words are really in the text PageLamp reads, and that a perfect answer would be right.

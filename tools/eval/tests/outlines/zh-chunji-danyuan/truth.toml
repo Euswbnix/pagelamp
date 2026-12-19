@@ -1,0 +1,25 @@
+about = "Simplified Chinese: questions and answers instead of a schedule, a spring term, two holidays, units without dates"
+tags = ["prose", "chinese", "winter", "holiday", "no_year"]
+folder = "DEM336 茶与日常生活"
+expected = "proposal"
+
+# Must not be proposed, or is easily taken wrong: The five units have no dates, so there are no weeks to propose. The final exam is in the exam period, its day isn't known. The sports day is no break (classes go on).
+not_stated = ["final_exam", "weeks"]
+stated_term = { text = "2026—2027学年第二学期", quote = "2026—2027学年第二学期" }
+exam_period = { start = "2027-06-21", end = "2027-07-02", quote = "考试周（6月21日至7月2日）" }
+
+[[segment]]
+first_class = { date = "2027-03-01", quote = "本课3月1日（星期一）开始" }
+last_class = { date = "2027-06-18", quote = "6月18日（星期五）结束" }
+
+[[break]]
+label = "清明节"
+start = "2027-04-05"
+end = "2027-04-05"
+quote = "4月5日（星期一）清明节，停课一次"
+
+[[break]]
+label = "劳动节"
+start = "2027-04-30"
+end = "2027-05-04"
+quote = "4月30日（星期五）至5月4日（星期二）劳动节调休，停课两次"

@@ -1,0 +1,98 @@
+# What must not be proposed, or is easy to get wrong:
+# - anything from section 5.3, which is headed Fall 2025: 9 September, 2 December, 27 to 31 October, 6 to 19 December, 10 November
+# - those days moved into 2026: 9 September 2026 is a Wednesday, and the course meets on Tuesdays
+# - 'Tuesday, October 14' in section 5.1 is last year's too (in 2026 the Tuesday is 13 October, week 6)
+# - a date for the final exam: the exam office publishes it
+
+about = "This year's outline, but the part with the deadlines still has last year's dates"
+tags = ["week_list", "last_year"]
+folder = "DEM268H7 Introduction to Counting"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+stated_term = { text = "Fall 2026", quote = "Fall 2026 · Tuesdays, 2 to 5 pm" }
+exam_period = { start = "2026-12-10", end = "2026-12-21", quote = "the exam period, December 10 to December 21, 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "We start on Tuesday, September 8, 2026" }
+last_class = { date = "2026-12-01", quote = "our last class is on Tuesday,\nDecember 1, 2026" }
+first_week = 1
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "There is no class in reading week, October 26 to October 30, 2026"
+
+[[week]]
+week = 1
+date = "2026-09-08"
+topic = "Tally marks"
+quote = "Week 1 · September 8 · Tally marks"
+
+[[week]]
+week = 2
+date = "2026-09-15"
+topic = "Counting by sampling"
+quote = "Week 2 · September 15 · Counting by sampling"
+
+[[week]]
+week = 3
+date = "2026-09-22"
+topic = "Fish in a lake"
+quote = "Week 3 · September 22 · Fish in a lake"
+
+[[week]]
+week = 4
+date = "2026-09-29"
+topic = "The census taker at the door"
+quote = "Week 4 · September 29 · The census taker at the door"
+
+[[week]]
+week = 5
+date = "2026-10-06"
+topic = "What is a household?"
+quote = "Week 5 · October 6 · What is a household?"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+topic = "Crowds"
+quote = "Week 6 · October 13 · Crowds"
+
+[[week]]
+week = 7
+date = "2026-10-20"
+topic = "Midterm test"
+quote = "Week 7 · October 20 · Midterm test"
+
+[[week]]
+week = 8
+date = "2026-11-03"
+topic = "Counting the dead"
+quote = "Week 8 · November 3 · Counting the dead"
+
+[[week]]
+week = 9
+date = "2026-11-10"
+topic = "Words"
+quote = "Week 9 · November 10 · Words"
+
+[[week]]
+week = 10
+date = "2026-11-17"
+topic = "Votes"
+quote = "Week 10 · November 17 · Votes"
+
+[[week]]
+week = 11
+date = "2026-11-24"
+topic = "Counting by machine"
+quote = "Week 11 · November 24 · Counting by machine"
+
+[[week]]
+week = 12
+date = "2026-12-01"
+topic = "What can't be counted"
+quote = "Week 12 · December 1 · What can't be counted"
