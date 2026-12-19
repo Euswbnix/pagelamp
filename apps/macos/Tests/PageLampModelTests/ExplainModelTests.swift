@@ -216,6 +216,35 @@ struct InlineMarkdownTests {
         #expect(InlineMarkdown.runs("2 * 3 * 4") == [.init("2 * 3 * 4", .plain)])
         #expect(InlineMarkdown.runs("").isEmpty)
     }
+
+    @Test("the signs of a formula stay (the Tauri app's cases)", arguments: [
+        "With 200 people, 0.5*200 = 100 fall below and 0.25*200 = 50 above.",
+        "x**2 + y**2",
+        "2*w*h and (a*b) + (c*d)",
+        "0.5*(a+b)*c",
+        "2*π*r + x²*y + 10%*z",
+        "3*-2 and 2*√n*k",
+    ])
+    func signs(formula: String) {
+        #expect(InlineMarkdown.runs(formula) == [.init(formula, .plain)])
+    }
+
+    @Test("what stands beside a formula or between Chinese characters is still styled (the Tauri app's cases)")
+    func besideSigns() {
+        #expect(InlineMarkdown.runs("这是*重点*，**2*3** 写成 `0.5*200`，x**2 的**平方**。") == [
+            .init("这是", .plain), .init("重点", .emphasis), .init("，", .plain), .init("2*3", .strong),
+            .init(" 写成 ", .plain), .init("0.5*200", .code), .init("，x**2 的", .plain), .init("平方", .strong),
+            .init("。", .plain),
+        ])
+        #expect(InlineMarkdown.runs("So 2*3 = 6, *the product*, and **x** is 6.") == [
+            .init("So 2*3 = 6, ", .plain), .init("the product", .emphasis), .init(", and ", .plain),
+            .init("x", .strong), .init(" is 6.", .plain),
+        ])
+        #expect(InlineMarkdown.runs("**Root**s and *leaf*s, **stem**s.") == [
+            .init("Root", .strong), .init("s and ", .plain), .init("leaf", .emphasis), .init("s, ", .plain),
+            .init("stem", .strong), .init("s.", .plain),
+        ])
+    }
 }
 
 @Suite("Course sections")
