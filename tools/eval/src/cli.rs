@@ -345,14 +345,18 @@ pub async fn execute(
     let out = &args.settings.out;
     let has = |file: &str| out.join(file).exists();
     let (readings, answers) = (has(run::RUNS_FILE), has(generation::run::ANSWERS_FILE));
-    if args.command == Command::Run
-        && if args.features.is_empty() {
-            answers
-        } else {
-            readings
-        }
-    {
+    let other_kind = match args.command {
+        Command::Run if args.features.is_empty() => answers,
+        Command::Run => readings,
+        // (Its report would be one on nothing, in place of the folder's own.)
+        Command::Report => !args.features.is_empty() && readings && !answers,
+        Command::Estimate | Command::Help => false,
+    };
+    if other_kind {
         bail!("that folder has results of the other kind: choose another one for these");
+    }
+    if args.command == Command::Report && !args.features.is_empty() && !answers {
+        bail!("that folder has no answers to report on");
     }
     if !args.features.is_empty() || (args.command == Command::Report && answers && !readings) {
         return written(&args, key, say).await;

@@ -5,6 +5,7 @@
 //! Records are written as they come (`answers.jsonl`, `verdicts.jsonl`), so a run that stopped
 //! goes on with `--resume`.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::io::Write as _;
@@ -187,12 +188,39 @@ impl Round<'_> {
     /// `false`: the run is over.
     async fn write(&mut self, work: &Work<'_>, log: &mut Log<AnswerRecord>) -> Result<bool> {
         let settings = self.settings;
-        let mut done: BTreeSet<AnswerKey> = log
-            .records
-            .iter()
-            .filter(|r| !matches!(r.outcome, Outcome::Error { .. }))
-            .map(AnswerRecord::key)
-            .collect();
+        // An answer to another prompt than today's isn't comparable: it is asked for again, and
+        // the new one takes its place.
+        let mut done: BTreeSet<AnswerKey> = BTreeSet::new();
+        let mut shapes: BTreeMap<String, String> = BTreeMap::new();
+        let mut outdated = 0;
+        for record in latest(&log.records) {
+            if matches!(record.outcome, Outcome::Error { .. }) {
+                continue;
+            }
+            let Some(case) = work.cases.iter().find(|case| record.answers(case)) else {
+                continue;
+            };
+            let shape = match shapes.entry(case.name()) {
+                Entry::Occupied(shape) => shape.into_mut(),
+                Entry::Vacant(none) => {
+                    let ready = Ready::prepare(case, self.key.clone()).await?;
+                    none.insert(ready.facts(case)?.prompt_shape())
+                }
+            };
+            if record.prompt_version == prompts::PROMPT_VERSION
+                && record.facts.prompt_shape() == *shape
+            {
+                done.insert(record.key());
+            } else {
+                outdated += 1;
+            }
+        }
+        if outdated > 0 {
+            (self.say)(&format!(
+                "{outdated} recorded answer(s) are to another prompt than PageLamp sends now. \
+                 Those this run covers are asked for again."
+            ));
+        }
         let total = settings.repeats as usize * work.cases.len() * settings.models.len();
         let mut number = 0;
         // Models side by side: a run that stops early still compares them fairly.
@@ -272,10 +300,7 @@ impl Round<'_> {
             .into_iter()
             .filter(|record| record.answer.is_some())
             .filter_map(|record| {
-                let case = work.cases.iter().find(|c| {
-                    (c.feature, c.id.as_str()) == (record.feature, record.case.as_str())
-                        && c.hash() == record.case_hash
-                })?;
+                let case = work.cases.iter().find(|case| record.answers(case))?;
                 Some((case, record))
             })
             .collect();
@@ -402,7 +427,11 @@ impl Round<'_> {
         };
         drop(watching);
         let latency_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
+        // A server that reports no tokens hasn't said that the call was free.
         let usage = result.as_ref().ok().map(|outcome| outcome.usage);
+        let usage = usage.filter(|usage| {
+            usage.input_uncached + usage.cache_read + usage.cache_write + usage.output > 0
+        });
         let cost = usage.as_ref().and_then(|usage| pricing.cost(usage));
         let (outcome, message, replies) = match &result {
             Ok(outcome) => {

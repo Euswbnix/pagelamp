@@ -13,7 +13,7 @@ use super::case::Case;
 use super::judge::{self, KnownAnswer};
 use super::record::{About, AnswerRecord, JUDGED, Outcome, VerdictRecord};
 use super::run::latest;
-use super::score::{By, Fault, Score, Verdict, Weight, pagelamp_faults, score};
+use super::score::{By, Fault, Finder, Score, Verdict, Weight, pagelamp_faults, score};
 use crate::report::{Share, Spread, header, inline, row, strings};
 use crate::run::dollars;
 
@@ -33,6 +33,10 @@ pub struct Report {
     /// Records left out: their case changed since, or isn't asked for.
     pub out_of_date: u32,
     pub not_covered: u32,
+    /// How many of each model's answers are to which version of PageLamp's prompts.
+    pub prompt_versions: BTreeMap<String, BTreeMap<u32, u32>>,
+    /// Cases whose answers here are to prompts in different words: they don't compare models.
+    pub mixed_prompts: BTreeSet<String>,
     /// Everything that counts against the ceiling, by what it was spent on.
     pub charged_micro_usd: BTreeMap<String, u64>,
     pub answers: Vec<Scored>,
@@ -57,8 +61,12 @@ pub struct ModelReport {
     pub not_sent: u32,
     /// How the runs without an answer ended, by code.
     pub endings: BTreeMap<String, u32>,
-    /// Answers with a fault of the model's, by what was checked.
-    pub wrong_by_check: BTreeMap<String, u32>,
+    /// What made answers wrong, by who found it. An answer can be in both.
+    pub code: Against,
+    pub judge: Against,
+    /// Answers by the judge whose word counted.
+    pub judged_by: BTreeMap<String, u32>,
+    /// Answers with a smaller fault of the model's, by what was checked.
     pub untidy_by_check: BTreeMap<String, u32>,
     /// Cases asked more than once that ended the same every time (right, wrong, …).
     pub same_every_time: Share,
@@ -72,6 +80,16 @@ pub struct ModelReport {
     pub seconds: Option<Spread>,
 }
 
+/// Wrong answers in which one of the two, code or a judge, found something.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Against {
+    pub answers: u32,
+    /// Those in which only it did: without it they wouldn't be wrong.
+    pub alone: u32,
+    /// Answers by what was checked.
+    pub by_check: BTreeMap<String, u32>,
+}
+
 /// One judge, and whether its word counts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JudgeReport {
@@ -83,8 +101,10 @@ pub struct JudgeReport {
     /// Good answers it left alone.
     pub left_alone: Share,
     pub missed: Vec<String>,
-    /// Answers it looked at, and calls that brought no verdict.
+    /// Answers it looked at, and those it found something wrong in.
     pub judged: u32,
+    pub condemned: Share,
+    /// Calls that brought no verdict.
     pub no_verdict: u32,
     /// Replies without the words that show them.
     pub void: Share,
@@ -187,11 +207,18 @@ pub fn report(
             .entry((record.feature, name(record)))
             .or_default() += record.charged_micro_usd;
     }
+    let mut prompt_versions: BTreeMap<String, BTreeMap<u32, u32>> = BTreeMap::new();
+    let mut prompts: BTreeMap<String, BTreeSet<(u32, String)>> = BTreeMap::new();
     let mut scored = Vec::new();
     let mut own: BTreeSet<OwnFault> = BTreeSet::new();
     let mut groups: BTreeMap<(Feature, String), Vec<(&AnswerRecord, Scored)>> = BTreeMap::new();
     for record in latest(records.iter().copied()) {
         let case = case_of(record).expect("the others are left out");
+        let version = record.prompt_version;
+        let versions = prompt_versions.entry(name(record)).or_default();
+        *versions.entry(version).or_default() += 1;
+        let prompt = (version, record.facts.prompt_shape());
+        prompts.entry(case.name()).or_default().insert(prompt);
         let (about, asked) = (About::answer(record), judge::asked_about(case, record));
         let verdict = verdicts
             .iter()
@@ -236,14 +263,34 @@ pub fn report(
         judges: checks
             .iter()
             .flat_map(|(judge, checks)| checks.iter().map(move |(f, c)| (judge, *f, c)))
-            .filter_map(|(judge, feature, check)| judge_report(*judge, feature, check, &verdicts))
+            .filter_map(|(judge, feature, check)| {
+                let own =
+                    |one: &&Scored| (one.feature, one.judge.as_deref()) == (feature, Some(judge.1));
+                let mut condemned = Share::default();
+                for one in scored.iter().filter(own) {
+                    condemned.add(found_by(one, Finder::Judge));
+                }
+                judge_report(*judge, feature, check, &verdicts, condemned)
+            })
             .collect(),
         pagelamp: own.into_iter().collect(),
         out_of_date,
         not_covered,
+        prompt_versions,
+        mixed_prompts: prompts
+            .into_iter()
+            .filter(|(_, prompts)| prompts.len() > 1)
+            .map(|(case, _)| case)
+            .collect(),
         charged_micro_usd: charged,
         answers: scored,
     }
+}
+
+/// Whether `finder` found something in the answer that makes it wrong.
+fn found_by(one: &Scored, finder: Finder) -> bool {
+    let mut faults = one.score.faults.iter();
+    faults.any(|f| (f.by, f.weight, f.found_by) == (By::Model, Weight::Wrong, finder))
 }
 
 fn model_report(
@@ -258,7 +305,9 @@ fn model_report(
         u32::try_from(many.count()).unwrap_or(u32::MAX)
     };
     let mut endings = BTreeMap::new();
-    let (mut wrong_by_check, mut untidy_by_check) = (BTreeMap::new(), BTreeMap::new());
+    let (mut code, mut judge) = (Against::default(), Against::default());
+    let mut untidy_by_check = BTreeMap::new();
+    let mut judged_by = BTreeMap::new();
     let mut by_case: BTreeMap<&str, Vec<Verdict>> = BTreeMap::new();
     let mut disagreements = 0;
     for (record, one) in answers {
@@ -266,19 +315,28 @@ fn model_report(
             *endings.entry(record.outcome.code()).or_default() += 1;
         }
         // An answer with three wrong days has one kind of fault.
-        let kinds: BTreeSet<(Weight, &str)> = one
+        let kinds: BTreeSet<(Weight, Finder, &str)> = one
             .score
             .faults
             .iter()
             .filter(|fault| fault.by == By::Model)
-            .map(|fault| (fault.weight, fault.check.as_str()))
+            .map(|fault| (fault.weight, fault.found_by, fault.check.as_str()))
             .collect();
-        for (weight, check) in kinds {
-            let by_check = match weight {
-                Weight::Wrong => &mut wrong_by_check,
-                Weight::Untidy => &mut untidy_by_check,
+        for (weight, finder, check) in kinds {
+            let by_check = match (weight, finder) {
+                (Weight::Wrong, Finder::Code) => &mut code.by_check,
+                (Weight::Wrong, Finder::Judge) => &mut judge.by_check,
+                (Weight::Untidy, _) => &mut untidy_by_check,
             };
             *by_check.entry(check.to_string()).or_default() += 1;
+        }
+        let by = [Finder::Code, Finder::Judge].map(|finder| found_by(one, finder));
+        for (against, own, other) in [(&mut code, by[0], by[1]), (&mut judge, by[1], by[0])] {
+            against.answers += u32::from(own);
+            against.alone += u32::from(own && !other);
+        }
+        if let Some(judge) = &one.judge {
+            *judged_by.entry(judge.clone()).or_default() += 1;
         }
         by_case
             .entry(&one.case)
@@ -318,7 +376,9 @@ fn model_report(
         .unwrap_or(u32::MAX),
         not_sent: count(Verdict::NotSent),
         endings,
-        wrong_by_check,
+        code,
+        judge,
+        judged_by,
         untidy_by_check,
         same_every_time,
         disagreements,
@@ -344,6 +404,7 @@ fn judge_report(
     feature: Feature,
     check: &judge::Check,
     verdicts: &[&VerdictRecord],
+    condemned: Share,
 ) -> Option<JudgeReport> {
     let own: Vec<&&VerdictRecord> = verdicts
         .iter()
@@ -375,6 +436,7 @@ fn judge_report(
         },
         missed: check.missed.clone(),
         judged: count(&|v| is_answer(v) && v.outcome == JUDGED),
+        condemned,
         no_verdict: count(&|v| v.outcome != JUDGED),
         void,
         cost_micro_usd: Spread::of(
@@ -388,7 +450,7 @@ fn judge_report(
 // ----- as Markdown --------------------------------------------------------------------------------
 
 /// What no number here tells.
-const LIMITS: [&str; 8] = [
+const LIMITS: [&str; 9] = [
     "The courses are invented, short and tidy. Real ones have longer texts, worse slides and \
      scanned pages, and nobody measured those.",
     "A few cases, asked a few times: a large difference between two models means something, a \
@@ -401,6 +463,9 @@ const LIMITS: [&str; 8] = [
      mistakes, not that it finds every one.",
     "Judges may favour texts that sound like their own. No judge sees who wrote an answer or gets \
      its own, but one made by the same company may still have that taste.",
+    "No model judges its own answers, so two models can have different judges. Then a difference \
+     between their rows is partly one between the judges, one of whom may be stricter: see who \
+     judged what, and how often each judge found something wrong.",
     "Whether a student learns anything from it can't be measured here.",
     "Costs and times are those of the days the run was made on. PageLamp asks with the effort \
      shown; another one gives other answers, costs and times.",
@@ -430,6 +495,7 @@ pub fn markdown(cases: &[Case], report: &Report) -> String {
             report.out_of_date, report.not_covered
         );
     }
+    prompts(&mut out, report);
     summary(&mut out, report);
     checks(&mut out, report);
     judges(&mut out, report);
@@ -441,6 +507,35 @@ pub fn markdown(cases: &[Case], report: &Report) -> String {
         let _ = writeln!(out, "- {limit}");
     }
     out
+}
+
+/// Answers to different prompts in one table mislead without a word. So here is one.
+fn prompts(out: &mut String, report: &Report) {
+    let versions: BTreeSet<u32> = report
+        .prompt_versions
+        .values()
+        .flat_map(|versions| versions.keys().copied())
+        .collect();
+    if versions.len() < 2 && report.mixed_prompts.is_empty() {
+        return;
+    }
+    out.push_str(
+        "**These answers are to different prompts, so the rows below can't be compared as they \
+         stand.** PageLamp's words changed between two runs into this folder. `run --resume` \
+         with all the models asks for the older ones again.\n\n",
+    );
+    for (model, versions) in &report.prompt_versions {
+        let counts: Vec<String> = versions
+            .iter()
+            .map(|(version, count)| format!("{count} to version {version}"))
+            .collect();
+        let _ = writeln!(out, "- {}: {}", inline(model), counts.join(", "));
+    }
+    if !report.mixed_prompts.is_empty() {
+        let cases: Vec<&str> = report.mixed_prompts.iter().map(String::as_str).collect();
+        let _ = writeln!(out, "- asked in different words: {}", cases.join(", "));
+    }
+    out.push('\n');
 }
 
 fn money(spread: Option<Spread>) -> String {
@@ -456,6 +551,9 @@ fn summary(out: &mut String, report: &Report) {
         "Model",
         "Right",
         "Wrong",
+        "Wrong by code (by code alone)",
+        "Wrong by a judge (by a judge alone)",
+        "Judged by",
         "Nobody decided",
         "Not answered",
         "Not sent",
@@ -481,6 +579,14 @@ fn summary(out: &mut String, report: &Report) {
                 inline(&model.name),
                 of(model.right),
                 of(model.wrong),
+                format!("{} ({})", model.code.answers, model.code.alone),
+                format!("{} ({})", model.judge.answers, model.judge.alone),
+                if model.judged_by.is_empty() {
+                    "nobody".into()
+                } else {
+                    let judges = model.judged_by.keys().map(|judge| inline(judge));
+                    judges.collect::<Vec<_>>().join(", ")
+                },
                 of(model.undecided),
                 if endings.is_empty() {
                     "0".into()
@@ -498,7 +604,9 @@ fn summary(out: &mut String, report: &Report) {
         );
     }
     out.push_str(
-        "\n\"Not sent\": PageLamp itself had nothing to send, rightly or not; those runs say \
+        "\nWhere code alone finds most of what is wrong, look at those answers first: a check of \
+         this tool can be too strict, and a judge can't overrule it.\n\n\
+         \"Not sent\": PageLamp itself had nothing to send, rightly or not; those runs say \
          nothing about the model. A call that failed counts as not answered; `--resume` makes it \
          again.\n\n",
     );
@@ -530,7 +638,8 @@ fn checks(out: &mut String, report: &Report) {
     let columns = [
         "Feature",
         "Model",
-        "What makes an answer wrong",
+        "Wrong, found by code",
+        "Wrong, found by a judge",
         "What is untidy",
         "Words and judge disagree",
     ];
@@ -548,7 +657,8 @@ fn checks(out: &mut String, report: &Report) {
             &[
                 model.feature.title().into(),
                 inline(&model.name),
-                list(&model.wrong_by_check),
+                list(&model.code.by_check),
+                list(&model.judge.by_check),
                 list(&model.untidy_by_check),
                 model.disagreements.to_string(),
             ],
@@ -572,6 +682,7 @@ fn judges(out: &mut String, report: &Report) {
         "Planted mistakes found",
         "Good answers left alone",
         "Answers judged",
+        "Answers it found wrong",
         "Calls without a verdict",
         "A yes without its words",
         "Cost of a verdict (median, most)",
@@ -587,6 +698,7 @@ fn judges(out: &mut String, report: &Report) {
                 judge.found.show(),
                 judge.left_alone.show(),
                 judge.judged.to_string(),
+                judge.condemned.show(),
                 judge.no_verdict.to_string(),
                 judge.void.show(),
                 money(judge.cost_micro_usd),
@@ -649,10 +761,11 @@ fn pagelamp(out: &mut String, report: &Report) {
 
 fn faults(out: &mut String, score: &Score) {
     for fault in &score.faults {
-        let whose = match (fault.by, fault.weight) {
-            (By::PageLamp, _) => "PageLamp's own",
-            (By::Model, Weight::Wrong) => "wrong",
-            (By::Model, Weight::Untidy) => "untidy",
+        let whose = match (fault.by, fault.weight, fault.found_by) {
+            (By::PageLamp, ..) => "PageLamp's own",
+            (By::Model, Weight::Wrong, Finder::Code) => "wrong (code)",
+            (By::Model, Weight::Wrong, Finder::Judge) => "wrong (judge)",
+            (By::Model, Weight::Untidy, _) => "untidy",
         };
         let _ = writeln!(out, "- {whose}, {}: {}", fault.check, inline(&fault.detail));
     }
