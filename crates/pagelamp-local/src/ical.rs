@@ -837,6 +837,21 @@ mod tests {
             classify("Lab 2", "latest submission"),
             EventKind::AssignmentDue
         );
+        for (description, kind) in [
+            ("Deadline 5 pm", EventKind::AssignmentDue),
+            ("Abgabe bis 23:59 Uhr", EventKind::AssignmentDue),
+            ("À remettre avant 17 h", EventKind::AssignmentDue),
+            ("Fecha de entrega: viernes", EventKind::AssignmentDue),
+            ("截止时间 23:59", EventKind::AssignmentDue),
+            ("期末考试", EventKind::Exam),
+            (
+                "The deadline to drop courses is today",
+                EventKind::ClassEvent,
+            ),
+            ("Hand in hand with the reading", EventKind::ClassEvent),
+        ] {
+            assert_eq!(classify("DEMO101", description), kind, "{description}");
+        }
     }
 
     /// Canvas names each entry's kind in its UID: an assignment is due whatever its title is and

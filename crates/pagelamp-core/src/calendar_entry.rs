@@ -24,12 +24,17 @@
 //! A reminder too many is a small harm, a missed exam isn't: where a title can be read both ways, it
 //! is the exam. So a form says in full what belongs to it, and what isn't in it is a deadline. The
 //! table in pagelamp-app's `tests/calendar_titles.rs` has titles of every form, in five languages.
+//! French, German, Spanish and Chinese names are read as the English ones (`in_english`).
 
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
 use crate::model::EventKind;
+
+mod in_english;
+
+use in_english::in_english;
 
 fn pattern(pattern: &str) -> Regex {
     Regex::new(&format!("(?i){pattern}")).expect("valid regex")
@@ -47,8 +52,15 @@ static EXAM: LazyLock<Regex> = LazyLock::new(|| words(r"(?:exams?|mid-?\s?terms?
 
 /// The kind a title or a description names: quiz → QuizDue; assignment/due/homework/submission →
 /// AssignmentDue; exam/midterm/final → Exam. A number may touch the word ("Midterm1"), and a midterm
-/// is written "mid-term" too. It goes by the words alone: "Midterm break" has one (`meeting_kind`).
+/// is written "mid-term" too. The same in the other languages, and for an essay's deadline, a prelim
+/// and a lab practical (`in_english`). It goes by the words alone: "Midterm break" has one
+/// (`meeting_kind`).
 pub fn named_kind(text: &str) -> Option<EventKind> {
+    kind_by_words(&in_english(text))
+}
+
+/// The same for a text that is in English already.
+fn kind_by_words(text: &str) -> Option<EventKind> {
     [
         (&QUIZ, EventKind::QuizDue),
         (&ASSIGNMENT, EventKind::AssignmentDue),
@@ -65,13 +77,13 @@ pub fn meeting_kind(title: &str) -> EventKind {
     if HAND_IN.is_match(title) {
         return named_kind(title).unwrap_or(EventKind::ClassEvent);
     }
-    let title = without_notices(title);
+    let title = without_notices(&in_english(title));
     let kind = if let Some((_, topic)) = begins_with(&CLASS_FIRST, &title) {
         kind_of_class(topic)
     } else if let Some((first, topic)) = begins_with(&ABOUT_FIRST, &title) {
         kind_of_review(first, topic)
     } else {
-        named_kind(&title)
+        kind_by_words(&title)
     };
     kind.unwrap_or(EventKind::ClassEvent)
 }
@@ -489,7 +501,7 @@ fn begins_with<'a>(first: &Regex, title: &'a str) -> Option<(&'a str, &'a str)> 
     let end = found.name("class").or(found.get(0))?.end();
     let (first, topic) = title.split_at(end);
     // "Quiz 101 lecture" isn't a course.
-    named_kind(first).is_none().then_some((first, topic))
+    kind_by_words(first).is_none().then_some((first, topic))
 }
 
 /// What can stand between a class, a review or a comma and the word for graded work, and belongs to
@@ -539,7 +551,7 @@ fn kind_of_review(first: &str, topic: &str) -> Option<EventKind> {
         found[0].replace('.', without)
     });
     if REVIEW.is_match(first) && QUIZ_OF_IT.is_match(&topic) {
-        return named_kind(&topic);
+        return kind_by_words(&topic);
     }
     let a_week = REVIEW.is_match(first) && WEEK.is_match(&topic);
     let of_its_own =
@@ -749,6 +761,14 @@ mod tests {
             ("Submit the form", Some(AssignmentDue)),
             ("Midterm1", Some(Exam)),
             ("Final exam", Some(Exam)),
+            ("Essay 2 deadline", Some(AssignmentDue)),
+            ("Turn in lab notebook", Some(AssignmentDue)),
+            ("Prelim 1", Some(Exam)),
+            ("Lab practical 1", Some(Exam)),
+            ("Contrôle 2", Some(QuizDue)),
+            ("Klausur", Some(Exam)),
+            ("Entrega 1", Some(AssignmentDue)),
+            ("期中考试", Some(Exam)),
             // Whole words only.
             ("Latest examples", None),
             ("Residue theorem", None),
