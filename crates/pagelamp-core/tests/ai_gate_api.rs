@@ -342,6 +342,13 @@ fn plans_and_notes_begin_with_the_day_and_the_student_s_time() {
     let plan = text(&plan_context(&store, &scope, at).unwrap());
     // As the scheduler has it: at most 4 hours a day.
     assert!(plan.contains("80 hours a week, 240 minutes on each study day\nDays off: none"));
+    // Hours nobody said aren't made up.
+    let scope = PlanScope {
+        hours_per_week: 0,
+        ..scope
+    };
+    let plan = text(&plan_context(&store, &scope, at).unwrap());
+    assert!(plan.contains("(10 days)\nDays off: none"), "{plan}");
 
     store
         .upsert_material(&MaterialUpsert {
