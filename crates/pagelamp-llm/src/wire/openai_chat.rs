@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{
     BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, instructions,
-    kind_for_status, status_message,
+    kind_for_status, output_limit, status_message,
 };
 use crate::error::ModelError;
 use crate::profile::{EffortParam, ProviderProfile};
@@ -96,7 +96,7 @@ impl Dialect for OpenAiChat {
             "model": req.model,
             "messages": messages,
             "stream": true,
-            "max_tokens": profile.output_limit(&req.model, req.max_output_tokens),
+            "max_tokens": output_limit(req, profile, options),
         });
         if !profile.quirks.no_stream_usage {
             body["stream_options"] = json!({ "include_usage": true });

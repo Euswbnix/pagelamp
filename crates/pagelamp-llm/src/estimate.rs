@@ -12,11 +12,11 @@ use crate::request::{OutputSpec, Usage};
 
 /// Tokens added per request for message framing and the repair instruction [estimate; tune
 /// against recorded usage].
-const REQUEST_OVERHEAD_TOKENS: u64 = 300;
+const REQUEST_OVERHEAD_TOKENS: u64 = 100;
 /// Tokens a provider adds to explain the JSON format to the model, besides the schema itself.
-/// [53 syllabus readings with Claude models, December 2026: without this and the digits the
-/// estimate was up to 22% below the billed input; with them it is 1 to 13% above.]
-const JSON_FORMAT_TOKENS: u64 = 450;
+/// [53 syllabus readings with Claude models, December 2026: the estimate is 1 to 13% above the
+/// billed input, and 22% for the two longest, which are prose.]
+const JSON_FORMAT_TOKENS: u64 = 100;
 /// How much more input than estimated the budget check allows for, in percent: text unlike the
 /// recorded one, and tokenizers with no recording yet.
 const BUDGET_INPUT_MARGIN_PERCENT: u64 = 25;
@@ -50,21 +50,41 @@ pub fn cjk_tenths(wire: Wire) -> u64 {
 }
 
 /// A conservative token count of `text`: `cjk_tenths / 10` per CJK character (one more outside
-/// the Basic Multilingual Plane), one per digit (a schedule is full of them), one per 3 UTF-8
-/// bytes of everything else.
+/// the Basic Multilingual Plane); what a schedule is full of, one per digit, ASCII punctuation
+/// mark and tab and two per line break; one per 3 UTF-8 bytes of everything else.
 pub fn count_tokens_upper(text: &str, cjk_tenths: u64) -> u64 {
-    let (mut cjk, mut rare, mut digits, mut other_bytes) = (0u64, 0u64, 0u64, 0u64);
-    for ch in text.chars() {
-        if is_cjk(ch) {
-            cjk += 1;
-            rare += u64::from(u32::from(ch) > 0xFFFF);
-        } else if ch.is_ascii_digit() {
-            digits += 1;
-        } else {
-            other_bytes += ch.len_utf8() as u64;
+    let mut count = TokenCount::default();
+    count.add(text);
+    count.total(cjk_tenths)
+}
+
+/// The same count of a text that comes in pieces, which aren't kept.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TokenCount {
+    cjk: u64,
+    marks: u64,
+    other_bytes: u64,
+}
+
+impl TokenCount {
+    pub(crate) fn add(&mut self, piece: &str) {
+        for ch in piece.chars() {
+            match ch {
+                '\n' => self.marks += 2,
+                '\t' => self.marks += 1,
+                mark if mark.is_ascii_digit() || mark.is_ascii_punctuation() => self.marks += 1,
+                ch if is_cjk(ch) => {
+                    self.cjk += 1;
+                    self.marks += u64::from(u32::from(ch) > 0xFFFF);
+                }
+                other => self.other_bytes += other.len_utf8() as u64,
+            }
         }
     }
-    (cjk * cjk_tenths).div_ceil(10) + rare + digits + other_bytes.div_ceil(3)
+
+    pub(crate) fn total(self, cjk_tenths: u64) -> u64 {
+        (self.cjk * cjk_tenths).div_ceil(10) + self.marks + self.other_bytes.div_ceil(3)
+    }
 }
 
 /// The input tokens of a first request with `prompt` over `wire`.
@@ -109,7 +129,7 @@ pub fn estimate(
     let quirks = profile.model_quirks(model);
     let entry = catalog::lookup(&profile.id, model);
     let input_tokens = input_tokens(profile.wire, prompt, output);
-    let max_output = u64::from(profile.output_limit(model, max_output_tokens));
+    let max_output = u64::from(profile.output_limit(model, max_output_tokens, input_tokens));
     // Responses, Messages and Ollama count thinking inside the output cap; a generic
     // compatible server may not.
     let cap_includes_thinking = !matches!(profile.wire, Wire::OpenAiChat);
@@ -199,7 +219,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chinese_counts_per_character_digits_one_each_and_the_rest_one_per_three_bytes() {
+    fn chinese_digits_marks_and_line_breaks_count_one_by_one_and_the_rest_by_its_bytes() {
         assert_eq!(count_tokens_upper("", 10), 0);
         assert_eq!(count_tokens_upper("abc", 10), 1);
         assert_eq!(count_tokens_upper("abcd", 10), 2);
@@ -208,6 +228,13 @@ mod tests {
         assert_eq!(count_tokens_upper("光合作用 is photosynthesis", 10), 4 + 6);
         assert_eq!(count_tokens_upper("𠀀", 10), 2, "outside the BMP");
         assert_eq!(count_tokens_upper("é", 10), 1);
-        assert_eq!(count_tokens_upper("2026-09-16", 10), 8 + 1);
+        assert_eq!(count_tokens_upper("2026-09-16", 10), 8 + 2);
+        assert_eq!(count_tokens_upper("7\tSep 8\nRain\n", 10), 3 + 4 + 3);
+        // In pieces, however they are cut.
+        let mut pieces = TokenCount::default();
+        for piece in ["ab", "cd", "光", "合 ", "9"] {
+            pieces.add(piece);
+        }
+        assert_eq!(pieces.total(15), count_tokens_upper("abcd光合 9", 15));
     }
 }

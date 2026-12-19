@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, instructions,
-    kind_for_status, status_message,
+    kind_for_status, output_limit, status_message,
 };
 use crate::error::ModelError;
 use crate::profile::ProviderProfile;
@@ -60,7 +60,7 @@ impl Dialect for AnthropicMessages {
         }
         let mut body = json!({
             "model": req.model,
-            "max_tokens": profile.output_limit(&req.model, req.max_output_tokens),
+            "max_tokens": output_limit(req, profile, options),
             "system": instructions(req, options.tier),
             "messages": messages,
             "stream": true,

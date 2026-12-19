@@ -99,7 +99,7 @@ impl App {
             Err(GateError::Store(err)) => return Err(err.into()),
         };
         let courses = count(context.summary().courses.len());
-        let (prompt, output, max_output) = request_shape(feature, &context, destination);
+        let (prompt, output, max_output) = request_shape(feature, &context, &profile, destination);
         let estimate = pagelamp_llm::estimate::estimate(
             &profile,
             &choice.model,
@@ -201,7 +201,7 @@ impl App {
             match calendar_context(&store, &course.id, at, destination, budget, &signals) {
                 Ok(context) => {
                     let (prompt, output, max_output) =
-                        request_shape(AiFeature::CourseCalendar, &context, destination);
+                        request_shape(AiFeature::CourseCalendar, &context, &profile, destination);
                     let one = pagelamp_llm::estimate::estimate(
                         &profile,
                         &choice.model,
@@ -568,10 +568,12 @@ fn count(courses: usize) -> u32 {
     u32::try_from(courses).unwrap_or(u32::MAX)
 }
 
-/// The prompt, answer format and output budget a feature's run at `destination` would use.
+/// The prompt, answer format and output budget a feature's run with a model of `profile` at
+/// `destination` would use.
 pub(crate) fn request_shape(
     feature: AiFeature,
     context: &GatedContext,
+    profile: &ProviderProfile,
     destination: Destination,
 ) -> (RenderedPrompt, OutputSpec, u32) {
     match feature {
@@ -594,11 +596,21 @@ pub(crate) fn request_shape(
             assemble(prompts::COURSE_CALENDAR, context, None),
             OutputSpec::for_type::<CalendarExtraction>("course_calendar")
                 .unwrap_or(OutputSpec::Text),
-            match destination {
-                Destination::Cloud => CALENDAR_MAX_OUTPUT,
-                Destination::OnDevice => CALENDAR_LOCAL_MAX_OUTPUT,
-            },
+            calendar_max_output(profile, destination),
         ),
+    }
+}
+
+/// How much a syllabus reading may write. A server of one's own on this computer can't say where
+/// its models run, so they count as the cloud for what may be sent (`estimate_destination`), but
+/// their window is as small as that of other models here, and unknown.
+fn calendar_max_output(profile: &ProviderProfile, destination: Destination) -> u32 {
+    match destination {
+        Destination::Cloud if profile.id == "custom" && profile.on_device() => {
+            CALENDAR_LOCAL_MAX_OUTPUT
+        }
+        Destination::Cloud => CALENDAR_MAX_OUTPUT,
+        Destination::OnDevice => CALENDAR_LOCAL_MAX_OUTPUT,
     }
 }
 

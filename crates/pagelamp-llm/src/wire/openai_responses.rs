@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{
     BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, instructions,
-    kind_for_status, status_message,
+    kind_for_status, output_limit, status_message,
 };
 use crate::error::ModelError;
 use crate::profile::ProviderProfile;
@@ -53,7 +53,7 @@ impl Dialect for OpenAiResponses {
             "input": input,
             "stream": true,
             "store": false,
-            "max_output_tokens": profile.output_limit(&req.model, req.max_output_tokens),
+            "max_output_tokens": output_limit(req, profile, options),
         });
         let quirks = profile.model_quirks(&req.model);
         if !quirks.no_effort {

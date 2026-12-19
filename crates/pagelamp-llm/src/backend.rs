@@ -14,7 +14,7 @@ use crate::client::{
     auth_headers, build_client, join_path, request_id, retry_after, transport_error,
 };
 use crate::error::{LlmError, ModelError};
-use crate::estimate::{cjk_tenths, count_tokens_upper, input_tokens, list_cost};
+use crate::estimate::{cjk_tenths, count_tokens_upper, list_cost};
 use crate::profile::{ApiKey, EndpointCheck, ProviderProfile, Wire, check_endpoint};
 use crate::request::{
     GenerateRequest, JsonTier, ModelInfo, Notice, Outcome, OutputSpec, ProbeReport, StopReason,
@@ -26,7 +26,7 @@ use crate::wire::anthropic::AnthropicMessages;
 use crate::wire::ollama::OllamaNative;
 use crate::wire::openai_chat::OpenAiChat;
 use crate::wire::openai_responses::OpenAiResponses;
-use crate::wire::{BodyOptions, Dialect, Step};
+use crate::wire::{BodyOptions, Dialect, Step, request_tokens};
 
 /// The most answer text accepted from one call.
 const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
@@ -476,10 +476,7 @@ impl HttpDriver {
         let url = join_path(&self.base_url, &D::generate_path(&request.model));
         let body = self.body::<D>(request, options);
         let wire = self.profile.wire;
-        let previous = options
-            .repair
-            .map_or(0, |text| count_tokens_upper(text, cjk_tenths(wire)));
-        let prompt_tokens = input_tokens(wire, &request.prompt, &request.output) + previous;
+        let prompt_tokens = request_tokens(wire, request, options);
         let headers = self.headers::<D>()?;
         let mut tries = 0;
         loop {

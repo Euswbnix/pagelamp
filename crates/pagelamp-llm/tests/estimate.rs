@@ -9,8 +9,8 @@ use pagelamp_core::ai::Effort;
 use pagelamp_core::ai_gate::RenderedPrompt;
 use pagelamp_llm::check_base_url;
 use pagelamp_llm::estimate::{estimate, usage_cost};
-use pagelamp_llm::profile::{ProviderProfile, preset};
-use pagelamp_llm::{OutputSpec, Usage};
+use pagelamp_llm::profile::{ApiKey, ProviderProfile, preset};
+use pagelamp_llm::{GenerateRequest, HttpDriver, OutputSpec, Usage};
 use serde_json::json;
 
 const INSTRUCTIONS: &str = "Explain this course week for a student. Cite every paragraph with \
@@ -163,6 +163,10 @@ fn the_estimate_uses_the_price_of_a_cache_write_where_one_happens_unasked() {
 /// What Claude models were billed for these syllabus readings (Haiku, Sonnet and Opus 5.5 count
 /// the same; December 2026; the course codes are shorter here). The estimate left out what the
 /// provider adds for the JSON format, and a table's digits: it was up to 22% too low.
+///
+/// What a text adds over the shortest one is covered too, so a longer table isn't counted too low
+/// however long it is. The densest of the 53 tables (two short rows a week, in columns of spaces)
+/// is covered with the margin of the budget check only.
 #[test]
 fn the_estimate_covers_the_input_claude_models_were_billed_for() {
     let text = |name: &str| {
@@ -180,10 +184,12 @@ fn the_estimate_covers_the_input_claude_models_were_billed_for() {
         schema: serde_json::from_str(&text("schema.json")).unwrap(),
     };
     let anthropic = profile("anthropic", "https://api.anthropic.com");
-    for (outline, billed) in [
-        ("year-table.txt", 2_392),
-        ("chinese.txt", 2_052),
-        ("short.txt", 1_752),
+    let mut shortest = None;
+    for (outline, billed, margin) in [
+        ("short.txt", 1_752, 0),
+        ("year-table.txt", 2_392, 0),
+        ("chinese.txt", 2_052, 0),
+        ("two-lectures.txt", 2_271, 25),
     ] {
         let prompt = RenderedPrompt::for_tests(instructions, &text(outline));
         let estimated = estimate(
@@ -202,6 +208,12 @@ fn the_estimate_covers_the_input_claude_models_were_billed_for() {
         assert!(
             estimated <= billed * 115 / 100,
             "{outline}: {estimated} isn't close to {billed}"
+        );
+        let (first_estimated, first_billed) = *shortest.get_or_insert((estimated, billed));
+        let (more, more_billed) = (estimated - first_estimated, billed - first_billed);
+        assert!(
+            (more * (100 + margin)).div_ceil(100) >= more_billed,
+            "{outline}: {more} for the text, billed {more_billed}"
         );
     }
 }
@@ -267,6 +279,39 @@ fn the_estimate_knows_the_models_own_output_limit() {
     };
     assert_eq!(limit("gpt-4o"), 16_384);
     assert_eq!(limit("gpt-6-luna"), 20_000);
+}
+
+/// What the prompt leaves of a small window is all a model can write in it: the provider refuses
+/// a higher limit. The estimate counts with the limit the request then sends.
+#[test]
+fn the_output_limit_fits_the_window_with_the_prompt() {
+    let openrouter = profile("openrouter", "https://openrouter.ai/api/v1");
+    let driver = HttpDriver::new(openrouter.clone(), Some(ApiKey::new("sk-demo"))).unwrap();
+    // A window of 8,192 tokens, of which the model writes 7,372 at most.
+    let model = "sao10k/l3-lunaris-8b";
+    for (copies, expected) in [(0, None), (3, None), (40, Some(1_000))] {
+        let material = english_material().repeat(copies);
+        let prompt = || RenderedPrompt::for_tests(INSTRUCTIONS, &material);
+        let estimate = estimate(
+            &openrouter,
+            model,
+            &prompt(),
+            &json_output(),
+            Effort::Lowest,
+            8_000,
+        );
+        let limit = estimate.max_output_tokens;
+        let room = 8_192_u64.saturating_sub(estimate.input_tokens);
+        assert_eq!(limit, expected.unwrap_or(room.min(7_372)), "{copies}");
+        let sent = driver.request_body(&GenerateRequest {
+            model: model.into(),
+            prompt: prompt(),
+            output: json_output(),
+            effort: Effort::Lowest,
+            max_output_tokens: 8_000,
+        });
+        assert_eq!(sent["max_tokens"], limit, "{copies}");
+    }
 }
 
 #[test]

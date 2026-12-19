@@ -13,7 +13,8 @@ use pagelamp_core::ai::ModelErrorKind;
 use reqwest::header::HeaderMap;
 
 use crate::error::ModelError;
-use crate::profile::ProviderProfile;
+use crate::estimate::{cjk_tenths, count_tokens_upper, input_tokens};
+use crate::profile::{ProviderProfile, Wire};
 use crate::request::{GenerateRequest, JsonTier, OutputSpec, StopReason, Usage};
 use crate::sse::{Framing, RawEvent};
 
@@ -47,6 +48,24 @@ pub(crate) struct BodyOptions<'a> {
     pub tier: JsonTier,
     /// The model's previous answer, when asking it to repair that answer.
     pub repair: Option<&'a str>,
+}
+
+/// The input tokens of the request for `req` with `options`, as estimated.
+pub(crate) fn request_tokens(wire: Wire, req: &GenerateRequest, options: BodyOptions<'_>) -> u64 {
+    let previous = options
+        .repair
+        .map_or(0, |text| count_tokens_upper(text, cjk_tenths(wire)));
+    input_tokens(wire, &req.prompt, &req.output) + previous
+}
+
+/// The output limit to send with it: the estimate counts with the same.
+pub(crate) fn output_limit(
+    req: &GenerateRequest,
+    profile: &ProviderProfile,
+    options: BodyOptions<'_>,
+) -> u32 {
+    let input = request_tokens(profile.wire, req, options);
+    profile.output_limit(&req.model, req.max_output_tokens, input)
 }
 
 /// One entry of a provider's model list.

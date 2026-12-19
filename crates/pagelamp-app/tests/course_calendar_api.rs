@@ -221,6 +221,38 @@ async fn with_local_model_listing(app: &App, list: ResponseTemplate) -> MockServ
     server
 }
 
+/// A server of the student's own on this computer, its `local-model` chosen for syllabus reading,
+/// and its note and its unknown price accepted.
+async fn with_custom_server(app: &App) -> MockServer {
+    let server = MockServer::start().await;
+    Store::open(&app.db_path())
+        .unwrap()
+        .insert_model_provider(&ProviderRow {
+            id: "custom".into(),
+            preset: "custom".into(),
+            label: "My server".into(),
+            wire: "openai_chat".into(),
+            base_url: format!("{}/v1", server.uri()),
+            created_at: Utc::now().trunc_subsecs(0),
+            last_probe_json: None,
+        })
+        .unwrap();
+    let backend = BackendRef::Provider {
+        provider_id: "custom".into(),
+    };
+    let choice = ModelChoice {
+        backend: backend.clone(),
+        model: "local-model".into(),
+        effort: Effort::Lowest,
+    };
+    app.set_feature_model(AiFeature::CourseCalendar, Some(choice))
+        .unwrap();
+    acknowledge_cloud_note(app, &backend).await;
+    app.acknowledge_unpriced_model(&backend, "local-model")
+        .unwrap();
+    server
+}
+
 /// Ollama at `base_url` (on this computer), its `local-model` chosen for syllabus reading and
 /// its note accepted.
 fn with_ollama_at(app: &App, base_url: &str) {
@@ -778,7 +810,7 @@ async fn a_reading_without_an_answer_says_why_and_counts_its_tokens() {
             0,
             false,
         ),
-        (broke_off, ModelErrorKind::Overloaded, "failed", 0, 4, true),
+        (broke_off, ModelErrorKind::Overloaded, "failed", 0, 8, true),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let app = app_with_courses(temp.path());
@@ -859,6 +891,42 @@ async fn a_reading_may_write_more_in_the_cloud_than_on_this_computer() {
             serde_json::from_slice(&requests.last().unwrap().body).unwrap();
         assert_eq!(sent["options"]["num_predict"], limit);
     }
+}
+
+/// A server of the student's own on this computer (`custom`) counts as the cloud for what may be
+/// sent, since it can't say where its models run, but its window is as small as that of other
+/// models here, and unknown: it is asked for no more than they are.
+#[tokio::test]
+async fn a_server_of_ones_own_here_is_the_cloud_but_gets_the_local_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_custom_server(&app).await;
+    let request = EstimateRequest::CourseCalendar {
+        courses: vec!["DEMO101".into()],
+    };
+    let blocked = app.estimate_generation(&request).unwrap().would_block;
+    assert_eq!(blocked, Some(BlockReason::MaterialSharingUnanswered));
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
+    let chunk = json!({ "model": "local-model", "choices": [{
+        "delta": { "content": good_extraction().to_string() }, "finish_reason": "stop" }] });
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(format!("data: {chunk}\n\ndata: [DONE]\n\n")),
+        )
+        .mount(&server)
+        .await;
+    let estimate = app.estimate_generation(&request).unwrap();
+    assert_eq!(estimate.max_output_tokens, 4_000);
+    app.read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    let sent: serde_json::Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+    assert_eq!(sent["max_tokens"], 4_000);
 }
 
 #[tokio::test]
