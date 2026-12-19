@@ -91,7 +91,10 @@ export function PlanDraft({
       ) : null}
 
       {days.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("draft.noItems")}</p>
+        // (With tasks that found no place, the list below says so.)
+        unscheduled.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("draft.noItems")}</p>
+        ) : null
       ) : (
         <table className="w-full border-y text-sm">
           <caption className="sr-only">{t("draft.title")}</caption>

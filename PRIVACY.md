@@ -162,8 +162,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     the next 7 days) and with their dates: your visible, active courses (also with the number of the
     week that begins next Monday), the deadlines (not the classes) on those days of your other
     visible courses, the deadlines that no course is linked to (as for a plan), and your study
-    plan's progress (how many of the last 7 days' items you ticked, with the day they are counted
-    from when your plan is newer than that, and today's items' titles and whether they're ticked).
+    plans' progress (how many of the last 7 days' items you ticked, in your plan and in those it
+    replaced in these days, with the day they are counted from when all of these plans are newer
+    than that, and today's items' titles and whether they're ticked).
     You start it with `pagelamp note`, or *Write my weekly note* (*Write a new note* once you have
     one) in the app. If you turn on *Prepare my weekly note when I open PageLamp on Monday* in the
     app (its screens are still turned off), which works only with a model you added yourself (an API

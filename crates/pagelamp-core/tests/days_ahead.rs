@@ -12,7 +12,7 @@ use pagelamp_core::dates::time_zone;
 use pagelamp_core::model::*;
 use pagelamp_core::store::Store;
 use pagelamp_core::term::{BreakKind, CalendarBreak, DateSpan};
-use pagelamp_core::views::{AsOf, list_courses};
+use pagelamp_core::views::{AsOf, list_courses, weekly_digest};
 
 const SOURCE: &str = "folder:demo";
 /// A Monday, a Thursday, a Saturday and the Sunday whose eighth day is an hour longer: the clocks
@@ -1195,6 +1195,500 @@ fn the_plan_s_progress_names_the_days_it_counts() {
     let since = named(saved - Duration::days(3));
     let progress = format!("Study plan progress: since {since}: 1 of 3 items done.");
     assert_eq!(lines(&told, "Study plan progress"), [progress], "{told}");
+}
+
+/// A plan as if it had been saved at `time` on `day`.
+fn save_on(store: &Store, day: NaiveDate, time: &str, items: Vec<StudyPlanItem>) {
+    let id = store
+        .save_study_plan(&StudyPlan {
+            horizon_start: items.iter().map(|item| item.date).min().unwrap_or(day),
+            horizon_end: items.iter().map(|item| item.date).max().unwrap_or(day),
+            items,
+            notes: None,
+        })
+        .unwrap()
+        .id;
+    let saved = local(day, time).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let set = "UPDATE study_plans SET created_at = ?1 WHERE id = ?2";
+    store.conn().execute(set, (saved, id)).unwrap();
+}
+
+/// "Read week 6 +" is done, "Read week 6" isn't.
+fn planned(day: NaiveDate, course: Option<&str>, title: &str) -> StudyPlanItem {
+    StudyPlanItem {
+        date: day,
+        course_id: course.map(str::to_string),
+        title: title.trim_end_matches(" +").into(),
+        description: None,
+        material_ids: Vec::new(),
+        minutes: Some(30),
+        done: title.ends_with(" +"),
+    }
+}
+
+/// The note's line on the plans' progress, and that the digest counts the same.
+fn progress(store: &Store, at: AsOf) -> String {
+    let told = note(store, at);
+    let line = lines(&told, "Study plan progress").pop();
+    let line = line.unwrap_or_default().to_string();
+    let plan = weekly_digest(store, at).unwrap().plan.unwrap();
+    let counted = format!("{} of {}", plan.last_week_done, plan.last_week_planned);
+    match line.is_empty() {
+        true => assert_eq!(counted, "0 of 0"),
+        false => assert!(line.ends_with(&format!(" {counted} items done.")), "{line}"),
+    }
+    line
+}
+
+/// What was done of a plan counts after another one took its place: each day belongs to the newest
+/// plan that can speak of it, and nothing is counted twice.
+#[test]
+fn a_new_plan_doesn_t_take_away_what_was_done_of_the_last_one() {
+    // Monday, 2026-10-19.
+    let day = |n: i64| date(DAYS[0]) + Duration::days(n);
+    let of = |n: i64, title: &str| planned(day(n), Some("DEMO101"), title);
+    let store = store_with(&["DEMO101", "DEMO404"]);
+    store
+        .set_course_hidden(&course_id("DEMO404"), true)
+        .unwrap();
+    let first = vec![
+        of(0, "Read week 6 +"),
+        of(0, "Problems 6 +"),
+        of(1, "Go over week 5"),
+        of(2, "Draw the cell +"),
+        of(2, "Read week 7 (1/2)"),
+        of(3, "Summarise week 6 +"),
+        of(3, "Read week 7 (2/2)"),
+        of(5, "Practice quiz"),
+    ];
+    save_on(&store, day(0), "08:00", first);
+    let since_monday = "Study plan progress: since Monday, 2026-10-19:";
+    let told = progress(&store, at(day(3), "12:00"));
+    assert_eq!(told, format!("{since_monday} 3 of 5 items done."));
+
+    // Thursday at noon. The new plan has the reading of week 7 again, in one piece, and a task
+    // for the hidden course.
+    let mut second = vec![
+        of(3, "Learn the terms +"),
+        of(4, "Read the week 7 notes"),
+        of(5, "Read week 7 +"),
+        of(6, "Practice quiz on week 6 +"),
+        of(8, "Go over week 7"),
+    ];
+    second.push(planned(day(4), Some("DEMO404"), "Read week 1"));
+    save_on(&store, day(3), "12:30", second);
+    // That day nothing of the new plan is over, and what was done on Monday still was.
+    let told = progress(&store, at(day(3), "20:00"));
+    assert_eq!(told, format!("{since_monday} 3 of 5 items done."));
+    // On Sunday: Monday to Wednesday without the part of the reading that came again, what was
+    // done on Thursday morning, and the new plan's. Not the open ones that nobody could do any
+    // more from Thursday on.
+    let told = progress(&store, at(day(6), "18:00"));
+    assert_eq!(told, format!("{since_monday} 6 of 8 items done."));
+    // Monday is the first of the last 7 days: the whole week.
+    let told = progress(&store, at(day(7), "09:00"));
+    assert_eq!(told, "Study plan progress: last 7 days 7 of 9 items done.");
+    // The first plan's days go, one after the other, and then it was replaced before the week.
+    let told = progress(&store, at(day(9), "09:00"));
+    assert_eq!(told, "Study plan progress: last 7 days 5 of 7 items done.");
+    let told = progress(&store, at(day(11), "09:00"));
+    assert_eq!(told, "Study plan progress: last 7 days 2 of 4 items done.");
+    // Today's items are the newest plan's alone.
+    let told = note(&store, at(day(5), "09:00"));
+    let today = told.split("Study plan for today:\n").nth(1).unwrap();
+    assert!(today.starts_with("- Read week 7 (done)\n\n</"), "{told}");
+
+    // A new plan every Sunday: what stayed open in the old one isn't forgotten.
+    let store = store_with(&["DEMO101"]);
+    let week = (0..6).map(|n| of(n, &format!("Task {n}{}", if n < 2 { " +" } else { "" })));
+    save_on(&store, day(-1), "20:00", week.collect());
+    save_on(
+        &store,
+        day(6),
+        "20:00",
+        vec![of(7, "Task 7"), of(8, "Task 8")],
+    );
+    let told = progress(&store, at(day(7), "09:00"));
+    assert_eq!(told, "Study plan progress: last 7 days 2 of 6 items done.");
+}
+
+/// A student who makes three plans on one day follows the last one. What they ticked off in any
+/// of them counts, once.
+#[test]
+fn several_plans_of_one_day_count_once() {
+    // Saturday, 2026-10-24.
+    let day = |n: i64| date(DAYS[2]) + Duration::days(n);
+    let store = store_with(&["DEMO101"]);
+    let (code, id) = (Some("DEMO101"), course_id("DEMO101"));
+    let try_one = [
+        planned(day(0), code, "Read week 7 +"),
+        planned(day(0), code, "Problems 7"),
+        planned(day(1), None, "Tidy the notes"),
+    ];
+    let try_two = [
+        planned(day(0), code, "Read week 7 +"),
+        planned(day(0), code, "Draw the cell +"),
+        planned(day(1), None, "Tidy the notes +"),
+    ];
+    // The last one names the course by its id, and has what was done before as open.
+    let last = [
+        planned(day(0), Some(&id), "Read week 7"),
+        planned(day(0), Some(&id), "Learn the terms"),
+        planned(day(1), None, "Tidy the notes"),
+        planned(day(1), None, "Tidy the notes"),
+    ];
+    for (time, items) in [("09:00", try_one), ("09:20", try_two)] {
+        save_on(&store, day(0), time, items.to_vec());
+    }
+    save_on(&store, day(0), "22:15", last.to_vec());
+    assert_eq!(progress(&store, at(day(0), "23:00")), "");
+    let since = "Study plan progress: since Saturday, 2026-10-24:";
+    let told = progress(&store, at(day(1), "09:00"));
+    assert_eq!(told, format!("{since} 2 of 3 items done."));
+    // (The same item twice in one plan is two, as it always was.)
+    let told = progress(&store, at(day(2), "09:00"));
+    assert_eq!(told, format!("{since} 3 of 5 items done."));
+}
+
+/// A plan made in the evening for the days to come doesn't take the day it was made on: what was
+/// open then was missed.
+#[test]
+fn a_plan_made_in_the_evening_begins_the_next_day() {
+    // Monday, 2026-10-19.
+    let day = |n: i64| date(DAYS[0]) + Duration::days(n);
+    let of = |n: i64, title: &str| planned(day(n), Some("DEMO101"), title);
+    let store_of = |plans: Vec<(i64, &str, Vec<StudyPlanItem>)>| {
+        let store = store_with(&["DEMO101"]);
+        for (saved, time, items) in plans {
+            save_on(&store, day(saved), time, items);
+        }
+        store
+    };
+    let last_7_days =
+        |counted: &str| format!("Study plan progress: last 7 days {counted} items done.");
+
+    // Each evening a plan for the next day, half of which is done.
+    let evenings = (-1..7).map(|n| {
+        let items = [format!("Task {n} +"), format!("Problems {n}")];
+        (n, "21:00", items.map(|title| of(n + 1, &title)).to_vec())
+    });
+    let store = store_of(evenings.collect());
+    let told = progress(&store, at(day(7), "09:00"));
+    assert_eq!(told, last_7_days("7 of 14"));
+
+    // A plan on Sunday evening, with two tasks of Sunday open.
+    let week = |sunday: &[&str]| {
+        let days = ["Task 0 +", "Task 1 +", "Task 2 +", "Task 3 +", "Task 4"];
+        let days = (0..).zip(days).map(|(n, title)| of(n, title));
+        days.chain(sunday.iter().map(|title| of(6, title)))
+            .collect()
+    };
+    let sunday: &[&str] = &["Task 5 +", "Task 6", "Task 7"];
+    for (time, counted) in [
+        ("17:59", "5 of 6"),
+        ("18:00", "5 of 8"),
+        ("23:50", "5 of 8"),
+    ] {
+        let next = vec![of(7, "Task 8")];
+        let store = store_of(vec![(-1, "20:00", week(sunday)), (6, time, next)]);
+        let told = progress(&store, at(day(7), "09:00"));
+        assert_eq!(told, last_7_days(counted), "{time}");
+    }
+    // One that has something for that evening does take the day.
+    let next = vec![of(6, "Look at week 8"), of(7, "Task 8")];
+    let store = store_of(vec![(-1, "20:00", week(sunday)), (6, "20:00", next)]);
+    let told = progress(&store, at(day(7), "09:00"));
+    assert_eq!(told, last_7_days("5 of 7"));
+
+    // What was missed today and comes again tomorrow is one task still.
+    let first = vec![of(0, "Task 0 +"), of(2, "Problems 6"), of(3, "Task 3")];
+    let second = vec![of(3, "Problems 6 +"), of(4, "Task 3")];
+    let store = store_of(vec![(0, "08:00", first), (2, "21:00", second)]);
+    let since = "Study plan progress: since Monday, 2026-10-19:";
+    let told = progress(&store, at(day(5), "09:00"));
+    assert_eq!(told, format!("{since} 2 of 3 items done."));
+
+    // Nothing done on two days: that is said, and from which day on.
+    let store = store_of(vec![
+        (0, "21:00", vec![of(1, "Task 1")]),
+        (1, "21:00", vec![of(2, "Task 2")]),
+        (2, "21:00", vec![of(3, "Task 3")]),
+    ]);
+    let told = progress(&store, at(day(3), "09:00"));
+    let since = "Study plan progress: since Tuesday, 2026-10-20:";
+    assert_eq!(told, format!("{since} 0 of 2 items done."));
+}
+
+/// A task that a plan has on several days is one of each day: a missed one isn't put off when the
+/// next plan has the same title. One that stands there once is.
+#[test]
+fn a_repeated_task_is_one_of_each_day() {
+    let day = |n: i64| date(DAYS[0]) + Duration::days(n);
+    let of = |n: i64, title: &str| planned(day(n), Some("DEMO101"), title);
+    let daily = |from: i64, done: &[i64]| -> Vec<StudyPlanItem> {
+        let cards = (from..from + 7).map(|n| StudyPlanItem {
+            done: done.contains(&n),
+            ..of(n, "Review flashcards")
+        });
+        cards.collect()
+    };
+    let counted = |plans: &[(i64, &str, Vec<StudyPlanItem>)], read: i64| {
+        let store = store_with(&["DEMO101"]);
+        for (saved, time, items) in plans {
+            save_on(&store, day(*saved), time, items.clone());
+        }
+        let told = progress(&store, at(day(read), "09:00"));
+        let words: Vec<&str> = told.split(' ').rev().take(5).collect();
+        format!("{} of {}", words[4], words[2])
+    };
+
+    // Every day, in a new plan each Sunday evening.
+    let weekly = [
+        (-1, "20:00", daily(0, &[0, 1, 2])),
+        (6, "20:00", daily(7, &[7])),
+    ];
+    for (read, right) in [(7, "3 of 7"), (8, "3 of 7"), (9, "2 of 7"), (10, "1 of 7")] {
+        assert_eq!(counted(&weekly, read), right, "{read}");
+    }
+    // Planned anew on a Thursday.
+    let anew = |first: &[i64], second: &[i64]| {
+        [
+            (-1, "20:00", daily(0, first)),
+            (3, "12:00", daily(3, second)),
+        ]
+    };
+    assert_eq!(counted(&anew(&[0], &[3, 4]), 5), "3 of 5");
+    assert_eq!(counted(&anew(&[], &[]), 6), "0 of 6");
+    // Also when only one of its days is in the week that is counted.
+    let twice = [
+        (-6, "08:00", vec![of(-4, "Problems"), of(1, "Problems")]),
+        (3, "08:00", vec![of(4, "Problems +")]),
+    ];
+    assert_eq!(counted(&twice, 6), "1 of 2");
+
+    // One task put off, once or twice.
+    let sheet = |saved, on, done: &str| (saved, "08:00", vec![of(on, &format!("Sheet 6{done}"))]);
+    assert_eq!(counted(&[sheet(0, 1, ""), sheet(3, 4, " +")], 6), "1 of 1");
+    let put_off = [sheet(0, 1, ""), sheet(2, 3, ""), sheet(4, 5, " +")];
+    assert_eq!(counted(&put_off, 6), "1 of 1");
+    // A split one that was missed, planned again in parts and in one piece.
+    let parts = |saved, on: i64, done: &str| {
+        let parts = vec![
+            of(on, &format!("Read week 7 (1/2){done}")),
+            of(on + 1, "Read week 7 (2/2)"),
+        ];
+        (saved, "08:00", parts)
+    };
+    let whole = (3, "08:00", vec![of(4, "Read week 7 +")]);
+    assert_eq!(counted(&[parts(0, 0, ""), parts(3, 3, " +")], 5), "1 of 2");
+    assert_eq!(counted(&[parts(0, 0, ""), whole.clone()], 5), "1 of 1");
+    assert_eq!(counted(&[parts(0, 0, " +"), whole], 5), "2 of 2");
+    // A copy that moves the rest a day later.
+    let rest = |saved, by: i64| {
+        let mut items = vec![of(0, "Task 0 +")];
+        items.extend((1..4).map(|n| of(n + by, &format!("Task {n}"))));
+        (saved, "08:00", items)
+    };
+    assert_eq!(counted(&[rest(0, 0), rest(2, 1)], 4), "1 of 3");
+}
+
+/// An AI app's copy of the plan with the days that are over is no new week, and a plan counts also
+/// when the computer's clock was wrong as it was saved.
+#[test]
+fn an_edited_copy_and_a_wrong_clock_lose_no_day() {
+    let day = |n: i64| date(DAYS[0]) + Duration::days(n);
+    let of = |n: i64, title: &str| planned(day(n), Some("DEMO101"), title);
+    let store = store_with(&["DEMO101"]);
+    let items = vec![of(2, "Read week 6 +"), of(4, "Problems 6")];
+    save_on(&store, day(-3), "09:00", items.clone());
+    let line = "Study plan progress: last 7 days 1 of 2 items done.";
+    assert_eq!(progress(&store, at(day(7), "09:00")), line);
+    let copy = [items, vec![of(7, "Read week 7")]].concat();
+    save_on(&store, day(6), "09:00", copy);
+    assert_eq!(progress(&store, at(day(7), "09:00")), line);
+
+    let store = store_with(&["DEMO101"]);
+    let first = vec![of(0, "Task 0 +"), of(1, "Task 1 +")];
+    save_on(&store, day(-2), "09:00", first);
+    save_on(&store, day(2), "09:00", vec![of(2, "Task 2 +")]);
+    // On Friday the clock was ten days behind.
+    save_on(&store, day(-6), "09:00", vec![of(4, "Task 4 +")]);
+    save_on(&store, day(6), "09:00", vec![of(6, "Task 6")]);
+    let told = progress(&store, at(day(7), "09:00"));
+    assert_eq!(told, "Study plan progress: last 7 days 4 of 5 items done.");
+}
+
+/// The line of one stored plan alone, as it was before older plans were read, but for one made in
+/// the evening with nothing for that day: it begins on the next one.
+fn line_of_one(items: &[StudyPlanItem], begins: NaiveDate, today: NaiveDate) -> String {
+    let week_ago = today - Duration::days(7);
+    let days = |item: &&StudyPlanItem| item.date >= week_ago && item.date < today;
+    let past: Vec<_> = items.iter().filter(days).collect();
+    let Some(first) = past.iter().map(|item| item.date).min() else {
+        return String::new();
+    };
+    let span = match begins.min(first) <= week_ago {
+        true => "last 7 days".to_string(),
+        // (It named the day the plan was saved, also when the plan began later.)
+        false => format!("since {}:", named(first)),
+    };
+    let done = past.iter().filter(|item| item.done).count();
+    format!(
+        "Study plan progress: {span} {done} of {} items done.",
+        past.len()
+    )
+}
+
+/// Random plans that take each other's place, some of them copies of the one before with the days
+/// that are over, against a count that asks for each day whose it is: never more done than planned,
+/// everything ticked off counts once, and the line begins on a day that has an item.
+#[test]
+fn random_plans_count_every_day_once() {
+    // xorshift64*, so the test needs no crate.
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let courses = [0, 1, 1, 1, 2, 3];
+    let mut below = |n: u64| {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        state.wrapping_mul(0x2545_F491_4F6C_DD1D) % n
+    };
+    let store = store_with(&["DEMO101", "DEMO202", "DEMO404"]);
+    store
+        .set_course_hidden(&course_id("DEMO404"), true)
+        .unwrap();
+    // Each course as an AI app can name it.
+    let ids = ["DEMO101", "DEMO202", "DEMO404"].map(course_id);
+    let names = [
+        [None, None],
+        [Some("DEMO101"), Some(&*ids[0])],
+        [Some("demo202"), Some(&*ids[1])],
+        [Some("DEMO404"), Some(&*ids[2])],
+    ];
+    let titles = ["Read", "Read (1/2)", "Read (2/2)", "Problems", "Terms"];
+    let whole = |title: usize| if title < 3 { 0 } else { title };
+    let today = date(DAYS[1]);
+    let week_ago = today - Duration::days(7);
+    // (Shown, day, course, title) of an item, and whether it is done.
+    type Key = (NaiveDate, usize, usize);
+    type Items = Vec<(Key, bool)>;
+    let (mut several, mut since_a_day, mut again) = (0, 0, 0);
+    let (mut evenings, mut repeated) = (0, 0);
+    for round in 0..600 {
+        store.conn().execute("DELETE FROM study_plans", []).unwrap();
+        // The day each was saved on, the first it speaks of by that, and its items.
+        let mut plans: Vec<(NaiveDate, NaiveDate, Items)> = Vec::new();
+        let mut saved = today - Duration::days(below(14) as i64);
+        for _ in 0..1 + below(4) {
+            let mut items = Items::new();
+            // An edited copy keeps the days that are over, or some of them.
+            if let Some((.., last)) = plans.last()
+                && below(3) == 0
+            {
+                let kept = last.iter().filter(|((day, ..), _)| *day < saved);
+                items.extend(kept.filter(|_| below(5) > 0));
+            }
+            let begins = saved + Duration::days(below(3) as i64);
+            for n in 0..below(10) as i64 {
+                let key = (
+                    begins + Duration::days(n),
+                    courses[below(6) as usize],
+                    below(5) as usize,
+                );
+                items.push((key, below(3) == 0));
+            }
+            items.sort();
+            items.dedup_by_key(|(key, _)| *key);
+            let hour = below(24);
+            let time = format!("{hour:02}:30");
+            let rows = items.iter().map(|((day, course, title), done)| {
+                let name = names[*course][below(2) as usize];
+                StudyPlanItem {
+                    done: *done,
+                    ..planned(*day, name, titles[*title])
+                }
+            });
+            save_on(&store, saved, &time, rows.collect());
+            items.retain(|((_, course, _), _)| *course != 3);
+            let for_later = hour >= 18 && items.iter().all(|((day, ..), _)| *day != saved);
+            evenings += usize::from(for_later);
+            plans.push((saved, saved + Duration::days(for_later.into()), items));
+            saved = (saved + Duration::days([0, 0, 1, 2, 4][below(5) as usize])).min(today);
+        }
+
+        // The plans that were the newest at some time in these days, the newest first.
+        let mut read: Vec<(NaiveDate, Items, &Items)> = Vec::new();
+        for (saved, begins, all) in plans.iter().rev() {
+            let mut items = all.clone();
+            items.retain(|((day, ..), _)| (week_ago..today).contains(day));
+            let first = items.iter().map(|((day, ..), _)| *day).min();
+            let from = first.map_or(*begins, |first| first.min(*begins));
+            read.push((from, items, all));
+            if *saved < week_ago {
+                break;
+            }
+        }
+        let is_done = |key: &Key| {
+            read.iter()
+                .any(|(_, items, _)| items.contains(&(*key, true)))
+        };
+        // The plan that speaks of `day`.
+        let owner = |day: NaiveDate| read.iter().position(|(from, ..)| *from <= day);
+        let mut count = std::collections::BTreeSet::new();
+        for (at, (_, items, all)) in read.iter().enumerate() {
+            for (key, _) in items {
+                let (day, course, title) = *key;
+                let came_again = read[..at].iter().enumerate().any(|(newer, (_, items, _))| {
+                    items.iter().any(|((day, other, name), done)| {
+                        (*other, whole(*name)) == (course, whole(title))
+                            && (*done || owner(*day) == Some(newer))
+                    })
+                });
+                // On several days of its plan it is a task of each.
+                let mut days = all
+                    .iter()
+                    .filter(|(key, _)| (key.1, key.2) == (course, title));
+                let repeats = days.any(|((other, ..), _)| *other != day);
+                let missed = owner(day) == Some(at) && !is_done(key) && came_again;
+                again += usize::from(missed && !repeats);
+                repeated += usize::from(missed && repeats);
+                let came_again = came_again && !repeats;
+                if is_done(key) || owner(day) == Some(at) && !came_again {
+                    count.insert(*key);
+                }
+            }
+        }
+        let done = count.iter().filter(|key| is_done(key)).count();
+        let told = progress(&store, at(today, "09:00"));
+        let Some((first, ..)) = count.first() else {
+            assert_eq!(told, "", "{round}");
+            continue;
+        };
+        // A plan with an item in these days that begins no later than they do speaks of them all.
+        let mut spoke = read.iter().filter(|(_, items, _)| !items.is_empty());
+        let span = match spoke.any(|(from, ..)| *from <= week_ago) {
+            true => "last 7 days".to_string(),
+            false => format!("since {}:", named(*first)),
+        };
+        since_a_day += usize::from(span != "last 7 days");
+        let line = format!(
+            "Study plan progress: {span} {done} of {} items done.",
+            count.len()
+        );
+        assert_eq!(told, line, "{round}: {plans:?}");
+        if let [(_, begins, _)] = &plans[..] {
+            let newest = store.latest_visible_study_plan().unwrap().unwrap();
+            let alone = line_of_one(&newest.plan.items, *begins, today);
+            assert_eq!(told, alone, "{round}");
+        } else {
+            several += 1;
+        }
+    }
+    assert!(
+        several > 300 && since_a_day > 50 && again > 20,
+        "{several} {since_a_day} {again}"
+    );
+    assert!(evenings > 50 && repeated > 5, "{evenings} {repeated}");
 }
 
 /// A title is one line, whatever is in it, and cut only where it is no title any more: in a

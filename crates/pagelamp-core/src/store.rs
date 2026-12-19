@@ -2071,6 +2071,34 @@ impl Store {
         Ok(Some(stored))
     }
 
+    /// The plans that were the newest at some time since `since`, the latest first: those saved
+    /// since then and the one before them. As in `latest_visible_study_plan` without hidden
+    /// courses' items; a plan that can't be read is left out. (By their ids: the computer's clock
+    /// can have been wrong for one of them.)
+    pub(crate) fn visible_plans_since(&self, since: Timestamp) -> Result<Vec<VisiblePlan>> {
+        let saved: u32 = self.conn.query_row(
+            "SELECT COUNT(*) FROM study_plans
+             WHERE id >= (SELECT MIN(id) FROM study_plans WHERE created_at >= ?1)",
+            [ts_text(since)],
+            |row| row.get(0),
+        )?;
+        let stored = self.stored_study_plans(None, saved.saturating_add(1))?;
+        let stored: Vec<StoredStudyPlan> = stored.into_iter().flatten().collect();
+        let items = stored.iter().flat_map(|stored| &stored.plan.items);
+        let mut courses = self.plan_item_courses(items)?.into_iter();
+        Ok(stored
+            .into_iter()
+            .map(|stored| VisiblePlan {
+                created_at: stored.created_at,
+                items: (stored.plan.items.into_iter())
+                    .zip(courses.by_ref())
+                    .filter(|(_, named)| named.course.is_shared())
+                    .map(|(item, course)| PlannedItem { item, course })
+                    .collect(),
+            })
+            .collect())
+    }
+
     /// Save a plan an AI app wrote after reading `latest_visible_study_plan`: the previous plan's
     /// items it can't see (hidden and removed courses') are kept in the new one, dated as they
     /// were, so that an edit doesn't delete them. Not those from before the new plan starts, and
@@ -2670,9 +2698,21 @@ impl ItemCourse {
     }
 }
 
+/// A study plan as its readers see it, with the course each item is for.
+pub(crate) struct VisiblePlan {
+    pub created_at: Timestamp,
+    pub items: Vec<PlannedItem>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PlannedItem {
+    pub item: StudyPlanItem,
+    pub course: NamedCourse,
+}
+
 /// A study plan item's course.
 #[derive(Clone, Debug)]
-struct NamedCourse {
+pub(crate) struct NamedCourse {
     course: ItemCourse,
     /// The id of the course it surely names.
     id: Option<String>,
@@ -2684,7 +2724,7 @@ struct NamedCourse {
 
 impl NamedCourse {
     /// Whether both items are for one course: surely the same, or by the same words.
-    fn is_same(&self, other: &NamedCourse) -> bool {
+    pub(crate) fn is_same(&self, other: &NamedCourse) -> bool {
         self.id.is_some() && self.id == other.id || self.reference == other.reference
     }
 }

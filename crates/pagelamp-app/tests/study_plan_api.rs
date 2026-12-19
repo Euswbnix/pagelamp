@@ -376,21 +376,31 @@ async fn the_last_review_is_the_day_before_the_quiz() {
         ]})))
         .mount(&server)
         .await;
-    let request = StudyPlanRequest {
-        horizon_days: Some(7),
-        hours_per_week: Some(14),
-        ..StudyPlanRequest::default()
-    };
-    let draft = app
-        .generate_study_plan(request, "plan-quiz", |_| {})
-        .await
-        .unwrap();
-    let items = draft.plan.items.iter().map(|i| (&*i.title, i.date));
-    let expected = [
-        ("Read the week 3 slides", day(0)),
-        ("Go over week 3 once more", day(4)),
-    ];
-    assert_eq!(items.collect::<Vec<_>>(), expected);
+    // At noon today has a whole study day, at 10 pm none: then the plan begins tomorrow.
+    for (hour, id, read_on) in [(12, "plan-noon", 0), (22, "plan-late", 1)] {
+        let now = day(0).and_hms_opt(hour, 0, 0).unwrap();
+        let at = AsOf {
+            now: now.and_local_timezone(Local).unwrap().to_utc(),
+            today: day(0),
+            tz: None,
+        };
+        let request = StudyPlanRequest {
+            horizon_days: Some(7),
+            hours_per_week: Some(14),
+            ..StudyPlanRequest::default()
+        };
+        let draft = app
+            .generate_study_plan_at(at, request, id, |_| {})
+            .await
+            .unwrap();
+        let items = draft.plan.items.iter().map(|i| (&*i.title, i.date));
+        let expected = [
+            ("Read the week 3 slides", day(read_on)),
+            ("Go over week 3 once more", day(4)),
+        ];
+        assert_eq!(items.collect::<Vec<_>>(), expected, "{id}");
+        assert_eq!(draft.plan.horizon_start, day(0), "{id}");
+    }
 }
 
 /// Removing a source takes the tasks of its hidden and removed courses out of the saved plans. A

@@ -5,12 +5,13 @@
 //! Per visible, not removed course: for an active one (lifecycle `is_active`, calendar design
 //! §8.1) the default week and its materials (count and titles); for every one, whatever its
 //! lifecycle, the deadlines of the next 7 days (an inactive course without any is left out).
-//! Plus the latest study plan's progress: last week's items done and planned, and today's items.
+//! Plus the study plans' progress (`progress`): last week's items done and planned, and today's
+//! items of the latest one.
 
-use chrono::Duration;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::progress::plan_progress;
 use super::{AsOf, Deadline, SessionLends, deadlines, list_courses, week_materials_with};
 use crate::Result;
 use crate::lifecycle::is_active;
@@ -103,27 +104,19 @@ pub fn weekly_digest(store: &Store, at: AsOf) -> Result<WeeklyDigest> {
         courses.push(entry);
     }
     // Hidden courses' items left out, like the hidden courses themselves.
-    let plan = store.latest_visible_study_plan()?.map(|stored| {
-        let week_ago = at.today - Duration::days(7);
-        let last_week: Vec<&StudyPlanItem> = stored
-            .plan
-            .items
-            .iter()
-            .filter(|item| item.date >= week_ago && item.date < at.today)
-            .collect();
-        DigestPlan {
-            last_week_planned: u32::try_from(last_week.len()).unwrap_or(u32::MAX),
-            last_week_done: u32::try_from(last_week.iter().filter(|i| i.done).count())
-                .unwrap_or(u32::MAX),
-            today: stored
-                .plan
-                .items
-                .iter()
-                .filter(|item| item.date == at.today)
-                .cloned()
-                .collect(),
+    let plan = match store.latest_visible_study_plan()? {
+        Some(stored) => {
+            let last_week = plan_progress(store, at)?;
+            let mut today = stored.plan.items;
+            today.retain(|item| item.date == at.today);
+            Some(DigestPlan {
+                last_week_planned: last_week.map_or(0, |week| week.planned),
+                last_week_done: last_week.map_or(0, |week| week.done),
+                today,
+            })
         }
-    });
+        None => None,
+    };
     Ok(WeeklyDigest {
         generated_at: at.now,
         courses,

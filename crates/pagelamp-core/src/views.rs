@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{DateTime, FixedOffset, Local, NaiveDate, TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, Local, NaiveDate, NaiveTime, TimeDelta, Utc};
 use pagelamp_extract::FailureKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -33,8 +33,10 @@ use crate::timeline;
 use crate::{Error, Result};
 
 mod digest;
+mod progress;
 
 pub use digest::{DigestCourse, DigestPlan, WeeklyDigest, weekly_digest};
+pub(crate) use progress::{PlanProgress, plan_progress};
 
 /// Window for "recent" materials/announcements in overviews.
 pub const RECENT_DAYS: u32 = 14;
@@ -99,6 +101,12 @@ impl AsOf {
     /// The student's calendar date at `instant` (see `local`).
     pub fn local_date(&self, instant: Timestamp) -> NaiveDate {
         self.local(instant).date_naive()
+    }
+
+    /// The student's time of day; `None` when `now` isn't on `today`, as for a day somebody chose.
+    pub fn time_of_day(&self) -> Option<NaiveTime> {
+        let clock = self.local(self.now);
+        (clock.date_naive() == self.today).then(|| clock.time())
     }
 
     /// The last second of `day` on the student's clock: how something with a date and no time

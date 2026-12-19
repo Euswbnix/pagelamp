@@ -38,13 +38,15 @@ use crate::graded;
 use crate::lifecycle::{LifecycleState, is_active};
 use crate::model::{
     AiMaterialsState, Chunk, Confidence, Course, CoursePhase, CourseTimeline, EventKind, Material,
-    MaterialKind, Module, StoredStudyPlan, TextStatus, entry_names_course,
+    MaterialKind, Module, TextStatus, entry_names_course,
 };
 use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
 use crate::store::Store;
 use crate::term::phase::{open_term_may_end, teaching_week_on};
 use crate::term::{BreakKind, DateSpan, ResolvedTerm, TermAnchorSource, TermResolution};
-use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
+use crate::views::{
+    self, AsOf, CourseData, MaterialView, PlanProgress, SessionLends, plan_progress,
+};
 
 /// English words that mark a title as an assessment (whole words, any case) [tunable; open item];
 /// `graded` has the ones of other languages.
@@ -367,7 +369,8 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
             if let Some(plan) = store.latest_visible_study_plan()? {
                 let items = &plan.plan.items;
                 let today: Vec<_> = items.iter().filter(|i| i.date == at.today).collect();
-                let mut text = plan_progress(&plan, at).unwrap_or_default();
+                let progress = plan_progress(store, at)?;
+                let mut text = progress.map(progress_line).unwrap_or_default();
                 if !today.is_empty() {
                     text.push_str("Study plan for today:\n");
                 }
@@ -390,27 +393,15 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
         .map_err(GateError::from)
 }
 
-/// How much of `plan` was done in the last 7 days; `None` when it has nothing on them. Only the
-/// newest plan is read, so one saved since then says nothing of the days before it: the line
-/// names the day it begins, the one it was saved on or an earlier one it has an item for.
-fn plan_progress(plan: &StoredStudyPlan, at: AsOf) -> Option<String> {
-    let week_ago = at.today - Duration::days(7);
-    let items = plan.plan.items.iter();
-    let past: Vec<_> = items
-        .filter(|item| item.date >= week_ago && item.date < at.today)
-        .collect();
-    let first = past.iter().map(|item| item.date).min()?;
-    let done = past.iter().filter(|item| item.done).count();
-    let since = at.local_date(plan.created_at).min(first);
-    let span = if since <= week_ago {
-        "last 7 days".to_string()
-    } else {
-        format!("since {}:", named_day(since))
+/// How much of the plans was done in the last 7 days, with the day the count begins when the first
+/// plan is younger than that.
+fn progress_line(progress: PlanProgress) -> String {
+    let span = match progress.since {
+        Some(day) => format!("since {}:", named_day(day)),
+        None => "last 7 days".to_string(),
     };
-    Some(format!(
-        "Study plan progress: {span} {done} of {} items done.\n",
-        past.len()
-    ))
+    let PlanProgress { planned, done, .. } = progress;
+    format!("Study plan progress: {span} {done} of {planned} items done.\n")
 }
 
 /// The teaching week that begins next Monday, with that day, of a course that is in classes or

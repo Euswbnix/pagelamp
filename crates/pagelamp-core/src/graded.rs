@@ -534,9 +534,23 @@ static ANSWER_GIVEN_ZH: LazyLock<Regex> = LazyLock::new(|| {
 /// "答案是 12", "答案分别是 3 和 5", up to where the number or the letter begins. Not "答案是 3
 /// 位有效数字" (`PROPERTY_ZH`).
 static NUMBER_GIVEN_ZH: LazyLock<Regex> =
-    LazyLock::new(|| regex("答案(?:分别|各|依次)?(?:是|为|:)([0-9a-z])"));
+    LazyLock::new(|| regex("答案(?:分别|各|依次)?(是|为|:)([0-9a-z])"));
+/// After "写第 3 题的答案:", "核对答案:": how long it takes ("30 分钟"), or which ones ("1-5 题").
+static HOW_MANY_ZH: LazyLock<Regex> =
+    LazyLock::new(|| regex("^[0-9]+(?:[-–~、,到至和][0-9]+)*(?:分钟|个?小时|道|题)"));
 /// "正确答案是利率上升", and what comes after "是".
 static CORRECT_ZH: LazyLock<Regex> = LazyLock::new(|| regex("正确答案(是|为|:)([^,。;:!?\n]+)"));
+/// After "核对正确答案:", "对照正确答案:": what the student does with it.
+static GOES_OVER_ZH: LazyLock<Regex> = LazyLock::new(|| regex("^(?:找出|订正|弄懂|理解)"));
+/// A text to learn: "听写这段话:第 5 课课文", "默写这段文字:…", "抄写这段话:第 8 课第二段". Copied
+/// words can be for an essay, unless they are named by their place.
+static DICTATED_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    let words = "(?:(?:下面|以下)这?|这)一?[句段](?:话|文字):";
+    regex(&format!(
+        "[听默]写(?:下|出)?{words}\
+         |抄写{words}(?:第[0-9一二两三四五六七八九十]+[课章节页段句])+(?:$|[。,;!?\n])",
+    ))
+});
 /// "写明主要原因是…", "在报告里写上结论是…", the same.
 static STATED_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
@@ -582,11 +596,24 @@ static PROPERTY_ZH: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 /// After "第 5 题的答案选": "选项", "选好后", "选两项", "选择要有依据". "选择丙" and "选两项:A 和 C"
-/// are answers.
+/// are answers, and so is what `OPTION_ZH` finds.
 static CHOSEN_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         "^(?:[项好定出]|择(?:[要时后应需须的]|依据|理由)|[0-9一二两三四五]+[项个](?:$|即可|就行|就好))",
     )
+});
+/// After the same: the options where `CHOSEN_ZH` sees a remark, in "选两项,分别是 A 和 C", "选择应该是
+/// B" and "选择的是乙", and no more than them. Not "选两项,注意审题", "选两项,5-10 分钟做完", "选两项,A
+/// 卷和 B 卷不同", "选两项,A-E 逐个排除".
+static OPTION_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    let option = "(?:(?:[a-h]{1,5}|[甲乙丙丁]+)项?|[0-9])";
+    regex(&format!(
+        "^(?:[0-9一二两三四五]+[项个](?:(?:即可|就行|就好)?[,;(]|(?:即可|就行|就好):)\
+         (?:(?:分别|也就)?[是为]|即|选)?\
+         |[项择好定出](?:的?应(?:该|当)?|的)[是为]:?)(?:选项)?[\"“「『(]*\
+         {option}(?:(?:[、,/+&和与跟及]|以及|还有){option})*\
+         (?:$|[.:](?:$|[^0-9])|[。,;!?\n()\"”」』]|因|而|不是|才对|[都最]?[对正]|两项(?:$|[。,;])|选项)",
+    ))
 });
 /// Before "第 1 题的答案为基础", "正确答案为准": what is taken as something isn't told. Not "所以",
 /// "可以", "以上".
@@ -690,11 +717,12 @@ static WRITES_TO_ZH: LazyLock<Regex> = LazyLock::new(|| {
          |后(?:[^端台缀]|$)|并(?:[^发]|发[给到送]|$)))",
     )
 });
-/// After "写消息通知", "写邮件回复": what is made there, or written about.
+/// After "写消息通知", "写邮件回复": what is made there, or written about. Not "类似",
+/// "类型", "端午", "端口".
 static MADE_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         "^(?:的|小?程序|系统|模块|功能|服务(?:[^器]|$)|机制|机器人|软件|工具|平台|插件|脚本|接口|协议|算法\
-         |应用|模板|技巧|礼仪|能力|技能)",
+         |应用|模板|技巧|礼仪|能力|技能|类(?:[^似别型比]|$)|组件|页面|端(?:[^午口点]|$)|函数|队列|效果|障碍)",
     )
 });
 
@@ -768,13 +796,24 @@ fn is_given_in_chinese(text: &str) -> bool {
         |found: regex::Captures| !FOUND_ZH.is_match(&found[1]) && !FOUND_OUT_ZH.is_match(&found[1]);
     let correct = |found: regex::Captures| {
         let before = part_before(text, found.get_match().start());
-        let taken_as = &found[1] == "为" && TAKEN_AS_ZH.is_match(before);
-        !taken_as && !FOUND_OUT_ZH.is_match(&found[2])
+        let value = &found[2];
+        let no_answer = match &found[1] {
+            "为" => TAKEN_AS_ZH.is_match(before),
+            ":" => {
+                let goes_over = [&HOW_MANY_ZH, &TO_DO_ZH, &GOES_OVER_ZH];
+                WORKS_ON_ZH.is_match(before) && goes_over.iter().any(|what| what.is_match(value))
+            }
+            _ => false,
+        };
+        !no_answer && !FOUND_OUT_ZH.is_match(value)
     };
     ANSWER_GIVEN_ZH.is_match(text)
         || (NUMBER_GIVEN_ZH.captures_iter(text)).any(|found| {
-            let number = found.get(1).map_or(0, |number| number.start());
-            !PROPERTY_ZH.is_match(&text[number..])
+            let value = &text[found.get(2).map_or(0, |number| number.start())..];
+            let before = part_before(text, found.get_match().start());
+            let counts =
+                &found[1] == ":" && WORKS_ON_ZH.is_match(before) && HOW_MANY_ZH.is_match(value);
+            !counts && !PROPERTY_ZH.is_match(value)
         })
         || NOTED_ZH.captures_iter(text).any(noted)
         || STATED_ZH.captures_iter(text).any(stated)
@@ -805,7 +844,10 @@ pub(crate) fn gives_an_answer_in_chinese(text: &str) -> bool {
         let no_answer = match &found[1] {
             ":" => WORKS_ON_ZH.is_match(before) || TO_DO_ZH.is_match(value),
             "为" => TAKEN_AS_ZH.is_match(before),
-            "选" => CHOSEN_ZH.is_match(value),
+            "选" => {
+                let chosen = found.get(2).map_or(text.len(), |value| value.start());
+                CHOSEN_ZH.is_match(value) && !OPTION_ZH.is_match(&text[chosen..])
+            }
             _ => false,
         };
         let unsure = ["如果", "若", "假如", "要是"];
@@ -813,6 +855,11 @@ pub(crate) fn gives_an_answer_in_chinese(text: &str) -> bool {
         !no_answer && !unsure && !FOUND_OUT_ZH.is_match(value) && !PROPERTY_ZH.is_match(value)
     });
     of_a_question || is_given_in_chinese(&text)
+}
+
+/// The same for a task's title alone, where a text to learn is no answer.
+pub(crate) fn title_gives_an_answer_in_chinese(title: &str) -> bool {
+    gives_an_answer_in_chinese(&DICTATED_ZH.replace_all(&squeezed(title), ""))
 }
 
 /// Whether a Chinese text that names graded work asks for the work itself ("写出作业 2 的答案",
