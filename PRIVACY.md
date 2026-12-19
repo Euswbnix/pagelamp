@@ -215,8 +215,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   modules, materials and announcements with their text and search index, the deadlines synced with
   it, its calendar, and what PageLamp's AI features wrote for that course alone (such as
   explanations and calendar proposals). Calendar-feed events linked to it aren't deleted: they lose
-  that link, and those that name the course's exact code are hidden while PageLamp remembers the
-  removal. Your study plan keeps its items for the course, hidden for as long. For Canvas courses,
+  that link, and those that name the course's code, also with an ending like H1 or Y5 after it
+  (PHYS100H1 for PHYS100), are hidden while PageLamp remembers the removal. Your study plan keeps
+  its items for the course, hidden for as long. For Canvas courses,
   the course's download folder goes to the system Trash (the Recycle Bin on Windows) with everything
   in it, also files you put there yourself, unless you tick *Keep downloaded files*
   (`--keep-files`): then it stays in the data folder's `files/`, under a name that ends in `(kept)`.
