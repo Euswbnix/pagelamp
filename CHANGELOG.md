@@ -76,13 +76,14 @@ On the main branch for the next pre-release; in no release yet.
   tables whose week column isn't the first one and in tables with two lectures a week, and uses a
   break that only the schedule table names. The scan without AI gains from part of this (English
   text with such dates, tables from web pages with empty cells, sentences wrapped over several
-  lines); it still doesn't read French outlines or Markdown tables with bars.
+  lines); it still doesn't read French or German outlines, or Markdown tables with bars.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
   course and hold its dates. Names that much else has too ("Learning guide", "Organisatorisches",
-  "Essay outline") count only when the text has a dated schedule. As before, you see which materials
-  would be read, and can remove any of them.
+  "Essay 1 outline"), and those of a series ("Module Guide 1" to "10"), count only when the text has
+  a dated schedule. Titles of graded work stay out, also beside such a name ("Assignment 2 - Teaching
+  plan"). As before, you see which materials would be read, and can remove any of them.
 - Proposed dates are there to compare with your outline, and nothing is accepted unseen. PageLamp
   reads the outline a second time itself and lists what it doesn't show in plain words: the first or
   last class, which week number follows a break, the year, or days off it can't place ("The outline

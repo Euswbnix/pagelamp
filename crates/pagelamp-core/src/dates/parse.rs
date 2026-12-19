@@ -1210,9 +1210,7 @@ fn german_dates(
         || *german.get_or_insert_with(|| order == Some(NumericOrder::German) || is_german(text));
     let ends: Vec<usize> = others
         .iter()
-        .filter(|date| {
-            date.form == DateForm::MonthName && !day_comes_first(&text[date.range.clone()])
-        })
+        .filter(|date| date.form == DateForm::MonthName)
         .map(|date| date.range.end)
         .collect();
     // Each with whether it counts by itself.
@@ -2640,6 +2638,8 @@ mod tests {
             ("1. Dezember", 12, 1),
             ("3. März", 3, 3),
             ("3. Ma\u{308}rz", 3, 3),
+            ("3. Mrz.", 3, 3),
+            ("3. Maerz", 3, 3),
             ("9. Juni", 6, 9),
             ("am 14. November", 11, 14),
             ("Mi 14. November", 11, 14),
@@ -2673,6 +2673,21 @@ mod tests {
             ("am 13./14.10.", (10, 13), (10, 14)),
         ] {
             assert_eq!(found(text, None), [(from, Some(to))], "{text}");
+        }
+        // Not the number of a session or a row. An hour is no end, and nothing says what it is.
+        for (text, order, expected) in [
+            ("Sitzung 10 – 14. Oktober", None, vec![(10, 14)]),
+            ("Thema 3 – 14. Oktober", None, vec![(10, 14)]),
+            (
+                "3. – 14. Oktober: Karten",
+                Some(NumericOrder::German),
+                vec![],
+            ),
+            ("am 14. Oktober – 16 Uhr", None, vec![]),
+            ("October 14 bis 16", None, vec![(10, 14)]),
+        ] {
+            let expected: Vec<_> = expected.into_iter().map(|day| (day, None)).collect();
+            assert_eq!(found(text, order), expected, "{text}");
         }
         let full = &find_dates("Mi, 14.10.2026", None)[0].start;
         assert_eq!((full.year, full.weekday), (Some(2026), Some(Weekday::Wed)));
@@ -2719,6 +2734,9 @@ mod tests {
             ),
             ("am 13. und 20.10.2026", vec![(10, 13), (10, 20)]),
             ("am 3.11. und 10.11.", vec![(11, 3), (11, 10)]),
+            ("3.11. und am 10.11.", vec![(11, 3), (11, 10)]),
+            // Not days of one month in their order: whose they are isn't clear.
+            ("am 30. und 2. November", vec![]),
             (
                 "am 3.11., 10.11. und 17.11.",
                 vec![(11, 3), (11, 10), (11, 17)],
@@ -2768,6 +2786,7 @@ mod tests {
         for text in [
             "see section 3.10.",
             "Kapitel 2.4. bis heute",
+            "Kapitel 2.1. bis zum 2.4.",
             "Lesen Sie Kapitel 2.1. bis 2.4.",
             "Aufgaben 2.1. bis 2.4.",
             "§ 3.4. und § 3.5.",
@@ -2778,6 +2797,12 @@ mod tests {
             "Note 2.3.",
             "192.10.12.2026",
             "14.10.10–12 Uhr",
+            "14.10.20–22 Uhr",
+            "1.10.15",
+            "01.10.15",
+            "am 14.10.123",
+            "Karten 04.11.",
+            "04.11. Karten",
             "9. Marsch",
             "1. 2. 3.",
         ] {
@@ -2801,6 +2826,11 @@ mod tests {
                 assert_eq!(days, found(dates, numeric_order(dates)), "{material}");
             }
         }
+        // In a German text they are.
+        let line = "Do 22.10. und Fr 23.10.: keine Sitzung, keine Vorlesung";
+        let days = find_dates(line, None);
+        let days: Vec<_> = days.iter().map(|date| date.start.weekday).collect();
+        assert_eq!(days, [Some(Weekday::Thu), Some(Weekday::Fri)]);
         // One date in dots says nothing about slashes.
         let material = "First class: Mi, 14.10.2026 or 9/8";
         assert_eq!(numeric_order(material), None);
@@ -2826,6 +2856,10 @@ mod tests {
         let day = "Beginn und Ende am 25. September 8 Uhr";
         assert_eq!(found(day, None), [((9, 25), None)]);
         assert_eq!(found("September 8 2. September 15", None).len(), 2);
+        // Also in a German material, a range that begins month first ends so.
+        let range = "Reading week: October 26–30. November 9 is the last day to drop.";
+        let expected = [((10, 26), Some((10, 30))), ((11, 9), None)];
+        assert_eq!(found(range, Some(NumericOrder::German)), expected);
     }
 
     /// English, French and Chinese sentences keep the readings they had before German dates.
@@ -2863,6 +2897,7 @@ mod tests {
             "The last class is on Decem-ber 2.",
             "The last class is on Wednes-\n  day, December 2.",
             "le 2 décem-\nbre",
+            "am 2. Dezem-\nber",
         ] {
             assert_eq!(found(text, None), [((12, 2), None)], "{text}");
         }
@@ -2930,6 +2965,10 @@ mod tests {
         assert_eq!(week_number("Week 0: welcome"), Some(0));
         assert_eq!(week_number("wk.12"), Some(12));
         assert_eq!(week_number("第3周 复习"), Some(3));
+        assert_eq!(week_number("Woche 3: Karten"), Some(3));
+        assert_eq!(week_number("Vorlesungswoche 12"), Some(12));
+        // A week of the year.
+        assert_eq!(week_number("KW 42"), None);
         assert_eq!(week_number("Weekly quiz"), None);
         assert_eq!(week_number("Week 99"), None);
         // A table row with a bare leading number under a "Week" header.

@@ -226,7 +226,7 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
 }
 
 /// How many weeks of a schedule with dates of their own a text has.
-pub(super) fn dated_weeks(parts: &[TextPart]) -> usize {
+pub(super) fn dated_weeks(parts: &[TextPart], is_near: impl Fn(i32) -> bool) -> usize {
     let source = SourceMaterial {
         material_id: String::new(),
         title: String::new(),
@@ -235,7 +235,12 @@ pub(super) fn dated_weeks(parts: &[TextPart]) -> usize {
         parts: parts.to_vec(),
     };
     let found = scan(&HashMap::from([(String::new(), source)]));
-    let dated = found.weeks.iter().filter(|row| row.starts_on.is_some());
+    // ("2026-09-08" or "09-08": `date_text`)
+    let year = |date: &str| date.get(..4)?.parse::<i32>().ok();
+    let dated = found.weeks.iter().filter(|row| {
+        let date = row.starts_on.as_deref();
+        date.is_some_and(|date| year(date).is_none_or(&is_near))
+    });
     dated.map(|row| row.week).collect::<BTreeSet<_>>().len()
 }
 
