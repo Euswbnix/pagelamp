@@ -632,7 +632,11 @@ impl<'a> Frame<'a> {
             for first in (0..self.tasks.len()).filter(of_it) {
                 let mut tonight = self.tonight.clone();
                 tonight[first] = true;
-                let frame = Frame::with_tonight(self.tasks, self.input, tonight);
+                let mut frame = Frame::with_tonight(self.tasks, self.input, tonight);
+                // (Where this one goes tonight, the sum for another reading can be less.)
+                for (late, before) in frame.late.iter_mut().zip(&self.late) {
+                    *late |= before;
+                }
                 if let Some(places) = frame.place_also(&[at], places, TONIGHT_TRIES) {
                     return Some((frame, places));
                 }
@@ -643,7 +647,8 @@ impl<'a> Frame<'a> {
 
     /// Which tasks have the plan's first day alone: no later study day in their window, or none
     /// before the test they are the last work for; and the readings of one that has to be done that
-    /// day, or on the next study day when that can't hold both. `order`: a task before what it uses.
+    /// day, or on the next study day when that can't hold all of them. `order`: a task before what
+    /// it uses.
     fn only_today(&self, time: &Time, order: &[usize]) -> Vec<bool> {
         let last_in = |at: usize, high| {
             let (low, _) = self.windows[at].ok()?;
@@ -656,19 +661,31 @@ impl<'a> Frame<'a> {
         };
         let mut last: Vec<Option<NaiveDate>> = (0..self.tasks.len()).map(last_of).collect();
         for &at in order {
-            for &reading in &self.readings[at] {
+            let Some(mut by) = last[at] else {
+                continue;
+            };
+            // From the last reading back: the one that fills the day, and those before it, need
+            // the study day before.
+            let mut taken = self.minutes(at);
+            for &reading in self.readings[at].iter().rev() {
                 let begins = self.windows[reading]
                     .ok()
                     .and_then(|(low, high)| time.days_in(self.window(reading, low, high)).next());
-                // (One that can only begin later comes after what uses it.)
-                let (Some(by), Some(begins)) = (last[at], begins) else {
+                let (Some(own), Some(begins)) = (last[reading], begins) else {
                     continue;
                 };
-                let mut by = by.max(begins);
-                if self.minutes(at) + self.minutes(reading) > time.per_day {
-                    by = last_in(reading, by - Duration::days(1)).unwrap_or(by);
+                if begins > by {
+                    // One that can only begin later comes after what uses it.
+                    last[reading] = Some(own.min(begins));
+                } else if own >= by {
+                    taken += self.minutes(reading);
+                    if taken > time.per_day
+                        && let Some(before) = last_in(reading, by - Duration::days(1))
+                    {
+                        (by, taken) = (before, self.minutes(reading));
+                    }
+                    last[reading] = Some(by);
                 }
-                last[reading] = last[reading].map(|own| own.min(by));
             }
         }
         let first = self.input.start;
@@ -4767,6 +4784,44 @@ mod tests {
                 [[(read_on, minutes)], [(tuesday, 60)]]
             );
         }
+
+        // Two readings for the last review: the one that doesn't fit beside it and the other goes
+        // tonight. With one more day before the quiz, or when all fit exactly, none does.
+        let readings = |first: u32, second: u32, review: u32, latest| {
+            let reading = |title: &str, material: &str, minutes| PlanTask {
+                material_ids: vec![material.into()],
+                ..of(TaskKind::Read, title, minutes, None)
+            };
+            [
+                reading("Read week 3", "m3", first),
+                reading("Read week 4", "m4", second),
+                PlanTask {
+                    material_ids: vec!["m3".into(), "m4".into()],
+                    ..of(TaskKind::Review, "Last review", review, Some(latest))
+                },
+            ]
+        };
+        // (100 minutes a day, and no Wednesday.)
+        let on_thursday = [("c1".to_string(), thursday)];
+        let tasks = readings(30, 30, 45, tuesday);
+        for (hour, minute) in [(21, 40), (22, 0), (23, 0)] {
+            assert_eq!(
+                placed(clock(hour, minute), 7, &on_thursday, &tasks),
+                [[(monday, 30)], [(tuesday, 30)], [(tuesday, 45)]],
+                "{hour}:{minute}"
+            );
+        }
+        let tasks = readings(30, 25, 45, tuesday);
+        assert_eq!(
+            placed(clock(22, 0), 7, &on_thursday, &tasks),
+            [[(tuesday, 30)], [(tuesday, 25)], [(tuesday, 45)]]
+        );
+        let on_friday = [("c1".to_string(), day(9))];
+        let tasks = readings(30, 30, 45, thursday);
+        assert_eq!(
+            placed(clock(22, 0), 7, &on_friday, &tasks),
+            [[(tuesday, 30)], [(tuesday, 30)], [(thursday, 45)]]
+        );
 
         // A reading that begins on the day of the exam, the one before it can wait for tomorrow.
         let wednesday = [("c1".to_string(), thursday)];
