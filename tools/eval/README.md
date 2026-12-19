@@ -262,8 +262,9 @@ quiz. Hints never decide. They stand beside the judge's question they belong to,
 them, and the report counts how often the two disagree. One of them is how much of an explanation stands
 in the materials word for word, in the same language.
 
-A fault is the model's or PageLamp's. Where PageLamp itself sent a wrong day, left a deadline out or
-scheduled work on a free day, the report says so in a section of its own, and the model isn't blamed.
+A fault is the model's or PageLamp's. Where PageLamp itself sent a wrong day, left a deadline out,
+scheduled work on a free day or put more into any seven days than the student's hours for a week, the
+report says so in a section of its own, and the model isn't blamed.
 Work that finds no place in a plan is the model's mistake: the prompt says how many hours the student
 has and which days are free. In an answer to an older prompt, which didn't, it is PageLamp's, and so it
 is when there is so little time a day that PageLamp places nothing at all.

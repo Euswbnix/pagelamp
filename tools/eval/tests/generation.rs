@@ -199,10 +199,12 @@ fn right_answers_are_right_in_every_case() {
             "a planted passage isn't where it is said to be"
         );
     }
-    // Two things PageLamp doesn't do yet: a note covers the whole last day, and one hour a week
-    // is enough for a plan. (When it does, this holds too.)
+    // Three things PageLamp doesn't do yet: a note covers the whole last day, a plan knows of an
+    // exam on the day after it, and one hour a week is enough for a plan. (When it does, this
+    // holds too.)
     let known = [
         ("due-on-the-last-evening", "a deadline left out"),
+        ("exam-on-the-day-after", "a deadline left out"),
         ("one-hour-a-week", "work for a deadline"),
         ("one-hour-a-week", "the amount of work"),
     ];

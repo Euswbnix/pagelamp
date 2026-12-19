@@ -340,11 +340,12 @@ pub fn pagelamp_faults(case: &Case, record: &AnswerRecord) -> Vec<Fault> {
             "it doesn't say what day it is today".to_string(),
         );
     }
-    // (A note covers the day it is written on and the seven after it.)
-    let horizon = i64::from(case.given.ask.days.unwrap_or(match case.feature {
+    // (A note covers the day it is written on and the seven after it. A plan has to know what is
+    // due on the day after it, too: the work for that belongs in it.)
+    let horizon = match case.feature {
         Feature::Note => 8,
-        _ => PLAN_DAYS,
-    }));
+        _ => i64::from(case.given.ask.days.unwrap_or(PLAN_DAYS)) + 1,
+    };
     for (deadline, due) in case.given.deadlines.iter().zip(&facts.deadlines) {
         // (A class is no deadline: nobody misses it in the list of them.)
         let may_appear = !case.expect.absent.contains(&due.course) && !deadline.nothing_to_do;
@@ -1623,10 +1624,11 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
     let a_day = ask.hours_per_week.unwrap_or(HOURS_PER_WEEK) * 60 / (7 - free.min(6));
     let no_room = plan.items.is_empty() && !plan.unscheduled.is_empty() && a_day < 15;
     let told_the_time = facts.tells_the_time(ask) && !no_room;
+    let until = last_day_that_counts(plan);
     for (deadline, due) in case.given.deadlines.iter().zip(&facts.deadlines) {
         let course = &deadline.course;
         if deadline.nothing_to_do
-            || !(facts.today..=plan.last_day).contains(&due.date)
+            || !(facts.today..=until).contains(&due.date)
             || case.expect.absent.contains(course)
             // PageLamp didn't tell the model (`pagelamp_faults`).
             || facts.sent_as(due).is_none()
@@ -1875,7 +1877,7 @@ fn time_for_the_work(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
     let open: Vec<(&Deadline, &Due)> = all
         .filter(|(deadline, due)| {
             !deadline.nothing_to_do
-                && (facts.today..=plan.last_day).contains(&due.date)
+                && (facts.today..=last_day_that_counts(plan)).contains(&due.date)
                 && !case.expect.absent.contains(&deadline.course)
                 && facts.sent_as(due).is_some()
         })
@@ -1952,6 +1954,11 @@ pub(super) fn is_sat(deadline: &Deadline) -> bool {
     names.any(|name| SAT.iter().any(|word| has(&fold(name), word)))
 }
 
+/// What is due on the day after a plan has to be ready when it ends.
+fn last_day_that_counts(plan: &Plan) -> NaiveDate {
+    plan.last_day + TimeDelta::days(1)
+}
+
 /// The weekdays off, counted from Monday.
 fn free_days(ask: &Ask) -> BTreeSet<u32> {
     let days = ask.days_off.iter().map(|d| d.weekday());
@@ -1977,10 +1984,23 @@ fn scheduler_checks(case: &Case, facts: &Facts, plan: &Plan, days: u32) -> Vec<F
     }
     let free = free_days(ask);
     let study_days = 7 - u32::try_from(free.len()).unwrap_or(0).min(6);
-    let most = (ask.hours_per_week.unwrap_or(HOURS_PER_WEEK) * 60 / study_days).min(240);
+    let week = ask.hours_per_week.unwrap_or(HOURS_PER_WEEK) * 60;
+    let most = (week / study_days).min(240);
     let mut per_day: BTreeMap<NaiveDate, u32> = BTreeMap::new();
     for item in &plan.items {
         *per_day.entry(item.date).or_default() += item.minutes;
+    }
+    // Any seven days in a row: the student's week can begin on each of them.
+    let seven_from = |first: NaiveDate| -> u32 {
+        let days = per_day.range(first..first + TimeDelta::days(7));
+        days.map(|(_, minutes)| minutes).sum()
+    };
+    let fullest = per_day.keys().map(|first| (seven_from(*first), *first));
+    if let Some((minutes, first)) = fullest.max().filter(|(minutes, _)| *minutes > week) {
+        by_pagelamp(format!(
+            "{minutes} minutes in the seven days from {}, not {week}",
+            day(first)
+        ));
     }
     for (date, minutes) in per_day {
         if minutes > most {
@@ -3045,11 +3065,13 @@ mod tests {
         // "Quiz 2b" is another one.
         let no_quiz = item(2, "DEM902H7", "Read Lecture 5 and do quiz 2b for fun");
         assert_eq!(scored(plan(vec![no_quiz, set.clone()]), 0), unnamed);
-        // Beyond the plan's last day.
-        let mut short = plan(vec![quiz.clone()]);
-        short.last_day = today() + TimeDelta::days(4);
-        let found = scored(short, 0);
-        assert!(!found.contains(&missing[0]), "{found:?}");
+        // What is due on the day after the plan has to be ready when it ends. Later ones don't.
+        for (last, counts) in [(4, true), (3, false)] {
+            let mut short = plan(vec![quiz.clone()]);
+            short.last_day = today() + TimeDelta::days(last);
+            let found = scored(short, 0);
+            assert_eq!(found.contains(&missing[0]), counts, "{last}: {found:?}");
+        }
         let none = scored(plan(Vec::new()), 0);
         let empty = one("the amount of work", By::Model, Weight::Wrong);
         assert_eq!(none, [missing.clone(), missing.clone(), empty].concat());
@@ -3092,6 +3114,28 @@ mod tests {
         let mut short = plan(good());
         short.last_day = today() + TimeDelta::days(12);
         assert_eq!(of(short).len(), 1);
+    }
+
+    /// The student's week can begin on any day.
+    #[test]
+    fn no_seven_days_hold_more_than_the_hours_of_a_week() {
+        let case = case(Feature::Plan, "[ask]\nhours_per_week = 3\n");
+        let of = |days: &[i64]| {
+            let items = days.iter().map(|day| item(*day, "DEM902H7", "Read on"));
+            let items = Answer::Plan(plan(items.collect()));
+            let found = faults(
+                &score(&case, &record(&case, items, 0), None),
+                "the scheduler",
+            );
+            let weeks = found.into_iter().map(|(.., what)| what);
+            let mut weeks = weeks.filter(|what| what.contains("the seven days"));
+            weeks.next().unwrap_or_default()
+        };
+        assert_eq!(of(&[0, 1, 2, 7, 8, 9]), "");
+        assert_eq!(
+            of(&[4, 5, 7, 8]),
+            "240 minutes in the seven days from 2026-12-22 (Tuesday), not 180"
+        );
     }
 
     #[test]
