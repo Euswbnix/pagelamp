@@ -410,6 +410,37 @@ describe("the sharing question where one syllabus is read", () => {
     expect(within(section).queryByRole("alert")).toBeNull();
   });
 
+  it("no longer says that sharing isn't allowed once the student has said it is", async () => {
+    const api = mock("sharing-unanswered");
+    await api.setCourseMaterialSharing(COURSE, "not_allowed");
+    // Refused only when it starts: the estimate took the model for one on this computer.
+    const estimate = api.estimateGeneration;
+    vi.spyOn(api, "estimateGeneration").mockImplementation(async (request) => ({
+      ...(await estimate(request)),
+      would_block: null,
+      held: [],
+    }));
+    vi.spyOn(api, "readCourseCalendar").mockImplementation(async () => {
+      throw new ApiError("blocked", "Not allowed.", { blocked: "material_sharing_not_allowed" });
+    });
+    const { user, section } = await openReading(api);
+    const read = await within(section).findByRole("button", { name: READ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    await user.click(read);
+    expect(await within(section).findByRole("alert")).toHaveTextContent(
+      /You said this course doesn't allow sharing its materials/,
+    );
+    // The answer is changed where it is kept; the reading's section stays as it was meanwhile.
+    await user.click(screen.getByRole("tab", { name: "AI policy" }));
+    await user.click(await screen.findByRole("radio", { name: /^Yes, it's allowed/ }));
+    await waitFor(async () => expect(await answerOf(api, COURSE)).toBe("allowed"), {
+      timeout: 3_000,
+    });
+    await user.click(screen.getByRole("tab", { name: "Timeline" }));
+    const again = await screen.findByRole("region", { name: "Read with AI" });
+    await waitFor(() => expect(within(again).queryByRole("alert")).toBeNull());
+  });
+
   it("isn't started by the Enter that said yes, held on", async () => {
     const api = mock("sharing-unanswered");
     const calls = watch(api);
