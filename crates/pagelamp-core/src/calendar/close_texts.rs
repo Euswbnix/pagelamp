@@ -764,6 +764,271 @@ fn another_day_about_the_exam_never_passes_as_the_exams() {
     }
 }
 
+const STEPS: [&str; 5] = ["Karten", "Meere", "Wälder", "Häfen", "Dünen"];
+
+/// A German course on Thursdays from October 15, its table with one more column for each row's
+/// work, which is due a week later.
+fn german_table(heading: &str, row: &dyn Fn(i64, &str, &str) -> String) -> String {
+    let on = |week: i64| {
+        let on = add_days("2026-10-15".parse().unwrap(), 7 * week);
+        on.format("%d.%m.%Y").to_string()
+    };
+    let rows: String = (0..10)
+        .map(|week| row(week + 1, &on(week), &on(week + 1)) + "\n")
+        .collect();
+    read(&format!(
+        "Vorlesung Kartographie\nPrüfungszeitraum: 08.02.2027 bis 19.02.2027\n\n{heading}\n{rows}"
+    ))
+}
+
+/// A column of work has no days of class, and a list of work is no schedule.
+#[test]
+fn columns_and_lists_of_work_date_no_class() {
+    let topic = |week: i64| STEPS[usize::try_from(week).unwrap() % 5];
+    for work in [
+        "Übungsaufgaben",
+        "Zettel",
+        "Übungszettel",
+        "Serie",
+        "Übungsserie",
+        "Aufgabenserie",
+        "Testat",
+        "Protokoll",
+        "Arbeitsauftrag",
+        "Hausübung",
+        "Lesen bis",
+        "Fälligkeit",
+        "Einzureichen bis",
+    ] {
+        let last = german_table(&format!("Woche | Thema | {work}"), &|week, _, due| {
+            format!("{week} | {} | {due}", topic(week))
+        });
+        assert_eq!(last, "nothing", "{work}");
+    }
+    for work in [
+        "Übungsblatt",
+        "Blatt",
+        "Aufgabenblatt",
+        "Hausaufgabe",
+        "Hausaufgaben",
+        "Hausübung",
+        "Serie",
+        "Zettel",
+        "Protokoll",
+        "Studienleistung",
+        "Praktikum",
+        "习题",
+        "练习",
+        "报告",
+        "测验",
+        "实验",
+    ] {
+        let first = german_table(&format!("{work} | Woche | Datum"), &|week, _, due| {
+            format!("{work} {week} | {week} | {due}")
+        });
+        assert_eq!(first, "nothing", "{work}");
+    }
+    for (heading, row) in [
+        ("Woche | Datum | Übung", "{week} | {on} | {topic}"),
+        (
+            "Woche | Datum | Thema | Übungsaufgaben",
+            "{week} | {on} | {topic} | {due}",
+        ),
+        (
+            "Woche | Datum | Thema | Übungsblatt",
+            "{week} | {on} | {topic} | {due}",
+        ),
+        ("Datum | Woche | Aufgaben", "{on} | {week} | {topic}"),
+        (
+            "Praktikum und Vorlesung | Woche | Datum",
+            "{topic} | {week} | {on}",
+        ),
+    ] {
+        let found = german_table(heading, &|week, on, due| {
+            row.replace("{week}", &week.to_string())
+                .replace("{on}", on)
+                .replace("{due}", due)
+                .replace("{topic}", topic(week))
+        });
+        assert!(found.starts_with("10-15.."), "{heading} {found}");
+        assert!(!found.contains("FirstClass"), "{heading} {found}");
+    }
+}
+
+/// "Letzter Termin" is a paper's where the words beside it say so.
+#[test]
+fn the_last_termin_is_a_papers_by_the_words_beside_it() {
+    let found = |lines: &str| {
+        read(&format!(
+            "Seminar Kartographie\nErste Sitzung: 15.10.2026\n\n{lines}"
+        ))
+    };
+    for line in [
+        "Portfolio: letzter Termin 18.02.2027",
+        "Seminararbeit, letzter Termin: 18.02.2027",
+        "Praktikumsbericht: letzter Termin 18.02.2027",
+        "Hausarbeit, letzter Termin: 18.02.2027",
+        "Letzter Termin zur Abgabe: 18.02.2027",
+        "Letzter Termin für das Portfolio: 18.02.2027",
+        "Abgabe des Portfolios: letzter Termin 18.02.2027",
+        "Abgabe des Portfolios (letzter Termin): 18.02.2027",
+        "Letzter Termin: 16.02.2027 (Hausarbeit)",
+        "Letzter Termin (Klausur): 09.02.2027",
+        "Abgabe der Hausarbeit (letzter Termin): 16.02.2027",
+    ] {
+        assert!(
+            found(line).starts_with("10-15..? LastClass"),
+            "{line} {}",
+            found(line)
+        );
+    }
+    let weeks = "Woche 1 (15.10.2026): Karten\nWoche 17 (04.02.2027): Karten";
+    for lines in [
+        "Klausur\n1. Termin: 09.02.2027\n2. Termin: 30.03.2027",
+        "Klausurtermine\n1. Termin: 11.02.2027",
+        "Klausur, 1. Termin: 09.02.2027; 2. Termin: 30.03.2027",
+    ] {
+        let table = "Woche 1 (15.10.2026): Karten\nWoche 17 (04.02.2027): Karten";
+        let found = read(&format!("Seminar Kartographie\n{lines}\n\n{table}"));
+        assert!(found.starts_with("10-15..? LastClass"), "{lines} {found}");
+    }
+    // Beside a table of every class they leave its end alone.
+    let table: String = (0..17)
+        .filter(|week| ![10, 11].contains(week))
+        .map(|week| {
+            let on = add_days("2026-10-13".parse().unwrap(), 7 * week).format("%d.%m.%Y");
+            let at = if week > 11 { week - 1 } else { week + 1 };
+            format!("{at} | {on} | Karten {at}\n")
+        })
+        .collect();
+    for line in [
+        "Abgabe der Hausarbeit (letzter Termin): 16.02.2027",
+        "Klausur, 1. Termin: 09.02.2027",
+        "Portfolio: letzter Termin 18.02.2027",
+    ] {
+        let found = read(&format!(
+            "Seminar Kartographie\nWeihnachtspause: 21.12.2026 bis 02.01.2027.\nPrüfungszeitraum: 08.02.2027 bis 20.02.2027\n{line}\n\nWoche | Datum | Thema\n{table}"
+        ));
+        assert_eq!(found, "10-13..02-02 exams 02-08..02-20", "{line}");
+    }
+    let termine = |lines: &str| read(&format!("Seminar Kartographie\n\n{lines}\n\n{weeks}"));
+    for lines in [
+        "Erster Termin: 15.10.2026\nLetzter Termin: 04.02.2027",
+        "Erster Termin: 15.10.2026 (Anmeldung über DemoPortal)\nLetzter Termin: 04.02.2027",
+        "Erster Termin: 15.10.2026, Vergabe der Referate und Themen\nLetzter Termin: 04.02.2027",
+        "Erster Termin: 15.10.2026\nLetzter Termin: 04.02.2027 (Besprechung der Referate)",
+        "Termine: donnerstags, erster Termin 15.10.2026, letzter Termin 04.02.2027",
+    ] {
+        assert_eq!(termine(lines), "10-15..02-04", "{lines}");
+    }
+}
+
+/// Labels, places and times beside the two ends of the classes.
+#[test]
+fn a_label_a_place_or_a_time_changes_nothing() {
+    let table = rows(&["2026-09-09"], 13, ("Maps", "Harbours"), &in_words);
+    let with = |line: &str| read(&format!("{line}\n{table}"));
+    for label in [
+        "Time and place",
+        "When and where",
+        "Location",
+        "Format",
+        "Duration",
+        "Logistics",
+        "Meeting pattern",
+        "Attendance",
+        "Course information",
+        "Welcome",
+        "Room",
+        "Delivery",
+    ] {
+        let line = format!("{label}: we meet every Wednesday from September 9 to December 2.");
+        assert_eq!(with(&line), "09-09..12-02", "{label}");
+    }
+    for line in [
+        "Classes start on September 9, 2026 in SS 2102 and end on December 2, 2026.",
+        "Classes start on September 9, 2026 on Zoom and end on December 2, 2026.",
+        "Classes start on September 9, 2026 in the Main Hall and end on December 2, 2026.",
+        "The course starts Wednesday, September 9, 2026, 10:10-12:00, and finishes on December 2, 2026.",
+        "Le cours commence le mercredi 9 septembre 2026 à 9 h 30 et se termine le 2 décembre 2026.",
+        "Le cours débute le 9 septembre 2026 au local B-2245 et se termine le 2 décembre 2026.",
+    ] {
+        assert_eq!(with(line), "09-09..12-02", "{line}");
+    }
+    for line in [
+        "Student presentations: we begin on September 30.",
+        "Group projects: we start on October 14 and finish on November 18.",
+        "Film club: we meet from September 16 to November 25.",
+        "Classes begin on September 9, and the homework help in the hall ends on December 11.",
+        "Classes begin on September 9, and the homework help starts then and ends on December 8.",
+    ] {
+        let found = with(line);
+        assert!(found.starts_with("09-09..? LastClass"), "{line} {found}");
+    }
+}
+
+/// A seminar whose outline only mentions a lecture keeps its days off.
+#[test]
+fn a_lecture_that_is_only_mentioned_is_none_of_the_courses() {
+    let found = |line: &str, off: &str| {
+        let found = read(&format!(
+            "First class: September 9, 2026. Last class: December 2, 2026.\n\n{line}\n\n{off}\n"
+        ));
+        found.contains("DaysOff")
+    };
+    let german = "Am 11.11.2026 findet kein Seminar statt.";
+    for line in [
+        "Voraussetzung: Besuch der Vorlesung",
+        "Das Seminar vertieft Themen der Vorlesung",
+        "Literatur: Reader, Folien der Vorlesung",
+        "Themen der Vorlesung (Prof. Muster)",
+        "This seminar goes deeper into the plays from the first-year lecture\nand adds new ones.",
+        "A seminar with a short lecture (20 minutes) each week.",
+        "The lecture is short; most of the time is discussion.",
+    ] {
+        assert!(!found(line, german), "{line}");
+    }
+    for line in [
+        "Lectures: Wednesdays 10-12\nSeminars: Fridays 1-2",
+        "Vorlesung: Di 10–12 Uhr, HS 3",
+        "Vorlesung (Di 10–12)",
+        "Die Vorlesung findet montags statt.",
+        "The lecture is on Wednesdays.",
+        "Cours magistral : lundi, 13 h",
+    ] {
+        assert!(found(line, german), "{line}");
+        assert!(found(line, "No seminars on October 14."), "{line}");
+    }
+}
+
+/// Holidays by their usual French names, and a holiday after its date.
+#[test]
+fn holidays_are_days_off_by_their_names() {
+    for name in [
+        "Vacances de Toussaint",
+        "Vacances de février",
+        "Vacances de carnaval",
+        "Vacances d'octobre",
+        "Vacances (Toussaint)",
+        "Vacances d'automne",
+    ] {
+        let found = read(&format!(
+            "Premier cours : 2 septembre 2026\nDernier cours : 9 décembre 2026.\n\nSemaine | Date | Contenu\n1 | 2 septembre 2026 | Cartes\n6 | 7 octobre 2026 | Cartes\n7 | 14 octobre 2026 | {name}\n8 | 21 octobre 2026 | Plans\n15 | 9 décembre 2026 | Plans\n"
+        ));
+        assert_eq!(found, "09-02..12-09", "{name}");
+    }
+    for name in [
+        "Les vacances",
+        "Unité 5 : Les vacances d'été",
+        "Les Vacances de M. Hulot",
+    ] {
+        let found = read(&format!(
+            "Premier cours : 2 septembre 2026\nDernier cours : 9 décembre 2026.\n\nSemaine | Date | Contenu\n1 | 2 septembre 2026 | Cartes\n6 | 7 octobre 2026 | Cartes\n7 | 14 octobre 2026 | {name}\n8 | 21 octobre 2026 | Plans\n15 | 9 décembre 2026 | Plans\n"
+        ));
+        assert!(found.contains("DaysOff"), "{name} {found}");
+    }
+}
+
 /// What becomes of a model's claim of the classes' two days over the scan's rows.
 fn claimed(
     text: &str,
@@ -873,6 +1138,40 @@ fn quotes_with_emphasis_and_loose_accents_are_read() {
     }
     let found = answered(&format!("{ENGLISH}_Final exam: December 14, 2026_"));
     assert_eq!(found, "09-09..12-02 exam 12-14");
+}
+
+/// A holiday's name says which day is off, also behind the date.
+#[test]
+fn a_holiday_after_its_date_is_that_day() {
+    let line = |week: i64, topic: &str| {
+        let off = i64::from(week > 7);
+        let on = add_days("2026-09-08".parse().unwrap(), 7 * (week + off - 1));
+        in_words(week, &on.format("%b %-d").to_string(), topic) + "\n"
+    };
+    let rows: String = [1, 2, 11, 12].map(|week| line(week, "Rivers")).concat();
+    let found = |off: &str| {
+        let text = format!(
+            "DEMO101 Demo, Fall 2026\nLectures: Tuesdays and Thursdays, 10:00\nFirst class: September 8, 2026.\nLast class: December 3, 2026.\n{off}\n\n{rows}"
+        );
+        let mut inputs = inputs(&[("outline", &text)], FALL);
+        let week = DateSpan {
+            start: "2026-10-26".parse().unwrap(),
+            end: "2026-10-30".parse().unwrap(),
+        };
+        inputs.checks.school_reading_weeks = vec![week];
+        result(inputs.scan(None))
+    };
+    for off in [
+        "Monday, October 12: Thanksgiving, no class",
+        "Monday, October 12 (Thanksgiving): no class",
+        "October 12: Thanksgiving, no class",
+        "No class on Monday, October 12 (Thanksgiving).",
+    ] {
+        assert_eq!(found(off), "09-08..12-03", "{off}");
+    }
+    for off in ["October 12: no class", "Tue Oct 13: No class"] {
+        assert!(found(off).contains("WeekAfterBreak"), "{off}");
+    }
 }
 
 /// A date with an underscore right after it is none, and stops no reading.

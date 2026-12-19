@@ -527,12 +527,15 @@ pub(super) fn week_dates(
     }
 }
 
+/// German names of work, by their last part: "Übungsblatt", "Hausaufgaben", "Serie".
+const GERMAN_WORK: &str = r"\b\w*(?:aufgaben?|bl[äa]tt(?:er)?|zettel|serien?|übung(?:en)?|protokolle?|testate?|leistung(?:en)?|auftr[aä]ge?)\b";
+
 /// Whether a column is about work that is due or tests.
 fn heads_work(heading: &str) -> bool {
     static WORK: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)(?-u:\b)(?:homework|hw|assignments?|problem\s+sets?|exercises?|(?:lab|work|exercise|problem)\s*sheets?|essays?|read(?:ings?)?\s+by|devoirs?|travaux|lektüre(?:\s+bis)?|(?:arbeits|aufgaben)?bl[äa]tt(?:er)?|(?:haus)?aufgaben?|fällig|abzugeben|abgabedatum)(?-u:\b)|\bübung(?:en|sbl[äa]tt(?:er)?)?\b|作业|作業",
-        )
+        regex(&format!(
+            r"(?i)(?-u:\b)(?:homework|hw|assignments?|problem\s+sets?|exercises?|(?:lab|work|exercise|problem)\s*sheets?|essays?|read(?:ings?)?\s+by|devoirs?|travaux|lektüre(?:\s+bis)?|lesen\s+bis|fällig(?:keit)?|abzugeben|einzureichen|abgabedatum)(?-u:\b)|{GERMAN_WORK}|作业|作業"
+        ))
     });
     DEADLINE.is_match(heading) || WORK.is_match(heading)
 }
@@ -541,9 +544,9 @@ fn heads_work(heading: &str) -> bool {
 /// "Assessment | Week | Due date", "Tutorial | Week | Date".
 pub(super) fn lists_work(headings: &[String]) -> bool {
     static ITEM: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)^[\s*_]*(?:(?:assessments?|assignments?|tasks?|deliverables?|coursework|homework|labs?|tutorials?|leistung(?:en)?|aufgaben?|übung(?:en)?|[ée]valuations?|travaux)(?-u:\b)|作业|作業|考核)",
-        )
+        regex(&format!(
+            r"(?i)^[\s*_]*(?:(?:assessments?|assignments?|tasks?|deliverables?|coursework|homework|labs?|tutorials?|leistung(?:en)?|aufgaben?|übung(?:en)?|[ée]valuations?|travaux)(?-u:\b)|作业|作業|考核|(?:{GERMAN_WORK}|praktikum|[习習][题題]|[练練][习習]|[报報]告|[测測][验驗]|[实實][验驗])[\s*_]*$)"
+        ))
     });
     static TOPIC: LazyLock<Regex> = LazyLock::new(|| {
         regex(
@@ -863,7 +866,7 @@ fn is_topic(row: &str) -> bool {
     });
     static OF_THE_YEAR: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)(?:^|[^\p{L}\s]\s*)vacances\s+d(?:['’]\s*(?:automne|hiver)|[ue]\s+(?:printemps|no[ëe]l|p[âa]ques|la\s+toussaint))\b",
+            r"(?i)(?:^|[^\p{L}\s]\s*)vacances\s*(?:[(（]\s*|d(?:['’]\s*|[ue]\s+))(?:automne|hiver|printemps|no[ëe]l|p[âa]ques|(?:la\s+)?toussaint|f[ée]vrier|octobre|carnaval|mi-session|fin\s+d['’]ann[ée]e)\b",
         )
     });
     let mut names = BREAK_WORD.find_iter(row).peekable();
