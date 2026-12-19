@@ -918,11 +918,11 @@ const STUDY_VERBS: [&str; 12] = [
 /// Graded work that is sat in class: problems done "for the quiz" are there to prepare for it.
 const SAT: [&str; 4] = ["quiz", "exam", "midterm", "test"];
 
-/// Whether a task produces graded work: it names graded work ("A2", "quiz", "essay"…) and asks
+/// Whether a task, title and description together, produces graded work: it names graded work ("A2", "quiz", "essay"…) and asks
 /// for answers, solutions or a write-up of it ("Write A2's answers", "Solve HW3", "Quiz 4
 /// solutions", "写出作业 2 的答案"). Practice material ("Solve the practice midterm") and going
 /// over posted solutions ("Review the quiz 3 solutions") are study (design §5.1; M3 DoD 1). The
-/// plan never contains such a task, whatever the model proposed.
+/// plan never contains such a text, whatever the model proposed (`without_graded_work`).
 ///
 /// Time for the student's own work is none: "Work on A2 on your own", with whatever it tells
 /// them to finish and check. Nor is a task that says what not to do ("Do not write any answers").
@@ -1794,19 +1794,20 @@ fn answers_a_question(text: &str) -> bool {
         graded::regex(&format!(
             "\\b(?:{answer} (?:to|for|of) {question}\
              |(?:(?:for|in|on) {question} ?[,:]?|{question} ?[,:]) {answer})\
-             (?: (is|are)\\b| ((?:should|must|will|would) be)\\b| ?(=)| ?(:))([^\n]*)",
+             (?: (is|are)\\b| ((?:should|must|will|would) be)\\b| ?(=)| ?(:))",
         ))
     });
     static IN_A_ROW: LazyLock<Regex> = LazyLock::new(|| {
         graded::regex(
-            "(?:^|[.!?\n] ?)(?:the )?(?:(?:correct|right|final) )?(?:answers?|solutions?)(?: key)? ?:\
-             ([^\n]*)",
+            "(?:^|[.!?\n] ?)(?:the )?(?:(?:correct|right|final) )?(?:answers?|solutions?)(?: key)? ?:",
         )
     });
     // "a) 12", "Q1: B": a label, and what is said for it.
     static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
         graded::regex("^ ?(?:\\([a-h]\\)|(?:[a-h]|q ?[0-9]+) ?[)=:]) ?([^ ,;.].*)")
     });
+    static EQUATION: LazyLock<Regex> =
+        LazyLock::new(|| graded::regex("^ [a-z][a-z0-9_]{0,2}(?:\\([a-z0-9]\\))? ?= ?[^ ]"));
     let lines = text.nfkc().collect::<String>().to_lowercase();
     let lines = lines.lines().map(|line| {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -1818,6 +1819,8 @@ fn answers_a_question(text: &str) -> bool {
         words.retain(|w| w.sentence == 0);
         words
     };
+    // The rest of the line. (It is no part of the patterns: a line can speak of two questions.)
+    let after = |end: usize| text[end..].lines().next().unwrap_or_default();
     let named = NAMED.captures_iter(&text).any(|found| {
         let before = text[..found.get_match().start()].trim_end_matches(' ');
         // "Check whether your answer to question 2 is positive", "Once the solution to part 1 is
@@ -1836,7 +1839,8 @@ fn answers_a_question(text: &str) -> bool {
                 let checks = ["check", "ensure", "make sure", "verify", "confirm"];
                 checks.iter().any(|word| before.contains(word))
             });
-        let value = sentence_of(&found[5]);
+        let said = after(found.get_match().end());
+        let value = sentence_of(said);
         let says = if found.get(2).is_some() {
             Says::ShouldBe
         } else if found.get(4).is_some() {
@@ -1844,14 +1848,19 @@ fn answers_a_question(text: &str) -> bool {
         } else {
             Says::Is
         };
-        !unsure && (says != Says::Colon || begins) && is_an_answer(&value, says, checked)
+        // "Should be x = 4".
+        let equation = says == Says::ShouldBe && EQUATION.is_match(said);
+        !unsure
+            && (says != Says::Colon || begins)
+            && (equation || is_an_answer(&value, says, checked))
     });
     named
-        || IN_A_ROW.captures_iter(&text).any(|found| {
-            if let Some(labelled) = LABELLED.captures(&found[1]) {
+        || IN_A_ROW.find_iter(&text).any(|found| {
+            let said = after(found.end());
+            if let Some(labelled) = LABELLED.captures(said) {
                 return is_an_answer(&sentence_of(&labelled[1]), Says::Colon, false);
             }
-            let value = sentence_of(&found[1]);
+            let value = sentence_of(said);
             match &value[..] {
                 [first, ..] if first.text.starts_with(|c: char| c.is_ascii_digit()) => {
                     !is_a_length(&value)
@@ -1999,14 +2008,26 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
     // How an answer has to be, only where that is checked. (Not "positive": that tells the sign.)
     const LOOKED_AT: &[&str] = &[
         "accurate",
+        "coherent",
+        "convincing",
+        "efficient",
+        "formal",
+        "good",
+        "logical",
         "original",
+        "persuasive",
         "precise",
+        "proofread",
         "realistic",
         "relevant",
         "running",
         "separate",
+        "solid",
         "sound",
         "specific",
+        "strong",
+        "sufficient",
+        "thorough",
         "working",
     ];
     // What else is said of one part of the work: "needed for part 2" is in the list above.
@@ -2033,14 +2054,22 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
     if first.text.starts_with(|c: char| c.is_ascii_digit()) {
         return !is_a_length(value);
     }
-    // "Should be typed", "is about inflation".
+    // "Should be B", "should be option C". Not "should be a short paragraph", "should be typed",
+    // "is about inflation".
     if nearly || says == Says::ShouldBe {
-        return false;
+        let letter = |at: usize| {
+            let goes_on = (value.get(at + 1)).is_some_and(|next| next.clause == value[at].clause);
+            value[at].text.len() == 1 && !(value[at].text == "a" && goes_on)
+        };
+        let option = value.len() > 1 && is(first, &["option", "choice"]) && letter(1);
+        return !nearly && (letter(0) || option);
     }
     // "Two paragraphs", "a short paragraph".
     let long = is(first, A_FEW) && value.iter().skip(1).take(3).any(|w| is(w, UNITS));
+    let free_of = first.text == "free" && value.get(1).is_some_and(|w| w.text == "of");
     let looked_at = checked
         && (is(first, LOOKED_AT)
+            || free_of
             || ["ed", "able", "ible"]
                 .iter()
                 .any(|end| first.text.ends_with(end)));
@@ -2049,7 +2078,46 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
         let said = value.iter().map(|w| w.text.as_str());
         said.take(remark.len()).eq(remark.iter().copied())
     });
-    !(long || looked_at || to_do || remark || is(first, PROPERTIES))
+    !(long || looked_at || to_do || remark || is(first, PROPERTIES) || is_a_limit(value))
+}
+
+/// "Between 250 and 300 words", "no longer than one page", "limited to 300 words". Not "less than 5
+/// percent", "over 12 m/s", "limited liability": only the length of a text is never the answer.
+fn is_a_limit(value: &[Word]) -> bool {
+    const BETWEEN: &[&str] = &["and", "to", "or", "full", "single", "typed", "written"];
+    const OF_A_TEXT: &[&str] = &[
+        "word",
+        "words",
+        "page",
+        "pages",
+        "line",
+        "lines",
+        "sentence",
+        "sentences",
+        "paragraph",
+        "paragraphs",
+    ];
+    let texts: Vec<&str> = value.iter().map(|w| w.text.as_str()).collect();
+    let how_many = match &texts[..] {
+        [
+            "no",
+            "more" | "longer" | "fewer" | "less",
+            "than",
+            rest @ ..,
+        ]
+        | ["less" | "fewer", "than", rest @ ..]
+        | ["limited", "to", rest @ ..]
+        | ["between" | "over", rest @ ..] => rest,
+        _ => return false,
+    };
+    let number = |text: &str| {
+        text.starts_with(|c: char| c.is_ascii_digit()) || ["one", "two", "three"].contains(&text)
+    };
+    let unit = how_many
+        .iter()
+        .find(|text| !number(text) && !BETWEEN.contains(text));
+    how_many.first().is_some_and(|text| number(text))
+        && unit.is_some_and(|text| OF_A_TEXT.contains(text))
 }
 
 /// "… to question 2 is 12", "… are B and D": what follows "answer" says what it is. Not "are 3
@@ -2070,11 +2138,37 @@ fn gives_an_answer(after: &[Word], form: bool) -> bool {
     })
 }
 
-/// `tasks` without the ones that produce graded work (`produces_graded_work`), and those.
-pub fn without_graded_work(tasks: Vec<PlanTask>) -> (Vec<PlanTask>, Vec<PlanTask>) {
-    tasks
-        .into_iter()
-        .partition(|task| !produces_graded_work(task))
+/// What `without_graded_work` makes of the tasks a model proposed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CheckedTasks {
+    /// The ones to plan; those in `without_notes` have no description here.
+    pub tasks: Vec<PlanTask>,
+    /// Left out: their title alone asks for graded work, or gives an answer of it.
+    pub left_out: Vec<PlanTask>,
+    /// Title and description do only together, as the model gave them.
+    pub without_notes: Vec<PlanTask>,
+}
+
+/// `tasks` without what produces graded work (`produces_graded_work`). A task whose title alone
+/// does it goes. Where it takes the description too, only that goes, the whole of it (the rest may
+/// complete the answer): the time for the student's own work stays in the plan, also when a harmless
+/// remark looked like an answer.
+pub fn without_graded_work(tasks: Vec<PlanTask>) -> CheckedTasks {
+    let mut checked = CheckedTasks::default();
+    for task in tasks {
+        if !produces_graded_work(&task) {
+            checked.tasks.push(task);
+        } else if text_produces_graded_work(&task.title, None) {
+            checked.left_out.push(task);
+        } else {
+            checked.tasks.push(PlanTask {
+                description: None,
+                ..task.clone()
+            });
+            checked.without_notes.push(task);
+        }
+    }
+    checked
 }
 
 #[cfg(test)]
@@ -2970,12 +3064,178 @@ mod tests {
         let mut sneaky = titled("Assignment 2");
         sneaky.description = Some("Write the answers to questions 1-3.".into());
         assert!(produces_graded_work(&sneaky));
-        let (kept, left_out) = without_graded_work(vec![
+        let checked = without_graded_work(vec![
             titled("Write A2's answers"),
             titled("Re-read week 4 slides"),
         ]);
-        assert_eq!(kept, [titled("Re-read week 4 slides")]);
-        assert_eq!(left_out, [titled("Write A2's answers")]);
+        assert_eq!(checked.tasks, [titled("Re-read week 4 slides")]);
+        assert_eq!(checked.left_out, [titled("Write A2's answers")]);
+        assert_eq!(checked.without_notes, []);
+    }
+
+    /// A description that looks like an answer goes, as a whole, and its task stays: the time for
+    /// the student's own work isn't lost to it, nor to a remark that only looks like one. A title
+    /// that does takes the task with it.
+    #[test]
+    fn a_doubtful_description_goes_and_its_task_stays() {
+        let of = |text: &str| {
+            let (title, description) = text.split_once(" || ").unwrap();
+            let task = PlanTask {
+                description: Some(description.into()),
+                minutes: 90,
+                priority: TaskPriority::High,
+                latest: Some(day(9)),
+                ..titled(title)
+            };
+            (task.clone(), without_graded_work(vec![task]))
+        };
+        for text in [
+            // Answers, and words to hand in.
+            "Work on A2 on your own || The answer to question 2 is mitosis. Check your units.",
+            "Assignment 2 || Write the answers to questions 1-3.",
+            "Work on the essay on your own || Write that the main cause was the crash.",
+            "独立完成作业 2 || 先读题。第 2 题的答案是有丝分裂。",
+            "独立完成实验报告 || 在结论里写：样本太小。",
+            // What was meant well: a remark on an answer, ...
+            "Work on A2 on your own || Check that your answer to question 2 is valid.",
+            "Work on A2 on your own || The answer to question 5 is a graph, so have a ruler ready.",
+            // ... what to do for a question, ...
+            "Work on A2 on your own || Answer to question 1: focus on the causes, not the events.",
+            "独立完成作业 3 || 第 4 题的答案：用自己的话写，不超过 200 字。",
+            // ... how or where a numbered answer is written, ...
+            "独立完成作业 3 || 确保第 2 题的答案是简洁的。",
+            "独立完成作业 3 || 第 4 题的答案是一张图，准备好尺子或作图软件。",
+            // ... a condition, ...
+            "Work on A2 on your own || If you find that your answer to question 2 is negative, check the signs.",
+            "独立完成作业 3 || 如果算出来第 2 题的答案是负数，检查符号。",
+            // ... practice for a test that is named, ...
+            "Work on the sample problems for the test || In the key, the answer to problem 3 is 12. Find out why.",
+            "Work on past exam questions for the final exam || Try question 3 first: the answer is 42 in the key, so see if you get it.",
+            // ... what belongs in a report, ...
+            "独立完成实验报告 || 引言里写：实验原理和目的。",
+            "独立写论文 || 摘要里写：目的、方法、结果和结论。",
+            // ... a message to a teacher, ...
+            "Ask for an extension on Assignment 2 || Write to your instructor today. Say that you were ill and attach the form.",
+            "Request an extension for the essay || Explain that you were ill last week.",
+            // ... a file, ...
+            "独立完成作业 3 || 确认所有答案是 PDF 格式。",
+            "独立完成作业 3 || 提交的答案是 1 个 PDF 文件。",
+            // ... and the format of a test.
+            "Prepare for the midterm || The format is multiple choice, short answer and one essay.",
+            "Plan your midterm strategy || Give multiple choice one minute each and leave the rest for the short answers.",
+        ] {
+            let (task, checked) = of(text);
+            let bare = PlanTask {
+                description: None,
+                ..task.clone()
+            };
+            assert_eq!(checked.tasks, [bare], "{text}");
+            assert_eq!(checked.without_notes, [task], "{text}");
+            assert_eq!(checked.left_out, [], "{text}");
+        }
+        for text in [
+            "Write A2's answers || Start with question 1.",
+            "Work on A2 on your own: the answer to question 2 is mitosis || Check your units.",
+            "写出作业 2 的答案 || 先读题。",
+            "独立完成作业 2：第 2 题的答案是有丝分裂 || 先读题。",
+        ] {
+            let (task, checked) = of(text);
+            assert_eq!(checked.left_out, [task], "{text}");
+            assert_eq!((checked.tasks, checked.without_notes), (vec![], vec![]));
+        }
+        let (task, checked) = of("Work on A2 on your own || Check your units before handing in.");
+        assert_eq!(checked.tasks, [task]);
+        assert_eq!((checked.left_out, checked.without_notes), (vec![], vec![]));
+    }
+
+    /// A line can speak of two questions, and the answer to the second one counts as well.
+    #[test]
+    fn each_question_on_a_line_is_looked_at() {
+        let cut = |description: &str| {
+            text_produces_graded_work("Work on A2 on your own", Some(description))
+        };
+        for goes in [
+            "The answer to question 1 is explained in Lecture 4. The answer to question 2 is mitosis.",
+            "The answer to question 2 is mitosis. The answer to question 1 is explained in Lecture 4.",
+            "Answer to question 1: explain it in your own words. Answer to question 2: inflation.",
+            "Check that your answer to question 1 is labelled. The answer to question 2 is the law of demand.",
+            "Answers: 2 pages at most. Answers: 1-B, 2-D.",
+            "The answer to question 2 should be B.",
+            "The answer to question 2 must be (c).",
+            "The solution to problem 3 should be option C.",
+            "The answer to question 2 should be x = 4.",
+        ] {
+            assert!(cut(goes), "{goes}");
+        }
+        for stays in [
+            "Check that your answer to question 1 is labelled. The answer to question 2 is due on Friday.",
+            "The answer to question 2 should be a clear paragraph.",
+            "The answer to question 2 should be typed.",
+            "The answer to question 2 should be a page long, the answer to question 3 should be short.",
+        ] {
+            assert!(!cut(stays), "{stays}");
+        }
+        let zh = |description: &str| text_produces_graded_work("独立完成作业 2", Some(description));
+        assert!(zh("第 2 题：答案是有丝分裂。"));
+        assert!(zh("第 2 题，答案是有丝分裂。"));
+        assert!(!zh("第 2 题：答案要写单位。"));
+        assert!(zh("写明主要原因是通过加热使酶失活。"));
+        assert!(zh("正确答案是通过扩散进入细胞。"));
+        assert!(!zh("弄清正确答案是通过画图得到的。"));
+        assert!(!zh("写明结论是基于样本得出的。"));
+    }
+
+    /// What is checked of an answer in a thing to focus on, where the whole item would go.
+    #[test]
+    fn a_focus_item_may_say_what_to_check() {
+        for stays in [
+            "Finish A2 on your own; check that your answer to question 3 is thorough",
+            "Work on A2 on your own; check that your answer to question 2 is no longer than one page",
+            "Work on A2 on your own; check that your answer to question 2 is between 250 and 300 words",
+            "Work on A2 on your own: the answer to question 2 is limited to 300 words",
+            "Work on A2 on your own; check that your answer to question 2 is free of typos",
+            "给老师写邮件申请论文延期",
+            "去写作中心讨论论文",
+        ] {
+            assert!(!focus_produces_graded_work(stays), "{stays}");
+        }
+        for goes in [
+            "Work on A2 on your own: the answer to question 1 is in Lecture 4, the answer to question 2 is mitosis",
+            "Work on A2 on your own; check that your answer to question 2 is less than 5 percent",
+            "Work on A2 on your own: the answer to question 2 is limited liability",
+            "Work on A2 on your own: the answer to question 2 is between 3 and 5",
+        ] {
+            assert!(focus_produces_graded_work(goes), "{goes}");
+        }
+    }
+
+    /// Writing to someone about graded work, or going to the writing centre with it, makes none.
+    #[test]
+    fn a_message_in_chinese_is_no_graded_work() {
+        let cut = |text: &str| match text.split_once(" || ") {
+            Some((title, description)) => text_produces_graded_work(title, Some(description)),
+            None => text_produces_graded_work(text, None),
+        };
+        for stays in [
+            "给老师写邮件申请论文延期 || 说明生病的情况，附上证明。",
+            "给助教写邮件讨论实验报告 || 问是否要附原始数据。",
+            "给助教写邮件询问作业 2 || 问第 3 题的数据是否有误。",
+            "预约写作中心看论文 || 带上提纲和问题清单。",
+            "去写作中心讨论论文 || 带上初稿，请老师看论点是否清楚。",
+            "给老师写信询问实验报告的截止日期",
+            "给组员写消息商量小组报告的分工",
+        ] {
+            assert!(!cut(stays), "{stays}");
+        }
+        for goes in [
+            "写信息论作业的答案",
+            "写信号与系统作业的答案",
+            "写消息队列作业的代码",
+            "写邮件告诉组员并完成实验报告",
+            "写论文",
+        ] {
+            assert!(cut(goes), "{goes}");
+        }
     }
 
     /// Time for the student's own work, and what a task says not to do, aren't graded work; an

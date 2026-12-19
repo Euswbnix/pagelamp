@@ -69,6 +69,8 @@
   "warnings": {
     "graded_work_left_out_one": "有 {{count}} 项任务看起来像是在替你完成计分作业，已被去掉。",
     "graded_work_left_out_other": "有 {{count}} 项任务看起来像是在替你完成计分作业，已被去掉。",
+    "graded_notes_left_out_one": "有 {{count}} 项任务的说明看起来像是在替你完成计分作业，已略去；任务仍在计划里。",
+    "graded_notes_left_out_other": "有 {{count}} 项任务的说明看起来像是在替你完成计分作业，已略去；任务仍在计划里。",
     "unknown_materials_dropped_one": "模型提到的 {{count}} 份资料不在你的课程里，已去掉。",
     "unknown_materials_dropped_other": "模型提到的 {{count}} 份资料不在你的课程里，已去掉。"
   },

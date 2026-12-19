@@ -159,6 +159,7 @@ public enum AiCodes {
     public static func name(_ code: PlanWarningCode) -> String {
         switch code {
         case .gradedWorkLeftOut: "graded_work_left_out"
+        case .gradedNotesLeftOut: "graded_notes_left_out"
         case .unknownMaterialsDropped: "unknown_materials_dropped"
         }
     }

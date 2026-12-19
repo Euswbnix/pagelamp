@@ -850,7 +850,8 @@ export type UnscheduledReason =
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "PlanWarningCode".
  */
-export type PlanWarningCode = "graded_work_left_out" | "unknown_materials_dropped";
+export type PlanWarningCode =
+  "graded_work_left_out" | "graded_notes_left_out" | "unknown_materials_dropped";
 /**
  * What a shell will do with a material's local file.
  *

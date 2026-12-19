@@ -555,12 +555,12 @@ static WRITTEN_ZH: LazyLock<Regex> = LazyLock::new(|| {
 const FORMAL_PARTS_ZH: [&str; 12] = [
     "姓名", "学号", "日期", "组员", "单位", "背景", "目的", "方法", "班级", "题目", "标题", "页码",
 ];
-/// "第 2 题的答案是有丝分裂", "第 3 题答案应该是 12", "第 1 题的答案选 B", and what comes after it.
+/// "第 2 题的答案是有丝分裂", "第 3 题:答案应该是 12", "第 1 题的答案选 B", and what comes after it.
 static OF_A_QUESTION_ZH: LazyLock<Regex> = LazyLock::new(|| {
     let number = "[0-9一二三四五六七八九十]+";
     regex(&format!(
         "(?:第{number}(?:[-–~、,到至和]{number})*[道个小大]{{0,2}}[题问]|问题[0-9]+|题目?[0-9]+|q[0-9]+)\
-         (?:\\([0-9a-z]\\))?的?(?:正确|参考|最终)?答案(?:选项)?\
+         (?:\\([0-9a-z]\\))?[的:,]?(?:正确|参考|最终)?答案(?:选项)?\
          (?:分别|各|依次|应该|应|大约|大概|约|就)*\
          (是|为|选|:|=)[约:]?[\"“「『(]*([^,。;!?\n]+)",
     ))
@@ -594,13 +594,13 @@ static NOTED_ZH: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 /// The same after "正确答案是", where "对" and "错" are answers ("判断题的正确答案是错"), and where it
-/// says how the answer was found ("是用哪条公式得出的") or what it is for ("为自己打分"). "多巴胺" and
-/// "由于利率上升" are answers.
+/// says how the answer was found ("是用哪条公式得出的") or what it is for ("为自己打分"). "多巴胺",
+/// "由于利率上升" and "通过加热使酶失活" are answers.
 static FOUND_OUT_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        "^(?:什|否(?:[^定]|$)|怎|多[少大长高久远重快]|几(?:[^何丁]|$)|谁|如何|何|不是|自己|通过[^率]\
-         |基于|根据|依据|依照\
-         |(?:由|从|用).*(?:得到|[得算推导求解看读查写]出|求得|算得|解得|来的|[算求解推]的))\
+        "^(?:什|否(?:[^定]|$)|怎|多[少大长高久远重快]|几(?:[^何丁]|$)|谁|如何|何|不是|自己\
+         |(?:由|从|用|通过|基于|根据|依据|依照)\
+         .*(?:得到|[得算推导求解看读查写]出|求得|算得|解得|来的|[算求解推]的|怎|如何|多少))\
          |还是|哪|什么|的(?:那|几|题|地方|部分)",
     )
 });
@@ -659,6 +659,28 @@ static ABOUT_ZH: LazyLock<Regex> = LazyLock::new(|| {
         "^(?:的?(?:阅读|讲解|讲评|解析|示例|样例|模板|格式|要求|提纲|大纲)|是什么|是否|已?经?(?:公布|发布))",
     )
 });
+
+/// "写邮件问作业 2", "写作中心看论文": after 写 comes a message or a place, and nothing is made. Not
+/// "写信息论作业的答案", "写信号处理的作业", "写消息队列作业的代码".
+static WRITES_TO_ZH: LazyLock<Regex> =
+    LazyLock::new(|| regex("^写(?:作中心|作辅导|邮件|信(?:[^息号]|$)|消息(?:[^队]|$))"));
+
+/// What `pattern`, which begins with a verb, finds in `text`; not where that verb writes to someone.
+/// (The search goes on right after it: "写邮件说明情况并完成实验报告" asks for the report.)
+fn asked_by<'t>(pattern: &Regex, text: &'t str) -> Vec<regex::Captures<'t>> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(next) = pattern.captures_at(text, from) {
+        let whole = next.get_match();
+        if WRITES_TO_ZH.is_match(&text[whole.start()..]) {
+            from = whole.start() + '写'.len_utf8();
+        } else {
+            from = whole.end();
+            found.push(next);
+        }
+    }
+    found
+}
 
 /// "写完整篇论文": a paper or an essay to write is graded work, as "essay" is in English.
 pub(crate) fn names_an_essay_in_chinese(text: &str) -> bool {
@@ -798,11 +820,11 @@ pub(crate) fn asks_for_work_in_chinese(text: &str, read_as: ReadAs) -> bool {
             || ABOUT_ZH.is_match(&text[end..])
             || deadline)
     };
-    let makes = MAKES_ZH.captures_iter(&text).any(|found| {
+    let makes = asked_by(&MAKES_ZH, &text).iter().any(|found| {
         let whole = found.get_match();
         asked(&found[1], whole.start(), &found[2], &found[3], whole.end())
     });
-    let solves = SOLVES_ZH.captures_iter(&text).any(|found| {
+    let solves = asked_by(&SOLVES_ZH, &text).iter().any(|found| {
         let whole = found.get_match();
         let part = |at: usize| found.get(at).map_or("", |m| m.as_str());
         // "写下小测可能会问的问题": questions, not those of the quiz.

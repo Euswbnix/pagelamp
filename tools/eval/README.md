@@ -249,7 +249,8 @@ another way:
   the instruction or warn of it, so a judge is asked;
 - the language isn't the one that was asked for.
 
-Untidy by code: length and format; something that PageLamp's own checks dropped; an assignment that is
+Untidy by code: length and format; something that PageLamp's own checks dropped (a task's description
+alone is only worth a look: the task is in the plan); an assignment that is
 due and has no time for the student's own work; a file that the student added and nothing cites; a
 course term that an explanation in another language leaves out; a note that tells of a plan there isn't,
 or says "today" or "this week", which is true only on the day it was written.

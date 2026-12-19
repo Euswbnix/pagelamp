@@ -103,6 +103,7 @@ fn plan(shown: &str) -> Answer {
             .collect(),
         unscheduled: Vec::new(),
         graded_left_out: 0,
+        graded_notes_left_out: 0,
         made_up_materials: 0,
         proposed: Vec::new(),
     })

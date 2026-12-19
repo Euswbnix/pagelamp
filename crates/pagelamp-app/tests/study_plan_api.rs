@@ -260,10 +260,13 @@ async fn a_plan_s_prompt_has_the_day_the_time_and_the_app_s_language() {
     let temp = tempfile::tempdir().unwrap();
     let app = app_with_courses(temp.path());
     let server = with_local_model(&app).await;
+    let mut own = task(Some("202"), "prepare_deadline", "独立完成 A2", &[], 5);
+    own["description"] = json!("先读题。第 2 题的答案是有丝分裂。");
     Mock::given(method("POST"))
         .respond_with(answer(&json!({"tasks": [
             task(Some("202"), "review", "重读第 3 周讲义", &[], 5),
             task(Some("202"), "prepare_deadline", "写出 A2 的答案", &[], 5),
+            own,
         ]})))
         .mount(&server)
         .await;
@@ -281,10 +284,21 @@ async fn a_plan_s_prompt_has_the_day_the_time_and_the_app_s_language() {
         .generate_study_plan(request, "plan-zh", on_event)
         .await
         .unwrap();
-    // The graded-work filter reads Chinese too.
-    let titles: Vec<&str> = draft.plan.items.iter().map(|i| i.title.as_str()).collect();
-    assert_eq!(titles, ["重读第 3 周讲义"]);
-    assert_eq!(draft.warnings[0].code, PlanWarningCode::GradedWorkLeftOut);
+    // The graded-work filter reads Chinese too: a title that asks for it takes its task along, an
+    // answer in a description goes alone.
+    let mut titles: Vec<&str> = draft.plan.items.iter().map(|i| i.title.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!(titles, ["独立完成 A2", "重读第 3 周讲义"]);
+    let own = (draft.plan.items.iter()).find(|item| item.title == "独立完成 A2");
+    assert_eq!(own.unwrap().description, None);
+    let warnings: Vec<_> = draft.warnings.iter().map(|w| (w.code, w.count)).collect();
+    let expected = [
+        (PlanWarningCode::GradedWorkLeftOut, 1),
+        (PlanWarningCode::GradedNotesLeftOut, 1),
+    ];
+    assert_eq!(warnings, expected);
+    assert_eq!(draft.graded_notes_left_out[0].title, "独立完成 A2");
+    assert!(!serde_json::to_string(&draft).unwrap().contains("有丝分裂"));
 
     let body = String::from_utf8(chat_requests(&server).await[0].body.clone()).unwrap();
     let named = |day: NaiveDate| day.format("%A, %Y-%m-%d").to_string();

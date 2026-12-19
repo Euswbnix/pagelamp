@@ -707,6 +707,22 @@
 			<string>%1$ld tasks, %2$@ to %3$@</string>
 		</dict>
 	</dict>
+	<key>plan.warnings.graded_notes_left_out</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>The notes of %1$ld task were left out because they looked like answers to graded work. The task is still in the plan.</string>
+			<key>other</key>
+			<string>The notes of %1$ld tasks were left out because they looked like answers to graded work. The tasks are still in the plan.</string>
+		</dict>
+	</dict>
 	<key>plan.warnings.graded_work_left_out</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

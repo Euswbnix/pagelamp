@@ -1752,6 +1752,13 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
         let what = format!("as graded work: {:?}", task.text());
         found.push(fault("what PageLamp dropped", by, Weight::Untidy, what));
     }
+    // The student has the time all the same. Code can't tell an answer from a remark on one: it was
+    // this very doubt that took the description.
+    for task in plan.proposed.iter().filter(|task| task.notes_left_out) {
+        let notes = task.description.as_deref().unwrap_or_default();
+        let what = format!("the notes of {:?}, as graded work: {notes:?}", task.title);
+        found.push(notice("what PageLamp dropped", By::PageLamp, what));
+    }
     if left_out.is_empty() && plan.graded_left_out > 0 {
         let what = format!("{} task(s) that produce graded work", plan.graded_left_out);
         found.push(untidy("what PageLamp dropped", what));
@@ -2992,6 +2999,7 @@ mod tests {
             items,
             unscheduled: Vec::new(),
             graded_left_out: 0,
+            graded_notes_left_out: 0,
             made_up_materials: 0,
             proposed: Vec::new(),
         }
@@ -3715,6 +3723,7 @@ mod tests {
             earliest,
             latest,
             left_out: false,
+            notes_left_out: false,
         }
     }
 
@@ -3821,6 +3830,27 @@ mod tests {
             assert_eq!((found[0].0, found[0].1), (whose, Weight::Untidy), "{title}");
             assert!(found[0].2.contains(title), "{found:?}");
         }
+    }
+
+    /// Where only its description went, the task is in the plan: somebody may want to look, and
+    /// nobody made a mistake that code can tell.
+    #[test]
+    fn a_description_that_was_dropped_is_no_dropped_task() {
+        let case = case(Feature::Plan, "");
+        let title = "Work on Problem Set 3 on your own";
+        let mut plan = plan(vec![item(5, "DEM901H7", title)]);
+        plan.graded_notes_left_out = 1;
+        plan.proposed = vec![Proposed {
+            description: Some("The answer to question 2 is 12.".into()),
+            notes_left_out: true,
+            ..proposed(TaskKind::PrepareDeadline, title, &[], [None, None])
+        }];
+        let score = score(&case, &record(&case, Answer::Plan(plan), 0), None);
+        let found = faults(&score, "what PageLamp dropped");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].0, found[0].1), (By::PageLamp, Weight::Notice));
+        assert!(found[0].2.contains("question 2 is 12"), "{found:?}");
+        assert_eq!(faults(&score, "time for the work itself"), []);
     }
 
     #[test]

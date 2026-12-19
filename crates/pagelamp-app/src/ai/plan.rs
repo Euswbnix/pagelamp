@@ -119,6 +119,10 @@ pub struct GeneratedStudyPlan {
     /// (`PlanWarningCode::GradedWorkLeftOut`), the same way.
     #[serde(skip)]
     pub graded_left_out: Vec<PlanTask>,
+    /// Those of them in the plan without their description, which the model gave them
+    /// (`PlanWarningCode::GradedNotesLeftOut`), the same way.
+    #[serde(skip)]
+    pub graded_notes_left_out: Vec<PlanTask>,
 }
 
 /// Something PageLamp changed in the model's proposal.
@@ -133,6 +137,8 @@ pub struct PlanWarning {
 pub enum PlanWarningCode {
     /// Tasks that would produce graded work (answers, solutions, write-ups) were left out.
     GradedWorkLeftOut,
+    /// Tasks are in the plan without their description: with it, they would.
+    GradedNotesLeftOut,
     /// Material ids the model made up were dropped.
     UnknownMaterialsDropped,
 }
@@ -397,7 +403,7 @@ impl App {
             });
         };
         let proposed = tasks.tasks;
-        let (tasks, graded_left_out) = without_graded_work(proposed.clone());
+        let checked = without_graded_work(proposed.clone());
         let known_materials: HashSet<String> = context
             .manifest()
             .materials
@@ -411,7 +417,7 @@ impl App {
             .map(|course| course.course_id.clone())
             .collect();
         let scheduled = planner::schedule(
-            &tasks,
+            &checked.tasks,
             &PlannerInput {
                 start: at.today,
                 horizon_days: horizon,
@@ -422,10 +428,12 @@ impl App {
                 tests: context.tests(),
             },
         );
+        let many = |tasks: &[PlanTask]| u32::try_from(tasks.len()).unwrap_or(u32::MAX);
         let warnings = [
+            (PlanWarningCode::GradedWorkLeftOut, many(&checked.left_out)),
             (
-                PlanWarningCode::GradedWorkLeftOut,
-                u32::try_from(graded_left_out.len()).unwrap_or(u32::MAX),
+                PlanWarningCode::GradedNotesLeftOut,
+                many(&checked.without_notes),
             ),
             (
                 PlanWarningCode::UnknownMaterialsDropped,
@@ -454,7 +462,8 @@ impl App {
             unscheduled: scheduled.unscheduled,
             warnings,
             proposed,
-            graded_left_out,
+            graded_left_out: checked.left_out,
+            graded_notes_left_out: checked.without_notes,
         };
         let draft = record(
             GenerationStatus::Draft,
