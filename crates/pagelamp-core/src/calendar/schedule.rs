@@ -743,6 +743,38 @@ mod tests {
         assert!(!cells("No class"));
     }
 
+    /// The old words can still stand there, with more behind them.
+    #[test]
+    fn a_row_calls_off_its_week_behind_the_words_it_had() {
+        let before = words("Week 3 (September 22): Glass", false);
+        let calls_off = |text: &str, was_off: bool| {
+            schedule(text).calls_off(3, day("2026-09-22"), &before, was_off)
+        };
+        let weeks = "Week 2 (September 15): Kiln\nWeek 3 (September 22): Glass";
+        assert!(!calls_off(weeks, false));
+        assert!(!calls_off(&format!("{weeks} (lab cancelled)"), false));
+        let off = format!("{weeks} (class cancelled)\n");
+        assert!(calls_off(&off, false));
+        assert!(!calls_off(&off, true));
+        let labs = |labs: &str| format!("{off}Labs\nWeek 3 (September 22): {labs}\n");
+        assert!(!calls_off(&labs("Lab 2"), false));
+        assert!(calls_off(&labs("No class"), false));
+        // No row of the week, or one on another day: nothing is said about its classes.
+        assert!(!calls_off(
+            "Week 2 (September 15): class cancelled\n",
+            false
+        ));
+        assert!(!calls_off(
+            "Week 3 (September 24): class cancelled\n",
+            false
+        ));
+        // A quote has the cells in one line.
+        let quote = words("3 September 22 Glass - CANCELLED Chapter 3", false);
+        let cells = "3\nSeptember 22\nGlass - CANCELLED\nChapter 3\n4\nSeptember 29\nSand\n";
+        assert!(!schedule(cells).calls_off(3, day("2026-09-22"), &quote, false));
+        assert!(calls_off(cells, false));
+    }
+
     /// Rows with a cell a line, and no heading above them: the topic can stand between the number
     /// and the day.
     #[test]
