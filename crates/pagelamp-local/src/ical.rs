@@ -13,7 +13,8 @@ use chrono::{DateTime, Local, NaiveTime, TimeDelta, TimeZone, Utc};
 use icalendar::{CalendarDateTime, Component, DatePerhapsTime};
 use pagelamp_core::Store;
 use pagelamp_core::calendar_entry::{
-    assignment_kind, canvas_feed_kind, describes_an_exam, meeting_kind, named_kind, names_a_class,
+    assignment_kind, canvas_feed_kind, described_kind, kind_behind_a_code, meeting_kind,
+    named_kind, names_a_class,
 };
 use pagelamp_core::dates::{end_of_day, local_to_utc, time_zone};
 use pagelamp_core::ingest::sha256_hex;
@@ -28,9 +29,10 @@ use crate::IcalSyncReport;
 pub(crate) const MAX_FEED_BYTES: usize = 10 * 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Canvas appends the course in brackets: "Assignment 1 [DEMO101 F LEC0101]".
+/// Canvas appends the course in brackets: "Assignment 1 [DEMO101 F LEC0101]". A course's code can
+/// have brackets itself: "Assignment 1 [DEMO101 [2026F]]".
 static BRACKET_SUFFIX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\s*\[([^\[\]]+)\]\s*$").expect("valid regex"));
+    LazyLock::new(|| Regex::new(r"\s*\[((?:[^\[\]]|\[[^\[\]]*\])+)\]\s*$").expect("valid regex"));
 
 /// `webcal://` → `https://`; https required except http for localhost (tests). Errors are
 /// `Other` with a message that never repeats the URL.
@@ -355,15 +357,17 @@ pub(crate) fn parse_with<Tz: TimeZone>(
         };
         let uid = event.get_uid().unwrap_or("").trim();
         let description = event.get_description().unwrap_or("");
-        let course_id = bracket
-            .and_then(|b| course_for_hint(b, known_courses))
-            .map(|c| c.id.clone());
+        let course = bracket.and_then(|b| course_for_hint(b, known_courses));
+        let course_id = course.map(|c| c.id.clone());
         let kind = classify(&Entry {
             uid,
             title: &title,
-            bracket: bracket.filter(|_| course_id.is_none()),
+            bracket: bracket.filter(|_| course.is_none()),
+            behind_code: bracket
+                .zip(course.and_then(|c| c.code.as_deref()))
+                .map(|(bracket, code)| behind_code(bracket, code)),
             description,
-            lasts: starts_at.is_some(),
+            lasts: starts_at.zip(ends_at).is_some_and(|(from, to)| from < to),
         });
         let id_part = match uid {
             "" => {
@@ -409,6 +413,21 @@ fn split_bracket(summary: &str) -> (String, Option<&str>) {
     }
 }
 
+/// What a bracket that begins with a course's code says behind it: "DEMO 101 Midterm 1" → " Midterm
+/// 1". Spaces don't count, as in `course_for_hint`.
+fn behind_code<'a>(bracket: &'a str, code: &str) -> &'a str {
+    let letters = |text: &str| {
+        let text = text.chars().filter(|c| !c.is_whitespace());
+        text.flat_map(char::to_uppercase).count()
+    };
+    let code = letters(code);
+    let end = bracket
+        .char_indices()
+        .map(|(at, c)| at + c.len_utf8())
+        .find(|end| letters(&bracket[..*end]) >= code);
+    &bracket[end.unwrap_or(bracket.len())..]
+}
+
 /// What a feed says of an entry.
 struct Entry<'a> {
     uid: &'a str,
@@ -416,6 +435,8 @@ struct Entry<'a> {
     title: &'a str,
     /// What the bracket says, when it names none of the student's courses.
     bracket: Option<&'a str>,
+    /// What it says behind the code of a course that it names.
+    behind_code: Option<&'a str>,
     description: &'a str,
     /// It has an end after its start.
     lasts: bool,
@@ -424,13 +445,13 @@ struct Entry<'a> {
 /// What an entry is. Canvas's feed says it (`canvas_feed_kind`), and the title can say more: that
 /// an assignment is a quiz or an exam, or that an ordinary entry is one. In another calendar only
 /// the words tell: the title's, then the bracket's behind it ("Week 5 [Quiz]"), but not those of a
-/// course's name ("[DEMO101 Test Design]"), then the description's.
+/// course's name ("[DEMO101 Test Design]", `kind_behind_a_code`), then the description's.
 ///
 /// The description says what an entry is only where that is a moment in another calendar. That of
 /// a class says when homework is due as often as not, and Canvas's are an assignment's
-/// instructions ("test your code"), so of these it counts only where it begins by saying that this
-/// is an exam, and the title says nothing. It is only used here: it is never stored
-/// (docs/ARCHITECTURE.md §3 rule 4).
+/// instructions ("test your code"), so of these it counts only where it begins with the quiz or the
+/// exam that this is (`described_kind`), and the title says nothing. It is only used here: it is
+/// never stored (docs/ARCHITECTURE.md §3 rule 4).
 fn classify(entry: &Entry<'_>) -> EventKind {
     let canvas = canvas_feed_kind(entry.uid);
     if canvas == Some(EventKind::AssignmentDue) {
@@ -439,18 +460,21 @@ fn classify(entry: &Entry<'_>) -> EventKind {
     if named_kind(entry.title).is_some() {
         return meeting_kind(entry.title);
     }
-    let bracket = entry.bracket.filter(|_| canvas.is_none());
-    let in_bracket = bracket.map(meeting_kind);
-    if let Some(kind) = in_bracket.filter(|kind| *kind != EventKind::ClassEvent) {
-        return kind;
+    if canvas.is_none() {
+        let in_bracket = entry.bracket.map(meeting_kind);
+        let in_bracket = in_bracket.filter(|kind| *kind != EventKind::ClassEvent);
+        let in_bracket = in_bracket.or_else(|| entry.behind_code.and_then(kind_behind_a_code));
+        if let Some(kind) = in_bracket {
+            return kind;
+        }
+        if !entry.lasts {
+            return named_kind(entry.description).unwrap_or(EventKind::ClassEvent);
+        }
     }
-    if canvas.is_none() && !entry.lasts {
-        return named_kind(entry.description).unwrap_or(EventKind::ClassEvent);
+    if names_a_class(entry.title) {
+        return EventKind::ClassEvent;
     }
-    if !names_a_class(entry.title) && describes_an_exam(entry.description) {
-        return EventKind::Exam;
-    }
-    EventKind::ClassEvent
+    described_kind(entry.description).unwrap_or(EventKind::ClassEvent)
 }
 
 /// How long an entry lasts ("PT1H30M", "P1W", RFC 5545 §3.3.6), which a calendar may say in place
@@ -772,6 +796,7 @@ mod tests {
             uid,
             title,
             bracket: None,
+            behind_code: None,
             description,
             lasts,
         })
@@ -902,6 +927,17 @@ mod tests {
                 QuizDue,
                 ClassEvent,
             ),
+            ("DEMO101", "Final examination, seat 43", Exam, Exam),
+            ("DEMO101", "Final: chapters 1-12", Exam, Exam),
+            ("DEMO101", "Mid-term exam", Exam, Exam),
+            ("DEMO101", "Type: Oral exam", Exam, Exam),
+            ("DEMO101", "DEMO101 Second midterm", Exam, Exam),
+            ("DEMO101", "<b>Midterm 1</b>", Exam, Exam),
+            ("DEMO101", "Final exam info: bring ID", Exam, Exam),
+            ("DEMO101", "Term test 1, room 20", QuizDue, QuizDue),
+            ("DEMO101", "Quiz 3, room 201", QuizDue, QuizDue),
+            ("DEMO101", "Final remarks", Exam, ClassEvent),
+            ("DEMO101", "Quiz yourself before class", QuizDue, ClassEvent),
             ("Lecture 9", "Midterm in two weeks", Exam, ClassEvent),
             ("Final lecture", "Exam on Friday", ClassEvent, ClassEvent),
             ("Midterm 1", "", Exam, Exam),
@@ -954,6 +990,25 @@ mod tests {
             ("8@example.edu", "Week 5 [Quiz]", QuizDue),
             ("9@example.edu", "DEMO101 [Midterm]", Exam),
             ("10@example.edu", "Week 6 [Midterm break]", ClassEvent),
+            // Behind the course's code it can be the kind as well.
+            ("12@example.edu", "Room B12 [DEMO101 Midterm 1]", Exam),
+            ("13@example.edu", "Room B12 [demo 101 Quiz 2]", QuizDue),
+            ("14@example.edu", "Room B12 [DEMO101 Test 2]", QuizDue),
+            (
+                "15@example.edu",
+                "Room B12 [DEMO101 Midterm review]",
+                ClassEvent,
+            ),
+            (
+                "16@example.edu",
+                "Room B12 [DEMO101 Final Year Project]",
+                ClassEvent,
+            ),
+            (
+                "event-calendar-event-17",
+                "Room B12 [DEMO101 Midterm 1]",
+                ClassEvent,
+            ),
             ("11@example.edu", "Homework 2 [Quiz]", AssignmentDue),
         ] {
             let entry = |end: &str| {
@@ -967,6 +1022,39 @@ mod tests {
                 assert_eq!(parsed.events[0].kind, kind, "{uid}: {summary}");
             }
         }
+    }
+
+    /// A course's code can have brackets itself.
+    #[test]
+    fn a_bracket_can_hold_another() {
+        for (summary, title, hint) in [
+            (
+                "Midterm 1 [DEMO101 [2026F]]",
+                "Midterm 1",
+                Some("DEMO101 [2026F]"),
+            ),
+            (
+                "Midterm 1 [[2026F] DEMO101]",
+                "Midterm 1",
+                Some("[2026F] DEMO101"),
+            ),
+            ("Quiz 2 [a] [DEMO101]", "Quiz 2 [a]", Some("DEMO101")),
+            (
+                "Quiz 2 [DEMO101] (online)",
+                "Quiz 2 [DEMO101] (online)",
+                None,
+            ),
+            ("Quiz 2 [[DEMO101]", "Quiz 2 [", Some("DEMO101")),
+            ("Quiz 2 []", "Quiz 2 []", None),
+        ] {
+            assert_eq!(split_bracket(summary), (title.to_string(), hint));
+        }
+        let parsed = parse(
+            "BEGIN:VEVENT\r\nUID:event-calendar-event-7\r\nDTSTART:20261014T140000Z\r\n\
+             DTEND:20261014T150000Z\r\nSUMMARY:Midterm 1 [DEMO101 [2026F]]\r\nEND:VEVENT\r\n",
+            &[course("DEMO101")],
+        );
+        assert!(parsed.events[0].course_id.is_some());
     }
 
     /// A calendar may say how long an entry lasts in place of when it ends.
@@ -1019,6 +1107,13 @@ mod tests {
                 "{length}"
             );
         }
+        // An entry that ends before it starts lasts no time: its description counts.
+        let parsed = parse(
+            "BEGIN:VEVENT\r\nUID:3\r\nDTSTART:20261014T140000Z\r\nDTEND:20261014T130000Z\r\n\
+             SUMMARY:Lab 3\r\nDESCRIPTION:Submit it online\r\nEND:VEVENT\r\n",
+            &[],
+        );
+        assert_eq!(parsed.events[0].kind, EventKind::AssignmentDue);
         // A day stays one, and a given end wins.
         let parsed = parse(
             "BEGIN:VEVENT\r\nUID:1\r\nDTSTART;VALUE=DATE:20261014\r\nDURATION:P1D\r\n\

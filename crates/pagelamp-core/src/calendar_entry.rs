@@ -2,10 +2,28 @@
 //! title tell it, and Canvas's own feed names the kind in the entry's UID. Shared by the calendar
 //! feeds and Canvas's planner, so that an exam is one wherever it comes from.
 //!
-//! The rules hold for two things at once: no quiz, exam or due date may pass for a class, because
-//! then nobody is reminded of it, and what only has such a word in it ("Midterm break", "Lecture 7:
-//! Hypothesis test") is none. Where a title can be read both ways, it is the exam. The table in
-//! pagelamp-app's `tests/calendar_titles.rs` has titles of every sort, in five languages.
+//! A title that names a quiz, an exam or work that is due is a deadline, unless the whole title has
+//! one of these forms:
+//! 1. What comes before or after it stands right behind it: "Midterm review chapters 1-5", "Quiz 3
+//!    results", "Midterm 1 grades posted", "Exam information session".
+//! 2. The same behind a dash or a colon or in brackets, where it says nothing more than that: "Final
+//!    exam - review session", "Midterm 1 (solutions)"; but "Midterm 1 (results by Friday)" is an
+//!    exam and "Quiz 4: Solutions and mixtures" a quiz.
+//! 3. The days of the exams or around them: "Finals week", "Midterm break", "Exams begin", "Last day
+//!    of exams".
+//! 4. It doesn't take place: "No quiz this week", "Midterm 1 - cancelled".
+//! 5. It says when something else is, or what it is for: "Office hours before the midterm", "Study
+//!    for the final".
+//! 6. The title begins with a review, a help session, office hours or the like, and nothing to sit or
+//!    hand in stands beside it: "Review session: Midterm 1"; but "Review of chapter 5, quiz 2" is a
+//!    quiz.
+//! 7. The title begins with a class, and the word is its topic or only said about it: "Lecture 7:
+//!    Hypothesis test", "Tutorial 5: Homework 3 questions", "Lecture 22: Final remarks".
+//! 8. The word has another meaning: "Final lecture", "t-test", "Class cancelled due to snow".
+//!
+//! A reminder too many is a small harm, a missed exam isn't: where a title can be read both ways, it
+//! is the exam. So a form says in full what belongs to it, and what isn't in it is a deadline. The
+//! table in pagelamp-app's `tests/calendar_titles.rs` has titles of every form, in five languages.
 
 use std::sync::LazyLock;
 
@@ -40,11 +58,8 @@ pub fn named_kind(text: &str) -> Option<EventKind> {
     .find_map(|(named, kind)| named.is_match(text).then_some(kind))
 }
 
-/// What an entry of a calendar is by its title, unless the calendar itself says it. The words of
-/// `named_kind` count where they name the entry ("Midterm 1 - Lecture Hall 3", "Tutorial 5: Quiz
-/// 2"), not where they only say
-/// - what is about a quiz or an exam ("Midterm break", "Final grades posted": `without_notices`),
-/// - what a class or a meeting is about ("Lecture 7: Hypothesis test", "Review for the final").
+/// What an entry of a calendar is by its title, unless the calendar itself says it: what its words
+/// name (`named_kind`), or a class where the title has one of the forms above.
 pub fn meeting_kind(title: &str) -> EventKind {
     static HAND_IN: LazyLock<Regex> = LazyLock::new(|| words("upload|(?:hand|turn)[ -]in"));
     if HAND_IN.is_match(title) {
@@ -73,12 +88,37 @@ pub fn assignment_kind(title: &str) -> EventKind {
     }
 }
 
-/// Whether a description begins by saying that the entry is an exam ("Final exam, seat 43"). What
-/// else it says is about something else as often as not ("Assignment 2 is due on Friday").
-pub fn describes_an_exam(description: &str) -> bool {
-    static FIRST: LazyLock<Regex> =
-        LazyLock::new(|| pattern(r"^\W*(?:final\s+exam|exam|midterm)\d*\b"));
-    FIRST.is_match(&without_notices(description))
+/// The exam or the quiz a description begins with ("Final exam, seat 43", "DEMO101 Term test 1"). A
+/// quiz and a test only with a number ("Test your code"). What else a description says is about
+/// something else as often as not ("Assignment 2 is due on Friday").
+pub fn described_kind(description: &str) -> Option<EventKind> {
+    static FIRST: LazyLock<Regex> = LazyLock::new(|| {
+        const SORT: &str = r"(?:(?:final|mid-?\s?term|term|oral|written|second|make-?up)\s+)";
+        pattern(&format!(
+            r"^(?:<[^<>]*>|[^\w<])*(?:(?:[a-z]{{2,5}}[ -]?\d{{2,4}}[a-z0-9]*|type)\b\W*)?(?:(?P<exam>{SORT}*(?:exams?|mid-?terms?)\d*\b|{SORT}+examinations?\b|finals?\s*[,:])|{SORT}*(?:quiz|test)\s*#?\d)"
+        ))
+    });
+    let description = without_notices(description);
+    let first = FIRST.captures(&description)?;
+    Some(match first.name("exam") {
+        Some(_) => EventKind::Exam,
+        None => EventKind::QuizDue,
+    })
+}
+
+/// The quiz or the exam that a calendar names in brackets behind a course's code ("[DEMO101 Midterm
+/// 1]"). "Test" counts with a number only and "final" not at all: "[DEMO210 Test Design]" and
+/// "[DEMO101 Final Year Project]" are courses.
+pub fn kind_behind_a_code(text: &str) -> Option<EventKind> {
+    static QUIZ: LazyLock<Regex> =
+        LazyLock::new(|| words(r"(?:quiz|quizzes)\d*|test\s*#?\d+[a-z]?"));
+    static EXAM: LazyLock<Regex> = LazyLock::new(|| words(r"(?:exams?|midterms?)\d*"));
+    let text = without_notices(text);
+    if QUIZ.is_match(&text) {
+        Some(EventKind::QuizDue)
+    } else {
+        EXAM.is_match(&text).then_some(EventKind::Exam)
+    }
 }
 
 /// Whether a title says that its entry is a lecture, a tutorial or a review.
@@ -112,88 +152,226 @@ static EXAM_ITSELF: LazyLock<Regex> = LazyLock::new(|| words(r"exams?\d*"));
 
 /// Words for graded work, one or more in a row ("final exam"), as a part of a pattern.
 const WORK: &str = r"\b(?:(?:quiz|quizzes|tests?|exams?|examinations?|midterms?|finals?|homework|hw|assignments?|problem sets?)\d*\b\s*)+";
+/// Those that nobody hands in or has every week: they have no topic of their own, so "Final exam:
+/// review" is a review, and "Homework 1: Review" is homework.
+const EXAMS: &str = r"\b(?:(?:exams?|examinations?|midterms?|finals?)\d*\b\s*)+";
 /// The number of one of them, if it has one: "2", "#2", "2b", "II".
-const NUMBER: &str = r"(?:#?\d+[a-z]?|[ivx]+\b)?";
+const NUMBER: &str = r"(?:#?\d+[a-z]?\b|[ivx]+\b)?";
+/// A day of the week, and a day of a month: "Dec 12", "March 3".
+const DAY: &str = r"(?:(?:am\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|mon|tues?|wed|thurs?|fri|montag|dienstag|mittwoch|donnerstag|freitag|samstag|lundi|mardi|mercredi|jeudi|vendredi|samedi|lunes|martes|miércoles|jueves|viernes|sábado)\b|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?\s+\d)";
+/// A part of the course or of the class, by its number or letter: "chapters 1-3", "group A", "du
+/// chapitre 3".
+const PART: &str = r"(?:(?:of|for|du|de|sur|zu|zum|über|del|sobre)\s+(?:(?:le|la|el)\s+)?)?(?:ch(?:apters?)?|units?|sections?|weeks?|period|part|group|day|version|chapitres?|unité|unidad|tema|kapitel)\b\.?\s*(?:\d|(?:[ivx]+|[a-d])\b)";
+/// What a title says of a quiz, an exam or work that is held or due then, besides the end and
+/// punctuation: the day, the hour, the room, the part, how it is held, what happens to it.
+const REMARK: &str = r"\d{1,2}(?::\d\d|\s*[ap]\.?m\b)|[a-z]\d{2,4}\b|[a-z]{2,4}\s?\d{3,4}\b|(?:today|tonight|tomorrow|this|at|by|room|gym|due|is|will\s+be\s+(?:held|given|on|in|at)|during|starts?|begins?|opens?|closes?|ends?|bring|seat|worth|covers|covering|closed|open[ -]?(?:book|notes?)|take-?home|multiple[ -]choice|in[ -](?:class|person)|en\s+classe|am\s+ende|make-?up|deferred|alternate|accommodated|invigilated|proctored|mandatory|moved|postponed|rescheduled|held|given|takes\s+place|instead|only)\b|no\s+(?:class|lecture|tutorial|calculators?|notes|aids)\b|for\s+all\b|(?:before|after)\s+(?:the|reading)\b|(?:first|second|last)\s+(?:half|class|\d)";
 
-/// `title` without the words for graded work that only say what is about it: a break, its marks, a
-/// session to prepare for it, the days before it. Each with its number, so that another one in the
-/// title still counts ("Quiz 3 (midterm week)").
+/// `title` without the words for graded work that only say what is about it (the forms 1 to 5 and 8
+/// above), each with its number, so that another one in the title still counts ("Quiz 3 (midterm
+/// week)").
 fn without_notices(title: &str) -> String {
-    /// What is cut out, and what may not come right after it.
+    /// What is cut out, but for a part named "keep" at its beginning, and what may not come right
+    /// after it.
     struct Notice(Regex, Option<Regex>);
     static NOTICES: LazyLock<Vec<Notice>> = LazyLock::new(|| {
-        let number_next = r"^\s*#?\d";
-        let about = r"\b(?:before|after|until|(?:study|studying|prepare|preparing|prep|preparation|reviews?|reviewing|revision|practice|questions?|info|information)\s+(?:session\s+)?(?:for|of|on|about)|(?:révisions?|préparation|correction|corrigé|résultats)\s+(?:du|de|des|pour|d['’])|(?:repaso|preparación|resultados)\s+(?:del?|para)|(?:wiederholung|vorbereitung|besprechung|ergebnisse)\s+(?:für|zu|zum|zur|auf|von|der|des))\s*(?:(?:the|le|la|les|el|den|die|das|l['’])\s*)?";
-        let notice = |cut: String, unless: Option<&str>| Notice(pattern(&cut), unless.map(pattern));
+        /// What is done again before or after it, and what comes back from it.
+        const REVIEW: &str = r"(?:(?:concept |content |problem )?review|recap|révision|repaso|wiederholung|vorbereitung)";
+        const RESULT: &str = r"(?:solutions?|results?|corrigé|besprechung|nachbesprechung|résultats|resultados|ergebnisse)";
+        const MARKS: &str = r"(?:grades?|marks?)";
+        const GIVEN: &str = r"(?:posted|released|available|returned|out)";
+        let notice = |cut: String, unless: &str| {
+            Notice(
+                pattern(&cut),
+                (!unless.is_empty()).then(|| pattern(&format!("^{unless}"))),
+            )
+        };
+        // Right behind the work, and then one of `next` or nothing more.
+        let closed = |words: &str, next: &str| {
+            format!(r"{WORK}{NUMBER}\s*\b(?:{words})(?:\s+(?:{next})\b|\s*(?:$|[,;.!?]))")
+        };
+        let number_next = r"\s*#?\d{1,2}\b";
+        // What it is worth: "marks: 20%", "marks out of 50".
+        let worth = r"\s*(?::?\s*\d|(?:out )?of\b|counts?\b|weigh)";
+        let about = r"\b(?:before|after|until|(?:study|studying|prepare|preparing|prep|preparation|reviews?|reviewing|revision|practice|questions?|q ?& ?a|info|information)\s+(?:session\s+)?(?:for|of|on|about)|(?:révisions?|préparation|correction|corrigé|résultats)\s+(?:du|de|des|pour|d['’])|(?:repaso|preparación|resultados)\s+(?:del?|para)|(?:wiederholung|vorbereitung|besprechung|ergebnisse)\s+(?:für|zu|zum|zur|auf|von|der|des))\s*(?:(?:the|le|la|les|el|den|die|das|l['’])\s*)?";
         vec![
-            // "Midterm 1 grades posted", "Homework help session", "Midterm 1: solutions",
-            // "Midterm and final review", "Test 2 Nachbesprechung", "Quiz 2 讲解".
+            // 1. "Midterm 1 review Tuesday", "Midterm and final review", "Test 2 Nachbesprechung",
+            // "Quiz 2 讲解".
             notice(
                 format!(
-                    r"(?:\b(?:midterms?|finals?)\s*(?:and|&|/)\s*)?{WORK}{NUMBER}(?:\s*(?:复习|讲解|讲评|答疑|成绩)|[\s:(–—-]*\b(?:(?:concept |content |problem )?reviews?|recap|solutions?|grades?|marks?|results?|corrigé|besprechung|nachbesprechung|vorbereitung|wiederholung|repaso|révision|résultats|resultados|ergebnisse)\b|\s*\b(?:schedules?|help|prep|preparation|info|information|practice|study|answers?|office hours?|q ?& ?a)\b)"
+                    r"(?:\b(?:midterms?|finals?)\s*(?:and|&|/)\s*)?{WORK}{NUMBER}\s*(?:复习|讲解|讲评|答疑|成绩|\b(?:{REVIEW}|{RESULT}|office hours?|q ?& ?a)\b)"
                 ),
-                Some(r"^\s*room\b"),
+                r"\s*room\b",
             ),
-            // "Midterm break", "Final exam period begins"; but "Quiz week 5" is a quiz.
+            // "Quiz 3 reviews chapters 1-4" says what the quiz does.
+            notice(format!(r"{WORK}{NUMBER}\s*\breviews\b"), r"\s+\w"),
+            // "Midterm 1 grades posted"; but "Final exam Grade 11 Math".
+            notice(format!(r"{WORK}{NUMBER}\s*\bgrades?\b"), worth),
+            // "Quiz 3 marks"; but "Midterm 40 marks" says what it is worth.
             notice(
-                format!(r"{WORK}(?:breaks?|periods?|weeks?)\b"),
-                Some(number_next),
+                format!(r"{WORK}(?:#?\d[a-z]?\b|[ivx]+\b)?\s*\b(?:marks\b|mark\s*$)"),
+                worth,
             ),
-            // A class of its own at some schools: "Quiz Section AB"; but "Quiz section 3.2".
+            notice(format!(r"{WORK}{NUMBER}\s*\bmarks?\s+{GIVEN}\b"), ""),
+            // "Homework help hours", "Exam prep chapter 4"; but "Midterm help sheet allowed".
             notice(
-                r"\b(?:quiz|homework)\s+sections?\b".into(),
-                Some(number_next),
+                format!(r"{WORK}{NUMBER}\s*\b(?:help|prep|preparation)\b"),
+                r"\s*(?:sheets?\b|guide\b|of\b|\d)",
+            ),
+            // "Final exam schedule posted", "Exam information session"; but "Final exam info: room
+            // B12", "Homework 4 Information Theory" and "Midterm study chapters 1-5".
+            notice(
+                closed("schedules?", &format!("{GIVEN}|published")),
+                "",
+            ),
+            notice(
+                closed(
+                    "info|information",
+                    &format!("{GIVEN}|sessions?|meeting|night|evening"),
+                ),
+                "",
+            ),
+            notice(
+                closed(
+                    "study",
+                    "sessions?|groups?|hours?|time|night|break|tips|skills|with|for",
+                ),
+                "",
+            ),
+            notice(
+                closed("answers", &format!("{GIVEN}|sessions?|to|explained")),
+                "",
+            ),
+            notice(
+                closed(
+                    r"practice(?:\s+(?:problems?|questions?))?",
+                    &format!("{GIVEN}|sessions?|class|workshop"),
+                )
+                .replace("homework|hw|assignments?|problem sets?", "tests?"),
+                "",
+            ),
+            // 2. "Midterm 1: Review (chapters 1-5)", "Final exam - marks released Jan 5"; but
+            // "Midterm 2 - Review chapters 5-8".
+            notice(
+                format!(
+                    r"{EXAMS}{NUMBER}\s*[:：–—-]+\s*(?:{REVIEW}|{RESULT}|{MARKS})\s*(?:$|[^\w\s])"
+                ),
+                r"\s*\d+\s*%",
+            ),
+            notice(
+                format!(
+                    r"{WORK}{NUMBER}\s*[:：–—-]+\s*(?:{REVIEW}|{RESULT}|{MARKS})\s+(?:{GIVEN}|sessions?|class|lecture|workshop|day)\b"
+                ),
+                r"\s+of\b",
+            ),
+            // "Midterm 1 (review)", "Quiz 2 (solutions posted)"; but "Quiz 2 (review)" is on it.
+            notice(
+                format!(
+                    r"(?:{WORK}{NUMBER}\s*[(（\[]\s*(?:(?:{REVIEW}|{RESULT}|{MARKS})\s+(?:{GIVEN}|sessions?|class)|{RESULT}|{MARKS})|{EXAMS}{NUMBER}\s*[(（\[]\s*{REVIEW})\s*(?:$|[)）\]])"
+                ),
+                "",
+            ),
+            // 3. "Final exam period begins", "Exam week of Dec 7"; but "Exam week 2", and "Homework
+            // week of Oct 5" and "Midterm week of Oct 19" say when it is.
+            notice(
+                r"\b(?:(?:final|midterm)\s+)?(?:exams?|examinations?|finals?)\s+(?:breaks?|periods?|weeks?)\b"
+                    .into(),
+                number_next,
+            ),
+            notice(
+                r"\bmidterms?\s+(?:breaks?|periods?|weeks?)\b".into(),
+                r"\s*(?:#?\d{1,2}\b|of\b|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b)",
             ),
             notice(
                 r"\b(?:(?:final|midterm)\s+)?(?:exams|finals|midterms)\s+(?:begin|start|end)\b"
                     .into(),
-                None,
+                r"\s*(?:at\s+)?(?:\d{1,2}(?::\d\d|\s*[ap]\.?m\b)|noon\b)",
             ),
-            notice(format!(r"\b(?:first|last)\s+day\s+of\s+{WORK}"), None),
-            notice(format!(r"\bno\s+{WORK}(?:due\b)?"), None),
-            notice(format!(r"^\W*cancell?ed\W+{WORK}{NUMBER}"), None),
+            notice(
+                format!(r"\b(?:first|last)\s+day\s+of\s+{WORK}"),
+                r"\s*(?:#?\d{1,2}[a-z]?\b|presentations?\b)",
+            ),
+            // 4.
+            notice(format!(r"\bno\s+{WORK}(?:due\b)?"), ""),
+            notice(format!(r"^\W*cancell?ed\W+{WORK}{NUMBER}"), ""),
             notice(
                 format!(r"{WORK}{NUMBER}[\s:(–—-]*\bcancell?ed\b"),
-                Some(r"^\s*\w"),
+                r"\s*\w",
             ),
-            // "Office hours before the midterm", "No class: study for midterm 2", "Tutorial 6: review of
-            // quiz 2", "Cours 12 : correction du quiz 3".
-            notice(format!("{about}{WORK}{NUMBER}"), None),
-            // The last one of its kind; but "Final class project".
+            // 5. "Office hours before the midterm", "No class: study for midterm 2", "Tutorial 6:
+            // review of quiz 2", "Cours 12 : correction du quiz 3".
+            notice(format!("(?P<keep>{about}){WORK}{NUMBER}"), ""),
+            // 8. The last one of its kind; but "Final class project".
             notice(
                 r"\bfinal\s+(?:lecture|class|classes|tutorial|seminar|session|meeting|day)\b"
                     .into(),
-                Some(r"^\s*(?:project|paper|essay|report|presentation)s?\b"),
+                &format!(r"\s*[:–—-]?\s*{PERFORMED}\b"),
             ),
             // Statistics and programming.
-            notice(r"\b(?:[tzf]-tests?|test-driven)\b".into(), None),
+            notice(r"\b(?:[tzf]-tests?|test-driven)\b".into(), ""),
+            // A class of its own at some schools: "Quiz Section AB"; but "Quiz section 3.2".
+            notice(
+                r"\b(?:quiz|homework)\s+sections?\b".into(),
+                number_next,
+            ),
         ]
     });
-    static CHANGED: LazyLock<Regex> =
-        LazyLock::new(|| words("no|cancell?ed|closed|moved|postponed|rescheduled"));
-    static DUE_TO: LazyLock<Regex> = LazyLock::new(|| words(r"due\s+to"));
-    let mut text = title.to_string();
+    // "Peer review of Assignment 2" is work, not a review session.
+    static PEER_REVIEW: LazyLock<Regex> =
+        LazyLock::new(|| words(r"(peer|literature)[ -]reviews?\s+(?:of|for)"));
+    let mut text = without_reasons(&PEER_REVIEW.replace_all(title, "$1-work"));
     for Notice(cut, unless) in NOTICES.iter() {
         let mut rest = String::new();
         let mut from = 0;
-        for found in cut.find_iter(&text) {
-            let next = &text[found.end()..];
+        for found in cut.captures_iter(&text) {
+            let all = found.get(0).expect("a match");
+            let next = &text[all.end()..];
             if unless.as_ref().is_some_and(|unless| unless.is_match(next)) {
                 continue;
             }
-            rest.push_str(&text[from..found.start()]);
+            let start = found.name("keep").map_or(all.start(), |keep| keep.end());
+            rest.push_str(&text[from..start]);
             // So that the words on both sides don't come together.
             rest.push_str("; ");
-            from = found.end();
+            from = all.end();
         }
         rest.push_str(&text[from..]);
         text = rest;
     }
-    // "Lecture cancelled due to snow".
-    if CHANGED.is_match(&text) {
-        text = DUE_TO.replace_all(&text, "; ").into_owned();
-    }
     text
+}
+
+/// `title` without each "due to" that says why something is so and not where work goes: "Class online
+/// due to snow", "Office hours moved to 3-4pm due to a conflict"; but "Essay due to your TA, no
+/// extensions".
+fn without_reasons(title: &str) -> String {
+    static DUE_TO: LazyLock<Regex> = LazyLock::new(|| words(r"due\s+to"));
+    static REASON: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^\s+(?:(?:the|an?)\s+)?(?:(?:bad|inclement|severe|extreme|heavy|scheduling|instructor|public|national|religious)\s+)?(?:weather|snow|(?:snow|ice )?storms?|illness|emergency|strike|construction|holidays?|conflicts?|closure|outage)\b",
+        )
+    });
+    static CHANGED: LazyLock<Regex> =
+        LazyLock::new(|| words("no|cancell?ed|closed|moved|postponed|rescheduled"));
+    static WORK_TO_HAND_IN: LazyLock<Regex> =
+        LazyLock::new(|| words(r"(?:assignments?|homework|hw|problem sets?)\d*"));
+    let mut rest = String::new();
+    let (mut from, mut seen) = (0, 0);
+    // What the title has said before this "due to".
+    let (mut something, mut changed, mut work) = (false, false, false);
+    for found in DUE_TO.find_iter(title) {
+        let before = &title[seen..found.start()];
+        something |= seen > 0 || before.contains(char::is_alphanumeric);
+        changed |= CHANGED.is_match(before);
+        work |= PAPER.is_match(before) || WORK_TO_HAND_IN.is_match(before);
+        seen = found.end();
+        if !something || changed && !work || REASON.is_match(&title[seen..]) {
+            rest.push_str(&title[from..found.start()]);
+            rest.push_str("; ");
+            from = found.end();
+        }
+    }
+    rest.push_str(&title[from..]);
+    rest
 }
 
 /// What may come before the word for a class or a meeting: its course, the week, which one it is.
@@ -217,111 +395,192 @@ static ABOUT_FIRST: LazyLock<Regex> = LazyLock::new(|| {
 /// The class or the meeting a title begins with and what comes after it; `None` if it begins
 /// otherwise.
 fn begins_with<'a>(first: &Regex, title: &'a str) -> Option<(&'a str, &'a str)> {
-    static ROOM: LazyLock<Regex> =
-        LazyLock::new(|| pattern(r"^\s*(?:hall|theatre|theater|room)\b"));
     let found = first.captures(title)?;
     let end = found.name("class").or(found.get(0))?.end();
     let (first, topic) = title.split_at(end);
-    // "Quiz 101 lecture" isn't a course, and "Lecture Hall 3" is a place.
-    (named_kind(first).is_none() && !ROOM.is_match(topic)).then_some((first, topic))
+    // "Quiz 101 lecture" isn't a course.
+    named_kind(first).is_none().then_some((first, topic))
 }
 
+/// What can stand between a class, a review or a comma and the word for graded work, and belongs to
+/// it: "in-class", "unit 3", "the", "examen".
+const SORT: &str = r"(?:(?:the|an?|in-?\s?class|class|term|mid-?\s?term|unit|chapters?|ch\.|module|topic|pop|mini|short|online|oral|written|practical|lab|individual|final|make-?up|take|write|two|three|first|second|third|last|examen|prueba|épreuve|évaluation|evaluación)\b\s*(?:\d+(?:\s*[–-]\s*\d+)?)?\s*)*";
+/// One more of them that isn't on the list: "skills", "cumulative".
+const A_WORD: &str = r"[^\W\d][\w-]*";
+/// What a title says about a quiz, an exam or work that isn't held or due then: "exam format".
+static ABOUT_IT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"^\s*(?:questions?|problems?|examples?|formats?|structure|styles?|strategy|strategies|tips|skills|stress|anxiety|logistics|overview|expectations|coverage|advice|discussion|design|feedback|debrief|walkthrough)\b",
+    )
+});
+/// What is done last in a course in place of an exam, or with it.
+const PERFORMED: &str = r"(?:projects?|papers?|presentations?|reports?|essays?|portfolios?|orals?|practicals?|performances?|recitals?|speech(?:es)?|debates?|critiques?|crits?|jur(?:y|ies)|shows?|showcases?|pitch(?:es)?|demos?|posters?|poster\s+sessions?|assessments?|evaluations?|examinations?|defen[cs]es?|klausur(?:en)?)";
+static WITH_NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(?:#?\d+[a-z]?|[ivx]+)\b"));
+
 /// What a title that begins with a review or the like says after it: it can be due, and there can be
-/// a quiz as well ("Review and quiz 2"). A "review quiz" is a quiz.
+/// a quiz as well, behind a comma, "and" and the like ("Review of chapter 5, quiz 2"). In brackets
+/// alone it is the name of the review ("Review (midterm 1)"). A "review quiz" is a quiz.
 fn kind_of_review(first: &str, topic: &str) -> Option<EventKind> {
     static REVIEW: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(?:review|revision)$"));
     static QUIZ_OF_IT: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"^\s+{WORK}")));
-    static AS_WELL: LazyLock<Regex> = LazyLock::new(|| {
+    // "(midterm 1)", "(midterm and final exam)".
+    static NAME: LazyLock<Regex> = LazyLock::new(|| {
+        let work = format!(r"{SORT}(?:{A_WORD}\s+)??{SORT}{WORK}{NUMBER}\s*");
         pattern(&format!(
-            r"^\s*(?:(?:class|session)\b\s*)?(?:[,+&/]|\band\b)\s*(?:then\s+)?{WORK}|{WORK}{NUMBER}\s*\btoday\b"
+            r"[(（]\s*{work}(?:(?:[,，/&+]|\b(?:and|et|y|und)\b)\s*{work})*(?:$|[)）])"
         ))
     });
-    if AS_WELL.is_match(topic) || REVIEW.is_match(first) && QUIZ_OF_IT.is_match(topic) {
+    if REVIEW.is_match(first) && QUIZ_OF_IT.is_match(topic) {
         return named_kind(topic);
     }
-    DUE.is_match(topic).then_some(EventKind::AssignmentDue)
+    kind_of_work(&NAME.replace_all(topic, "; "), |found| {
+        BESIDE.is_match(found.before)
+    })
 }
 
 /// What a title that begins with a class says after it, where that is a quiz, an exam or work that
-/// is due and not only what the class is about. A quiz, an exam or a midterm is one with a number
-/// of its own ("Tutorial 5: Quiz 2"), right after the class ("Lecture quiz on chapter 4") or
-/// wherever nothing is said about it ("Lecture 12: Midterm", but "Lecture 22: exam format"). "Test"
-/// and "final" have other meanings ("Hypothesis test", "Final remarks"), and several exams or
-/// homework can be a topic, so these count only where the title has nothing else.
+/// is due and not only what the class is about.
 fn kind_of_class(topic: &str) -> Option<EventKind> {
-    static QUIZZES: LazyLock<Regex> = LazyLock::new(|| words(r"(quiz|quizzes|test)\d*"));
-    static HOMEWORK: LazyLock<Regex> =
-        LazyLock::new(|| words(r"(assignments?|homework|hw|problem sets?)\d*"));
-    static EXAMS: LazyLock<Regex> = LazyLock::new(|| words(r"(exams?|midterms?|finals?)\d*"));
     static FOR: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(
             r"^[\s\d]*(?:session\s+)?(?:for|about|on)\s+(?:the\s+)?{WORK}{NUMBER}"
         ))
     });
     static NUMBERED: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(?:#?\d+[a-z]?\b)?\W*"));
-    let topic = FOR.replace(topic, "; ");
+    static LAW: LazyLock<Regex> = LazyLock::new(|| words("due (?:process|diligence)"));
+    let topic = LAW.replace_all(topic, "; ");
+    let topic = FOR.replace(&topic, "; ");
     let name = &topic[NUMBERED.find(&topic).map_or(0, |number| number.end())..];
     if let Some((first, topic)) = begins_with(&ABOUT_FIRST, name) {
         return kind_of_review(first, topic);
     }
-    let says = |words: &Regex| {
-        let mut found = words.captures_iter(&topic);
-        found.any(|found| {
+    kind_of_work(&topic, |found| {
+        !found.is_several() || BEGINS.is_match(found.before) || !BESIDE.is_match(found.before)
+    })
+}
+
+/// The kind of the work that `topic` names where it is held or due, by the words that `counts`
+/// takes.
+fn kind_of_work(topic: &str, counts: impl Fn(&Word<'_>) -> bool) -> Option<EventKind> {
+    static QUIZZES: LazyLock<Regex> = LazyLock::new(|| words(r"(quiz|quizzes|test)\d*"));
+    static HOMEWORK: LazyLock<Regex> =
+        LazyLock::new(|| words(r"(assignments?|homework|hw|problem sets?)\d*"));
+    static EXAMS: LazyLock<Regex> =
+        LazyLock::new(|| words(r"((?:final|midterm)\s+examinations?|exams?|midterms?|finals?)\d*"));
+    let says = |words: &Regex, is_it: fn(&Word<'_>) -> bool| {
+        words.captures_iter(topic).any(|found| {
             let (all, word) = (found.get(0).expect("a match"), &found[1]);
-            let numbered = all.len() > word.len();
-            is_the_class(word, numbered, &topic[..all.start()], &topic[all.end()..])
+            let next = &topic[all.end()..];
+            let word = Word {
+                word,
+                numbered: all.len() > word.len() || WITH_NUMBER.is_match(next),
+                before: &topic[..all.start()],
+                next,
+            };
+            counts(&word) && is_it(&word)
         })
     };
-    if says(&QUIZZES) {
+    if says(&QUIZZES, is_held) {
         Some(EventKind::QuizDue)
-    } else if DUE.is_match(&topic) || says(&HOMEWORK) {
+    } else if DUE.is_match(topic) || says(&HOMEWORK, is_given) {
         Some(EventKind::AssignmentDue)
-    } else if says(&EXAMS) {
+    } else if says(&EXAMS, is_held) {
         Some(EventKind::Exam)
     } else {
         None
     }
 }
 
-/// Whether a `word` for graded work in the title of a class, with what is `before` and `next` to
-/// it, says what is done there.
-fn is_the_class(word: &str, numbered: bool, before: &str, next: &str) -> bool {
-    /// "In-class", "unit 3", "the", "examen": what can stand before the word.
-    const SORT: &str = r"(?:(?:the|an?|in-?\s?class|class|term|unit|chapter|module|topic|pop|online|oral|written|practical|lab|short|first|second|third|last|examen|prueba|épreuve|évaluation|evaluación)\b\s*\d*\s*)*";
-    static OWN_NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(?:#?\d|[ivx]+\b)"));
-    static WITH_NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*#?\d+[a-z]?\b"));
-    static ENDS: LazyLock<Regex> = LazyLock::new(|| {
+/// A word for graded work in the title of a class or a review, with what stands before it and next
+/// to it.
+struct Word<'a> {
+    word: &'a str,
+    /// It has a number of its own ("Test 2").
+    numbered: bool,
+    before: &'a str,
+    next: &'a str,
+}
+
+impl Word<'_> {
+    /// "Exams", "quizzes", "assignments".
+    fn is_several(&self) -> bool {
+        self.word.ends_with(['s', 'S'])
+    }
+}
+
+/// Where the title, or what it says of the word, ends behind it: "Test", "Test on Friday", "Final
+/// (40%)", "Test chapters 1-3"; but not "Test statistics".
+static ENDS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(&format!(
+        r"^\s*(?:$|[^\w\s-]|-\s|{DAY}|{PART}|{REMARK}|(?:on|in|and|then|et|y|und|deadline|collected|released|available|posted|returned)\b|(?:one|two|three|[a-d]|final|oral|online|written|noté|écrit|escrito|sommatif|pratique|práctico|corto)\s*(?:$|[^\w\s])|de\s+(?:mi-?session|fin|synthèse|vocabulaire|grammaire|lecture|laboratoire|vocabulario|gramática|lectura)\b|考)"
+    ))
+});
+
+/// What stands between the beginning of a class's title and a word where that is what is done there:
+/// which class it is, "Section 0101", "L0101", "1-5".
+static BEGINS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(&format!(
+        r"^\s*(?:(?:section\s*|sec\.?\s*|l)?#?\d+[a-z]?\b(?:\s*(?:[–-]|to)\s*\d+)?)?(?:[\s:：(（,，;/+&–—-]|and\b)*{SORT}$"
+    ))
+});
+
+/// What stands before a word that is there as well as something else: ", quiz", "and a skills test".
+static BESIDE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(&format!(
+        r"(?:[,，;；.+&/→(（]|->|\b(?:and|then|with|plus|followed by|et|puis|y|luego|und|dann)\b)\s*{SORT}(?:{A_WORD}\s+)??{SORT}$"
+    ))
+});
+
+/// Whether a quiz or an exam is held in a class, and not its topic. A quiz, an exam and a midterm
+/// are, unless the title says something about them ("Lecture 22: exam format"). "Test" and "final"
+/// have other meanings, so they count with a number or where the title ends behind them, and a test
+/// not if it is one of those that classes are about ("Hypothesis test").
+fn is_held(found: &Word<'_>) -> bool {
+    /// Tests that nobody sits: in statistics, in mathematics and in a laboratory.
+    static TOPIC: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
-            r"^\s*(?:$|[^\w\s-]|-\s|(?:today|tonight|tomorrow|this|on|in|at|room|due|instead|covering|covers|during|starts?|begins?)\b)",
+            r"\b(?:hypothes[ei]s|significance|turing|litmus|titration|ratio|root|integral|comparison|derivative|limit|divergence|convergence|alternating series|tensile|compression|hardness|impact|fatigue|flame|iodine|gram|chi-?\s?squared?|student|fisher|wald|wilcoxon|whitney|wallis|kolmogorov|smirnov|shapiro|wilk|levene|bartlett|anova|likelihood|permutation|rank|sign|independence|homogeneity|normality|fit|samples?|tailed|sided|(?:vertical|horizontal) line|primality|rorschach|marshmallow|bechdel|stress|benedict|a/b|[tzfu])(?:['’]?s)?[\s-]+$",
         )
     });
-    static ABOUT_IT: LazyLock<Regex> = LazyLock::new(|| {
-        pattern(
-            r"^\s*(?:questions?|problems?|examples?|formats?|structure|styles?|strategy|strategies|tips|skills|stress|anxiety|logistics|overview|expectations|coverage|advice|discussion|design|feedback|debrief|walkthrough)\b",
-        )
-    });
+    /// What is done last in a course in place of an exam; "Final report on climate change" isn't.
     static PRESENTED: LazyLock<Regex> = LazyLock::new(|| {
-        pattern(
-            r"^\s*(?:(?:project|group|oral|paper)\s+)*(?:projects?|papers?|presentations?|reports?|essays?)\s*(?:$|[^\w\s])",
-        )
-    });
-    static BEGINS: LazyLock<Regex> =
-        LazyLock::new(|| pattern(&format!(r"^\s*(?:#?\d+[a-z]?\b)?[\s:：(（–—-]*{SORT}$")));
-    static PART: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(
-            r"(?:[:：;,，(（/+&–—]|\s-|\b(?:and|with|plus)\b)\s*{SORT}$"
+            r"^\s*(?:(?:projects?|group|oral|paper|student|individual|team|class|course|poster|research|video|lab|skills)\s+)*{PERFORMED}\s*(?:$|[^\w\s-]|-\s|{DAY}|{PART}|{REMARK}|(?:\d+|[ivx]+|[a-d]|cont(?:inued)?)\b|online\b|on\s+(?:\d|{DAY}|zoom\b)|in\s+(?:lecture|tutorial)\b)"
         ))
     });
-    let numbered = numbered || OWN_NUMBER.is_match(next);
-    match word.to_lowercase().as_str() {
-        _ if before.trim().is_empty() => true,
-        "quiz" | "exam" | "midterm" => !ABOUT_IT.is_match(next),
-        "final" if PRESENTED.is_match(next) => true,
-        "test" | "final" => {
-            numbered || ENDS.is_match(next) && (BEGINS.is_match(before) || PART.is_match(before))
+    match found.word.to_lowercase().as_str() {
+        "final" if PRESENTED.is_match(found.next) => true,
+        "test" if !found.numbered && TOPIC.is_match(found.before) => false,
+        "test" | "final" | "quizzes" | "exams" | "midterms" | "finals" => {
+            found.numbered || ENDS.is_match(found.next)
         }
-        _ => ENDS.is_match(&WITH_NUMBER.replace(next, "")) && BEGINS.is_match(before),
+        _ => !ABOUT_IT.is_match(found.next),
     }
+}
+
+/// Whether homework in the title of a class is due, and not its topic. With a number it is, unless
+/// the title says something about it ("Tutorial 5: Homework 3 questions", "Assignment 1 released").
+/// Without one only where the title has nothing else ("Tutorial 3: Reading assignment", but "Lecture
+/// 4: Random assignment").
+fn is_given(found: &Word<'_>) -> bool {
+    static GIVEN_OUT: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^\s*(?:released|posted|out|explained|introduced|assigned|returned|work\s+(?:time|session|period))\b",
+        )
+    });
+    static OF_A_SORT: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?:^|\W)(?:final|reading|writing|group|individual|take-?home|pre-?lab|graded|programming)\s+$",
+        )
+    });
+    let next = WITH_NUMBER.replace(found.next, "");
+    if ABOUT_IT.is_match(&next) || GIVEN_OUT.is_match(&next) {
+        return false;
+    }
+    found.numbered
+        || ENDS.is_match(&next)
+            && (BEGINS.is_match(found.before)
+                || !found.is_several() && OF_A_SORT.is_match(found.before))
 }
 
 #[cfg(test)]
