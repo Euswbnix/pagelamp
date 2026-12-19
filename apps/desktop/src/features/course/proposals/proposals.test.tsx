@@ -45,6 +45,12 @@ async function openProposals(courseId: string, api?: PageLampApi) {
   return { ...result, section };
 }
 
+/** What a screen reader says of a choice: its label's parts, a word apart. */
+const nameOf = (radio: HTMLElement) => {
+  const label = document.querySelector(`label[for="${CSS.escape(radio.id)}"]`);
+  return [...(label?.childNodes ?? [])].map((part) => part.textContent?.trim()).join(" ");
+};
+
 describe("calendar proposal cards", () => {
   it("shows a scan proposal with its quotes and what accepting changes, and accepts it", async () => {
     const { user, api, section } = await openProposals(UNLABELLED);
@@ -339,7 +345,9 @@ describe("calendar proposal cards", () => {
         within(section).getByRole("radiogroup", { name: /^First day of classes: / }),
       ).getAllByRole("radio");
     const button = () => within(section).getByRole("button", { name: /^Accept/ });
+    const marked = () => radios().map((radio) => / Same as your dates now$/.test(nameOf(radio)));
     for (const radio of radios()) expect(radio).not.toBeChecked();
+    expect(marked()).toEqual([false, true, false]);
     expect(button()).toHaveAttribute("aria-disabled", "true");
     expect(button()).toHaveAccessibleDescription("Choose a date for each question above first.");
 
@@ -348,6 +356,7 @@ describe("calendar proposal cards", () => {
       inForce = other;
       await act(() => queryClient.invalidateQueries());
       await waitFor(() => expect(radios()[0]).toBeChecked());
+      expect(marked()).toEqual([other === 0, false, false]);
       expect(button()).not.toHaveAttribute("aria-disabled");
     }
 
@@ -568,6 +577,35 @@ describe("calendar proposal cards", () => {
     await user.click(within(question).getByRole("radio", { name: "No break then" }));
     await user.click(c.getByRole("button", { name: "Accept with my choices" }));
     expect(accept.mock.calls[0]?.[1]?.breaks).toEqual([]);
+  });
+
+  it("marks no break as what the student has now", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar.bind(api);
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      const { accepted } = await real(LEGACY);
+      const [proposal] = view.proposals;
+      const reading = proposal?.dates.find((d) => d.kind === "break_span");
+      if (!accepted || !proposal || !reading) return view;
+      const conflict = {
+        code: "differs_from_institution_calendar" as const,
+        kind: "break_span" as const,
+        segment: 0,
+        options: [reading],
+      };
+      return {
+        ...view,
+        accepted: { ...accepted, calendar: { ...proposal.calendar, breaks: [] } },
+        proposals: [{ ...proposal, conflicts: [conflict] }],
+      };
+    });
+    const { section } = await openProposals(UNLABELLED, api);
+    const question = within(section).getByRole("radiogroup", { name: /^Break: / });
+    const names = within(question).getAllByRole("radio").map(nameOf);
+    expect(names).toHaveLength(2);
+    expect(names[0]).not.toMatch(/your dates now/);
+    expect(names[1]).toBe("No break then Same as your dates now");
   });
 
   it("asks once about a break, whatever the reasons, and by itself about another one", async () => {

@@ -37,6 +37,8 @@ export interface Question {
   required: boolean;
   /** "No break then" is an answer too (`NO_BREAK`). */
   orNone: boolean;
+  /** The answer that the course's dates have now, if it is one of these. */
+  now: string | null;
 }
 
 /** Dates the student reads and compares; `code` null: the materials give different ones. */
@@ -117,11 +119,17 @@ function hasDate(calendar: CourseCalendar, kind: DateKind, option: AlternativeDa
   );
 }
 
+/** Whether a calendar has no break on any of these days. */
+const isFree = ({ breaks }: CourseCalendar, options: AlternativeDate[]) =>
+  !breaks.some(({ span }) =>
+    options.some(({ date, end }) => span.start <= (end ?? date) && date <= span.end),
+  );
+
 const isSource = (code: ConflictCode): code is DateSource =>
   code !== "syllabus_from_another_year" && code !== "inconsistent";
 
 /** What one reason asks, before the questions about the same date become one. */
-type Asked = Omit<Question, "key">;
+type Asked = Omit<Question, "key" | "now">;
 
 /**
  * The questions about a proposal. A date can be asked about for several reasons (the materials
@@ -180,15 +188,21 @@ export function questionsOf(
       : [...questions, merged];
   }
   return questions.map((question) => {
-    const { kind, segment } = question;
+    const { kind, segment, orNone } = question;
     const options = distinct(kind, question.options);
     // Its date is what it asks, whatever the reasons: an answer stays when one of them goes.
     const own = options.find((option) => isOwn(kind, segment, option)) ?? options[0];
     const key = kind === "break_span" && own ? optionKey(kind, own) : segment;
     const isInForce = (option: Option) => !!inForce && hasDate(inForce, kind, option);
-    const moves = !!own && !isInForce(own) && options.some(isInForce);
-    const required = question.required || moves;
-    return { ...question, key: `${kind}-${key}`, options, required };
+    const same = own && isInForce(own) ? own : options.find(isInForce);
+    const none = orNone && inForce && isFree(inForce, options) ? NO_BREAK : null;
+    return {
+      ...question,
+      key: `${kind}-${key}`,
+      options,
+      required: question.required || (!!same && same !== own),
+      now: same ? optionKey(kind, same) : none,
+    };
   });
 }
 

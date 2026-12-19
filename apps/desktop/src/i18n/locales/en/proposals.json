@@ -43,6 +43,7 @@
       "differs_from_institution_calendar": "the university's calendar"
     },
     "optionNoBreak": "No break then",
+    "sameAsNow": "Same as your dates now",
     "weekDates": "Week dates",
     "dropped_one": "{{count}} date was left out because it couldn't be checked against the materials:",
     "dropped_other": "{{count}} dates were left out because they couldn't be checked against the materials:",
