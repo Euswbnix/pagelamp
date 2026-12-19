@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use chrono::{Datelike, NaiveDate, Weekday};
-use regex::Regex;
+use regex::{Captures, Regex};
 
 use super::wording::{self, NamedDaysOff};
 use crate::dates::parse::{DateMention, NumericOrder, PartialDate, dates_in};
@@ -317,6 +317,85 @@ pub(super) enum ExamDate {
     HandedIn,
     /// Its registration, a resit, a viewing, a revision class, another exam, or none at all.
     Other,
+    /// One of these perhaps: other words than the known ones stand beside the two.
+    Unclear,
+}
+
+/// The exam's names in German, French and Traditional Chinese, beside which only known words may
+/// stand: "Anmeldeschluss für die Abschlussklausur", "Notes de l'examen final", "期末考試請假".
+static STRICT: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:examen\s+final|(?:p[ée]riode|session|semaines?)\s+d(?:es\s+|['’])examens?|abschluss(?:klausur|pr[üu]fung)|pr[üu]fungs(?:zeitraum|phase|wochen?|periode|zeit)|klausur(?:en)?(?:zeitraum|phase|wochen?))(?-u:\b)|期末考試[周週]?",
+    )
+});
+
+/// Whether only an article, a weekday, a time, a room, a weight and the like stand beside an
+/// exam's name and a date: before the two, between them, and after them up to the next mark.
+fn stands_alone(text: &str, name: &Range<usize>, date: &Range<usize>) -> bool {
+    static END: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?:\p{L}{3}|\d{4}|\))\.\s|[\n|\t;；。!?！？,，(（]|\s[/–—-]\s"));
+    static KNOWN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)^(?:\p{L}",
+            r"|die|der|das|de[nmsr]|eine[nmrs]?|ein|unsere[rn]?|unser|es|gibt|wir|schreiben|geschrieben|findet|statt|ist|wird|am|um|vom|von|bis|zum|im|in|und|mit|für|ende|beginn|termine?|datum|wichtige|pr[üu]fung(?:en|sleistung)?|klausur(?:en)?|leistungsnachweise?|semesters?|vorlesung(?:szeit)?|kurs(?:es)?|minuten|min|minütige|stunden?|std|uhr|prozent|note|gesamtnote|endnote|gewicht(?:ung)?|dauer|raum|hs|sr|hörsaal|saal|präsenz|schriftliche[nr]?|schriftlich|mündliche[nr]?|mündlich|benotete|woche|sitzung|zählt|(?:mon|diens|donners|frei|sams)tags?|mittwochs?|sonnabend|sonntag|mo|di|mi|do|fr|sa",
+            r"|les?|la|du|des?|une?|aux?|et|ou|aura|auront|lieu|est|sera|se|tient|tiendra|tiendront|déroulera|il|pendant|lors|durant|dates?|importantes|heures?|minutes?|durée|pondération|pour|vaut|compte|finale?s?|finaux|examens?|cours|session|trimestre|semaines?|évaluations?|écrite?|orale?|individuel|cumulatif|récapitulatif|matière|local|salle|pavillon|classe|présentiel|en|ligne|aucun|livre|permis|premi[eè]re?|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche",
+            r"|the|our|this|an|exam(?:ination)?|are|will|be|held|takes?|place|on|from|to|at|of|for|course|dates?|weeks?|room|online|hours?|time|[ap]m|(?:mon|tues|wednes|thurs|fri|satur|sun)day)$",
+        ))
+    });
+    static KNOWN_ZH: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"本?[课課]程|本?[学學]期|本[课課]|[时時][间間]|日期|地[点點]|星期|[周週]|第|上午|下午|[晚]上|期末|考[试試]|[笔筆][试試]|[闭閉]卷|[开開]卷|教室|小[时時]|分[钟鐘]|[举舉]行|[进進]行|[总總]成[绩績]|[占佔节節点點分时時于於在是为為定将將的与與及和至到一二三四五六日]",
+        )
+    });
+    static RESIT: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^\s*[(（]\s*(?:resit|reprise|rattrapage|diff[ée]r[ée]|(?:nach|ersatz|wiederholungs|zweit)\p{L}+|wiederholung|[补補重][考修])\s*[)）]",
+        )
+    });
+    static BRACKETS: LazyLock<Regex> = LazyLock::new(|| regex(r"[(（][^()（）]*[)）]"));
+    let (first, second) = match name.start < date.start {
+        true => (name, date),
+        false => (date, name),
+    };
+    // (A line without a full stop may have been put together with the one before it or after it.)
+    let dates = |words: &str| dates_in(words, Some(NumericOrder::German));
+    let before = &text[..first.start];
+    let ended = dates(before).into_iter().map(|date| date.range.end);
+    let ends = END.find_iter(before);
+    let ends = ends.filter(|end| !end.as_str().contains(['(', '（']));
+    let ends = ends.map(|end| end.end());
+    let start = ended.chain(ends).max().unwrap_or(0);
+    let after = &text[second.end..];
+    let after = &after[..END.find(after).map_or(after.len(), |end| end.start())];
+    let beside = [
+        &text[start..first.start],
+        text.get(first.end..second.start).unwrap_or_default(),
+        if after.contains(": ") { "" } else { after },
+    ];
+    // "2. Prüfungszeitraum", "Abschlussklausur, 2. Termin"
+    static SECOND: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)[2-9]\.\s*(?:pr[üu]fungs|klausur|abschluss|termin)"));
+    let is_second = SECOND.is_match(&text[start..second.start]);
+    let is_known = |words: &&str| {
+        // "Abschlussklausur (Anmeldung bis 15.01.2027): 11.02.2027"
+        let mut words = BRACKETS
+            .replace_all(words, |brackets: &Captures<'_>| {
+                let words = brackets[0].to_string();
+                if dates(&words).is_empty() {
+                    words
+                } else {
+                    " ".into()
+                }
+            })
+            .into_owned();
+        for date in dates(&words.clone()).iter().rev() {
+            words.replace_range(date.range.clone(), " ");
+        }
+        let words = KNOWN_ZH.replace_all(&words, " ");
+        let mut words = words.split(|c: char| !c.is_alphabetic());
+        words.all(|word| word.is_empty() || KNOWN.is_match(word))
+    };
+    !is_second && !RESIT.is_match(&text[second.end..]) && beside.iter().all(is_known)
 }
 
 /// What a date says about the exam that `name` names. Only the words right beside the two count:
@@ -325,17 +404,26 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
     // "Deferred exams", "no exams", "register for the final exam", "Einsicht in die …".
     static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
-            r"(?i)(?:\b(?:deferred|make-?\s?up|supplement(?:al|ary)|special|alternat(?:e|ive)|lab(?:oratory)?|practical|placement|language|unit|no|two|three|four|five|both|second|mock|practice|past|mid-?\s?terms?|mid-?semester",
-            r"|aucune?|sans|deuxi[èe]me|seconde|partiels?|keine?|ohne|zweite[nrs]?)(?:\s+and\s+[\w-]+)?[\s*_]+",
-            r"|\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|appl(?:y|ications?)|reviews?|revision|prepar(?:e|ing|ation)|viewing|look\s+at|conflicts?|questions?|resits?|retakes?|rewrites?|instead|in\s+(?:lieu|place)|replac(?:es?|ing)|marks?|grades?|results?",
-            r"|inscriptions?|consultation|r[ée]visions?|pr[ée]paration|documents?|questions?|r[ée]sultats|au\s+lieu|[àa]\s+la\s+place|remplace|pas",
-            r"|anmeldung|abmeldung|einsicht(?:nahme)?|wiederholung|vorbereitung|probeklausur|fragen|ergebnisse|(?:an)?statt|anstelle)\b",
+            r"(?i)(?:\b(?:deferred|make-?\s?up|supplement(?:al|ary)|special|alternat(?:e|ive)|lab(?:oratory)?|placement|language|unit|no|two|three|four|five|both|second|mock|practice|past|mid-?\s?terms?|mid-?semester",
+            r"|aucune?|sans|deuxi[èe]me|seconde|partiels?|keine?|ohne|zweite[nrs]?)(?:\s+and\s+(?:deferred|make-?\s?up|supplement(?:al|ary)|special|alternat(?:e|ive)|practical|placement|other))?[\s*_]+",
+            r"|\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|appl(?:y|ications?)|reviews?|revision|prepar(?:e|ing|ation)|viewing|look\s+at|conflicts?|questions?|resits?|retakes?|rewrites?|make-?\s?up|(?:deferred|alternat(?:e|ive)|supplementary)\s+sitting|instead|in\s+(?:lieu|place)|replac(?:es?|ing)|marks?|grades?|results?",
+            r"|inscriptions?|consultation|r[ée]visions?|reprise|rattrapage|pr[ée]paration|documents?|questions?|r[ée]sultats|au\s+lieu|[àa]\s+la\s+place|remplace|pas",
+            r"|anmeldung|abmeldung|einsicht(?:nahme)?|wiederholung|(?:nachhol|nachschreib|ersatz|wiederholungs|zweit)(?:termin|klausur|pr[üu]fung)|nach(?:klausur|pr[üu]fung)|vorbereitung|probeklausur|fragen|ergebnisse|(?:an)?statt|anstelle)\b",
             r"(?:[\s*_]+(?:for|of|to|about|the|an?|your|our|this|session|class|deadline|form|pour|de|du|la|le|les|[àa]|un|zur|zum|für|auf|in|die|der|das|den|eine[rs]?|von)\b|[\s*_]+[dl]['’](?:une?\b)?)*[\s*_]*",
             r"|没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行|代替|取代|替代|第二次|期中)$",
         ))
     });
-    // (Not "Oral and written exams".)
-    static ORAL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\boral[\s*_]+$"));
+    // Not "Oral and written exams", nor "Oral final exam".
+    static ONE_EXAM: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\bfinal\s+exam(?:ination)?$"));
+    static ORAL: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)\b(?:oral|prac(?:tical)?)[\s*_]+$"));
+    // "You must register for the final exam on December 14": perhaps the exam's own day.
+    static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)\b(?:regist\w+|sign\w*[\s-]?up|appl\w+|reviews?|revision|prepar\w+|viewing|conflicts?|questions?|marks?|grades?|results?|documents?)\s(?:[\w-]+\s+){0,3}$",
+        )
+    });
+    static ON: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^[\s*_]*(?:on\s+|[(（]\s*)"));
     // "Final exam review", "Exams for deferred students", "Examen final différé", "期末考试补考".
     static AFTER: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
@@ -352,7 +440,9 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
         ))
     });
     static TO_DATE_ZH: LazyLock<Regex> = LazyLock::new(|| {
-        regex(r"申[请請]|[报報]名|[补補緩缓]考|查[卷分]|成[绩績]|[复複][习習]|模[拟擬]")
+        regex(
+            r"申[请請]|[报報]名|[补補緩缓重]考|重修|[补補]救|答疑|查[卷分]|成[绩績]|[复複][习習]|模[拟擬]",
+        )
     });
     static CLOSES: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*(?:截止|止)"));
     static HANDED_IN: LazyLock<Regex> = LazyLock::new(|| {
@@ -367,8 +457,21 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
     }
     let before = tail(&text[..name.start]);
     let between = text.get(name.end..date.start).unwrap_or_default();
+    let is_one = ONE_EXAM.is_match(&text[name.clone()]);
+    if is_one
+        && ABOUT.is_match(before)
+        && let Some(on) = ON.find(between)
+    {
+        // "… the final exam on December 14 must be reported by November 20"
+        if !dates_in(between, None).is_empty() {
+            return ExamDate::Other;
+        }
+        if on.end() == between.len() {
+            return ExamDate::Unclear;
+        }
+    }
     if BEFORE.is_match(before)
-        || ORAL.is_match(before)
+        || ORAL.is_match(before) && !is_one
         || AFTER.is_match(&text[name.end..])
         || TO_DATE.is_match(between)
         || TO_DATE_ZH.is_match(between)
@@ -378,10 +481,19 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
     }
     let home = before.trim_end().len().saturating_sub(10);
     let home = before.get(home..).unwrap_or_default();
+    let is_strict = || STRICT.is_match(&text[name.clone()]);
     match HANDED_IN.is_match(home) || HANDED_IN.is_match(between) {
         true => ExamDate::HandedIn,
+        false if !date.is_empty() && is_strict() && !stands_alone(text, name, date) => {
+            ExamDate::Unclear
+        }
         false => ExamDate::Own,
     }
+}
+
+/// Whether other words than the known ones stand beside an exam period that begins on this day.
+pub(super) fn is_unclear_exam_period(text: &str, on: NaiveDate) -> bool {
+    dates_are(text, &STRICT, Some(on), |date| date == ExamDate::Unclear)
 }
 
 /// Whether words call a date (this one, where it is given) the final exam: not a paper that is

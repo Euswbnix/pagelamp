@@ -1117,11 +1117,15 @@ fn claims_after(
             let mut classes = classes.iter();
             is_class(kind) && classes.any(|(other, at)| *other != kind && between.contains(at))
         };
+        let exam_date = |m: &DateMention| forms::exam_date(line, &range, &m.range);
+        let is_clear =
+            kind == ClaimKind::FinalExam && mentions.iter().any(|m| exam_date(m) == ExamDate::Own);
         let is_exams = |m: &DateMention| match kind {
-            ClaimKind::FinalExam => forms::exam_date(line, &range, &m.range) != ExamDate::Other,
+            ClaimKind::FinalExam if is_clear => exam_date(m) == ExamDate::Own,
+            ClaimKind::FinalExam => exam_date(m) != ExamDate::Other,
             // "Exams on October 13 and 14" are two days.
             ClaimKind::ExamPeriod => {
-                forms::exam_date(line, &range, &m.range) == ExamDate::Own
+                matches!(exam_date(m), ExamDate::Own | ExamDate::Unclear)
                     && !wording::is_two_days(line, m)
             }
             _ => true,
@@ -1145,10 +1149,14 @@ fn claims_after(
         });
         // An exam's date isn't just any date before it.
         let is_exam = matches!(kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam);
-        // ("The course ends on December 14 with the final exam.")
+        // ("The course ends on December 14 with the final exam", "On December 14 we write it".)
         let is_exams_before = |between: &str| {
-            let with = between.trim_start().strip_prefix("with ");
-            only_small_words(with.unwrap_or(between))
+            static WITH: LazyLock<Regex> = LazyLock::new(|| {
+                regex(
+                    r"(?i)^[\s,]*(?:with|we\s+(?:will\s+)?(?:have|write|hold)|schreiben\s+wir\s+(?:die|eine|unsere))(?-u:\b)",
+                )
+            });
+            only_small_words(&WITH.replace(between, ""))
         };
         let before = || {
             mentions.iter().enumerate().rev().find(|(i, m)| {

@@ -744,6 +744,14 @@ impl Claimed<'_> {
             let what = NotShown::new(NotShownCode::FinalExam, 0);
             out.push(what.on(date).with(evidence.to_vec()));
         }
+        if let Some((exams, evidence)) = self.exam_period
+            && says(evidence, |text| {
+                forms::is_unclear_exam_period(text, exams.start)
+            })
+        {
+            let what = NotShown::new(NotShownCode::FinalExam, 0);
+            out.push(what.during(exams).with(evidence.to_vec()));
+        }
         out.extend(self.numbers());
         out.extend(self.places());
         out

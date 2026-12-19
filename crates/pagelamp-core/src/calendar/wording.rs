@@ -824,7 +824,7 @@ fn is_shortened(before: &str, after: &str) -> bool {
     });
     static MONTH: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"^(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)(?:\W|$)",
+            r"^(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember|(?:Pr[üu]fungs|Klausur)\w+)(?:\W|$)",
         )
     });
     let is_number = before.ends_with(|c: char| c.is_ascii_digit());

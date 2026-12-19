@@ -401,6 +401,311 @@ fn a_deadline_after_the_last_class_fills_no_week() {
     assert_eq!(breaks, 0);
 }
 
+const GERMAN: &str = "Erste Vorlesung: 15.10.2026\nLetzte Vorlesung: 04.02.2027\nWeihnachtspause: 21.12.2026 bis 08.01.2027.\nWoche 10 (17.12.2026): Karten\nWoche 11 (14.01.2027): Karten\n\n";
+const FRENCH: &str = "Premier cours : 2 septembre 2026\nDernier cours : 9 décembre 2026\nSemaine de relâche : du 12 au 16 octobre 2026.\nSemaine 6 (7 octobre) : Cartes\nSemaine 7 (21 octobre) : Cartes\n\n";
+const CHINESE: &str = "第一次上課：2026年9月15日\n最後一次上課：2026年12月29日\n第1週（9月15日）：地圖\n第16週（12月29日）：地圖\n\n";
+const ENGLISH: &str = "First class: September 9, 2026.\nLast class: December 2, 2026.\nWeek 1 (Sep 9): Maps\nWeek 13 (Dec 2): Harbours\n\n";
+
+/// What an outline with both ends stated says with one more line, without those ends.
+fn with_line(outline: &str, line: &str) -> String {
+    let found = read(&format!("{outline}{line}"));
+    found
+        .split_once(' ')
+        .map_or("", |(_, rest)| rest)
+        .to_string()
+}
+
+/// The exam's own day, whatever stands beside it.
+#[test]
+fn the_exams_own_day_is_shown_and_passes() {
+    for (outline, line, day) in [
+        (
+            GERMAN,
+            "Abschlussklausur: 11.02.2027, 14–16 Uhr, HS 4",
+            "02-11",
+        ),
+        (
+            GERMAN,
+            "Abschlussklausur (90 Minuten, 100 %): 11.02.2027",
+            "02-11",
+        ),
+        (
+            GERMAN,
+            "Die Abschlussklausur schreiben wir am 11.02.2027 in HS 4.",
+            "02-11",
+        ),
+        (
+            GERMAN,
+            "Die Abschlussklausur findet am 11.02.2027 von 14 bis 16 Uhr statt.",
+            "02-11",
+        ),
+        (
+            GERMAN,
+            "Abschlussklausur am 11.02.2027 (Anmeldung im Campusportal bis 15.01.2027)",
+            "02-11",
+        ),
+        (
+            GERMAN,
+            "Abschlussklausur (Anmeldeschluss 15.01.2027): 11.02.2027",
+            "02-11",
+        ),
+        (
+            GERMAN,
+            "Abschlussklausur: 11.02.2027\nNachklausur: 31.03.2027",
+            "02-11",
+        ),
+        (
+            GERMAN,
+            "Abschlussklausur: 11.02.2027\nNachholtermin der Abschlussklausur: 31.03.2027",
+            "02-11",
+        ),
+        (
+            GERMAN,
+            "Abschlussklausur: 09.02.2027, Wiederholungsklausur: 30.03.2027",
+            "02-09",
+        ),
+        (
+            GERMAN,
+            "Abschlussklausur: 09.02.2027 (Nachholtermin 30.03.2027)",
+            "02-09",
+        ),
+        (
+            GERMAN,
+            "Abschlussklausur: 09.02.2027; Nachschreibtermin: 30.03.2027",
+            "02-09",
+        ),
+        (
+            GERMAN,
+            "Termine der Abschlussklausur: 09.02.2027 und 30.03.2027 (Nachklausur)",
+            "02-09",
+        ),
+        (
+            FRENCH,
+            "L'examen final aura lieu le 16 décembre 2026 à 9 h 30, au local B-2245.",
+            "12-16",
+        ),
+        (
+            FRENCH,
+            "Examen final (matière des semaines 1 à 14) : 16 décembre 2026",
+            "12-16",
+        ),
+        (
+            FRENCH,
+            "Aucun livre permis à l'examen final (16 décembre 2026).",
+            "12-16",
+        ),
+        (
+            FRENCH,
+            "Examen final : 16 décembre 2026. Reprise : 12 janvier 2027.",
+            "12-16",
+        ),
+        (
+            FRENCH,
+            "Examen final : 16 décembre 2026, 9 h 30 (inscription avant le 15 novembre 2026)",
+            "12-16",
+        ),
+        (
+            FRENCH,
+            "Examen final : 16 décembre 2026\nReprise de l'examen final : 12 janvier 2027",
+            "12-16",
+        ),
+        (CHINESE, "期末考試（40%）：2027年1月7日", "01-07"),
+        (
+            CHINESE,
+            "期末考試：2027年1月7日；答疑：2026年12月31日",
+            "01-07",
+        ),
+        (
+            ENGLISH,
+            "Two midterms and a final exam (December 14, 2026).",
+            "12-14",
+        ),
+        (
+            ENGLISH,
+            "There is a lab and a final exam on December 14.",
+            "12-14",
+        ),
+        (ENGLISH, "The oral final exam is on December 14.", "12-14"),
+        (ENGLISH, "Practical final exam: December 14", "12-14"),
+        (
+            ENGLISH,
+            "Lab final exam: December 1. Final exam: December 14.",
+            "12-14",
+        ),
+        (
+            ENGLISH,
+            "The course ends on December 14 with the final exam.",
+            "12-14",
+        ),
+        (ENGLISH, "On December 14 we write the final exam.", "12-14"),
+        (
+            GERMAN,
+            "Hausaufgaben zählen 40 Prozent, Abschlussklausur am 11.02.2027",
+            "02-11",
+        ),
+        (
+            FRENCH,
+            "Rattrapage de l'examen final : 25 janvier 2027\nExamen final : 16 décembre 2026",
+            "12-16",
+        ),
+        (
+            ENGLISH,
+            "Final exam: December 14, 2026\nResit of the final exam: January 12, 2027",
+            "12-14",
+        ),
+    ] {
+        assert_eq!(with_line(outline, line), format!("exam {day}"), "{line}");
+    }
+    for (outline, line, period) in [
+        (
+            GERMAN,
+            "Prüfungszeitraum: 08.02.2027 bis 19.02.2027",
+            "02-08..02-19",
+        ),
+        (
+            FRENCH,
+            "Première session d'examens : du 10 au 22 décembre 2026",
+            "12-10..12-22",
+        ),
+        (
+            FRENCH,
+            "L'examen final a lieu pendant la session d'examens, du 10 au 22 décembre 2026.",
+            "12-10..12-22",
+        ),
+        (
+            FRENCH,
+            "Première session d'examens : du 10 au 22 décembre 2026\nSeconde session d'examens : du 14 au 25 juin 2027",
+            "12-10..12-22",
+        ),
+        (CHINESE, "期末考試週：2027年1月4日至1月8日", "01-04..01-08"),
+    ] {
+        assert_eq!(
+            with_line(outline, line),
+            format!("exams {period}"),
+            "{line}"
+        );
+    }
+}
+
+/// Another day beside the exam's name is listed where the words for it aren't known, and is none
+/// of the calendar's where they are.
+#[test]
+fn another_day_about_the_exam_never_passes_as_the_exams() {
+    for (outline, line) in [
+        (
+            GERMAN,
+            "Anmeldeschluss für die Abschlussklausur: 15.01.2027",
+        ),
+        (
+            GERMAN,
+            "Für die Abschlussklausur müssen Sie sich bis 15.01.2027 anmelden.",
+        ),
+        (GERMAN, "Rücktritt von der Abschlussklausur: 15.01.2027"),
+        (GERMAN, "Abschlussklausur (Wiederholung): 30.03.2027"),
+        (GERMAN, "Abschlussklausur: 30.03.2027 (Nachholtermin)"),
+        (GERMAN, "Fragestunde zur Abschlussklausur: 04.02.2027"),
+        (GERMAN, "Noten der Abschlussklausur: 04.03.2027"),
+        (
+            GERMAN,
+            "Der Termin der Abschlussklausur wird am 15.12.2026 bekannt gegeben.",
+        ),
+        (
+            GERMAN,
+            "Lernphase vor dem Prüfungszeitraum: 01.02.2027 bis 05.02.2027",
+        ),
+        (GERMAN, "2. Prüfungszeitraum: 22.03.2027 bis 03.04.2027"),
+        (
+            GERMAN,
+            "Nachklausuren im 2. Prüfungszeitraum (22.03.2027 bis 03.04.2027)",
+        ),
+        (FRENCH, "Examen final (rattrapage) : 25 janvier 2027"),
+        (
+            FRENCH,
+            "Séance de questions avant l'examen final : 9 décembre 2026",
+        ),
+        (FRENCH, "Examen final de rattrapage : 25 janvier 2027"),
+        (
+            FRENCH,
+            "Les notes de l'examen final seront affichées le 22 décembre 2026.",
+        ),
+        (
+            FRENCH,
+            "L'examen final porte sur toute la matière vue jusqu'au 2 décembre 2026.",
+        ),
+        (
+            FRENCH,
+            "Période de révision avant la session d'examens : du 10 au 12 décembre 2026",
+        ),
+        (FRENCH, "Reprise (examen final) : 12 janvier 2027"),
+        (CHINESE, "期末考試請假須於2026年12月28日前辦理"),
+        (
+            ENGLISH,
+            "The Goethe-Institut holds its Abschlussprüfung on November 14, 2026.",
+        ),
+        (
+            ENGLISH,
+            "The course has a midterm and a final exam on December 14.",
+        ),
+        (
+            ENGLISH,
+            "You must register for the final exam on December 14 in person.",
+        ),
+        (
+            ENGLISH,
+            "To prepare for the final exam on December 14, read chapters 1 to 9.",
+        ),
+        (
+            ENGLISH,
+            "Questions about the final exam on December 14 go to the forum.",
+        ),
+        (
+            ENGLISH,
+            "Conflicts with the final exam on December 14 must be reported by November 20.",
+        ),
+    ] {
+        let found = with_line(outline, line);
+        assert!(found.ends_with(" FinalExam"), "{line} {found}");
+    }
+    for (outline, line) in [
+        (GERMAN, "Nachklausur zur Abschlussklausur: 31.03.2027"),
+        (GERMAN, "Nachschreibtermin Abschlussklausur: 30.03.2027"),
+        (GERMAN, "Ersatztermin für die Abschlussklausur: 30.03.2027"),
+        (
+            GERMAN,
+            "Wiederholungsklausur zur Abschlussklausur: 30.03.2027",
+        ),
+        (FRENCH, "Rattrapage de l'examen final : 25 janvier 2027"),
+        (
+            FRENCH,
+            "La reprise de l'examen final aura lieu le 12 janvier 2027.",
+        ),
+        (CHINESE, "期末考試答疑：2026年12月31日"),
+        (CHINESE, "期末考試重考：2027年2月20日"),
+        (CHINESE, "期末考试重考：2027年2月20日"),
+        (ENGLISH, "Make-up for the final exam: January 12, 2027"),
+        (
+            ENGLISH,
+            "Deferred sitting of the final exam: January 12, 2027",
+        ),
+        (ENGLISH, "Register for the final exam by October 30."),
+        (ENGLISH, "Review session for the final exam: December 7"),
+        (ENGLISH, "Deferred final exam: January 12, 2027."),
+        (ENGLISH, "Mock final exam: November 30"),
+        (ENGLISH, "Unit exam: October 14"),
+        (
+            ENGLISH,
+            "No midterm and no final exam are held; projects are shown on December 2.",
+        ),
+        (ENGLISH, "Deferred and make-up exams: January 11-15"),
+        (
+            ENGLISH,
+            "Lab and practical exams: November 30 to December 2",
+        ),
+    ] {
+        assert_eq!(with_line(outline, line), "", "{line}");
+    }
+}
+
 /// What becomes of a model's answer that quotes each line of `text` as it stands.
 fn answered(text: &str) -> String {
     let text = format!("DEMO101 Demo, Fall 2026\n{text}");
@@ -467,6 +772,20 @@ fn quotes_with_wide_spaces_and_digits_are_read() {
             "09-08..12-01 exams 12-09..12-22"
         );
     }
+}
+
+/// Underscores around words and letters with separate accents say the same.
+#[test]
+fn quotes_with_emphasis_and_loose_accents_are_read() {
+    let last = |topic: &str| {
+        let rows = rows(&TWICE, 13, ("Maps", topic), &in_cells);
+        answered(&format!("{EXAMS}Week | Date | Topic\n{rows}"))
+    };
+    for topic in ["_Final paper due_", "De\u{301}po\u{302}t du travail final"] {
+        assert_eq!(last(topic), "09-08..? exams 12-09..12-22 LastClass");
+    }
+    let found = answered(&format!("{ENGLISH}_Final exam: December 14, 2026_"));
+    assert_eq!(found, "09-09..12-02 exam 12-14");
 }
 
 /// A date with an underscore right after it is none, and stops no reading.
