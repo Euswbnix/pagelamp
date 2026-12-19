@@ -178,8 +178,9 @@ pub fn either_place(name: &str) -> String {
 /// asked, so it may well have one).
 pub fn unpriced_model(unchecked: bool) -> String {
     format!(
-        "{} {PRODUCT_NAME} can't estimate its cost, so it doesn't count toward your monthly budget, \
-         and the budget can't stop its runs; check the usage on the provider's own site.",
+        "{} {PRODUCT_NAME} can't estimate its cost beforehand, so the monthly budget can't stop its \
+         runs. Its cost counts toward the budget only with OpenRouter, which says what it charged; \
+         with others, check the usage on the provider's own site.",
         if unchecked {
             format!("If {PRODUCT_NAME} doesn't know this model's price,")
         } else {

@@ -55,6 +55,27 @@ describe("translations", () => {
     }
   });
 
+  // What OpenRouter says it charged counts, also for a model PageLamp has no price for.
+  it("never says that a model without a price costs the budget nothing", () => {
+    for (const { ai } of [en, zh]) {
+      for (const key of [
+        "features.noPriceNote",
+        "estimate.useUnpricedHint",
+        "blocked.price_unknown_not_acknowledged",
+      ]) {
+        expect(lookup(ai ?? {}, key), key).toContain("OpenRouter");
+      }
+    }
+  });
+
+  // The check adds a margin that the amount shown beside it doesn't have.
+  it("says that a run the budget holds back could go over it, not that it would", () => {
+    for (const key of ["estimate.overBudget", "blocked.budget_reached"]) {
+      expect(lookup(en.ai ?? {}, key), key).toContain("could go over");
+      expect(lookup(zh.ai ?? {}, key), key).toContain("可能会超出");
+    }
+  });
+
   it("keeps the required policy wording verbatim", () => {
     const common = en.common as Record<string, unknown>;
     expect(common.canvasNotice).toBe(

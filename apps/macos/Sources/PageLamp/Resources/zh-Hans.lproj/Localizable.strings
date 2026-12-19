@@ -43,7 +43,7 @@
 "ai.backend.turnOnCloud" = "允许它的云端模型";
 "ai.backend.whatsShared" = "会发送哪些内容";
 "ai.blocked.backend_disabled_in_this_build" = "这个版本的 PageLamp 不提供这个服务。";
-"ai.blocked.budget_reached" = "这次运行会超出本月预算。";
+"ai.blocked.budget_reached" = "这次运行可能会超出本月预算。";
 "ai.blocked.coding_plan_key" = "这个密钥属于编程订阅，PageLamp 不能使用。";
 "ai.blocked.course_ai_turned_off" = "你已经为这门课的资料关闭了 AI。";
 "ai.blocked.course_hidden" = "这门课已被隐藏。";
@@ -54,7 +54,7 @@
 "ai.blocked.material_sharing_unanswered" = "你还没有回答这门课的资料可不可以分享给 AI 服务，所以 PageLamp 不会发送任何内容。请在这门课的“AI 使用规定”标签页中回答。";
 "ai.blocked.no_model_chosen" = "请在“设置 → AI 模型”中为这项功能选择模型。";
 "ai.blocked.no_readable_materials" = "这一周没有 PageLamp 能读取的资料。";
-"ai.blocked.price_unknown_not_acknowledged" = "PageLamp 没有这个模型的价格，它的费用不会计入你的每月预算。确认后才能使用。";
+"ai.blocked.price_unknown_not_acknowledged" = "PageLamp 没有这个模型的价格，每月预算不会拦下它的运行。只有 OpenRouter 会告知实际收费，那部分会计入预算。确认后才能使用。";
 "ai.blocked.source_choices_unreadable" = "PageLamp 读不出你排除了这门课的哪些资料，所以不会发送任何内容。";
 "ai.blocked.weekly_run_cap_reached" = "已达到本周的运行次数上限。";
 "ai.budget.amount" = "预算（美元）";
@@ -204,12 +204,12 @@
 "ai.estimate.label" = "预估费用：";
 "ai.estimate.lessThan" = "≈ 不到 %1$@";
 "ai.estimate.noPrice" = "这个模型没有价格";
-"ai.estimate.overBudget" = "这次运行会超出本月预算。";
+"ai.estimate.overBudget" = "这次运行可能会超出本月预算。";
 "ai.estimate.overrideBudget" = "这次允许超出预算";
 "ai.estimate.readDisclosure" = "现在查看";
 "ai.estimate.upTo" = "≈ 最多 %1$@";
 "ai.estimate.useUnpriced" = "仍然使用";
-"ai.estimate.useUnpricedHint" = "它的费用无法预估，也不会计入你的每月预算；运行仍会按 token 计数。";
+"ai.estimate.useUnpricedHint" = "它的费用无法事先预估，每月预算也不会拦下它的运行。只有 OpenRouter 会告知实际收费，那部分会计入预算。token 始终会计数。";
 "ai.features.badge.cloud" = "可能在云端运行";
 "ai.features.badge.noPrice" = "无价格";
 "ai.features.badge.onDevice" = "在这台电脑上";
@@ -227,7 +227,7 @@
 "ai.features.name.study_plan" = "学习计划";
 "ai.features.name.weekly_explanation" = "每周讲解";
 "ai.features.name.weekly_note" = "每周小结";
-"ai.features.noPriceNote" = "PageLamp 没有 %1$@ 的价格，所以无法预估它的费用，也不会计入你的每月预算。第一次使用它之前会请你确认。";
+"ai.features.noPriceNote" = "PageLamp 没有 %1$@ 的价格，所以无法事先预估它的费用，每月预算也不会拦下它的运行。只有 OpenRouter 会告知实际收费，那部分会计入预算。第一次使用它之前会请你确认。";
 "ai.features.notSet" = "未设置";
 "ai.features.saved" = "已保存";
 "ai.features.test" = "测试";

@@ -1037,9 +1037,9 @@ fn block_message(reason: BlockReason) -> &'static str {
         BlockReason::NoReadableMaterials => "This course has no syllabus or outline to read.",
         BlockReason::DisclosureNotAcknowledged => "Review what is sent and to whom first.",
         BlockReason::WeeklyRunCapReached => "This week's ChatGPT-plan runs are used up.",
-        BlockReason::BudgetReached => "This would go past your monthly AI budget.",
+        BlockReason::BudgetReached => "This could go past your monthly AI budget.",
         BlockReason::PriceUnknownNotAcknowledged => {
-            "This model has no known price, so its cost doesn't count toward your monthly budget: \
+            "This model has no known price, so your monthly budget can't hold back its runs: \
              confirm to use it."
         }
         _ => "Reading the syllabus with AI isn't available right now.",
