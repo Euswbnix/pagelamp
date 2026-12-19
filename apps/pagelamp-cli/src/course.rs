@@ -960,6 +960,8 @@ pub fn copy_dates(
                 "{from_name}'s calendar has no first day of classes, so it can't be copied: set \
                  its dates first."
             );
+        } else if session.starts_late {
+            println!("{from_name}'s dates start later than the term, so they stay in that course.");
         } else {
             if has_calendar {
                 println!(

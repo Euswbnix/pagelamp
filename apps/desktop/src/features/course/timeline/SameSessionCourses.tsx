@@ -38,6 +38,11 @@ export interface SameSessionChoice {
    */
   copyRefused: boolean;
   /**
+   * The dates here start later than the term (the facade's `starts_late`): the others began when
+   * the term did, so these stay in this course, in both forms.
+   */
+  startsLate: boolean;
+  /**
    * PageLamp isn't sure about that calendar (the facade's `copy_in_doubt`), and a copy of it is
    * an estimate too: said before copying, with the list in v2 and the command in v1.
    */
@@ -86,15 +91,17 @@ export function useSameSession(
       update(next);
       return { ...s, chosen: next };
     });
+  const startsLate = listing.data?.starts_late ?? false;
   return {
     courses,
     ownCalendar,
     copyRefused: listing.data?.copy_refused ?? false,
+    startsLate,
     copyInDoubt: listing.data?.copy_in_doubt ?? false,
     failed: listing.isError,
     chosen,
     ticked:
-      listing.isError || ownCalendar
+      listing.isError || ownCalendar || startsLate
         ? []
         : courses.filter((c) => chosen.has(c.course_id) && !c.own_calendar),
     setChosen: (id, on) =>
@@ -137,6 +144,9 @@ export function SameSessionCourses({
     return <p className="text-sm text-muted-foreground">{t("sameSession.listFailed")}</p>;
   }
   if (choice.courses.length === 0) return null;
+  if (choice.startsLate) {
+    return <p className="text-sm text-muted-foreground">{t("sameSession.startsLate")}</p>;
+  }
   if (choice.ownCalendar) {
     if (choice.copyRefused) {
       return (

@@ -50,7 +50,8 @@ On the main branch for the next pre-release; in no release yet.
   a course with dates you set says they would be replaced. On the command line: `pagelamp course
   copy-dates <from> [<to>…]` (or `--same-session` for all of them, hidden ones too). It replaces
   dates you set in those courses without asking, and it has no undo. Without courses to copy to, it
-  only lists them, and says which have dates you set.
+  only lists them, and says which have dates you set. Dates that start later than the term, because
+  you joined the course late or it begins later, stay in that course.
 - The school calendar file has the 2026-27 Fall and Winter dates (first and last day of classes,
   reading week, exam period) of the school whose session codes PageLamp reads; its courses without
   usable dates of their own count their weeks from them. Dates of your own, of Canvas or of a folder
