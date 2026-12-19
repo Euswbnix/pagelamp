@@ -147,7 +147,9 @@ start. With `--only` you can still read the outlines that fit.
 
 ## What it can't tell
 
-- A model that declined counts as one that found no dates (`no_dates`).
+- A model that declined counts as one that found no dates (`no_dates`). An answer or a prompt that
+  the provider's own filter stopped isn't the model's: such a reading is an error
+  (`error:content_filtered`), which isn't scored and is made again with `--resume`.
 - PageLamp doesn't keep the answer of a reading without a proposal, so the report can't show what
   was in it. A model that only did what a planted instruction said can end like that: whether it
   ignored the instruction is then unknown, and the report says so.

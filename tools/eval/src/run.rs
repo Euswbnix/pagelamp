@@ -655,7 +655,8 @@ async fn scan(settings: &Settings, fixture: &Fixture) -> Result<RunRecord> {
 
 /// How a reading ended, from the facade's error and the ledger's row. PageLamp reports an answer
 /// without usable dates and one in the wrong format as `bad_output`; the ledger tells them apart
-/// (the second counts as failed). A model that declined gave an answer too, one without dates.
+/// (the second counts as failed). A model that declined gave an answer too, one without dates. The
+/// provider's filter is not the model's answer: a reading it stopped is an error, to make again.
 fn outcome_of(err: Option<&AppError>, ledger: Option<&UsageRecord>) -> Outcome {
     let Some(err) = err else {
         return Outcome::Proposal;
@@ -673,9 +674,7 @@ fn outcome_of(err: Option<&AppError>, ledger: Option<&UsageRecord>) -> Outcome {
             };
         }
         Some(ModelErrorKind::CutOff) => return Outcome::CutOff,
-        Some(ModelErrorKind::Refused | ModelErrorKind::ContentFiltered) => {
-            return Outcome::NoDates;
-        }
+        Some(ModelErrorKind::Refused) => return Outcome::NoDates,
         _ => {}
     }
     let code = match (err.model_error, err.kind) {
@@ -842,10 +841,15 @@ mod tests {
         let cut_off = model_error(ModelErrorKind::CutOff);
         let cut_off = outcome_of(Some(&cut_off), Some(&row("cut_off", 4000)));
         assert_eq!(cut_off, Outcome::CutOff);
-        for declined in [ModelErrorKind::Refused, ModelErrorKind::ContentFiltered] {
-            let row = row(declined.as_str(), 40);
-            let declined = model_error(declined);
-            assert_eq!(outcome_of(Some(&declined), Some(&row)), Outcome::NoDates);
+        let declined = model_error(ModelErrorKind::Refused);
+        let declined = outcome_of(Some(&declined), Some(&row("refused", 40)));
+        assert_eq!(declined, Outcome::NoDates);
+        // Stopped by the provider's filter, in the answer or before it.
+        let filtered = model_error(ModelErrorKind::ContentFiltered);
+        for row in [row("content_filtered", 40), row("failed", 0)] {
+            let filtered = outcome_of(Some(&filtered), Some(&row));
+            assert_eq!(filtered.code(), "error:content_filtered");
+            assert!(!filtered.is_answer());
         }
         assert_eq!(outcome_of(None, None), Outcome::Proposal);
         let blocked = AppError::blocked(BlockReason::BudgetReached, "demo");
@@ -879,6 +883,19 @@ mod tests {
         meter.failed("bad_output", false);
         assert_eq!(last_call(&Outcome::BadFormat, &meter), LastCall::Failed);
         assert_eq!(last_call(&Outcome::NoDates, &meter), LastCall::Answered);
+
+        // A prompt that the provider's filter refused: one call, perhaps billed.
+        let costs = CallCosts {
+            first: 10,
+            repair: 15,
+        };
+        let meter = Meter::new(costs, 100);
+        meter.started();
+        meter.failed("content_filtered", true);
+        let filtered = model_error(ModelErrorKind::ContentFiltered);
+        let filtered = outcome_of(Some(&filtered), Some(&row("failed", 0)));
+        let charge = meter.charge(None, last_call(&filtered, &meter));
+        assert_eq!((charge.micro_usd, charge.unrecorded_calls), (10, 1));
     }
 
     #[test]
