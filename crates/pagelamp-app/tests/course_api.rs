@@ -95,11 +95,11 @@ fn keep_course_current_has_a_facade_default_and_can_be_undone() {
         Some(today() + TimeDelta::days(KEEP_CURRENT_DAYS))
     );
     // An explicit date wins; hidden courses are addressable by code.
-    app.keep_course_current("DEMO303", Some(date("2027-01-15")))
-        .unwrap();
+    let until = today() + TimeDelta::days(30);
+    app.keep_course_current("DEMO303", Some(until)).unwrap();
     assert_eq!(
         term_data(&app, &course_id("303")).keep_current_until,
-        Some(date("2027-01-15"))
+        Some(until)
     );
     app.clear_keep_course_current("DEMO101").unwrap();
     assert_eq!(term_data(&app, &id).keep_current_until, None);
@@ -988,10 +988,11 @@ fn plain_dates_take_the_place_of_a_copied_calendar() {
     assert!(!copied(&app).contains_key(&target));
 }
 
-/// A syllabus a scan reads dates from.
+/// A syllabus a scan reads dates from, with rows that show how its weeks are counted.
 const SYLLABUS: &str = "Classes begin September 15, 2026. The last day of classes is December 11, \
     2026. Office hours are posted on the course page every week, and the late policy and the \
-    grading scheme are in the outline. Bring questions to tutorials.";
+    grading scheme are in the outline. Bring questions to tutorials.\n\
+    Week 2 (September 22): Topic 2\nWeek 13 (December 8): Topic 13";
 
 /// Gives a course of the session a syllabus page with `text` (or replaces it).
 fn add_syllabus(app: &App, external: &str, text: &str) {

@@ -38,7 +38,7 @@ enum CourseSnapshots {
         // S9 + S11: No AI, week unknown (Set Term Dates… wins the arbiter).
         Case(name: "DEMO310-week-noai", code: "DEMO310", inspector: true),
         Case(name: "DEMO310-timeline", code: "DEMO310", section: .timeline),
-        // The student turned AI access off.
+        // AI access is off.
         Case(name: "DEMO101-week-off", code: "DEMO101", setup: fixture { FixtureService(base: $0, aiAccessOff: true) }, inspector: true),
         // S11: outside the term dates.
         Case(name: "DEMO205-week-outside", code: "DEMO205", setup: fixture { FixtureService(base: $0, outsideTerm: true) }),

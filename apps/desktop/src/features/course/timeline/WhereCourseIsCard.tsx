@@ -17,11 +17,13 @@ import { EvidenceList } from "./EvidenceList";
  */
 export function WhereCourseIsCard({
   courseId,
+  hidden,
   timeline,
   lifecycle,
   headingRef,
 }: {
   courseId: string;
+  hidden: boolean;
   timeline: CourseTimeline;
   lifecycle: CourseLifecycle;
   /** The card's heading, focusable from script (after the check-dates prompt goes away). */
@@ -37,6 +39,10 @@ export function WhereCourseIsCard({
     describePhase(timeline, lifecycle).kind === "teaching"
       ? timeline.confidence
       : timeline.phase_confidence;
+  // In an exam period without exam dates there are no course dates to fix: only its end is open.
+  const estimatedExams =
+    timeline.phase === "exam_period" &&
+    timeline.evidence_items.some((item) => item.code === "exam_period_estimated");
   // How far the professor's materials have got matters only while the course is running.
   const running = !outside && ["teaching", "break", "unknown"].includes(timeline.phase);
   const notesWeek = running ? (timeline.notes_week ?? null) : null;
@@ -56,7 +62,9 @@ export function WhereCourseIsCard({
           <WeekLabel timeline={timeline} lifecycle={lifecycle} />
         </p>
         {outside ? null : (
-          <p className="text-sm text-muted-foreground">{t(`where.confidence.${confidence}`)}</p>
+          <p className="text-sm text-muted-foreground">
+            {t(`where.confidence.${estimatedExams ? "exams" : confidence}`)}
+          </p>
         )}
         {notesWeek !== null ? (
           <p className="text-sm text-muted-foreground">
@@ -72,12 +80,12 @@ export function WhereCourseIsCard({
         emptyText={t("where.evidenceEmpty")}
       />
 
-      <DatesUsed term={timeline.term} />
+      <DatesUsed term={timeline.term} evidence={timeline.evidence_items} />
       <DatesNotUsed items={timeline.term.not_used} />
 
       <Separator />
 
-      <CourseStatus courseId={courseId} lifecycle={lifecycle} />
+      <CourseStatus courseId={courseId} hidden={hidden} lifecycle={lifecycle} />
     </section>
   );
 }

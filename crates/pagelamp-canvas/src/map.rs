@@ -5,12 +5,13 @@
 //! `<source>/announcement/<id>`, `<source>/syllabus/<course id>`, `<source>/assignment/<id>`,
 //! `<source>/planner/<type>/<id>`.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use pagelamp_core::dates::{self, Tz};
 use pagelamp_core::model::{
     CourseUpsert, Event, EventKind, LmsCourseInfo, MaterialKind, MaterialUpsert, Module,
 };
 use pagelamp_core::timeline::parse_week_hint;
+use pagelamp_core::views::AsOf;
 use url::Url;
 
 use crate::json::{self, CanvasId};
@@ -285,6 +286,32 @@ pub(crate) fn syllabus(
     }
 }
 
+/// When something due at `moment` is due. A date without a time is due at the end of that day
+/// on the student's clock, like an all-day event of a calendar feed.
+fn due(moment: json::Moment, at: AsOf) -> DateTime<Utc> {
+    match moment {
+        json::Moment::Instant(instant) => instant,
+        json::Moment::Date(day) => at.end_of_day(day),
+    }
+}
+
+/// The time zone an all-day event was written in when its course doesn't say: the one where
+/// Canvas's instant is the start of a day. The student's own calendar is in the zone of their
+/// Canvas account, which is their computer's, or after a trip home still that of their courses.
+fn zone_of_midnight(midnight: DateTime<Utc>, own: Option<Tz>, courses: &[Tz]) -> Option<Tz> {
+    own.into_iter().chain(courses.iter().copied()).find(|zone| {
+        let day = dates::course_date(midnight, Some(*zone));
+        dates::start_of_day(day, zone) == midnight
+    })
+}
+
+/// The date of an all-day event that Canvas gives as the midnight its day starts with.
+/// Whose midnight isn't said: nearly always the course's (`zone`), but someone who wrote the
+/// event elsewhere gave their own. So: the day that starts closest to it in the course's zone.
+fn all_day_date(midnight: DateTime<Utc>, zone: Option<Tz>) -> NaiveDate {
+    (dates::course_datetime(midnight, zone) + TimeDelta::hours(12)).date()
+}
+
 /// A due date (title + date + link ONLY — docs/ARCHITECTURE.md §3 rule 4). None without a
 /// due date.
 pub(crate) fn assignment(
@@ -292,9 +319,9 @@ pub(crate) fn assignment(
     base: &Url,
     course_id: &str,
     assignment: &json::Assignment,
-    now: DateTime<Utc>,
+    at: AsOf,
 ) -> Option<Event> {
-    let due_at = assignment.due_at?;
+    let due_at = due(assignment.due_at?, at);
     let quiz = assignment
         .submission_types
         .as_ref()
@@ -320,7 +347,7 @@ pub(crate) fn assignment(
             .html_url
             .as_deref()
             .and_then(|u| absolute_url(base, u)),
-        updated_at: now,
+        updated_at: at.now,
         course_hint: None,
     })
 }
@@ -335,13 +362,16 @@ const PLANNER_TYPES: [&str; 4] = [
 
 /// A planner item → event (title + date + link). `course_id` maps Canvas course ids to ours;
 /// items of courses outside it are skipped (not synced this time), items without a course
-/// (personal notes) are kept.
+/// (personal notes) are kept. `time_zone` gives a Canvas course's zone, for its all-day events;
+/// `zones` are those of all synced courses, for the events whose course has none.
 pub(crate) fn planner_item(
     ids: Ids<'_>,
     base: &Url,
     item: &json::PlannerItem,
     course_id: impl Fn(&CanvasId) -> Option<String>,
-    now: DateTime<Utc>,
+    time_zone: impl Fn(&CanvasId) -> Option<Tz>,
+    zones: &[Tz],
+    at: AsOf,
 ) -> Option<Event> {
     let kind = item.plannable_type.as_deref()?;
     if !PLANNER_TYPES.contains(&kind) {
@@ -354,6 +384,16 @@ pub(crate) fn planner_item(
         None => None,
     };
     let plannable = item.plannable.as_ref();
+    let due_at = match (date, plannable.and_then(|p| p.all_day)) {
+        (json::Moment::Instant(midnight), Some(true)) => {
+            let course = item.course_id.as_ref().and_then(time_zone);
+            let zone = course
+                .or_else(|| zone_of_midnight(midnight, at.tz, zones))
+                .or(at.tz);
+            at.end_of_day(all_day_date(midnight, zone))
+        }
+        (date, _) => due(date, at),
+    };
     let title = plannable
         .and_then(|p| p.title.clone().or_else(|| p.name.clone()))
         .filter(|t| !t.trim().is_empty())
@@ -370,9 +410,9 @@ pub(crate) fn planner_item(
         title,
         starts_at: None,
         ends_at: None,
-        due_at: Some(date),
+        due_at: Some(due_at),
         url: item.html_url.as_deref().and_then(|u| absolute_url(base, u)),
-        updated_at: now,
+        updated_at: at.now,
         course_hint: None,
     })
 }
@@ -394,7 +434,7 @@ pub(crate) fn planner_due_date(
     base: &Url,
     item: &json::PlannerItem,
     course_id: impl Fn(&CanvasId) -> Option<String>,
-    now: DateTime<Utc>,
+    at: AsOf,
 ) -> Option<PlannerDueDate> {
     let plannable = item.plannable.as_ref();
     let (assignment, kind, known_only) = match item.plannable_type.as_deref()? {
@@ -411,7 +451,7 @@ pub(crate) fn planner_due_date(
         ),
         _ => return None,
     };
-    let due_at = item.plannable_date?;
+    let due_at = due(item.plannable_date?, at);
     let canvas_course = item.course_id.as_ref()?;
     let course = course_id(canvas_course)?;
     let event = Event {
@@ -430,7 +470,7 @@ pub(crate) fn planner_due_date(
             base,
             &["courses", &canvas_course.0, "assignments", &assignment.0],
         )),
-        updated_at: now,
+        updated_at: at.now,
         course_hint: None,
     };
     Some(PlannerDueDate { event, known_only })
@@ -628,15 +668,141 @@ mod tests {
         assert_eq!(titled.title, "Week 5 reading");
     }
 
+    /// A student whose clock is in `zone`.
+    fn at(zone: &str) -> AsOf {
+        let now = Utc::now();
+        let tz = dates::time_zone(zone);
+        assert!(tz.is_some(), "{zone}");
+        AsOf {
+            now,
+            today: dates::course_date(now, tz),
+            tz,
+        }
+    }
+
+    const ZONES: [&str; 4] = [
+        "America/Toronto",
+        "Pacific/Kiritimati",
+        "Pacific/Pago_Pago",
+        "UTC",
+    ];
+
+    fn instant(text: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(text).unwrap().to_utc()
+    }
+
+    /// An all-day event is a date. Canvas gives the midnight the day starts with in the zone of
+    /// whoever wrote it; the student sees that date wherever they are, also on the days summer
+    /// time starts and ends.
+    #[test]
+    fn all_day_events_keep_their_date_in_every_time_zone() {
+        let map = |_: &CanvasId| Some("ours/101".to_string());
+        let toronto = |_: &CanvasId| dates::time_zone("America/Toronto");
+        for (midnight, day) in [
+            ("2026-10-12T04:00:00Z", "2026-10-12"),
+            ("2026-11-01T04:00:00Z", "2026-11-01"),
+            ("2026-11-02T05:00:00Z", "2026-11-02"),
+            ("2027-03-14T05:00:00Z", "2027-03-14"),
+            ("2027-03-15T04:00:00Z", "2027-03-15"),
+            // Written in Vancouver and in London.
+            ("2026-10-12T07:00:00Z", "2026-10-12"),
+            ("2026-10-11T23:00:00Z", "2026-10-12"),
+        ] {
+            let item: json::PlannerItem = from(json!({"plannable_id": 2, "course_id": 101,
+                "plannable_type": "calendar_event", "plannable_date": midnight,
+                "plannable": {"title": "No classes", "all_day": true}}));
+            for zone in ZONES {
+                let at = at(zone);
+                let event = planner_item(ids(), &base(), &item, map, toronto, &[], at).unwrap();
+                let shown = at.local(event.due_at.unwrap()).naive_local().to_string();
+                assert_eq!(shown, format!("{day} 23:59:59"), "{zone} {midnight}");
+            }
+        }
+        // The student's own event has no course: their own clock says which day it is.
+        for zone in ZONES {
+            let at = at(zone);
+            let day = NaiveDate::from_ymd_opt(2026, 10, 12).unwrap();
+            let midnight = dates::local_to_utc(day.into(), &at.tz.unwrap()).unwrap();
+            let own: json::PlannerItem = from(json!({"plannable_id": 3,
+                "plannable_type": "calendar_event", "plannable_date": midnight,
+                "plannable": {"title": "Moving day", "all_day": true}}));
+            let event = planner_item(ids(), &base(), &own, map, toronto, &[], at).unwrap();
+            assert_eq!(at.local_date(event.due_at.unwrap()), day, "{zone}");
+        }
+        // They may also be far from the zone of their Canvas account: then the zones of their
+        // courses tell whose midnight it is, also for a course that doesn't give its zone.
+        let courses: Vec<Tz> = ["America/Vancouver", "America/Toronto"]
+            .iter()
+            .filter_map(|zone| dates::time_zone(zone))
+            .collect();
+        for (midnight, day) in [
+            ("2026-12-21T05:00:00Z", "2026-12-21"),
+            ("2026-07-10T04:00:00Z", "2026-07-10"),
+            ("2026-12-21T07:00:00Z", "2026-12-21"),
+            // Nobody's midnight: the closest one to it on their own clock.
+            ("2026-12-21T17:00:00Z", "2026-12-22"),
+        ] {
+            let no_zone = |_: &CanvasId| None;
+            for course in [json!(null), json!(101)] {
+                let own: json::PlannerItem = from(json!({"plannable_id": 3, "course_id": course,
+                    "plannable_type": "calendar_event", "plannable_date": midnight,
+                    "plannable": {"title": "Moving day", "all_day": true}}));
+                for zone in ["Asia/Shanghai", "Asia/Bangkok", "Asia/Tokyo"] {
+                    let at = at(zone);
+                    let event = planner_item(ids(), &base(), &own, map, no_zone, &courses, at);
+                    let shown = at.local_date(event.unwrap().due_at.unwrap());
+                    assert_eq!(shown.to_string(), day, "{zone} {midnight}");
+                }
+            }
+        }
+        // An event with a time, at midnight too, stays the moment Canvas gave.
+        for all_day in [json!(false), json!(null), json!("yes")] {
+            let timed: json::PlannerItem = from(json!({"plannable_id": 4, "course_id": 101,
+                "plannable_type": "calendar_event", "plannable_date": "2026-10-12T04:00:00Z",
+                "plannable": {"title": "Launch", "all_day": all_day}}));
+            let event = planner_item(ids(), &base(), &timed, map, toronto, &[], at("UTC")).unwrap();
+            assert_eq!(event.due_at, Some(instant("2026-10-12T04:00:00Z")));
+        }
+    }
+
+    /// A due date without a time is due at the end of that day on the student's clock.
+    #[test]
+    fn bare_due_dates_keep_their_date_in_every_time_zone() {
+        let map = |_: &CanvasId| Some("ours/101".to_string());
+        let no_zone = |_: &CanvasId| None;
+        for zone in ZONES {
+            let at = at(zone);
+            let a: json::Assignment =
+                from(json!({"id": 9, "name": "Problem Set 1", "due_at": "2026-10-01"}));
+            let note: json::PlannerItem = from(json!({"plannable_id": 1,
+                "plannable_type": "planner_note", "plannable_date": "2026-10-01"}));
+            let due: json::PlannerItem = from(json!({"plannable_id": 9, "course_id": 101,
+                "plannable_type": "assignment", "plannable_date": "2026-10-01"}));
+            for event in [
+                assignment(ids(), &base(), "c", &a, at).unwrap(),
+                planner_item(ids(), &base(), &note, map, no_zone, &[], at).unwrap(),
+                planner_due_date(ids(), &base(), &due, map, at)
+                    .unwrap()
+                    .event,
+            ] {
+                let shown = at.local(event.due_at.unwrap()).naive_local().to_string();
+                assert_eq!(shown, "2026-10-01 23:59:59", "{zone} {}", event.id);
+            }
+        }
+        // Other dates are moments only: noon in UTC is that day in the Americas too.
+        let post: json::Announcement = from(json!({"id": 5, "posted_at": "2026-10-01"}));
+        assert_eq!(post.posted_at, Some(instant("2026-10-01T12:00:00Z")));
+    }
+
     #[test]
     fn assignments_keep_only_title_date_and_link() {
-        let now = Utc::now();
+        let at = at("America/Toronto");
         let a: json::Assignment = from(json!({
             "id": 9, "name": "Problem Set 1", "due_at": "2026-09-30T03:59:00Z",
             "html_url": "/courses/101/assignments/9",
             "description": "<p>Secret instructions</p>", "submission_types": ["online_upload"]
         }));
-        let event = assignment(ids(), &base(), "c", &a, now).unwrap();
+        let event = assignment(ids(), &base(), "c", &a, at).unwrap();
         assert_eq!(event.kind, EventKind::AssignmentDue);
         assert_eq!(
             event.url.as_deref(),
@@ -648,21 +814,22 @@ mod tests {
             "submission_types": ["online_quiz"]
         }));
         assert_eq!(
-            assignment(ids(), &base(), "c", &quiz, now).unwrap().kind,
+            assignment(ids(), &base(), "c", &quiz, at).unwrap().kind,
             EventKind::QuizDue
         );
         let undated: json::Assignment = from(json!({"id": 11, "name": "Someday"}));
-        assert!(assignment(ids(), &base(), "c", &undated, now).is_none());
+        assert!(assignment(ids(), &base(), "c", &undated, at).is_none());
     }
 
     #[test]
     fn planner_items_skip_assignments_and_unsynced_courses() {
-        let now = Utc::now();
+        let at = at("America/Toronto");
         let map = |id: &CanvasId| (id.0 == "101").then(|| "ours/101".to_string());
+        let zone = |_: &CanvasId| dates::time_zone("America/Toronto");
         let item = |value: serde_json::Value| -> json::PlannerItem { from(value) };
         let note = item(json!({"plannable_id": 1, "plannable_type": "planner_note",
             "plannable_date": "2026-10-01T12:00:00Z", "plannable": {"title": "Buy a lab coat"}}));
-        let event = planner_item(ids(), &base(), &note, map, now).unwrap();
+        let event = planner_item(ids(), &base(), &note, map, zone, &[], at).unwrap();
         assert_eq!(
             (event.kind, event.course_id.clone()),
             (EventKind::PlannerItem, None)
@@ -672,26 +839,26 @@ mod tests {
             "plannable_date": "2026-10-01T12:00:00Z", "plannable": {"title": "Guest lecture"},
             "html_url": "/courses/101/calendar_events/2"}),
         );
-        let event = planner_item(ids(), &base(), &lecture, map, now).unwrap();
+        let event = planner_item(ids(), &base(), &lecture, map, zone, &[], at).unwrap();
         assert_eq!(event.kind, EventKind::ClassEvent);
         assert_eq!(event.course_id.as_deref(), Some("ours/101"));
         let assignment = item(json!({"plannable_id": 3, "plannable_type": "assignment",
             "plannable_date": "2026-10-01T12:00:00Z"}));
-        assert!(planner_item(ids(), &base(), &assignment, map, now).is_none());
+        assert!(planner_item(ids(), &base(), &assignment, map, zone, &[], at).is_none());
         let other_course = item(
             json!({"plannable_id": 4, "plannable_type": "wiki_page", "course_id": 999,
             "plannable_date": "2026-10-01T12:00:00Z"}),
         );
-        assert!(planner_item(ids(), &base(), &other_course, map, now).is_none());
+        assert!(planner_item(ids(), &base(), &other_course, map, zone, &[], at).is_none());
     }
 
     #[test]
     fn planner_due_dates_use_the_assignment_id() {
-        let now = Utc::now();
+        let at = at("America/Toronto");
         let map = |id: &CanvasId| (id.0 == "101").then(|| "ours/101".to_string());
         let item = |value: serde_json::Value| -> json::PlannerItem { from(value) };
         let due =
-            |value: serde_json::Value| planner_due_date(ids(), &base(), &item(value), map, now);
+            |value: serde_json::Value| planner_due_date(ids(), &base(), &item(value), map, at);
 
         // Handed in already: the planner links to the student's submission. The stored link
         // is the assignment's.

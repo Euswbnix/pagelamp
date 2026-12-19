@@ -128,6 +128,27 @@ struct ExplainTextTests {
         #expect(zhText.readInPart(explanation(2)) == "有 2 份资料太长，没有读完：只读了开头部分。")
     }
 
+    @Test("how many paragraphs without a source were left out; nothing when none was")
+    func droppedParagraphs() {
+        let explanation = { (dropped: UInt32) in
+            WeeklyExplanation(
+                meta: meta(), courseId: "c", week: 4, sections: [], checkQuestions: [], leftOut: [],
+                stale: false, droppedCitations: 0, droppedParagraphs: dropped, citeAiUse: false
+            )
+        }
+        #expect(text.droppedParagraphs(explanation(0)) == nil)
+        #expect(
+            text.droppedParagraphs(explanation(1))
+                == "1 paragraph named no source in your materials and was left out."
+        )
+        #expect(
+            text.droppedParagraphs(explanation(2))
+                == "2 paragraphs named no source in your materials and were left out."
+        )
+        let zhText = ExplainText(l10n: zh, calendar: TestClock.calendar)
+        #expect(zhText.droppedParagraphs(explanation(2)) == "有 2 段没有指明出自你的哪份资料，已略去。")
+    }
+
     @Test("the history's time and its button for VoiceOver")
     func history() throws {
         let date = try #require(TestClock.calendar.date(from: DateComponents(year: 2026, month: 9, day: 25, hour: 10, minute: 5)))
@@ -164,6 +185,21 @@ struct ExplainTextTests {
         AI-generated · OpenAI · gpt-5.4-mini · Sep 25, 2026 · 13,900 tokens
         """)
     }
+
+    @Test("Copy says how many materials were read only in part, before the AI label")
+    func copyReadInPart() {
+        let explanation = WeeklyExplanation(
+            meta: meta(trimmed: 1), courseId: "c", week: 4, sections: [], checkQuestions: ["Why sample?"], leftOut: [],
+            stale: false, droppedCitations: 0, citeAiUse: false
+        )
+        #expect(text.copyText(explanation) == """
+        1. Why sample?
+
+        1 material was too long to read whole: only its first part was read.
+
+        AI-generated · OpenAI · gpt-5.4-mini · Sep 25, 2026 · 13,900 tokens
+        """)
+    }
 }
 
 @Suite("Inline Markdown")
@@ -179,6 +215,35 @@ struct InlineMarkdownTests {
         #expect(InlineMarkdown.runs(markup) == [.init(markup, .plain)])
         #expect(InlineMarkdown.runs("2 * 3 * 4") == [.init("2 * 3 * 4", .plain)])
         #expect(InlineMarkdown.runs("").isEmpty)
+    }
+
+    @Test("the signs of a formula stay (the Tauri app's cases)", arguments: [
+        "With 200 people, 0.5*200 = 100 fall below and 0.25*200 = 50 above.",
+        "x**2 + y**2",
+        "2*w*h and (a*b) + (c*d)",
+        "0.5*(a+b)*c",
+        "2*π*r + x²*y + 10%*z",
+        "3*-2 and 2*√n*k",
+    ])
+    func signs(formula: String) {
+        #expect(InlineMarkdown.runs(formula) == [.init(formula, .plain)])
+    }
+
+    @Test("what stands beside a formula or between Chinese characters is still styled (the Tauri app's cases)")
+    func besideSigns() {
+        #expect(InlineMarkdown.runs("这是*重点*，**2*3** 写成 `0.5*200`，x**2 的**平方**。") == [
+            .init("这是", .plain), .init("重点", .emphasis), .init("，", .plain), .init("2*3", .strong),
+            .init(" 写成 ", .plain), .init("0.5*200", .code), .init("，x**2 的", .plain), .init("平方", .strong),
+            .init("。", .plain),
+        ])
+        #expect(InlineMarkdown.runs("So 2*3 = 6, *the product*, and **x** is 6.") == [
+            .init("So 2*3 = 6, ", .plain), .init("the product", .emphasis), .init(", and ", .plain),
+            .init("x", .strong), .init(" is 6.", .plain),
+        ])
+        #expect(InlineMarkdown.runs("**Root**s and *leaf*s, **stem**s.") == [
+            .init("Root", .strong), .init("s and ", .plain), .init("leaf", .emphasis), .init("s, ", .plain),
+            .init("stem", .strong), .init("s.", .plain),
+        ])
     }
 }
 

@@ -93,7 +93,7 @@ public enum CourseMaterialStatus: Equatable, Sendable {
     case extractFailed
     /// The course is marked No AI.
     case notShared
-    /// The student turned the course's AI access off.
+    /// The course's AI access is off.
     case offForAI
 
     /// How the glyph is coloured (words are never coloured).

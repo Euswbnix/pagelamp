@@ -4,6 +4,7 @@ folder = "DEM216H7 City Plants"
 expected = "proposal"
 
 not_stated = ["exam_period", "final_exam"]
+known_limit = "the outline names one Friday of its reading week, and its rows give that week no number: PageLamp shows the whole week as the break, since only a week off is left out of its count"
 stated_term = { text = "Fall 2026", quote = "Fall 2026 · Fridays" }
 
 [[segment]]

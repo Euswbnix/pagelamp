@@ -4,6 +4,7 @@ folder = "DEM228H7 Fire"
 expected = "proposal"
 
 not_stated = ["exam_period", "final_exam", "weeks"]
+known_limit = "the outline names one Monday of its reading week and has no week numbers: PageLamp shows the whole week as the break, and says that the number of the week after it isn't shown"
 
 [[segment]]
 first_class = { date = "2026-09-14", quote = "our first class is on\nMonday, September 14, 2026" }

@@ -48,6 +48,8 @@
     "includeSeveral": "Not graded work? Include these {{count}} and write again",
     "droppedCitations_one": "{{count}} citation the model gave didn't match your materials and was removed.",
     "droppedCitations_other": "{{count}} citations the model gave didn't match your materials and were removed.",
+    "droppedParagraphs_one": "{{count}} paragraph named no source in your materials and was left out.",
+    "droppedParagraphs_other": "{{count}} paragraphs named no source in your materials and were left out.",
     "readInPart_one": "{{count}} material was too long to read whole: only its first part was read.",
     "readInPart_other": "{{count}} materials were too long to read whole: only the first part of each was read.",
     "citeAiUse": "Your course asks you to cite AI use: say where you used this explanation.",

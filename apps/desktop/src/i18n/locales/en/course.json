@@ -4,7 +4,7 @@
   "loadError": "Couldn't load this course",
   "notFound": {
     "title": "Course not found",
-    "description": "It may have been removed together with its source, or it hasn't synced yet.",
+    "description": "You may have removed it (see Settings → Removed courses), it may have gone with its source, or it hasn't synced yet.",
     "action": "Back to courses"
   },
   "header": {
@@ -74,6 +74,7 @@
       "break": "It's a break week. These are the materials of the week before it.",
       "no_current_week": {
         "ended": "This course is over, so it has no current week.",
+        "folder_not_found": "This course's folder can't be found right now, so its materials aren't here.",
         "inactive": "Nothing has happened in this course for a long time, so it has no current week.",
         "upcoming": "This course hasn't started yet, so it has no current week.",
         "pick_week": "Pick a week above to see its materials."
@@ -135,6 +136,7 @@
       "turned_off": "Your AI app can still see deadlines and course structure, but not the materials.",
       "withheld_by_policy": "You marked this course “No AI”, so its materials aren't shared with your AI app. Change the AI policy to share them."
     },
+    "offFor": "{{product}} turned this off because files of {{courses}}, which your AI app wasn't allowed to read, were in this course's folder. You can turn it on again.",
     "nowOn": "Your AI app can now read this course's materials",
     "nowOff": "Your AI app will no longer read this course's materials"
   },
@@ -147,7 +149,7 @@
     "availableAfterSync": "Available when the sync finishes",
     "dialogTitle": "Download this course's files?",
     "viewingNotice": "Downloading files through Canvas can count as viewing them (e.g. module 'must view' requirements).",
-    "dialogDetail": "{{product}} downloads the course's files to this computer and extracts their text. It doesn't post or submit anything in Canvas.",
+    "dialogDetail": "{{product}} downloads the course's files to this computer and extracts their text. If a file has a new version and you changed your copy, your copy is kept beside the new one. {{product}} doesn't post or submit anything in Canvas.",
     "confirm": "Download",
     "done_one": "Downloaded {{count}} file",
     "done_other": "Downloaded {{count}} files",

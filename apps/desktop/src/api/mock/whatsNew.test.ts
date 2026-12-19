@@ -13,6 +13,7 @@ describe("mock What's new", () => {
   it("gives an upgrader the topics after their version, and one from 0.1 everything", () => {
     expect(topicsSince("0.3.0-alpha.1")).toEqual([
       "course_removal",
+      "term_dates",
       "syllabus_reading",
       "ai_writing",
       "reminders",
@@ -26,6 +27,7 @@ describe("mock What's new", () => {
       "auto_sync",
       "canvas_coverage",
       "course_removal",
+      "term_dates",
       "syllabus_reading",
       "ai_writing",
       "reminders",

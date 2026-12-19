@@ -14,7 +14,9 @@ fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Optio
     Ok(value.and_then(|v| serde_json::from_value(v).ok()))
 }
 
-/// A timestamp: RFC 3339, or a bare `YYYY-MM-DD` (midnight UTC); anything else → `None`.
+/// A timestamp: RFC 3339, or a bare `YYYY-MM-DD` (noon UTC, which is that day nearly
+/// everywhere; midnight would be the evening before in the Americas); anything else → `None`.
+/// For a due date see `lenient_moment`.
 fn lenient_time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
     let value = Option::<serde_json::Value>::deserialize(d)?;
     let Some(serde_json::Value::String(text)) = value else {
@@ -27,12 +29,12 @@ fn lenient_time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>
         .or_else(|| {
             NaiveDate::parse_from_str(text, "%Y-%m-%d")
                 .ok()
-                .map(|d| d.and_hms_opt(0, 0, 0).expect("midnight exists").and_utc())
+                .map(|d| d.and_hms_opt(12, 0, 0).expect("noon exists").and_utc())
         }))
 }
 
-/// A course or term date as Canvas sent it: an instant, or a bare `YYYY-MM-DD` date. A bare
-/// date is already a calendar date and must not be moved by the course's time zone.
+/// A course, term or due date as Canvas sent it: an instant, or a bare `YYYY-MM-DD` date. A
+/// bare date is already a calendar date and must not be moved by a time zone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Moment {
     Instant(DateTime<Utc>),
@@ -221,6 +223,9 @@ pub(crate) struct File {
     pub display_name: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub filename: Option<String>,
+    /// The folder it is in. An upload of the same name into that folder can replace it.
+    #[serde(default, deserialize_with = "lenient")]
+    pub folder_id: Option<CanvasId>,
     #[serde(rename = "content-type", default, deserialize_with = "lenient")]
     pub content_type: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -270,8 +275,8 @@ pub(crate) struct Assignment {
     pub id: CanvasId,
     #[serde(default, deserialize_with = "lenient")]
     pub name: Option<String>,
-    #[serde(default, deserialize_with = "lenient_time")]
-    pub due_at: Option<DateTime<Utc>>,
+    #[serde(default, deserialize_with = "lenient_moment")]
+    pub due_at: Option<Moment>,
     #[serde(default, deserialize_with = "lenient")]
     pub html_url: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -299,8 +304,8 @@ pub(crate) struct PlannerItem {
     pub plannable_id: Option<CanvasId>,
     #[serde(default, deserialize_with = "lenient")]
     pub plannable_type: Option<String>,
-    #[serde(default, deserialize_with = "lenient_time")]
-    pub plannable_date: Option<DateTime<Utc>>,
+    #[serde(default, deserialize_with = "lenient_moment")]
+    pub plannable_date: Option<Moment>,
     #[serde(default, deserialize_with = "lenient")]
     pub course_id: Option<CanvasId>,
     #[serde(default, deserialize_with = "lenient")]
@@ -318,6 +323,10 @@ pub(crate) struct Plannable {
     /// Of a graded quiz: the assignment that carries its due date.
     #[serde(default, deserialize_with = "lenient")]
     pub assignment_id: Option<CanvasId>,
+    /// Of a calendar event: it has a date and no time. Canvas then gives the midnight its day
+    /// starts with, in the time zone of whoever wrote the event.
+    #[serde(default, deserialize_with = "lenient")]
+    pub all_day: Option<bool>,
 }
 
 #[cfg(test)]

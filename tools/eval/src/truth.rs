@@ -293,12 +293,12 @@ impl Fixture {
                 ));
             }
         }
-        for segment in segments {
+        for (half, segment) in segments.iter().enumerate() {
             if week_numbers && segment.first_week.is_none() {
                 problems.push("the number of a first class's week?".into());
             }
-            // (Where PageLamp counts wrongly by itself, the number is its known limit.)
-            if !week_numbers && segment.first_week.is_some() && truth.known_limit.is_none() {
+            // (A second half goes on counting from the first one, so its number follows.)
+            if !week_numbers && segment.first_week.is_some() && half == 0 {
                 problems.push("no schedule row tells the number of a first class's week".into());
             }
         }

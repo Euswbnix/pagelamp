@@ -74,7 +74,8 @@ impl PageLamp {
         blocking(move || app.set_course_dates(&course, dates)).await
     }
 
-    /// Accepts a proposal, optionally with the student's edits.
+    /// Accepts a proposal, optionally with the student's answers to its questions. What its
+    /// materials don't show stays in doubt.
     pub async fn accept_calendar_proposal(
         &self,
         proposal_id: i64,
@@ -84,8 +85,8 @@ impl PageLamp {
         blocking(move || app.accept_calendar_proposal(proposal_id, edits)).await
     }
 
-    /// Accepts proposals that have no conflicts ("Accept all that pass"); none when one
-    /// doesn't pass (`Invalid`).
+    /// Accepts proposals whose materials show every date and leave nothing to choose ("Accept all
+    /// that pass"); none when one doesn't pass (`Invalid`).
     pub async fn accept_passing_proposals(
         &self,
         proposal_ids: Vec<i64>,

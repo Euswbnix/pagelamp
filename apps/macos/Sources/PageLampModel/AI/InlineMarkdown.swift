@@ -28,12 +28,16 @@ public enum InlineMarkdown {
     /// `text` as runs, the markers removed from the styled ones.
     public static func runs(_ text: String) -> [Run] {
         var runs: [Run] = []
+        // What isn't in a run yet, and where the next marker is looked for.
         var rest = text[...]
-        while let match = rest.firstMatch(of: token) {
+        var from = text.startIndex
+        while let match = text[from...].firstMatch(of: token) {
+            from = match.range.upperBound
+            let marked = String(text[match.range])
+            guard marked.hasPrefix("*") || marked.hasPrefix("`") else { continue } // a sign: stays text
             if match.range.lowerBound > rest.startIndex {
                 runs.append(Run(String(rest[rest.startIndex..<match.range.lowerBound]), .plain))
             }
-            let marked = String(rest[match.range])
             if marked.hasPrefix("**") {
                 runs.append(Run(String(marked.dropFirst(2).dropLast(2)), .strong))
             } else if marked.hasPrefix("`") {
@@ -49,8 +53,11 @@ public enum InlineMarkdown {
         return runs
     }
 
-    /// The Tauri app's pattern: `**…**`, `*…*` (not starting with a space), `` `…` ``.
+    /// The Tauri app's pattern: `**…**`, `*…*` (not starting with a space), `` `…` ``. First the
+    /// stars between two numbers, letters or brackets of a formula, with the character before
+    /// them: signs ("0.5*200", "x**2", "2*π*r", "x²*y"), never the start of emphasis. One `*` in
+    /// a strong text may be a sign too.
     private static var token: Regex<Substring> {
-        /\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`/
+        /[A-Za-z0-9α-ωΑ-Ω²³¹⁰-ₜ%)\]]\*{1,2}(?=[A-Za-z0-9α-ωΑ-Ω√(\[−\-])|\*\*(?:[^*]|[A-Za-z0-9α-ωΑ-Ω²³¹⁰-ₜ%)\]]\*(?=[A-Za-z0-9α-ωΑ-Ω√(\[−\-]))+\*\*|\*[^*\s][^*]*\*|`[^`]+`/
     }
 }

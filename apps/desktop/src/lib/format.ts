@@ -5,6 +5,11 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+/** "A, B, and C" / "A、B和C". */
+export function formatList(items: string[], locale: string): string {
+  return new Intl.ListFormat(locale, { type: "conjunction" }).format(items);
+}
+
 /** "5 minutes ago", "in 2 days", "yesterday" — for sync freshness and deadlines. */
 export function formatRelative(iso: string, locale: string, now: Date = new Date()): string {
   const diff = Date.parse(iso) - now.getTime();
