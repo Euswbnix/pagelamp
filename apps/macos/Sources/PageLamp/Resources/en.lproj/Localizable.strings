@@ -592,6 +592,7 @@
 "calendar.sameSession.ownDates" = "Has its own dates: they would be replaced.";
 "calendar.sameSession.sourceCalendar" = "This course counts its weeks from a calendar of its own, which isn't given to other courses from here. Copy it, breaks and exams included, with the %1$@ command.";
 "calendar.sameSession.sourceCalendarRefused" = "This course's calendar has no first day of classes, so it can't be given to other courses.";
+"calendar.sameSession.startsLate" = "These dates start later than the term, so they stay in this course.";
 "calendar.sameSession.undo" = "Undo";
 "calendar.sameSession.undoFailed" = "The other courses couldn't be put back: they keep this course's dates.";
 "calendar.signal.dates" = "the course dates";

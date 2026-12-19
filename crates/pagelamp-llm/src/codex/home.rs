@@ -365,7 +365,8 @@ mod tests {
             "the catalog next to the config"
         );
         drop(lock);
-        assert!(!home.is_locked());
+        // (Not `is_locked`: a process that another test is just starting can hold the lock a
+        // moment longer, which `lock` waits out.)
         home.lock().unwrap();
         // Only the config, the catalog and the lock file: nothing temporary is left.
         let mut names: Vec<String> = std::fs::read_dir(home.dir())
