@@ -1,6 +1,6 @@
 // A course's Explain section (M3, preview builds) for the snapshot catalogue: "≈ $x" and Explain
 // Week 4; the explanation (with what wasn't read, Include and an earlier one); the run in progress; no model chosen; a course whose policy says no AI; AI turned off;
-// the question whether the materials may be shared (unanswered, not sure, its sheet) and the answer no; and the minimum window. The section's model is made and loaded beforehand (`.task` and
+// the question whether the materials may be shared (unanswered, not sure, its sheet, an answer that couldn't be saved) and the answer no; and the minimum window. The section's model is made and loaded beforehand (`.task` and
 // `.onAppear` can't be relied on offscreen).
 
 import SwiftUI
@@ -20,6 +20,11 @@ enum ExplainSnapshots {
         page("course-DEMO101-explain-running", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey, sharing: allowed, syncStep: .seconds(30)), prepare: startAndHold),
         page("course-DEMO101-explain-ask", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey), prepare: nothing),
         page("course-DEMO101-explain-notsure", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey, sharing: notSure), prepare: nothing),
+        page(
+            "course-DEMO101-explain-notsaved", code: "DEMO101",
+            setup: SnapshotSetup(scenario: .aiKey, service: { mock, _, _ in FixtureService(base: mock, failing: [.materialSharing]) }),
+            prepare: answerNotSaved
+        ),
         page("course-DEMO101-explain-notshared", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey, sharing: notAllowed), prepare: nothing),
         page(
             "course-DEMO101-explain-notshared-narrow", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey, sharing: notAllowed),
@@ -53,6 +58,13 @@ enum ExplainSnapshots {
         if let first = explain.history.last {
             explain.show(first)
         }
+    }
+
+    /// An answer that failed to save after its question was closed.
+    private static func answerNotSaved(_ explain: ExplainModel, _ week: UInt32?, _ model: AppModel) async {
+        await explain.ask(explain.estimate)
+        explain.closeQuestion()
+        _ = await explain.answerSharing(.allowed)
     }
 
     /// The run at its first stage (the mock waits there long after the render).

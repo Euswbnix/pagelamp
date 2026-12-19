@@ -139,7 +139,8 @@ describe("Course → Explain", () => {
   });
 
   it("keeps a run going on another tab, and stops it when the course is left", async () => {
-    const api = await mockApi({ syncStepMs: 300 });
+    // Slow enough that the run is still going when it is stopped, also on a slow computer.
+    const api = await mockApi({ syncStepMs: 1500 });
     const cancel = vi.spyOn(api, "cancelGeneration");
     const { user, router } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
     await user.click(await explainButton());
@@ -498,7 +499,8 @@ describe("Course → Explain: what the facade does", () => {
   });
 
   it("stops a run when AI access is turned off from the policy tab", async () => {
-    const api = await mockApi({ syncStepMs: 300 });
+    // Slow enough that the run is still going when it is stopped, also on a slow computer.
+    const api = await mockApi({ syncStepMs: 1500 });
     const explain = vi.spyOn(api, "explainWeek");
     const cancel = vi.spyOn(api, "cancelGeneration");
     const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });

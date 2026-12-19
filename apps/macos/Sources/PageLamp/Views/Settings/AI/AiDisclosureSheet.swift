@@ -79,7 +79,7 @@ package struct AiDisclosureSheet: View {
                         paragraph(l10n("ai.disclosure.sent.\(AiCodes.name(sent))"))
                     }
                 }
-                paragraph(sentTo)
+                ForEach(l10n.disclosureSent(backend), id: \.self) { paragraph($0) }
                 if let terms = facts.recipient.termsUrl {
                     link(l10n("ai.disclosure.sent.terms", ["name": who]), terms)
                 }
@@ -149,12 +149,6 @@ package struct AiDisclosureSheet: View {
         } else {
             paragraph(title)
         }
-    }
-
-    private var sentTo: String {
-        if facts.onDevice { return l10n("ai.disclosure.sent.onDevice", ["name": who]) }
-        if backend.kind == .codex { return l10n("ai.disclosure.sent.codex", ["name": who]) }
-        return l10n("ai.disclosure.sent.cloud", ["name": who])
     }
 
     private var retention: String {

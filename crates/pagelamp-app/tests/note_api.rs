@@ -1267,8 +1267,21 @@ async fn changed_while_the_model_is_asked(
     (Option<AppErrorKind>, Option<GenerationStatus>, usize),
     String,
 ) {
+    changed_after(|_| {}, change, replies).await
+}
+
+/// The same in an app that `before` changed first.
+async fn changed_after(
+    before: impl Fn(&Store),
+    change: Elsewhere,
+    replies: &[ResponseTemplate],
+) -> (
+    (Option<AppErrorKind>, Option<GenerationStatus>, usize),
+    String,
+) {
     let temp = tempfile::tempdir().unwrap();
     let (app, _) = app_with_courses(temp.path());
+    before(&Store::open(&app.db_path()).unwrap());
     let server = with_local_model(&app).await;
     let (db, replies) = (app.db_path(), replies.to_vec());
     let asked = std::sync::atomic::AtomicUsize::new(0);
@@ -1355,6 +1368,68 @@ async fn a_note_stops_once_one_of_its_courses_is_hidden_or_removed() {
     for (name, change) in goes_on {
         let (ended, _) = changed_while_the_model_is_asked(change, &[later(), good.clone()]).await;
         assert_eq!(ended, (None, Some(GenerationStatus::Accepted), 2), "{name}");
+    }
+}
+
+/// A course can be in a note only through today's study plan: DEMO505 ended long ago and has
+/// nothing due. Its item's title was sent all the same, so hiding or removing it stops the run
+/// like any course of the note, however the item names it.
+#[tokio::test]
+async fn a_note_stops_once_the_course_of_a_plan_item_is_hidden_or_removed() {
+    fn planned_today(reference: &str) -> impl Fn(&Store) + '_ {
+        move |store| {
+            let item = StudyPlanItem {
+                date: day(0),
+                course_id: Some(reference.into()),
+                title: "Review the old exam".into(),
+                description: None,
+                material_ids: Vec::new(),
+                minutes: Some(30),
+                done: false,
+            };
+            store
+                .save_study_plan(&StudyPlan {
+                    horizon_start: day(0),
+                    horizon_end: day(6),
+                    items: vec![item],
+                    notes: None,
+                })
+                .unwrap();
+        }
+    }
+    let good = answer(&a_note());
+    let by_id = course_id("505");
+    let hides: [(&str, Elsewhere); 2] = [
+        ("hidden", |store| {
+            store.set_course_hidden(&course_id("505"), true).unwrap()
+        }),
+        ("removed", |store| {
+            let other = pagelamp_core::removal::RemovalReason::Other;
+            store
+                .remove_course(&course_id("505"), other, true, false, Utc::now())
+                .unwrap();
+        }),
+    ];
+    for reference in [by_id.as_str(), "demo 505", "Demo course 505"] {
+        for (name, change) in hides {
+            for replies in [vec![good.clone()], vec![later(), good.clone()]] {
+                let (ended, _) = changed_after(planned_today(reference), change, &replies).await;
+                let stopped = (
+                    Some(AppErrorKind::Cancelled),
+                    Some(GenerationStatus::Cancelled),
+                    1,
+                );
+                let replies = replies.len();
+                assert_eq!(ended, stopped, "{reference} {name}, {replies} replies");
+            }
+        }
+    }
+    // Left alone, the same note is written; so is one whose item names no course PageLamp has.
+    for reference in ["demo 505", "DEMO909"] {
+        let replies = [later(), good.clone()];
+        let (ended, _) = changed_after(planned_today(reference), |_| {}, &replies).await;
+        let written = (None, Some(GenerationStatus::Accepted), 2);
+        assert_eq!(ended, written, "{reference}");
     }
 }
 

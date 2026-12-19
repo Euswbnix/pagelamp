@@ -1218,6 +1218,8 @@ nonisolated enum L10nKeys {
         "mac.actions.syncNow",
         "mac.actions.tryAgain",
         "mac.ai.addKey",
+        "mac.ai.blocked.material_sharing_not_sure",
+        "mac.ai.blocked.material_sharing_unanswered",
         "mac.ai.checkAndAdd",
         "mac.ai.checkAndReplace",
         "mac.ai.lookAgain",

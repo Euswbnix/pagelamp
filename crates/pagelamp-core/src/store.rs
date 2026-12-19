@@ -2041,6 +2041,26 @@ impl Store {
             .collect())
     }
 
+    /// The ids of the courses `items` name, each once, read like `plan_item_courses`: all that a
+    /// reference matches, since the item is hidden once one of them is. A reference to no course
+    /// PageLamp has adds none.
+    pub(crate) fn plan_item_course_ids(&self, items: &[&StudyPlanItem]) -> Result<Vec<String>> {
+        let courses = self.list_courses(true)?;
+        let keys: Vec<CourseKey> = courses.iter().map(CourseKey::of_course).collect();
+        let mut named = std::collections::BTreeSet::new();
+        for reference in items.iter().filter_map(|item| item.course_id.as_deref()) {
+            match match_course(reference.trim(), &keys) {
+                CourseMatch::None => {}
+                CourseMatch::One(index) => named.extend([index]),
+                CourseMatch::Several(found) => named.extend(found),
+            }
+        }
+        Ok(named
+            .into_iter()
+            .map(|index| courses[index].id.clone())
+            .collect())
+    }
+
     /// Plan `id`, or the latest (`None`), as stored.
     fn stored_study_plan(&self, id: Option<i64>) -> Result<Option<StoredStudyPlan>> {
         let row = self.query_opt(

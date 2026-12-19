@@ -125,7 +125,7 @@
     },
     "cost": {
       "heading": "Cost",
-      "api_billing": "Each run is billed to your API account. {{product}} shows an estimate before each run and keeps to a monthly budget you set.",
+      "api_billing": "Each run is billed to your API account. {{product}} shows an estimate before each run and keeps to a monthly budget you set, except with a model it has no price for.",
       "plan_credits": "Runs count toward your ChatGPT plan's usage limits. Past your plan limit, runs may use your ChatGPT credits.",
       "free_on_device": "Runs on this computer are free. They use its memory and battery.",
       "cloud_via_local": "This model may run in the cloud through {{name}}, not on this computer. {{name}}'s terms and limits apply.",

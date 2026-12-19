@@ -97,7 +97,8 @@ describe("Plan your study", () => {
   });
 
   it("stops a run when the student leaves the page, and says so beforehand", async () => {
-    const api = mockApi({ syncStepMs: 300 });
+    // Slow enough that the run is still going when it is stopped, also on a slow computer.
+    const api = mockApi({ syncStepMs: 1500 });
     const cancel = vi.spyOn(api, "cancelGeneration");
     const { user, router } = renderRoute("/plan", { api });
     await user.click(await planForm());

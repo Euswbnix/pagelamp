@@ -153,6 +153,21 @@ describe("mock study plans", () => {
     expect(twice.meta.context?.courses.map((c) => c.course_id)).toEqual([kept]);
   });
 
+  it("sends no material text for a plan, whatever a course's state, like the facade", async () => {
+    const api = createMockApi(fast);
+    const courses = (await api.listCourses()).filter((c) => c.lifecycle.is_active);
+    expect(courses.some((c) => c.ai_materials === "readable")).toBe(true);
+    const { meta } = await api.generateStudyPlan(
+      { courses: courses.map((c) => c.course.id) },
+      "p-1",
+      () => {},
+    );
+    expect(meta.context?.courses).toEqual(
+      courses.map((c) => ({ course_id: c.course.id, state: c.ai_materials, text_included: false })),
+    );
+    expect(meta.context?.materials_included).toBe(0);
+  });
+
   it("blocks no course to plan for before the click, after no model chosen, like the facade", async () => {
     // Only past courses: none is active.
     const api = createMockApi({ ...fast, scenario: "all-past" });

@@ -7,15 +7,23 @@ import type { CandidateReason } from "@/api/generated";
 import en from "@/i18n/locales/en/ai.json";
 import enConnect from "@/i18n/locales/en/connect.json";
 import enCourse from "@/i18n/locales/en/course.json";
+import enExplain from "@/i18n/locales/en/explain.json";
+import enOnboarding from "@/i18n/locales/en/onboarding.json";
+import enPlan from "@/i18n/locales/en/plan.json";
 import enProposals from "@/i18n/locales/en/proposals.json";
 import enSettings from "@/i18n/locales/en/settings.json";
 import enUpdates from "@/i18n/locales/en/updates.json";
+import enWeeklyNote from "@/i18n/locales/en/weeklyNote.json";
 import zh from "@/i18n/locales/zh-CN/ai.json";
 import zhConnect from "@/i18n/locales/zh-CN/connect.json";
 import zhCourse from "@/i18n/locales/zh-CN/course.json";
+import zhExplain from "@/i18n/locales/zh-CN/explain.json";
+import zhOnboarding from "@/i18n/locales/zh-CN/onboarding.json";
+import zhPlan from "@/i18n/locales/zh-CN/plan.json";
 import zhProposals from "@/i18n/locales/zh-CN/proposals.json";
 import zhSettings from "@/i18n/locales/zh-CN/settings.json";
 import zhUpdates from "@/i18n/locales/zh-CN/updates.json";
+import zhWeeklyNote from "@/i18n/locales/zh-CN/weeklyNote.json";
 
 // What the AI settings and the disclosure say is what this build does: one list of features
 // (AI_FEATURES), the same as the facade's, named in the texts, and a wording version in Rust that
@@ -27,6 +35,8 @@ const candidatesRs = join(process.cwd(), "../../crates/pagelamp-core/src/calenda
 const buildersRs = join(process.cwd(), "../../crates/pagelamp-core/src/ai_gate/builders.rs");
 const viewsRs = join(process.cwd(), "../../crates/pagelamp-core/src/views.rs");
 const cliTexts = join(process.cwd(), "../pagelamp-cli/src/text.rs");
+const zhLocales = join(process.cwd(), "src/i18n/locales/zh-CN");
+const macTexts = join(process.cwd(), "../macos/Localization");
 const TEXTS = { en, "zh-CN": zh };
 const PROPOSALS = { en: enProposals, "zh-CN": zhProposals };
 const COURSE = { en: enCourse, "zh-CN": zhCourse };
@@ -41,7 +51,7 @@ const snake = (variant: string) => variant.replace(/\B[A-Z]/g, "_$&").toLowerCas
 const NAMES: Record<AiFeature, RegExp> = {
   study_plan: /study plans?|\bplans\b|计划/i,
   weekly_explanation: /explanations?|explain|讲解/i,
-  weekly_note: /weekly notes?|plans and notes|小结|周记/i,
+  weekly_note: /weekly notes?|plans and notes|每周笔记/i,
   course_calendar: /syllab(us|i)|course calendars?|课程大纲/i,
 };
 const FEATURES = Object.keys(NAMES) as AiFeature[];
@@ -107,7 +117,7 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
   Phase: { en: /in classes, a break or exams/, "zh-CN": /正在上课、放假还是考试/ },
   "Study plan progress": {
     en: /a weekly note also sends how much of your study plan you've done/,
-    "zh-CN": /每周小结还会发送学习计划完成了多少/,
+    "zh-CN": /每周笔记还会发送学习计划完成了多少/,
   },
   Today: { en: /what it has for today/, "zh-CN": /今天的计划项/ },
   "The plan": { en: /the days it covers/, "zh-CN": /要计划的日期/ },
@@ -313,6 +323,59 @@ describe("what the note says is sent", () => {
   });
 });
 
+describe("what the other screens say is sent", () => {
+  it("is no material text for a plan: the gate builds one from structure for every course", () => {
+    const rust = readFileSync(buildersRs, "utf8");
+    const plan = /^pub fn plan_context\([\s\S]*?^}/m.exec(rust)?.[0] ?? "";
+    expect(plan).toContain("course_structure(");
+    expect(plan).not.toContain("Block::Material");
+    expect(enPlan.form.coursesHint).toBe(
+      "Each course is planned from its structure, such as titles and dates. None of the text of " +
+        "its materials is sent.",
+    );
+    expect(zhPlan.form.coursesHint).toBe(
+      "每门课程都只按课程结构（例如标题和日期）来规划，不会发送任何资料正文。",
+    );
+  });
+
+  it("is said of PageLamp, not of every app, in the offer too", () => {
+    // The student's own AI app has its own switch: "nothing is sent" would speak for it as well.
+    const sentence = {
+      en: "{{product}} sends nothing to an AI service until you set one up and read what it receives.",
+      zh: "在你设置好一个模型、并看过它会收到哪些内容之前，{{product}} 不会把任何内容发给 AI 服务。",
+    };
+    for (const text of [en.settings.description, enOnboarding.aiOffer.body]) {
+      expect(text.endsWith(sentence.en), text).toBe(true);
+    }
+    for (const text of [zh.settings.description, zhOnboarding.aiOffer.body]) {
+      expect(text.endsWith(sentence.zh), text).toBe(true);
+    }
+  });
+
+  it("calls the weekly note by its card's name in every Chinese text, the Mac's too", () => {
+    expect(zhWeeklyNote.title).toBe("每周笔记");
+    const strings = (value: unknown, key: string): [string, string][] =>
+      typeof value === "string"
+        ? [[key, value]]
+        : Object.entries(value as object).flatMap(([k, v]) => strings(v, `${key}.${k}`));
+    const texts = [zhLocales, macTexts].flatMap((dir) =>
+      readdirSync(dir)
+        .filter((file) => (dir === macTexts ? /\.zh-CN\.json$/ : /\.json$/).test(file))
+        .flatMap((file) => strings(JSON.parse(readFileSync(join(dir, file), "utf8")), file)),
+    );
+    expect(texts.some(([, text]) => text.includes("每周笔记"))).toBe(true);
+    const other = texts.filter(([, text]) => /小结|周记|周报/.test(text)).map(([key]) => key);
+    expect(other).toEqual([]);
+  });
+
+  it("names the weekly note on the Explain tab as its card does", () => {
+    expect(zhExplain.withoutCloud.structure).toContain(zhWeeklyNote.title);
+    expect(enExplain.withoutCloud.structure.toLowerCase()).toContain(
+      enWeeklyNote.title.toLowerCase(),
+    );
+  });
+});
+
 describe("the sharing question", () => {
   it("is named by the same words wherever a text refers to its answers", () => {
     // The texts quote the answers: a choice worded anew has to be quoted anew.
@@ -401,10 +464,12 @@ describe("the disclosure's wording", () => {
     );
     const sha256 = createHash("sha256").update(JSON.stringify(paragraphs)).digest("hex");
     // Failing here: the paragraphs changed. Raise the version in Rust (so whoever accepted the
-    // old ones is asked again), then both values here.
+    // old ones is asked again), then both values here. One exception: no release has carried
+    // version 5 yet (v0.3.0-alpha.1 has 1), so nobody has accepted its paragraphs and they may
+    // still change under it. From the first release with 5 on, every change raises it.
     expect({ version, sha256 }).toEqual({
       version: 5,
-      sha256: "6b89084eb82a51f0b16c6d373795c4974f23451c95d43dbfb0c44a805fc0481c",
+      sha256: "df902439a2036274e506ad9d34282af0a91b7642c16a481d3061ceb67aaf2923",
     });
   });
 

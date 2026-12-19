@@ -10,7 +10,7 @@
     "daysOff": "Days off",
     "daysOffHint": "No study is planned on these days.",
     "courses": "Courses",
-    "coursesHint": "The model reads only the material text your AI settings allow; the other courses are planned from their structure.",
+    "coursesHint": "Each course is planned from its structure, such as titles and dates. None of the text of its materials is sent.",
     "noCourses": "Choose at least one course.",
     "nothingToPlan": "No course is active right now (none is running or starts in the next 14 days), so there's nothing to plan.",
     "seeCourses": "See your courses",

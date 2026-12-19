@@ -87,6 +87,38 @@ struct AiTextTests {
         #expect(!en.aiError(budget).contains("over budget"))
     }
 
+    @Test("a start held for the sharing answer names the inspector, where the Mac keeps it",
+          arguments: [BlockReason.materialSharingUnanswered, .materialSharingNotSure])
+    func heldText(reason: BlockReason) {
+        let failure = PageLampFailure(kind: .blocked, message: "blocked", blocked: reason)
+        for l10n in [en, zh] {
+            let text = l10n.aiError(failure)
+            #expect(text.contains("“\(l10n("mac.inspector.materialSharing"))”"), "\(text)")
+            // The Tauri app's tab isn't here.
+            #expect(!text.contains(l10n("course.tabs.policy")), "\(text)")
+            #expect(text != l10n("ai.blocked.\(AiCodes.name(reason))"))
+        }
+    }
+
+    @Test("a disclosure says which text waits for the student's answer, but not for a model on this computer")
+    func disclosureSent() async throws {
+        func backend(_ scenario: MockScenario) async throws -> AiBackendStatus {
+            let service = MockService(scenario: scenario, timing: .instant, calendar: TestClock.calendar, now: { TestClock.now })
+            return try #require(try await service.aiStatus().backends.first)
+        }
+        let cloud = try await backend(.aiKey), here = try await backend(.aiLocal)
+        #expect(cloud.disclosure.sends.contains(.materialText) && here.disclosure.sends.contains(.materialText))
+        for l10n in [en, zh] {
+            let sent = l10n.disclosureSent(cloud)
+            #expect(sent == [
+                l10n("ai.disclosure.sent.materialTextCloud"),
+                l10n("ai.disclosure.sent.cloud", ["name": cloud.disclosure.recipient.name]),
+            ])
+            #expect(l10n.disclosureSent(here) == [l10n("ai.disclosure.sent.onDevice", ["name": here.disclosure.recipient.name])])
+        }
+        #expect(en.disclosureSent(cloud).first?.hasPrefix("The text of a course's materials is sent only if you answered") == true)
+    }
+
     @Test("dollars with two decimals, half a cent rounded up; compact token counts")
     func numbers() {
         #expect(en.usd(microUsd: 70_000) == "$0.07")

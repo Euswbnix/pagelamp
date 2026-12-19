@@ -245,6 +245,30 @@ describe("an answer that changes around a run", () => {
     await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
   });
 
+  it("no longer says that sharing isn't allowed once the student has said it is", async () => {
+    const api = mock();
+    await api.setCourseMaterialSharing(COURSE, "allowed");
+    const { user } = open(api);
+    const start = await screen.findByRole("button", { name: EXPLAIN });
+    await waitFor(() => expect(start).not.toHaveAttribute("aria-disabled"));
+    // The page still has "allowed"; the store doesn't.
+    await api.setCourseMaterialSharing(COURSE, "not_allowed");
+    await user.click(start);
+    const failed = await screen.findByText(FAILED);
+    expect(failed.closest('[role="alert"]')).toHaveTextContent(
+      /You said this course's materials may not be shared with AI services/,
+    );
+    // No button asks any more: the answer is changed where it is kept.
+    await user.click(screen.getByRole("tab", { name: "AI policy" }));
+    await user.click(await screen.findByRole("radio", { name: /^Yes, it's allowed/ }));
+    await waitFor(async () => expect(await answerOf(api, COURSE)).toBe("allowed"), {
+      timeout: 3_000,
+    });
+    await user.click(screen.getByRole("tab", { name: "Explain" }));
+    expect(await screen.findByRole("button", { name: EXPLAIN })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+  });
+
   it("doesn't stop a run the stored answer let start, when this page has an older one", async () => {
     const api = mock("proposals", 30);
     await api.setCourseMaterialSharing(COURSE, "allowed");

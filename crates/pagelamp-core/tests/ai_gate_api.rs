@@ -313,6 +313,59 @@ fn plans_and_notes_carry_structure_only_and_never_hidden_courses() {
     );
 }
 
+/// A note lists the titles of today's study plan items, also of a course it describes nowhere
+/// else. That course isn't in the summary the student sees, but the context names it, so a run
+/// can ask again whether it is still there.
+#[test]
+fn a_note_names_the_courses_of_today_s_plan_items() {
+    let store = demo_store();
+    for code in ["DEMO505", "DEMO606", "DEMO607", "DEMO708"] {
+        let id = add_course(&store, code, "endedcanary");
+        let (start, end) = (
+            NaiveDate::from_ymd_opt(2025, 1, 6),
+            NaiveDate::from_ymd_opt(2025, 4, 11),
+        );
+        store.set_course_term(&id, start, end).unwrap();
+    }
+    let item = |days_ago: i64, reference: Option<&str>| StudyPlanItem {
+        date: at().today - chrono::Duration::days(days_ago),
+        course_id: reference.map(str::to_string),
+        title: "Review the old exam".into(),
+        description: None,
+        material_ids: Vec::new(),
+        minutes: Some(30),
+        done: false,
+    };
+    store
+        .save_study_plan(&StudyPlan {
+            horizon_start: item(1, None).date,
+            horizon_end: at().today,
+            items: vec![
+                item(0, Some(" demo 505 ")),
+                item(0, Some("DEMO505")),
+                // Two courses' codes begin with it.
+                item(0, Some("DEMO60")),
+                // In the summary already; no course PageLamp has; no course at all.
+                item(0, Some("DEMO101")),
+                item(0, Some("DEMO909")),
+                item(0, None),
+                // Only counted: no title of it is sent.
+                item(1, Some("DEMO708")),
+            ],
+            notes: None,
+        })
+        .unwrap();
+    let context = note_context(&store, at()).unwrap();
+    let id = |code: &str| format!("{SOURCE}/course/{code}");
+    let mut courses: Vec<&str> = context.course_ids().collect();
+    courses.sort_unstable();
+    let described = ["DEMO101", "DEMO202", "DEMO303"].map(id);
+    let planned = ["DEMO505", "DEMO606", "DEMO607"].map(id);
+    assert_eq!(courses, [&described[..], &planned[..]].concat());
+    let summary = &context.summary().courses;
+    assert!(summary.iter().map(|c| &c.course_id).eq(&described));
+}
+
 /// A plan's and a note's prompt begin with what no course says: which day it is, with its name,
 /// and the time there is. A title can't pass for it, and alone it is nothing to write about.
 #[test]

@@ -196,14 +196,14 @@ export function createPlanMock(deps: {
         usage,
         est_cost_micro_usd: run.on_device ? 0 : run.priced ? 4_200 : null,
         context: {
-          courses: courses.map((c) => {
-            const state = aiMaterialsState(c.course);
-            return { course_id: c.course.id, state, text_included: state === "readable" };
-          }),
+          // Structure only, like the facade: no course's material text is ever sent for a plan.
+          courses: courses.map((c) => ({
+            course_id: c.course.id,
+            state: aiMaterialsState(c.course),
+            text_included: false,
+          })),
           left_out: [],
-          materials_included: courses
-            .filter((c) => aiMaterialsState(c.course) === "readable")
-            .reduce((n, c) => n + Math.min(3, c.materials.length), 0),
+          materials_included: 0,
           materials_trimmed: 0,
         },
       },

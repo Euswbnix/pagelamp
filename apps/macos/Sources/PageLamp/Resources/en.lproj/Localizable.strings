@@ -161,7 +161,7 @@
 "ai.disclosure.changed" = "This changed since you last read it.";
 "ai.disclosure.close" = "Close";
 "ai.disclosure.confirmFirst" = "Tick the confirmation above to turn it on.";
-"ai.disclosure.cost.api_billing" = "Each run is billed to your API account. PageLamp shows an estimate before each run and keeps to a monthly budget you set.";
+"ai.disclosure.cost.api_billing" = "Each run is billed to your API account. PageLamp shows an estimate before each run and keeps to a monthly budget you set, except with a model it has no price for.";
 "ai.disclosure.cost.cloudModels" = "A model may run in the cloud through %1$@, not on this computer. %1$@'s terms and limits apply.";
 "ai.disclosure.cost.cloud_via_local" = "This model may run in the cloud through %1$@, not on this computer. %1$@'s terms and limits apply.";
 "ai.disclosure.cost.free_on_device" = "Runs on this computer are free. They use its memory and battery.";
@@ -1178,6 +1178,8 @@
 "mac.actions.syncNow" = "Sync Now";
 "mac.actions.tryAgain" = "Try Again";
 "mac.ai.addKey" = "Add an API Key…";
+"mac.ai.blocked.material_sharing_not_sure" = "You weren't sure whether this course's materials may be shared with AI services, so PageLamp sends none of their text to a cloud model. Once you know, answer in the inspector, under “Sharing Materials”.";
+"mac.ai.blocked.material_sharing_unanswered" = "You haven't said yet whether this course's materials may be shared with AI services, so PageLamp sends none of their text to a cloud model. Answer in the inspector, under “Sharing Materials”.";
 "mac.ai.checkAndAdd" = "Check and Add";
 "mac.ai.checkAndReplace" = "Check and Replace";
 "mac.ai.lookAgain" = "Look Again";
@@ -1380,7 +1382,7 @@
 "mac.weeklyNote.showFrom" = "Show the note from %1$@";
 "mac.weeklyNote.write" = "Write My Weekly Note";
 "mac.weeklyNote.writeAgain" = "Write a New Note";
-"onboarding.aiOffer.body" = "With a model you choose, PageLamp can plan your study week and explain a week's materials, citing the pages it read. Nothing is sent to an AI service until you set one up and read what it receives.";
+"onboarding.aiOffer.body" = "With a model you choose, PageLamp can plan your study week and explain a week's materials, citing the pages it read. PageLamp sends nothing to an AI service until you set one up and read what it receives.";
 "onboarding.aiOffer.later" = "You can set one up any time in Settings → AI models.";
 "onboarding.aiOffer.notNow" = "Not now";
 "onboarding.aiOffer.setUp" = "Set up a model";
@@ -1438,7 +1440,7 @@
 "plan.draft.title" = "Your draft plan";
 "plan.entry" = "Plan with PageLamp…";
 "plan.form.courses" = "Courses";
-"plan.form.coursesHint" = "The model reads only the material text your AI settings allow; the other courses are planned from their structure.";
+"plan.form.coursesHint" = "Each course is planned from its structure, such as titles and dates. None of the text of its materials is sent.";
 "plan.form.daysOff" = "Days off";
 "plan.form.daysOffHint" = "No study is planned on these days.";
 "plan.form.generate" = "Write my plan";

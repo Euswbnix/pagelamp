@@ -161,7 +161,7 @@
 "ai.disclosure.changed" = "自你上次查看以来，这里的内容有了变化。";
 "ai.disclosure.close" = "关闭";
 "ai.disclosure.confirmFirst" = "先勾选上面的确认项，才能启用。";
-"ai.disclosure.cost.api_billing" = "每次运行的费用都计入你的 API 账户。PageLamp 会在每次运行前显示预估费用，并遵守你设定的每月预算。";
+"ai.disclosure.cost.api_billing" = "每次运行的费用都计入你的 API 账户。PageLamp 会在每次运行前显示预估费用，并遵守你设定的每月预算，没有价格信息的模型除外。";
 "ai.disclosure.cost.cloudModels" = "模型可能通过 %1$@ 在云端运行，而不是在这台电脑上。适用 %1$@ 的条款和限额。";
 "ai.disclosure.cost.cloud_via_local" = "这个模型可能通过 %1$@ 在云端运行，而不是在这台电脑上。适用 %1$@ 的条款和限额。";
 "ai.disclosure.cost.free_on_device" = "在这台电脑上运行是免费的，但会占用它的内存和电量。";
@@ -169,7 +169,7 @@
 "ai.disclosure.cost.plan_credits" = "每次运行都计入你 ChatGPT 订阅的用量限额；超出订阅额度后，运行可能会消耗你的 ChatGPT 额度点数。";
 "ai.disclosure.cost.self_hosted" = "如有费用，由运行这台服务器的一方决定。";
 "ai.disclosure.freeTier.confirm" = "我知道在免费档中，发送的内容可能被用于改进 %1$@ 的产品，并可能有人工审阅。";
-"ai.disclosure.gai.body" = "在你要求时，PageLamp 会用生成式 AI 模型从课程大纲中找出课程日期、写学习计划、讲解一周的资料或写每周小结。如果你开启了，它还会在每周一自动准备每周小结。模型写出的内容都会标注“AI 生成”，并注明服务、模型和日期。";
+"ai.disclosure.gai.body" = "在你要求时，PageLamp 会用生成式 AI 模型从课程大纲中找出课程日期、写学习计划、讲解一周的资料或写每周笔记。如果你开启了，它还会在每周一自动准备每周笔记。模型写出的内容都会标注“AI 生成”，并注明服务、模型和日期。";
 "ai.disclosure.gai.heading" = "PageLamp 使用生成式 AI";
 "ai.disclosure.intro" = "下面是 PageLamp 使用这个服务时会发生的事。其中任何一项有变化，PageLamp 都会再问你一次。";
 "ai.disclosure.later" = "以后再说";
@@ -188,7 +188,7 @@
 "ai.disclosure.sent.materialTextCloud" = "只有你回答“可以”的课程，才会发送资料中的文字。在你回答之前，或者你回答了“不确定”，都不会发送。";
 "ai.disclosure.sent.material_text" = "课程资料中的文字，用于讲解和读取课程日历。讲解：发送那一周的资料（如果 PageLamp 不知道课程的周次，则是最近 14 天的资料），以篇幅允许为限；标题看起来像评分作业的资料，只有你选择包含时才发送。课程日历：最可能写有日期的资料（例如课程大纲、大纲链接到的文件、课程安排、课程信息、课程主页、“从这里开始”模块，以及最多两条公告）和你添加的资料，在篇幅允许的范围内全文发送；其他资料只发送带日期的段落。标为“禁止使用 AI”或已关闭 AI 读取资料的课程，绝不会发送。";
 "ai.disclosure.sent.onDevice" = "这些内容会发给这台电脑上的 %1$@，不会离开这台电脑。";
-"ai.disclosure.sent.structure" = "课程结构：课程名称、学期日期和当前周次，以及课程正在上课、放假还是考试；模块、资料、上课日程和截止日期的标题、日期和周次；以及 AI 能否读取它的资料。学习计划和每周小结会一次涉及多门课程，不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 PageLamp 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；每周小结还会发送学习计划完成了多少，以及今天的计划项。";
+"ai.disclosure.sent.structure" = "课程结构：课程名称、学期日期和当前周次，以及课程正在上课、放假还是考试；模块、资料、上课日程和截止日期的标题、日期和周次；以及 AI 能否读取它的资料。学习计划和每周笔记会一次涉及多门课程，不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 PageLamp 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；每周笔记还会发送学习计划完成了多少，以及今天的计划项。";
 "ai.disclosure.sent.terms" = "查看 %1$@ 的条款";
 "ai.disclosure.title" = "PageLamp 使用 %1$@ 之前";
 "ai.disclosure.titleCloud" = "PageLamp 通过 %1$@ 使用云端模型之前";
@@ -228,7 +228,7 @@
 "ai.features.name.course_calendar" = "读取课程日历";
 "ai.features.name.study_plan" = "学习计划";
 "ai.features.name.weekly_explanation" = "每周讲解";
-"ai.features.name.weekly_note" = "每周小结";
+"ai.features.name.weekly_note" = "每周笔记";
 "ai.features.noPriceNote" = "PageLamp 没有 %1$@ 的价格，所以无法预估它的费用，也不会计入你的每月预算。第一次使用它之前会请你确认。";
 "ai.features.notSet" = "未设置";
 "ai.features.saved" = "已保存";
@@ -301,7 +301,7 @@
 "ai.replaceKey.title" = "更换 %1$@ 的密钥";
 "ai.settings.addKey" = "添加 API 密钥";
 "ai.settings.backendsLabel" = "你的模型";
-"ai.settings.description" = "让 PageLamp 用你选的模型从课程大纲中读取课程日期、写学习计划和每周小结、讲解一周的资料。在你设置好一个模型、并看过它会收到哪些内容之前，PageLamp 不会把任何内容发给 AI 服务。";
+"ai.settings.description" = "让 PageLamp 用你选的模型从课程大纲中读取课程日期、写学习计划和每周笔记、讲解一周的资料。在你设置好一个模型、并看过它会收到哪些内容之前，PageLamp 不会把任何内容发给 AI 服务。";
 "ai.settings.empty" = "还没有设置模型。可以添加一个 API 密钥，或者使用这台电脑上的模型。";
 "ai.settings.loadFailed" = "无法加载 AI 设置。";
 "ai.settings.title" = "AI 模型";
@@ -800,7 +800,7 @@
 "connect.empty.title" = "暂时没有可用的设置步骤";
 "connect.errorTitle" = "设置步骤加载失败";
 "connect.howItWorks.background" = "AI 应用会在需要时自动在后台启动 PageLamp，你不用一直开着它。";
-"connect.howItWorks.local" = "你的数据一直保存在这台电脑上，只有在 AI 应用读取它来回答你的问题，或者 PageLamp 用你选择的云端模型读取课程大纲、写学习计划、讲解或每周小结时，才会发送出去。";
+"connect.howItWorks.local" = "你的数据一直保存在这台电脑上，只有在 AI 应用读取它来回答你的问题，或者 PageLamp 用你选择的云端模型读取课程大纲、写学习计划、讲解或每周笔记时，才会发送出去。";
 "connect.howItWorks.moved" = "如果把 PageLamp 挪到了别的文件夹，请回到这里重新复制配置——路径会跟着改变。";
 "connect.howItWorks.once" = "每个应用只需设置一次。";
 "connect.howItWorks.title" = "工作方式";
@@ -1118,7 +1118,7 @@
 "explain.weekOption" = "第 %1$@ 周";
 "explain.weeksUnknown" = "这门课的周次未知，PageLamp 会讲解最近 14 天的资料。";
 "explain.withoutCloud.local" = "让这台电脑上的模型来讲解（在“设置 → AI 模型”中选择）；";
-"explain.withoutCloud.structure" = "生成学习计划或每周小结：它们发送课程结构（例如标题和日期），不发送资料中的文字。";
+"explain.withoutCloud.structure" = "生成学习计划或每周笔记：它们发送课程结构（例如标题和日期），不发送资料中的文字。";
 "explain.withoutCloud.title" = "你仍然可以：";
 "mac.a11y.capsuleHint" = "显示详情";
 "mac.a11y.capsuleLabel" = "同步状态：%1$@";
@@ -1178,6 +1178,8 @@
 "mac.actions.syncNow" = "立即同步";
 "mac.actions.tryAgain" = "重试";
 "mac.ai.addKey" = "添加 API 密钥…";
+"mac.ai.blocked.material_sharing_not_sure" = "你不确定这门课的资料可不可以分享给 AI 服务，所以 PageLamp 不会把其中的文字发给云端模型。确认之后，请在检查器的“分享资料”中回答。";
+"mac.ai.blocked.material_sharing_unanswered" = "你还没有回答这门课的资料可不可以分享给 AI 服务，所以 PageLamp 不会把其中的文字发给云端模型。请在检查器的“分享资料”中回答。";
 "mac.ai.checkAndAdd" = "验证并添加";
 "mac.ai.checkAndReplace" = "验证并更换";
 "mac.ai.lookAgain" = "重新查找";
@@ -1380,7 +1382,7 @@
 "mac.weeklyNote.showFrom" = "查看 %1$@ 的笔记";
 "mac.weeklyNote.write" = "写我的每周笔记";
 "mac.weeklyNote.writeAgain" = "重新写一份";
-"onboarding.aiOffer.body" = "用你选的模型，PageLamp 可以帮你安排一周的学习，也可以讲解某一周的材料，并注明读过的页码。在你设置好一个模型、并看过它会收到哪些内容之前，不会有任何内容发给 AI 服务。";
+"onboarding.aiOffer.body" = "用你选的模型，PageLamp 可以帮你安排一周的学习，也可以讲解某一周的材料，并注明读过的页码。在你设置好一个模型、并看过它会收到哪些内容之前，PageLamp 不会把任何内容发给 AI 服务。";
 "onboarding.aiOffer.later" = "随时可以在「设置 → AI 模型」里设置。";
 "onboarding.aiOffer.notNow" = "暂不";
 "onboarding.aiOffer.setUp" = "设置模型";
@@ -1438,7 +1440,7 @@
 "plan.draft.title" = "计划草稿";
 "plan.entry" = "用 PageLamp 规划…";
 "plan.form.courses" = "课程";
-"plan.form.coursesHint" = "模型只会读取你的 AI 设置允许的资料内容；其他课程只按课程结构来规划。";
+"plan.form.coursesHint" = "每门课程都只按课程结构（例如标题和日期）来规划，不会发送任何资料正文。";
 "plan.form.daysOff" = "休息日";
 "plan.form.daysOffHint" = "这些日子不安排学习。";
 "plan.form.generate" = "生成我的计划";
@@ -1807,7 +1809,7 @@
 "settings.help.openLogs" = "打开日志文件夹";
 "settings.help.reportHint" = "包含版本号、同步状态和最近的日志。复制之前你会先看到完整的报告。";
 "settings.help.title" = "帮助与反馈";
-"settings.privacy.aiProvider" = "只有在两种情况下，课程资料的正文才会发送给 AI 服务商：AI 应用为了回答你的问题而读取它，或者你让 PageLamp 用你选择的云端模型读取课程大纲或讲解一周的资料。用这样的模型写学习计划和每周小结时，发送的是标题和日期，不是正文。";
+"settings.privacy.aiProvider" = "只有在两种情况下，课程资料的正文才会发送给 AI 服务商：AI 应用为了回答你的问题而读取它，或者你让 PageLamp 用你选择的云端模型读取课程大纲或讲解一周的资料。用这样的模型写学习计划和每周笔记时，发送的是标题和日期，不是正文。";
 "settings.privacy.keychain" = "你的 Canvas 访问令牌和日历订阅地址保存在系统钥匙串中，不会写入 PageLamp 的数据库。";
 "settings.privacy.notAcknowledged" = "你还没有确认过这段说明。添加数据来源时会请你确认。";
 "settings.privacy.perCourse" = "你可以不让 AI 应用读取任意一门课的资料：打开那门课，在“AI 使用规定”标签页里关掉开关即可。";
@@ -1968,7 +1970,7 @@
 "updates.errors.network" = "无法连接更新服务器，请检查网络连接。";
 "updates.install.aiApp" = "更新完成后，请退出并重新打开你的 AI 应用，让它使用新的 PageLamp。";
 "updates.install.availableAfterCodexInstall" = "Codex 下载完成后可用";
-"updates.install.availableAfterGeneration" = "AI 读完课程大纲，或写完学习计划、讲解或每周小结后可用";
+"updates.install.availableAfterGeneration" = "AI 读完课程大纲，或写完学习计划、讲解或每周笔记后可用";
 "updates.install.availableAfterOtherSync" = "另一个同步（来自命令行或另一个窗口）结束后可用";
 "updates.install.availableAfterSync" = "同步结束后可用";
 "updates.install.body" = "PageLamp 会下载更新、校验签名、完成安装，然后重新启动。";
@@ -1978,7 +1980,7 @@
 "updates.install.failed" = "更新没能安装。";
 "updates.install.held" = "同步结束后，PageLamp 会接着安装这个更新。";
 "updates.install.heldCodexInstall" = "Codex 下载完成后，PageLamp 会接着安装这个更新。";
-"updates.install.heldGeneration" = "AI 读完课程大纲，或写完学习计划、讲解或每周小结后，PageLamp 会接着安装这个更新。";
+"updates.install.heldGeneration" = "AI 读完课程大纲，或写完学习计划、讲解或每周笔记后，PageLamp 会接着安装这个更新。";
 "updates.install.installing" = "正在安装…";
 "updates.install.progressLabel" = "更新进度";
 "updates.install.restarting" = "正在重启 PageLamp…";
