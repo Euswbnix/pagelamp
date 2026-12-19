@@ -281,6 +281,10 @@ const MIRRORED: &[&str] = &[
     "BackupInfo",
     "RemovalPreviewItem",
     "RemovalPreview",
+    "FolderOutcome",
+    "SourceFolder",
+    "SourceRemoval",
+    "SourceRemovalPreview",
     "RemoveOptions",
     "TombstoneState",
     "RemovedCourse",
@@ -324,6 +328,7 @@ const MIRRORED: &[&str] = &[
     "SyllabusOffer",
     "ReadCalendarOptions",
     "CalendarRunOutcome",
+    "ProposalPreview",
     "CalendarBatchEvent",
     // Carried as `PageLampError` (error.rs).
     "AppError",
@@ -529,7 +534,10 @@ fn folder_source_sync_and_views() {
     assert!(Path::new(&logs).is_dir());
 
     // Removing is allowed now (no sync running) and takes the courses with it.
-    block_on(lamp.remove_source(source.id.clone())).unwrap();
+    let preview = block_on(lamp.source_removal_preview(source.id.clone())).unwrap();
+    assert_eq!(preview.downloaded_files, 0, "the student's own folder");
+    let removal = block_on(lamp.remove_source(source.id.clone())).unwrap();
+    assert!(removal.folders.is_empty(), "the student's own folder");
     assert!(block_on(lamp.list_courses()).unwrap().is_empty());
     assert!(block_on(lamp.list_sources()).unwrap().is_empty());
 }

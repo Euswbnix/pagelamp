@@ -129,6 +129,20 @@
 			<string>未用于 %1$@：按自己的日历计算周数。请用 %2$@ 命令修改相应课程的日历。</string>
 		</dict>
 	</dict>
+	<key>calendar.sameSession.skipped.starts_late</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>未用于 %1$@：这里的日期比学期开始得晚。</string>
+		</dict>
+	</dict>
 	<key>calendar.sameSession.skipped.unknown_course</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -521,6 +535,20 @@
 			<string>有 %1$ld 门课还没有确认过日期。AI 可以读取它们的课程大纲，提出日期建议供你核对。</string>
 		</dict>
 	</dict>
+	<key>proposals.batch.endedEarly</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>提前结束。有 %1$ld 门课的日期需要核对，有的课没有开始读取。</string>
+		</dict>
+	</dict>
 	<key>proposals.batch.finished</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -619,6 +647,20 @@
 			<string>有 %1$ld 个日期没能和资料核对上，所以没有采用：</string>
 		</dict>
 	</dict>
+	<key>removal.banner.body</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>从 PageLamp 中移除后就不再同步，也能腾出空间。</string>
+		</dict>
+	</dict>
 	<key>removal.banner.title</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -631,6 +673,20 @@
 			<string>ld</string>
 			<key>other</key>
 			<string>%1$ld 门课程看起来已经结束</string>
+		</dict>
+	</dict>
+	<key>removal.dialog.backupRecent</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>这份备份是 %1$ld 天前更新时做的，是更新前 PageLamp 整个数据库的副本；如果这些课程当时已在 PageLamp 里，也包含在内。如果更新出了问题，要靠它恢复。</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.confirm</key>
@@ -658,7 +714,7 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>other</key>
-			<string>你为 %1$ld 门课程做的设置（AI 政策、日期）</string>
+			<string>你为 %1$ld 门课程做的设置（AI 使用规定、日期），恢复课程时会一并恢复。</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.deadlines</key>
@@ -686,7 +742,21 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>other</key>
-			<string>%1$ld 个已下载的文件（%2$@）</string>
+			<string>下载文件夹里的 %1$ld 个文件（%2$@），包括你自己放进去的</string>
+		</dict>
+	</dict>
+	<key>removal.dialog.filesAtLeast</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>下载文件夹里的至少 %1$ld 个文件（%2$@），包括你自己放进去的。%3$@ 里有些内容无法读取。</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.generated</key>
@@ -717,6 +787,20 @@
 			<string>%1$ld 份资料</string>
 		</dict>
 	</dict>
+	<key>removal.dialog.sharedFolders</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>下载文件夹 %1$@：只要别的来源里还有课程在用，就会留着。已移除的课程在数据删除之前也算在用。</string>
+		</dict>
+	</dict>
 	<key>removal.removed.count</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -745,6 +829,20 @@
 			<string>%1$@ 移除 · %2$ld 天后删除数据</string>
 		</dict>
 	</dict>
+	<key>removal.removed.syncWarnings</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>为此进行的同步有 %1$ld 条提示，详情请查看“数据来源与同步”。</string>
+		</dict>
+	</dict>
 	<key>removal.toast.deleted</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -756,7 +854,7 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>other</key>
-			<string>已删除 %2$ld 门课程。要恢复需要重新同步。</string>
+			<string>已删除 %2$ld 门课程。要恢复需要重新同步，前提是来源里还有这些课程。</string>
 		</dict>
 	</dict>
 	<key>removal.toast.removed</key>
@@ -841,6 +939,62 @@
 			<string>ld</string>
 			<key>other</key>
 			<string>%1$ld 条提示</string>
+		</dict>
+	</dict>
+	<key>sources.remove.foldersAtLeast</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>它的课程的下载文件夹会移到废纸篓，里面的至少 %1$ld 个文件（%2$@）都会一起移走，包括你自己放进去的。</string>
+		</dict>
+	</dict>
+	<key>sources.remove.foldersCounted</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>它的课程的下载文件夹会移到废纸篓，里面的 %1$ld 个文件（%2$@）都会一起移走，包括你自己放进去的。</string>
+		</dict>
+	</dict>
+	<key>sources.remove.linked</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>%1$@ 是指向别处文件夹的链接，会和那里的文件一起保持原样。</string>
+		</dict>
+	</dict>
+	<key>sources.remove.shared</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>只要别的来源里还有课程在用，文件夹 %1$@ 就会留在原处。已移除的课程在数据删除之前也算在用。</string>
 		</dict>
 	</dict>
 </dict>

@@ -255,6 +255,36 @@ describe("Downloading Canvas files", () => {
     expect(screen.queryByText("No new files to download")).toBeNull();
   });
 
+  // Such a run comes back without its warnings, and a copy the student changed may have a new
+  // name by then.
+  it.each([
+    ["was stopped", new ApiError("cancelled", "The sync was stopped."), "Sync stopped"],
+    ["failed as a whole", new ApiError("internal", "disk full"), /./],
+    ["failed at the source", "network" as const, "Can't connect"],
+  ])("says where a changed copy is when the download %s", async (_, ending, title) => {
+    const { user, api } = await openCourse(DEMO205);
+    const real = api.downloadCourseFiles.bind(api);
+    const kept =
+      'DEMO205: slides.pdf was downloaded again. Your earlier copy may have your changes, so it is kept beside it as "501-slides (my copy).pdf"';
+    vi.spyOn(api, "downloadCourseFiles").mockImplementation(async (courseId, onEvent) => {
+      const result = await real(courseId, onEvent);
+      onEvent({ type: "warning", source_id: result.source_id, message: kept });
+      if (ending instanceof ApiError) throw ending;
+      return { ...result, ok: false, error_kind: ending, files_downloaded: 0, warnings: [] };
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Download files…" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Download this course's files?",
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Download" }));
+
+    const line = await screen.findByText(kept);
+    const toast = line.closest<HTMLElement>("[data-sonner-toast]");
+    expect(toast?.querySelector("[data-title]")).toHaveTextContent(title);
+    expect(screen.queryByText("No new files to download")).toBeNull();
+  });
+
   it("doesn't count or offer files that can't be downloaded, and says why", async () => {
     const { user } = await openCourse(DEMO205);
     // Two files aren't downloaded, but the recording is over the size limit.

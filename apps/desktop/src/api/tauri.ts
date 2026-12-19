@@ -70,6 +70,7 @@ export function createTauriApi(): PageLampApi {
       call("add_folder_source", { path, termStart: termStart ?? null, label: label ?? null }),
     addIcalSource: (feedUrl, label) => call("add_ical_source", { feedUrl, label: label ?? null }),
     updateSourceSecret: (sourceId, secret) => call("update_source_secret", { sourceId, secret }),
+    sourceRemovalPreview: (sourceId) => call("source_removal_preview", { sourceId }),
     removeSource: (sourceId) => call("remove_source", { sourceId }),
 
     syncAll: (req, onEvent) => call("sync_all", { req, onEvent: eventChannel(onEvent) }),
@@ -129,6 +130,8 @@ export function createTauriApi(): PageLampApi {
     acceptCalendarProposal: (proposalId, edits) =>
       call("accept_calendar_proposal", { proposalId, edits }),
     saveProposalDates: (proposalId, dates) => call("save_proposal_dates", { proposalId, dates }),
+    previewCalendarProposal: (proposalId, edits) =>
+      call("preview_calendar_proposal", { proposalId, edits }),
     acceptPassingProposals: (proposalIds) => call("accept_passing_proposals", { proposalIds }),
     dismissCalendarProposal: (proposalId) => call("dismiss_calendar_proposal", { proposalId }),
     syllabusReadingOffers: () => call("syllabus_reading_offers"),

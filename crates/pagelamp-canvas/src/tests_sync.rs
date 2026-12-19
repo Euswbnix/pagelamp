@@ -10,6 +10,7 @@ use chrono::{TimeDelta, Utc};
 use pagelamp_core::model::*;
 use pagelamp_core::source::{SyncProgress, no_progress};
 use pagelamp_core::store::Store;
+use pagelamp_core::views::AsOf;
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Match, Mock, MockServer, Request, ResponseTemplate};
@@ -89,6 +90,7 @@ impl Fixture {
             download_files,
             max_file_bytes: 1024,
             files_dir: self.files.clone(),
+            trash: None,
             only_courses: Vec::new(),
             only_files: None,
             extractor: Default::default(),
@@ -555,7 +557,8 @@ async fn the_syllabus_links_and_the_front_page_mark_calendar_candidates() {
 
 /// A file the syllabus links to, in a course that doesn't show its Files list, is found
 /// through that link. It stays a calendar candidate in a sync that doesn't ask about it again
-/// (it was asked about less than a week ago, and the coverage record keeps it).
+/// (it was asked about less than a week ago, and the coverage record keeps it), nor in a
+/// user-level one, which asks about no file.
 #[tokio::test]
 async fn a_file_the_syllabus_links_to_stays_marked_when_it_is_not_asked_about_again() {
     let f = Fixture::new().await;
@@ -598,6 +601,16 @@ async fn a_file_the_syllabus_links_to_stays_marked_when_it_is_not_asked_about_ag
             "sync {sync}"
         );
     }
+    let light = SyncOptions {
+        user_level_only: true,
+        ..f.options(false)
+    };
+    f.sync(&light).await.unwrap();
+    let signals = f.store().calendar_signals(&course).unwrap();
+    assert_eq!(
+        signals.linked_from_syllabus,
+        [format!("{}/file/701", f.source)].into()
+    );
 }
 
 #[tokio::test]
@@ -1071,6 +1084,59 @@ async fn link_addresses_are_stored_without_access_parameters() {
         news.contains(&format!("answers ({base}/courses/101/files/506/preview)")),
         "{news}"
     );
+}
+
+/// An all-day event of the planner is stored under its date on this computer's clock, by both
+/// kinds of sync: Canvas gives the midnight that day starts with where the course is.
+#[tokio::test]
+async fn an_all_day_planner_event_keeps_its_date() {
+    let f = Fixture::new().await;
+    f.standard().await;
+    // A course where the day starts earliest: its midnight is the day before nearly everywhere
+    // else, so only the course's own time zone says which day it is.
+    let zone = pagelamp_core::dates::time_zone("Pacific/Kiritimati").unwrap();
+    let day = Utc::now().date_naive() + TimeDelta::days(10);
+    let midnight = pagelamp_core::dates::local_to_utc(day.into(), &zone).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/courses"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"id": 101, "name": "Intro to Demo Studies", "course_code": "DEMO101",
+             "time_zone": zone.name()}
+        ])))
+        .with_priority(1)
+        .mount(&f.canvas)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/planner/items"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"plannable_id": 802, "plannable_type": "calendar_event", "course_id": 101,
+             "plannable_date": midnight.to_rfc3339(),
+             "plannable": {"title": "No classes", "all_day": true, "start_at": midnight}},
+            {"plannable_id": 803, "plannable_type": "calendar_event",
+             "plannable_date": midnight.to_rfc3339(),
+             "plannable": {"title": "Moving day", "all_day": true, "start_at": midnight}}
+        ])))
+        .with_priority(1)
+        .mount(&f.canvas)
+        .await;
+    for options in [
+        f.options(false),
+        SyncOptions {
+            user_level_only: true,
+            automatic: true,
+            ..f.options(false)
+        },
+    ] {
+        f.sync(&options).await.unwrap();
+        let events = all_events(&f.store());
+        // The second one is the student's own, in no course: the zones of their courses tell.
+        for title in ["No classes", "Moving day"] {
+            let event = events.iter().find(|e| e.title == title).unwrap();
+            let at = AsOf::now_local();
+            assert_eq!(at.local_date(event.due_at.unwrap()), day, "{title}");
+            assert_eq!(event.due_at, Some(at.end_of_day(day)), "{title}");
+        }
+    }
 }
 
 /// A sync nobody is at the app for: Canvas may record a request for a course's modules, files,
@@ -1647,6 +1713,7 @@ fn sync_future_is_send() {
         download_files: false,
         max_file_bytes: 1,
         files_dir: PathBuf::from("/demo"),
+        trash: Some(crate::Trash::new(|_| Ok(()))),
         only_courses: Vec::new(),
         only_files: None,
         extractor: Default::default(),
@@ -2285,17 +2352,19 @@ async fn n_old_announcements_outside_the_window_are_kept() {
         .rev()
         .find(|request| request.url.path() == "/api/v1/announcements")
         .unwrap();
-    let start = asked
-        .url
-        .query_pairs()
-        .find(|(name, _)| name == "start_date")
-        .unwrap()
-        .1
-        .to_string();
-    assert_eq!(
-        start,
-        (Utc::now().date_naive() - TimeDelta::days(365)).to_string()
-    );
+    let start = |asked: &wiremock::Request| {
+        let mut asked = asked.url.query_pairs();
+        let (_, start) = asked.find(|(name, _)| name == "start_date").unwrap();
+        start.to_string()
+    };
+    let before = |days| (Utc::now().date_naive() - TimeDelta::days(days)).to_string();
+    assert_eq!(start(&asked), before(365));
+    // And class events a week back, also in an evening that is tomorrow already in UTC.
+    let requests = f.canvas.received_requests().await.unwrap();
+    let planner = requests
+        .iter()
+        .find(|request| request.url.path() == "/api/v1/planner/items");
+    assert_eq!(start(planner.unwrap()), before(8));
 }
 
 // ----- diagnostics never leak (pagelamp sync -v) -------------------------------------------
@@ -2726,3 +2795,7 @@ async fn p_a_stopped_sync_ends_between_courses_as_cancelled() {
 // What a sync reads of a course and what it notes as not read (`cover`).
 #[path = "tests_cover.rs"]
 mod cover;
+
+// What a sync may do to the files in the download folder (`copies`).
+#[path = "tests_files.rs"]
+mod files;

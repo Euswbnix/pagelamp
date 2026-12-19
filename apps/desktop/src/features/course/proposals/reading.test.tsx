@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GenEvent } from "@/api/ai";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
+import { proposalKeys } from "@/api/proposalQueries";
+import type { CalendarRunOutcome, DateKind } from "@/api/types";
+import en from "@/i18n/locales/en/ai.json";
+import { paths } from "@/lib/routes";
+import { useCalendarReadings } from "@/stores/calendarReadings";
 import { renderRoute } from "@/test/render";
 import { openCourse } from "../testing";
 
@@ -19,7 +24,7 @@ beforeEach(() => {
 });
 
 /** Question (b) is answered "allowed" for every course, so a model in the cloud can read them. */
-async function mockApi(scenario: "proposals" | "ai-errors" = "proposals") {
+async function mockApi(scenario: "proposals" | "ai-errors" | "sharing-allowed" = "proposals") {
   const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario });
   for (const { course } of await api.listCourses()) {
     await api.setCourseMaterialSharing(course.id, "allowed");
@@ -207,7 +212,7 @@ describe("Read the syllabus with AI", () => {
   });
 
   const NO_OUTLINE =
-    "There's no readable outline or schedule yet. Download the outline file, or tick a material below.";
+    "There's no readable outline or schedule yet. On its Timeline tab, under “Materials to read dates from”, download the outline file or tick a material.";
 
   it("says there's no outline to read, not that a week has no materials", async () => {
     const api = await mockApi();
@@ -251,6 +256,115 @@ describe("Read the syllabus with AI", () => {
     const alert = await within(section).findByRole("alert");
     expect(alert).toHaveTextContent(NO_OUTLINE);
     expect(alert).not.toHaveTextContent(/This week/);
+  });
+
+  it("says that nothing is there to read, and not where to tick it", async () => {
+    const api = await mockApi();
+    const real = api.courseCalendar.bind(api);
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => ({
+      ...(await real(id)),
+      candidates: [],
+      blocked: "no_readable_materials",
+    }));
+    const { section } = await openReading(UNLABELLED, api);
+    expect(
+      await within(section).findByText(/ has no outline or schedule of this course yet/),
+    ).toHaveTextContent(/enter the dates yourself, under “Course dates”/);
+    expect(within(section).queryByText(NO_OUTLINE)).toBeNull();
+  });
+
+  it.each<[string, ApiError, RegExp]>([
+    [
+      "found no dates",
+      new ApiError("model", "No dates.", { model_error: "bad_output" }),
+      /^The syllabus couldn't be readNo dates found: .*enter the dates yourself\.$/,
+    ],
+    [
+      "is refused beside another one",
+      new ApiError("busy", "Being read already."),
+      /This course's syllabus is being read already, or \S+ is installing an update\./,
+    ],
+  ])("says in its own words that a reading %s", async (_, error, text) => {
+    const api = await mockApi();
+    api.readCourseCalendar = vi.fn(async () => {
+      throw error;
+    });
+    const { user, section } = await openReading(FITTED, api);
+    await user.click(within(section).getByRole("button", { name: "Read the syllabus with AI" }));
+    const alert = await within(section).findByRole("alert");
+    expect(alert).toHaveTextContent(text);
+    expect(alert).not.toHaveTextContent(/expected shape|sync/);
+  });
+
+  it("is still there, with Stop, when the student comes back to the page", async () => {
+    const api = await mockApi();
+    let finish = () => {};
+    const real = api.readCourseCalendar.bind(api);
+    const start = vi.fn<typeof real>(async (course, id, options, onEvent) => {
+      onEvent({ type: "stage", stage: "waiting_for_model" });
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return real(course, id, options, onEvent);
+    });
+    api.readCourseCalendar = start;
+    const cancel = vi.spyOn(api, "cancelGeneration");
+    const { user, section, router } = await openReading(UNLABELLED, api);
+    await user.click(within(section).getByRole("button", { name: "Read the syllabus with AI" }));
+    expect(await within(section).findByText("Waiting for the model…")).toBeInTheDocument();
+
+    const page = `${paths.course(UNLABELLED)}?tab=timeline`;
+    const back = async () => {
+      await act(() => router.navigate(page));
+      return within(await screen.findByRole("region", { name: "Read with AI" }));
+    };
+    const leave = async () => {
+      await act(() => router.navigate(paths.sources));
+      await waitFor(() =>
+        expect(screen.queryByRole("region", { name: "Read with AI" })).toBeNull(),
+      );
+    };
+    await leave();
+    const again = await back();
+    expect(again.getByText("Waiting for the model…")).toBeInTheDocument();
+    expect(again.queryByRole("button", { name: "Read the syllabus with AI" })).toBeNull();
+    expect(again.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(start).toHaveBeenCalledTimes(1);
+
+    // It ends while the student is elsewhere, and is told once.
+    await leave();
+    await act(async () => finish());
+    const done = await back();
+    expect(await done.findByText(/^Dates read\./)).toBeInTheDocument();
+    await leave();
+    expect((await back()).queryByText(/^Dates read\./)).toBeNull();
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it("tells how it ended although another tab of the course was open then", async () => {
+    const api = await mockApi();
+    let fail: (error: unknown) => void = () => {};
+    api.readCourseCalendar = vi.fn(
+      () =>
+        new Promise<never>((_, reject) => {
+          fail = reject;
+        }),
+    );
+    const { user, section, router } = await openReading(UNLABELLED, api);
+    await user.click(within(section).getByRole("button", { name: "Read the syllabus with AI" }));
+    await user.click(screen.getByRole("tab", { name: "This week" }));
+    await act(async () =>
+      fail(new ApiError("model", "No credit.", { model_error: "billing_or_quota" })),
+    );
+    await act(() => router.navigate(paths.sources));
+    const back = async () => {
+      await act(() => router.navigate(`${paths.course(UNLABELLED)}?tab=timeline`));
+      return within(await screen.findByRole("region", { name: "Read with AI" }));
+    };
+    expect((await back()).getByRole("alert")).toHaveTextContent(en.modelError.billing_or_quota);
+    // Told: forgotten once the student leaves.
+    await act(() => router.navigate(paths.sources));
+    expect((await back()).queryByRole("alert")).toBeNull();
   });
 
   it("finds dates without AI, or says there's nothing new", async () => {
@@ -305,7 +419,12 @@ describe("Read the syllabus with AI: setup and staleness", () => {
   });
 });
 
+type Row = ReturnType<typeof within>;
+
 describe("Read syllabi for N courses", () => {
+  /** Two courses are offered, FITTED then UNLABELLED: neither has dates of its own or a proposal. */
+  const batchApi = () => mockApi("sharing-allowed");
+
   /** The courses' rows (a row has lists of its own). */
   function rowsOf(region: HTMLElement): HTMLElement[] {
     const list = within(region).getAllByRole("list")[0] as HTMLElement;
@@ -325,7 +444,7 @@ describe("Read syllabi for N courses", () => {
   }
 
   it("reads each offered course and shows its dates; none is ticked or accepted unseen", async () => {
-    const api = await mockApi();
+    const api = await batchApi();
     const offers = await api.syllabusReadingOffers();
     expect(offers.length).toBeGreaterThan(1);
     const { user } = renderRoute("/courses", { api });
@@ -357,7 +476,7 @@ describe("Read syllabi for N courses", () => {
   });
 
   it("shows each course's first and last class with weekdays, its breaks and today's week", async () => {
-    const api = await mockApi();
+    const api = await batchApi();
     const { rows } = await readAll(api);
     const row = rows()[0] as HTMLElement;
     expect(within(row).getByRole("link")).toHaveAttribute(
@@ -373,13 +492,58 @@ describe("Read syllabi for N courses", () => {
     expect(said("First class")).toMatch(day);
     expect(said("Last class")).toMatch(day);
     expect(said("Breaks")).toMatch(/^Reading week: \w{3}, \w{3} \d+ – \w{3}, \w{3} \d+/);
+    expect(said("Exam period")).toMatch(/^\w{3}, \w{3} \d+ – \w{3}, \w{3} \d+$/);
+    expect(within(row).queryByText("Final exam")).toBeNull();
     expect(said("Today")).toBe("Week 4");
     // The box is described by the dates it is about.
-    expect(box).toHaveAccessibleDescription(/First class/);
+    expect(box).toHaveAccessibleDescription(/First class.*Exam period/);
+  });
+
+  it("shows every date that accepting puts in force: the exams too", async () => {
+    const api = await batchApi();
+    const real = api.courseCalendar.bind(api);
+    api.courseCalendar = vi.fn(async (id) => {
+      const view = await real(id);
+      const exams =
+        id === FITTED ? { exam_period: null } : { final_exam_on: "2026-12-14" as string };
+      const proposals = view.proposals.map((p) => ({
+        ...p,
+        calendar: { ...p.calendar, ...exams },
+      }));
+      return { ...view, proposals };
+    });
+    const { rows } = await readAll(api);
+    const [without, with_] = rows() as [HTMLElement, HTMLElement];
+    const said = async (row: HTMLElement, name: string) =>
+      (await within(row).findByText(name)).nextElementSibling?.textContent;
+    expect(await said(without, "Exam period")).toBe("not found");
+    expect(await said(with_, "Exam period")).toMatch(/ – /);
+    expect(await said(with_, "Final exam")).toBe("Mon, Dec 14");
+  });
+
+  it("says in the list that a reading week is the school calendar's", async () => {
+    const api = await batchApi();
+    const real = api.courseCalendar.bind(api);
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      const proposals = view.proposals.map((p) => ({
+        ...p,
+        dates: p.dates.map((d) =>
+          d.kind === "break_span" ? { ...d, evidence: [], from_institution: true } : d,
+        ),
+      }));
+      return { ...view, proposals };
+    });
+    const { rows } = await readAll(api);
+    const row = within(rows()[0] as HTMLElement);
+    await row.findByRole("checkbox");
+    expect(row.getByText("Breaks").nextElementSibling).toHaveTextContent(
+      /^Reading week: .*, from the university's calendar$/,
+    );
   });
 
   it("accepts only the ticked courses", async () => {
-    const api = await mockApi();
+    const api = await batchApi();
     const accepted = vi.spyOn(api, "acceptPassingProposals");
     const { user, region, rows } = await readAll(api);
     const row = rows()[1] as HTMLElement;
@@ -398,7 +562,7 @@ describe("Read syllabi for N courses", () => {
   });
 
   it("says what an outline doesn't show, and gives that course no box", async () => {
-    const api = await mockApi();
+    const api = await batchApi();
     const real = api.courseCalendar;
     const offers = await api.syllabusReadingOffers();
     const open = offers[0]?.course_id as string;
@@ -420,11 +584,66 @@ describe("Read syllabi for N courses", () => {
     expect(await within(rows()[1] as HTMLElement).findByRole("checkbox")).toBeInTheDocument();
   });
 
+  it("says which material lost the words of a course's dates, and gives it no box", async () => {
+    const api = await batchApi();
+    const { rows, queryClient } = await readAll(api);
+    const row = rows()[0] as HTMLElement;
+    expect(await within(row).findByRole("checkbox")).toBeInTheDocument();
+    // The outline is changed while the list is open.
+    const real = api.courseCalendar;
+    api.courseCalendar = vi.fn(async (id) => {
+      const view = await real(id);
+      if (id !== FITTED) return view;
+      const lost = { passing: false, lost_quotes_in: ["Course outline"] };
+      return { ...view, proposals: view.proposals.map((p) => ({ ...p, ...lost })) };
+    });
+    await act(() => queryClient.invalidateQueries());
+    expect(
+      await within(row).findByText(
+        "Some quoted words can't be found in Course outline any more, so these dates may be out of date.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(row).queryByRole("checkbox")).toBeNull();
+    expect(within(rows()[1] as HTMLElement).getByRole("checkbox")).toBeInTheDocument();
+  });
+
+  it("says in the list that a question waits, and what isn't one", async () => {
+    const api = await batchApi();
+    const real = api.courseCalendar;
+    api.courseCalendar = vi.fn(async (id) => {
+      const view = await real(id);
+      const asked: DateKind = id === FITTED ? "first_class" : "final_exam";
+      const proposals = view.proposals.map((p) => {
+        const [first, ...others] = p.dates;
+        if (!first) return p;
+        const other = { date: "2026-12-16", label: "", evidence: [] };
+        const dates = [{ ...first, kind: asked, alternatives: [other] }, ...others];
+        // Materials that agree on when the exams end: their first day is no question either.
+        const exams = dates.map((d) =>
+          d.kind === "exam_period" ? { ...d, alternatives: [{ ...d, date: d.end ?? d.date }] } : d,
+        );
+        return { ...p, passing: false, dates: id === FITTED ? dates : exams };
+      });
+      return { ...view, proposals };
+    });
+    const { rows } = await readAll(api);
+    const [open, exam] = rows().map((row) => within(row)) as [Row, Row];
+    const question = "The materials give different dates: there is a question to answer.";
+    expect(await open.findByText(question)).toBeInTheDocument();
+    expect(
+      await exam.findByText(/^Final exam: The materials give different dates for this, so /),
+    ).toBeInTheDocument();
+    expect(
+      exam.getByText(/^Exam period: The materials give different first days for this, and /),
+    ).toBeInTheDocument();
+    expect(exam.queryByText(question)).toBeNull();
+  });
+
   it.each([
     ["is replaced", { id: 9001 }],
     ["stops passing", { passing: false }],
   ])("leaves out a ticked proposal that %s while the list is open", async (_, change) => {
-    const api = await mockApi();
+    const api = await batchApi();
     const accepted = vi.spyOn(api, "acceptPassingProposals");
     const { user, region, rows, queryClient } = await readAll(api);
     const [first, second] = rows() as [HTMLElement, HTMLElement];
@@ -432,11 +651,10 @@ describe("Read syllabi for N courses", () => {
     const button = within(region).getByRole("button", { name: "Accept the ticked ones" });
     expect(button).not.toHaveAttribute("aria-disabled");
 
-    const changed = (await api.syllabusReadingOffers())[0]?.course_id;
     const real = api.courseCalendar;
     api.courseCalendar = vi.fn(async (id) => {
       const view = await real(id);
-      if (id !== changed) return view;
+      if (id !== FITTED) return view;
       return { ...view, proposals: view.proposals.map((p) => ({ ...p, ...change })) };
     });
     await act(() => queryClient.invalidateQueries());
@@ -455,7 +673,7 @@ describe("Read syllabi for N courses", () => {
   });
 
   it("stops the rest when asked", async () => {
-    const api = await mockApi();
+    const api = await batchApi();
     const offers = await api.syllabusReadingOffers();
     const real = api.readCourseCalendars;
     let release = () => {};
@@ -482,7 +700,7 @@ describe("Read syllabi for N courses", () => {
   });
 
   it("isn't stopped by one course whose own reading was", async () => {
-    const api = await mockApi();
+    const api = await batchApi();
     const offers = await api.syllabusReadingOffers();
     const real = api.readCourseCalendars;
     // Its AI access goes off while it is read: only its own reading ends.
@@ -516,7 +734,7 @@ describe("Read syllabi for N courses", () => {
   });
 
   it("is stopped when the last course's reading is the one stopped", async () => {
-    const api = await mockApi();
+    const api = await batchApi();
     const real = api.readCourseCalendars;
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -537,7 +755,7 @@ describe("Read syllabi for N courses", () => {
   });
 
   it("goes on past a course whose answer changed as it was started, and says so", async () => {
-    const api = await mockApi();
+    const api = await batchApi();
     const offers = await api.syllabusReadingOffers();
     const real = api.readCourseCalendars;
     // Taken back elsewhere after the card was shown: the gate holds it.
@@ -562,7 +780,7 @@ describe("Read syllabi for N courses", () => {
   });
 
   it("says when the batch itself failed", async () => {
-    const api = await mockApi();
+    const api = await batchApi();
     api.readCourseCalendars = vi.fn(async (ids, _batchId, _options, onEvent) => {
       const course = ids[0] as string;
       onEvent({ type: "course_started", course_id: course, index: 0, total: ids.length });
@@ -574,5 +792,364 @@ describe("Read syllabi for N courses", () => {
     await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
     await user.click(read);
     expect(await within(region).findByText("The syllabi couldn't be read")).toBeInTheDocument();
+    expect(within(region).getByRole("alert")).toHaveTextContent("Something unexpected went wrong.");
+
+    // Back to what it offers.
+    within(region).getByRole("button", { name: "Start over" }).focus();
+    await user.keyboard("{Enter}");
+    expect(within(region).queryByRole("alert")).toBeNull();
+    expect(within(region).getByRole("heading", { name: "Read syllabi with AI" })).toHaveFocus();
+    expect(
+      await within(region).findByRole("button", { name: /^Read syllabi for/ }),
+    ).toBeInTheDocument();
+  });
+
+  /** Reads both courses with these ends instead of the mock's own. */
+  async function ended(...ends: Partial<CalendarRunOutcome>[]) {
+    const api = await batchApi();
+    api.readCourseCalendars = vi.fn(async (ids: string[]) =>
+      ids.map((course_id, i) => ({ course_id, passing: false, ...ends[i] })),
+    );
+    const { user } = renderRoute("/courses", { api });
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    const read = await within(region).findByRole("button", { name: /^Read syllabi for/ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    await user.click(read);
+    await within(region).findByRole("button", { name: "Done" });
+    return { region, said: rowsOf(region).map((row) => row.querySelector("p")?.textContent) };
+  }
+
+  it("says once why a batch ended early, and which courses it didn't try", async () => {
+    const { region, said } = await ended(
+      { error: "model", model_error: "auth_rejected" },
+      { not_tried: true },
+    );
+    // The first one was tried.
+    expect(
+      within(region).getByText(
+        "Ended early. 0 courses have dates to check; not every course was tried.",
+      ),
+    ).toBeInTheDocument();
+    const { modelError } = en;
+    expect(within(region).getAllByText(modelError.auth_rejected)).toHaveLength(1);
+    expect(said).toEqual(["Couldn't be read", "Not tried"]);
+  });
+
+  it("says on each course why it wasn't read", async () => {
+    const { region, said } = await ended(
+      { error: "model", model_error: "rate_limited", retry_after_secs: 20 },
+      { error: "model", model_error: "bad_output" },
+    );
+    expect(within(region).getByText(/^Done: 0 courses have dates/)).toBeInTheDocument();
+    expect(said).toEqual([
+      "Couldn't be read. The provider is limiting requests. Try again in 20 s.",
+      expect.stringMatching(/^No dates found: /),
+    ]);
+  });
+
+  it("goes on while the student is on another page, and keeps its list and its ticks", async () => {
+    const api = await batchApi();
+    let finish = () => {};
+    const real = api.readCourseCalendars.bind(api);
+    const start = vi.fn<typeof real>(async (ids, batchId, options, onEvent) => {
+      onEvent({ type: "course_started", course_id: FITTED, index: 0, total: ids.length });
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return real(ids, batchId, options, onEvent);
+    });
+    api.readCourseCalendars = start;
+    const { user, router } = renderRoute(paths.courses, { api });
+    const card = async () =>
+      within(await screen.findByRole("region", { name: "Read syllabi with AI" }));
+    const read = await (await card()).findByRole("button", { name: /^Read syllabi for/ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    await user.click(read);
+
+    // The page of a course in it says so, instead of reading it a second time.
+    const timeline = async (courseId: string) => {
+      await act(() => router.navigate(`${paths.course(courseId)}?tab=timeline`));
+      return within(await screen.findByRole("region", { name: "Read with AI" }));
+    };
+    const one = await timeline(UNLABELLED);
+    expect(
+      one.getByText(/^This course is part of the reading you started on the Courses page\./),
+    ).toBeVisible();
+    expect(one.queryByRole("button", { name: "Read the syllabus with AI" })).toBeNull();
+    await user.click(one.getByRole("link", { name: "See how far it is" }));
+    expect((await card()).getByText(/^Reading 1 of 2 · DEM332/)).toBeInTheDocument();
+    expect((await card()).getByRole("button", { name: "Stop the rest" })).toBeInTheDocument();
+    expect((await card()).queryByRole("button", { name: /^Read syllabi for/ })).toBeNull();
+
+    await timeline(FITTED);
+    await act(async () => finish());
+    await act(() => router.navigate(paths.courses));
+    expect(await (await card()).findByText(/^Done: 2 courses/)).toBeInTheDocument();
+    await user.click((await (await card()).findAllByRole("checkbox"))[1] as HTMLElement);
+
+    // One is accepted and the other dismissed on its own page; the list knows it.
+    await timeline(FITTED);
+    await user.click(await screen.findByRole("button", { name: "Accept" }));
+    await screen.findByText("Dates accepted");
+    await act(() => router.navigate(paths.courses));
+    const list = async () => rowsOf(await screen.findByRole("region", { name: /^Read syllabi/ }));
+    await waitFor(async () =>
+      expect(within((await list())[0] as HTMLElement).getByText("Dates accepted")).toBeVisible(),
+    );
+    const second = within((await list())[1] as HTMLElement);
+    expect(await second.findByRole("checkbox")).toBeChecked();
+    await timeline(UNLABELLED);
+    await user.click(await screen.findByRole("button", { name: "Dismiss" }));
+    await act(() => router.navigate(paths.courses));
+    await waitFor(async () =>
+      expect(
+        within((await list())[1] as HTMLElement).getByText(/^These dates aren't waiting any more/),
+      ).toBeVisible(),
+    );
+    expect((await card()).queryByRole("checkbox")).toBeNull();
+    expect((await card()).queryByRole("button", { name: "Accept the ticked ones" })).toBeNull();
+    expect(start).toHaveBeenCalledTimes(1);
+
+    (await card()).getByRole("button", { name: "Done" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument(),
+    );
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  /** A promise that ends when it is told to. */
+  function gate() {
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { open: () => open(), opened };
+  }
+
+  /** Starts the batch from the Courses page, and opens the Timeline tab of its first course. */
+  async function startAndOpenFirst(api: Awaited<ReturnType<typeof mockApi>>) {
+    const opened = renderRoute(paths.courses, { api });
+    const { user, router } = opened;
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    const read = await within(region).findByRole("button", { name: /^Read syllabi for/ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    await user.click(read);
+    await act(() => router.navigate(`${paths.course(FITTED)}?tab=timeline`));
+    const section = within(await screen.findByRole("region", { name: "Read with AI" }));
+    return { ...opened, section };
+  }
+
+  const IN_BATCH = /^This course is part of the reading you started on the Courses page\./;
+
+  /** Each course of the batch is read once its gate is open. */
+  function gatedReadings(api: Awaited<ReturnType<typeof mockApi>>) {
+    const [first, second] = [gate(), gate()];
+    const real = api.readCourseCalendars.bind(api);
+    api.readCourseCalendars = async (ids, batchId, options, onEvent) => {
+      onEvent({ type: "course_started", course_id: FITTED, index: 0, total: ids.length });
+      await first.opened;
+      const [done] = await real([FITTED], batchId, options, onEvent);
+      onEvent({ type: "course_started", course_id: UNLABELLED, index: 1, total: ids.length });
+      await second.opened;
+      return [
+        done,
+        ...(await real([UNLABELLED], batchId, options, onEvent)),
+      ] as CalendarRunOutcome[];
+    };
+    return { first, second };
+  }
+
+  it("shows a course's dates on its open page before it offers the reading there again", async () => {
+    const api = await batchApi();
+    const { first, second } = gatedReadings(api);
+    const { router, section } = await startAndOpenFirst(api);
+    expect(section.getByText(IN_BATCH)).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Proposed dates" })).toBeNull();
+
+    // It is done, and the batch goes on with the second: what was found takes its time.
+    const calendar = api.courseCalendar.bind(api);
+    const shown = gate();
+    const asked = vi.fn(calendar).mockImplementation(async (id) => {
+      const view = await calendar(id);
+      await shown.opened;
+      return view;
+    });
+    api.courseCalendar = asked;
+    await act(async () => first.open());
+    await waitFor(() => expect(asked).toHaveBeenCalledWith(FITTED));
+    expect(section.getByText(IN_BATCH)).toBeVisible();
+    expect(section.queryByRole("button", { name: "Read the syllabus with AI" })).toBeNull();
+
+    await act(async () => shown.open());
+    const proposals = await screen.findByRole("region", { name: "Proposed dates" });
+    expect(within(proposals).getByText("Dates read from the syllabus by AI")).toBeInTheDocument();
+    await waitFor(() => expect(section.queryByText(IN_BATCH)).toBeNull());
+
+    // The batch still runs, and ends with both.
+    await act(() => router.navigate(paths.courses));
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    expect(within(region).getByText(/^Reading 2 of 2 · DEM240/)).toBeInTheDocument();
+    await act(async () => second.open());
+    expect(await within(region).findByText(/^Done: 2 courses/)).toBeInTheDocument();
+    expect(rowsOf(region)).toHaveLength(2);
+  });
+
+  it("doesn't offer the reading again while the dates it found can't be shown", async () => {
+    const api = await batchApi();
+    const { first, second } = gatedReadings(api);
+    const { queryClient, section } = await startAndOpenFirst(api);
+    const calendar = api.courseCalendar;
+    api.courseCalendar = async () => {
+      throw new ApiError("internal", "The store is busy.");
+    };
+    await act(async () => first.open());
+    const shown = () => queryClient.getQueryState(proposalKeys.courseCalendar(FITTED))?.status;
+    await waitFor(() => expect(shown()).toBe("error"));
+    await act(async () => {});
+    expect(section.getByText(IN_BATCH)).toBeVisible();
+    expect(section.queryByRole("button", { name: "Read the syllabus with AI" })).toBeNull();
+
+    // The end of the batch asks for them once more.
+    api.courseCalendar = calendar;
+    await act(async () => second.open());
+    expect(await screen.findByRole("region", { name: "Proposed dates" })).toBeInTheDocument();
+    await waitFor(() => expect(section.queryByText(IN_BATCH)).toBeNull());
+  });
+
+  it("gives a late answer to no later batch, and keeps what a stopped one had read", async () => {
+    const api = await batchApi();
+    const [done, failed, stopped] = [gate(), gate(), gate()];
+    const runs: string[] = [];
+    api.readCourseCalendars = async (ids, batchId, _options, onEvent) => {
+      const again = runs.push(batchId) > 1;
+      onEvent({ type: "course_started", course_id: FITTED, index: 0, total: ids.length });
+      await (again ? stopped : done).opened;
+      onEvent({ type: "course_finished", outcome: { course_id: FITTED, passing: false } });
+      if (again) throw new ApiError("cancelled", "Stopped");
+      await failed.opened;
+      throw new ApiError("internal", "The store is busy.");
+    };
+    const { user, router } = await startAndOpenFirst(api);
+    // What the page asks for when its course is done comes after that batch has failed.
+    const calendar = api.courseCalendar.bind(api);
+    const shown = gate();
+    const asked = vi.fn(async (id: string) => {
+      await shown.opened;
+      return calendar(id);
+    });
+    api.courseCalendar = asked;
+    await act(async () => done.open());
+    await waitFor(() => expect(asked).toHaveBeenCalledWith(FITTED));
+    await act(() => router.navigate(paths.courses));
+    await act(async () => failed.open());
+    const region = within(await screen.findByRole("region", { name: "Read syllabi with AI" }));
+    await user.click(await region.findByRole("button", { name: "Start over" }));
+    const read = await region.findByRole("button", { name: /^Read syllabi for/ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    await user.click(read);
+    expect(runs).toHaveLength(2);
+    await act(async () => shown.open());
+    const batch = () => useCalendarReadings.getState().batch;
+    expect(batch()).toMatchObject({ phase: "running", id: runs[1], outcomes: [] });
+
+    await act(async () => stopped.open());
+    expect(await region.findByText(/^Stopped\./)).toBeInTheDocument();
+    expect(batch()).toMatchObject({ phase: "finished", outcomes: [{ course_id: FITTED }] });
+  });
+
+  it("forgets how an earlier reading of a course ended once the batch reads it", async () => {
+    const api = await batchApi();
+    const single = gate();
+    api.readCourseCalendar = async () => {
+      await single.opened;
+      throw new ApiError("model", "Too late.", { model_error: "timeout" });
+    };
+    const { user, section, router } = await openReading(FITTED, api);
+    await user.click(within(section).getByRole("button", { name: "Read the syllabus with AI" }));
+    // It fails while the student is elsewhere.
+    await act(() => router.navigate(paths.courses));
+    await act(async () => single.open());
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    const read = await within(region).findByRole("button", { name: "Read syllabi for 2 courses" });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    expect(useCalendarReadings.getState().single[FITTED]?.phase).toBe("failed");
+    await user.click(read);
+    await within(region).findByText(/^Done: 2 courses/);
+
+    await act(() => router.navigate(`${paths.course(FITTED)}?tab=timeline`));
+    const page = within(await screen.findByRole("region", { name: "Read with AI" }));
+    expect(await screen.findByRole("region", { name: "Proposed dates" })).toBeInTheDocument();
+    expect(page.queryByRole("alert")).toBeNull();
+    expect(page.queryByText("The syllabus couldn't be read")).toBeNull();
+  });
+
+  it("still lists a course that was removed meanwhile, and accepts the others", async () => {
+    const api = await batchApi();
+    const { user, queryClient, region, rows } = await readAll(api);
+    for (const box of await within(region).findAllByRole("checkbox")) await user.click(box);
+    const real = api.courseCalendar.bind(api);
+    const gone = new ApiError("not_found", "No such course.");
+    const courses = await api.listCourses();
+    api.courseCalendar = async (id) => {
+      if (id === FITTED) throw gone;
+      return real(id);
+    };
+    api.listCourses = async () => courses.filter((c) => c.course.id !== FITTED);
+    const accepted = vi.spyOn(api, "acceptPassingProposals");
+    await act(() => queryClient.invalidateQueries());
+
+    const first = rows()[0] as HTMLElement;
+    expect(await within(first).findByText("This course was removed.")).toBeInTheDocument();
+    expect(first).toHaveTextContent(/^DEM332/);
+    expect(within(first).queryByRole("link")).toBeNull();
+    expect(within(first).queryByRole("checkbox")).toBeNull();
+    await user.click(within(region).getByRole("button", { name: "Accept the ticked ones" }));
+    expect(await within(region).findByText("Dates accepted for 1 course.")).toBeInTheDocument();
+    expect(accepted.mock.calls.map(([ids]) => ids.length)).toEqual([1]);
+  });
+
+  it("says that a course without dates was removed, too", async () => {
+    const api = await batchApi();
+    const read = api.readCourseCalendars.bind(api);
+    api.readCourseCalendars = async (...args) =>
+      (await read(...args)).map((o) =>
+        o.course_id === FITTED ? { ...o, proposal_id: null, error: "cancelled" as const } : o,
+      );
+    const { queryClient, rows } = await readAll(api);
+    const first = within(rows()[0] as HTMLElement);
+    expect(first.getByRole("link", { name: /^DEM332/ })).toBeInTheDocument();
+    const courses = await api.listCourses();
+    api.listCourses = async () => courses.filter((c) => c.course.id !== FITTED);
+    await act(() => queryClient.invalidateQueries());
+    expect(await first.findByText("This course was removed.")).toBeInTheDocument();
+    expect(first.queryByRole("link")).toBeNull();
+  });
+
+  it("doesn't take a course's dates from before the batch for what became of them", async () => {
+    const api = await batchApi();
+    const { user, router } = renderRoute(`${paths.course(FITTED)}?tab=timeline`, { api });
+    await screen.findByRole("region", { name: "Read with AI" });
+    await act(() => router.navigate(paths.courses));
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    const read = await within(region).findByRole("button", { name: /^Read syllabi for/ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    // What the course says now takes its time.
+    api.courseCalendar = () => new Promise(() => {});
+    await user.click(read);
+    await within(region).findByText(/^Done:/);
+    const found = "Dates found. Compare them with your outline.";
+    expect(within(rowsOf(region)[0] as HTMLElement).getByText(found)).toBeInTheDocument();
+  });
+
+  it("keeps the dates in its list when the computer's clock is set back", async () => {
+    const api = await batchApi();
+    const { queryClient, region } = await readAll(api);
+    expect(await within(region).findAllByRole("checkbox")).toHaveLength(2);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now - 3_600_000);
+    await act(() => queryClient.invalidateQueries());
+    clock.mockRestore();
+    expect(within(region).getAllByRole("checkbox")).toHaveLength(2);
   });
 });

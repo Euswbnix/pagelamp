@@ -4,7 +4,7 @@ import type { PageLampApi } from "@/api/client";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
 import { addDays } from "@/api/mock/calendar";
-import type { CourseDatesInput, TermResolution } from "@/api/types";
+import type { CourseDatesInput, EvidenceItem, TermResolution } from "@/api/types";
 import i18n from "@/i18n";
 import { keepLegacyDates } from "@/test/legacyDates";
 import { openCourse } from "../testing";
@@ -60,6 +60,35 @@ describe("course dates form v2", () => {
     });
     expect(await screen.findByText("Saved, and used in 1 other course")).toBeInTheDocument();
     expect(f.getByRole("button", { name: "Clear my dates" })).toBeInTheDocument();
+  });
+
+  it("refuses two breaks in one week, and says which rule that is", async () => {
+    const { user, api, form } = await openForm(UNLABELLED, "uoft-fall");
+    const setDates = vi.spyOn(api, "setCourseDates");
+    const f = within(form);
+    await user.type(f.getByLabelText("First day of classes"), "2026-09-08");
+    await user.type(f.getByLabelText("Last day of classes (optional)"), "2026-12-08");
+    const addBreak = async (index: number, start: string, end: string) => {
+      await user.click(f.getByRole("button", { name: "Add a break" }));
+      const row = within(f.getByRole("group", { name: `Break ${index}` }));
+      await user.type(row.getByLabelText("First day"), start);
+      await user.type(row.getByLabelText("Last day"), end);
+      return row;
+    };
+    const first = await addBreak(1, "2026-10-14", "2026-10-16");
+    await addBreak(2, "2026-10-12", "2026-10-16");
+    await user.click(f.getByRole("button", { name: "Save dates" }));
+    expect(
+      f.getByText("Two of these breaks share a day. Change one of them, or make them one break."),
+    ).toBeInTheDocument();
+    expect(setDates).not.toHaveBeenCalled();
+
+    // A holiday in the reading week is one of its own.
+    await user.clear(first.getByLabelText("First day"));
+    await user.type(first.getByLabelText("First day"), "2026-10-16");
+    await user.click(f.getByRole("button", { name: "Save dates" }));
+    expect(await screen.findByText(/^Saved/)).toBeInTheDocument();
+    expect(setDates).toHaveBeenCalledTimes(1);
   });
 
   it("refuses dates out of order before saving", async () => {
@@ -363,6 +392,41 @@ describe("course dates form v2 — a calendar PageLamp isn't sure about", () => 
     await waitFor(() => expect(saveButton()).toHaveAttribute("aria-disabled", "true"));
   });
 
+  it("lets a calendar without a break be saved as it is, where the school has one", async () => {
+    const api = fallTerm();
+    await api.setCourseDates(FITTED, { ...CALENDAR, breaks: [] });
+    const BREAKS_UNKNOWN = /^PageLamp found no break in your materials/;
+    const overview = api.courseOverview;
+    const save = api.setCourseDates;
+    let saved = false;
+    api.setCourseDates = vi.fn(async (id, dates) => {
+      saved = true;
+      return save(id, dates);
+    });
+    api.courseOverview = vi.fn(async (id) => {
+      const real = await overview(id);
+      if (id !== FITTED || saved) return real;
+      const unknown: EvidenceItem = { code: "breaks_unknown", params: [] };
+      const evidence_items = [...real.timeline.evidence_items, unknown];
+      return { ...real, timeline: { ...real.timeline, evidence_items } };
+    });
+    const { user, form } = await openOver(api, FITTED);
+    expect(within(form).getByText(BREAKS_UNKNOWN)).toBeInTheDocument();
+    expect(within(form).queryByText(IN_DOUBT)).toBeNull();
+    for (const box of within(await others()).getAllByRole("checkbox", { checked: true })) {
+      await user.click(box);
+    }
+    expect(saveButton()).toHaveAttribute("aria-disabled", "false");
+    await user.click(saveButton());
+    await screen.findByText("Course dates saved");
+    expect(api.setCourseDates).toHaveBeenCalledWith(
+      FITTED,
+      expect.objectContaining({ breaks: [] }),
+    );
+    await waitFor(() => expect(screen.queryByText(BREAKS_UNKNOWN)).toBeNull());
+    await waitFor(() => expect(saveButton()).toHaveAttribute("aria-disabled", "true"));
+  });
+
   it("asks nothing about a copy of a calendar nobody doubts", async () => {
     const api = fallTerm();
     await api.setCourseDates(FITTED, CALENDAR);
@@ -523,6 +587,28 @@ describe("course dates form v2 — also use these dates in", () => {
     await user.click(saveButton());
     expect(await screen.findByText("Saved, and used in 1 other course")).toBeInTheDocument();
     expect((await termOf(api, UNLABELLED)).teaching[0]?.first_class).toBe("2026-09-08");
+  });
+
+  it("offers no other course where these dates start later than the term, and says so", async () => {
+    const api = fallTerm();
+    await api.setCourseDates(FITTED, {
+      ...CALENDAR,
+      first_class: "2026-09-21",
+      first_week_number: 3,
+    });
+    const apply = vi.spyOn(api, "applyCourseDatesTo");
+    const { user, form } = await openOver(api, FITTED);
+    expect(
+      await within(form).findByText(
+        "These dates start later than the term, so they stay in this course.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Also use these dates in" })).toBeNull();
+    // They are saved here as any others.
+    await user.clear(within(form).getByLabelText("End of exams (optional)"));
+    await user.click(saveButton());
+    expect(await screen.findByText("Course dates saved")).toBeInTheDocument();
+    expect(apply).not.toHaveBeenCalled();
   });
 
   it("replaces a copied calendar when ticked, and Undo puts it back by what the copy said", async () => {
@@ -751,7 +837,7 @@ describe("course dates form v2 — Week 0", () => {
     const setDates = vi.spyOn(api, "setCourseDates");
     await user.clear(within(form).getByLabelText("End of exams (optional)"));
     await user.click(saveButton());
-    await screen.findByText(/^Saved, and used in/);
+    await screen.findByText("Course dates saved");
     expect(setDates).toHaveBeenCalledWith(FITTED, {
       ...CALENDAR,
       first_week_number: 3,
@@ -759,13 +845,68 @@ describe("course dates form v2 — Week 0", () => {
     });
   });
 
+  it("moves that number with the first day, down to week 1", async () => {
+    const api = fallTerm();
+    // Joined late: the posts call the first week week 3.
+    const late = { ...CALENDAR, first_class: "2026-09-21", first_week_number: 3 };
+    await api.setCourseDates(FITTED, late);
+    const { user, form } = await openOver(api, FITTED);
+    const setDates = vi.spyOn(api, "setCourseDates").mockRejectedValue(new ApiError("busy", ""));
+    const first = within(form).getByLabelText("First day of classes");
+    const numbers: Record<string, number> = {
+      "2026-09-08": 1, // the week of the 7th is two weeks earlier
+      "2026-08-31": 1, // never below it
+      "2026-09-18": 2,
+      "2026-09-19": 3, // a Saturday counts for the next Monday
+      "2026-09-25": 3,
+      "2026-09-28": 4,
+      "2026-09-21": 3, // back as it came
+    };
+    for (const [day, number] of Object.entries(numbers)) {
+      await user.clear(first);
+      await user.type(first, day);
+      await user.type(within(form).getByLabelText("End of exams (optional)"), "2026-12-21");
+      await user.click(saveButton());
+      expect(setDates, day).toHaveBeenLastCalledWith(
+        FITTED,
+        expect.objectContaining({ first_class: day, first_week_number: number }),
+      );
+      await waitFor(() => expect(saveButton()).toHaveAttribute("aria-disabled", "false"));
+    }
+  });
+
+  it("moves it for a proposal's dates too", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar;
+    const [proposal] = (await real(FITTED)).proposals;
+    const [part] = proposal?.calendar.segments ?? [];
+    if (!proposal || !part) throw new Error("no proposal");
+    const calendar = {
+      ...proposal.calendar,
+      segments: [{ ...part, first_class: "2026-09-15", first_week_number: 2 }],
+    };
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      return id === FITTED ? { ...view, proposals: [{ ...proposal, calendar }] } : view;
+    });
+    const { user } = await openCourse(FITTED, { query: "tab=timeline", api });
+    await user.click(await screen.findByRole("button", { name: "Edit…" }));
+    const edited = within(screen.getByRole("form", { name: "Edit the proposed dates" }));
+    const first = edited.getByLabelText("First day of classes");
+    await user.clear(first);
+    await user.type(first, "2026-09-08");
+    const save = vi.spyOn(api, "saveProposalDates");
+    await user.click(edited.getByRole("button", { name: "Accept these dates" }));
+    expect(save.mock.calls[0]?.[1]).toMatchObject({
+      first_class: "2026-09-08",
+      first_week_number: 1,
+    });
+  });
+
   it("goes back to that number when Week 0 is ticked and unticked", async () => {
     const api = fallTerm();
     await api.setCourseDates(FITTED, { ...CALENDAR, first_week_number: 3 });
     const { user } = await openOver(api, FITTED);
-    for (const box of within(await others()).getAllByRole("checkbox", { checked: true })) {
-      await user.click(box);
-    }
     await user.click(screen.getByRole("button", { name: "More options" }));
     await user.click(weekZero() as HTMLElement);
     expect(saveButton()).toHaveAttribute("aria-disabled", "false");

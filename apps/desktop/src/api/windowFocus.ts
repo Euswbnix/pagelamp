@@ -2,7 +2,7 @@ import { matchQuery, type QueryKey, useQueryClient } from "@tanstack/react-query
 import { useEffect } from "react";
 import { aiKeys } from "./ai-queries";
 import { useApi } from "./context";
-import { queryKeys } from "./queries";
+import { queryKeys, removingCourses } from "./queries";
 
 /**
  * Of the AI setup, what isn't asked again by itself: Codex, and the model servers on this
@@ -11,10 +11,11 @@ import { queryKeys } from "./queries";
 const ASKED_ON_PURPOSE: readonly QueryKey[] = [aiKeys.codex(), aiKeys.localServers()];
 
 /**
- * The AI app saves study plans (and the CLI may sync, choose another model or answer for a
- * course) while PageLamp's window is in the background, so refresh what they change when the
- * student comes back to the window. Queries refetch only if something shows them. Mount once, in
- * the app shell.
+ * The AI app saves study plans (and the CLI may sync, remove or restore courses, choose another
+ * model or answer for a course, set its dates or decide about the dates proposed for it) while
+ * PageLamp's window is in the background, and the student may have looked into a download folder,
+ * so refresh what that changes when the student comes back to the window. Queries refetch only if
+ * something shows them. Mount once, in the app shell.
  */
 export function useRefreshOnWindowFocus() {
   const api = useApi();
@@ -22,7 +23,29 @@ export function useRefreshOnWindowFocus() {
   useEffect(
     () =>
       api.onWindowFocus(() => {
-        for (const queryKey of [queryKeys.studyPlan(), queryKeys.courses(), queryKeys.status()]) {
+        // A removal refreshes everything when it ends. Before that, the page that asked for it
+        // would find its course gone, and take the dialog with it.
+        if (client.isMutating({ mutationKey: removingCourses }) > 0) return;
+        for (const queryKey of [
+          queryKeys.studyPlan(),
+          queryKeys.courses(),
+          queryKeys.status(),
+          queryKeys.lifecycleSummary(),
+          queryKeys.removedCourses(),
+          // Every window of deadlines, every open course with its weeks, and both questions
+          // before a removal, which count the files on disk.
+          [...queryKeys.all, "deadlines"],
+          [...queryKeys.all, "course"],
+          [...queryKeys.all, "removal-preview"],
+          ["source-removal-preview"],
+          // Every open course's calendar with its proposals, what accepting one with the answers
+          // given would change, the courses to read syllabi for, and the courses a course's dates
+          // also serve.
+          [...queryKeys.all, "course-calendar"],
+          [...queryKeys.all, "calendar-preview"],
+          [...queryKeys.all, "syllabus-offers"],
+          [...queryKeys.all, "session-courses"],
+        ]) {
           void client.invalidateQueries({ queryKey });
         }
         // A status that no screen shows now is dropped, not kept as an old one: Settings would

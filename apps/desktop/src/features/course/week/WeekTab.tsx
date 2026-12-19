@@ -16,7 +16,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { outsideWeekViews } from "@/lib/phase";
+import { folderNotFound, hasNoFolder, outsideWeekViews } from "@/lib/phase";
 import { paths } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { NotReadSection } from "../notRead/NotReadSection";
@@ -129,7 +129,9 @@ function WeekView({
             noCurrentWeek === "inactive" ||
             noCurrentWeek === "upcoming" ? (
               <>
-                {t(`week.note.no_current_week.${noCurrentWeek}`)}
+                {t(
+                  `week.note.no_current_week.${folderNotFound(lifecycle) ? "folder_not_found" : noCurrentWeek}`,
+                )}
                 {/* Only when there is a week to pick: a site with no week-numbered material has none. */}
                 {data.available_weeks.length > 0 ? (
                   <> {t("week.note.no_current_week.pick_week")}</>
@@ -159,7 +161,12 @@ function WeekView({
           hidden={data.course.hidden}
         />
       ) : (
-        <EmptyWeek week={week} pending={pending} />
+        <EmptyWeek
+          week={week}
+          pending={pending}
+          // (Without a current week the note above says it. Other notes don't.)
+          noFolder={noCurrentWeek === null && hasNoFolder(lifecycle)}
+        />
       )}
     </div>
   );
@@ -188,7 +195,15 @@ function ModuleList({ modules }: { modules: WeekMaterials["modules"] }) {
   );
 }
 
-function EmptyWeek({ week, pending }: { week: number | null; pending: boolean }) {
+function EmptyWeek({
+  week,
+  pending,
+  noFolder,
+}: {
+  week: number | null;
+  pending: boolean;
+  noFolder: boolean;
+}) {
   const { t } = useTranslation("course");
   return (
     <Empty className="border">
@@ -206,7 +221,11 @@ function EmptyWeek({ week, pending }: { week: number | null; pending: boolean })
               : t("week.empty.titleRecent")}
         </EmptyTitle>
         <EmptyDescription>
-          {pending ? t("week.pending.description") : t("week.empty.description")}
+          {noFolder
+            ? t("week.note.no_current_week.folder_not_found")
+            : pending
+              ? t("week.pending.description")
+              : t("week.empty.description")}
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>

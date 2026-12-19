@@ -17,9 +17,23 @@
 //!   still see them. Hidden files/dirs (".*") and `course.toml/json` are skipped.
 //! - ids are derived from the path relative to root, so renaming the root folder is harmless:
 //!   course `<source>/course/<dir>`, module `<source>/module/<dir>/<subdir>`, material
-//!   `<source>/file/<dir>/<relative path with '/'>`.
+//!   `<source>/file/<dir>/<relative path with '/'>`. (`<dir>` as it was first spelt: a change of
+//!   letter case keeps the ids.)
 //! - A folder that cannot be read never causes pruning (warning instead).
-//! - Symlinks are not followed.
+//! - Symlinks are not followed. One directly in the root that leads to a folder, or nowhere, is
+//!   named in a warning.
+//!
+//! What a missing course folder means (`course_folders`; calendar design §5.1):
+//! - A course in which the student set anything is never deleted: its row stays, with
+//!   `enrollment_active = false`, without modules and materials, until its folder is back, the
+//!   student removes it, or nothing the student set is left. Other courses are pruned.
+//! - A root without any course folder, or with an entry that can't be judged, changes nothing.
+//! - One course gone, one folder new, clearly the same course: the course gets the new name and
+//!   ids, and keeps what the student set. Nothing else is guessed.
+//! - A course to which files move from one the AI app may not read is closed to it (`ai_access`
+//!   off) before any of their text is stored; a new folder also by a copy of such a file.
+//!
+//! Each of these is said in the sync's warnings.
 //!
 //! ## iCal source (`ical:<id>`)
 //! The feed URL (e.g. Canvas Calendar → "Calendar Feed") is a secret stored in the keychain.
@@ -30,10 +44,15 @@
 //!   to set course_id; strip the bracket from the title. The bracket text is kept as
 //!   `course_hint`, so events of a course synced later still get linked
 //!   (`Store::relink_events`, run by the App after every folder/Canvas sync).
-//! - kind: summary/description mentioning assignment/due → AssignmentDue; quiz → QuizDue;
-//!   exam/midterm/final → Exam; else ClassEvent. All-day events: due_at = end of that day in
-//!   the local timezone converted to UTC.
-//! - Canvas assignment events are all-day-less instants where DTSTART == DTEND: treat as due_at.
+//! - kind (`pagelamp_core::calendar_entry`): a title that names an assignment or says due →
+//!   AssignmentDue; a quiz or a test → QuizDue; an exam, a midterm or a final → Exam; but not one
+//!   that is only about it ("Midterm break", "Lecture 7: Hypothesis test"). Otherwise Canvas's UID
+//!   says it ("event-assignment-12" → AssignmentDue, "event-calendar-event-12" → ClassEvent), and
+//!   in another calendar a bracket that names no course, or the description of an entry without a
+//!   length, by the same words; else ClassEvent. All-day events: due_at = end of that day in the
+//!   local timezone converted to UTC.
+//! - An entry ends at its DTEND or after its DURATION. Canvas assignment events are all-day-less
+//!   instants where DTSTART == DTEND: treat as due_at.
 //! - Times with a TZID are converted with the IANA time zone database; floating times and
 //!   unknown TZIDs are read as local time. RRULEs are not expanded (first occurrence only).
 //! - id = `<source>/event/<UID>` (+ `#<RECURRENCE-ID>` for overrides; fallback: hash of
@@ -42,6 +61,7 @@
 //! Offline fallback: if the fetch fails, keep existing events and return an error so the
 //! caller records `last_error`.
 
+mod course_folders;
 mod folder;
 mod ical;
 
@@ -71,8 +91,9 @@ pub struct IcalSyncReport {
 }
 
 /// Sync a course-folder root into the store under `source_id` (row must exist).
-/// Prunes courses/materials that disappeared from disk. `default_term_start` is the
-/// source-level fallback (`config.term_start`) for courses without their own course.toml/json.
+/// Prunes materials that disappeared from disk, and courses as the crate docs say (never one in
+/// which the student set anything). `default_term_start` is the source-level fallback
+/// (`config.term_start`) for courses without their own course.toml/json.
 /// Files are read with `extractor` (`ingest::Extractor`; one per sync).
 ///
 /// Blocking (walks the disk, extracts text): async callers run it inside `spawn_blocking`

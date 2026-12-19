@@ -1,18 +1,23 @@
 import { useTranslation } from "react-i18next";
-import type { CalendarProposal } from "@/api/types";
+import type { CalendarProposal, DateSpan } from "@/api/types";
 import { formatIsoDay } from "@/lib/format";
 import { useWeekAfter } from "./weekAfter";
 
 /**
- * What to compare with the outline before a proposal is accepted: each part's first and last
- * class with their weekdays, the breaks, and the week today would be.
+ * What to compare with the outline before a proposal is accepted: every date that accepting puts
+ * in force (each part's first and last class with their weekdays, the breaks, the exams), and the
+ * week today would be.
  */
 export function FoundDates({ id, proposal }: { id: string; proposal: CalendarProposal }) {
   const { t, i18n } = useTranslation("proposals");
   const { t: tcal } = useTranslation("calendar");
-  const week = useWeekAfter(proposal);
+  const week = useWeekAfter()(proposal);
   const day = (iso: string) => formatIsoDay(iso, i18n.language);
-  const { segments, breaks } = proposal.calendar;
+  const days = (span: { start: string; end: string }) =>
+    span.start === span.end
+      ? day(span.start)
+      : t("card.span", { start: day(span.start), end: day(span.end) });
+  const { segments, breaks, exam_period, final_exam_on } = proposal.calendar;
   const part = (kind: string, index: number) => (index > 0 ? t("card.secondPart", { kind }) : kind);
   const lines = segments.flatMap((segment, index) => [
     { name: part(t("batch.dates.first"), index), text: day(segment.first_class) },
@@ -21,14 +26,18 @@ export function FoundDates({ id, proposal }: { id: string; proposal: CalendarPro
       text: segment.last_class ? day(segment.last_class) : t("batch.dates.unknown"),
     },
   ]);
+  const isSchools = (span: DateSpan) =>
+    proposal.dates.some(
+      (d) => d.from_institution && d.date === span.start && (d.end ?? d.date) === span.end,
+    );
   const off = breaks.map(({ span, kind, numbered }) => {
-    const days = { start: day(span.start), end: day(span.end) };
+    const text = t(numbered ? "batch.dates.breakNumbered" : "batch.dates.break", {
+      kind: tcal(`breakKind.${kind}`),
+      days: days(span),
+    });
     return {
       key: `${span.start}-${span.end}`,
-      text: t(numbered ? "batch.dates.breakNumbered" : "batch.dates.break", {
-        kind: tcal(`breakKind.${kind}`),
-        days: span.start === span.end ? days.start : t("card.span", days),
-      }),
+      text: isSchools(span) ? t("batch.dates.fromSchool", { text }) : text,
     };
   });
   return (
@@ -49,6 +58,10 @@ export function FoundDates({ id, proposal }: { id: string; proposal: CalendarPro
           t("batch.dates.noBreaks")
         )}
       </Line>
+      <Line name={t("batch.dates.exams")}>
+        {exam_period ? days(exam_period) : t("batch.dates.unknown")}
+      </Line>
+      {final_exam_on ? <Line name={t("batch.dates.finalExam")}>{day(final_exam_on)}</Line> : null}
       <Line name={t("batch.dates.today")}>{week}</Line>
     </dl>
   );

@@ -38,7 +38,7 @@ use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::assemble::SEGMENT_GAP_DAYS;
+use super::assemble::{LONG_BREAK_WEEKDAYS, SEGMENT_GAP_DAYS, weekdays};
 use super::extraction::{CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, WeekKind};
 use super::forms;
 use super::scan::{break_phrase, stated_terms};
@@ -1052,9 +1052,19 @@ impl CheckedRow<'_> {
     fn breaks_in_week(&self, date: NaiveDate, found: &Found) -> Vec<ValidDate> {
         let monday = Self::monday(date, found);
         let quote = &self.row.quote;
-        let label = break_phrase(quote).or_else(|| wording::break_week(quote));
+        let (name, phrase) = (wording::break_week(quote), break_phrase(quote));
         let days = self.days_off.iter().filter_map(|off| {
             let (date, end) = off.day.placed(monday)?;
+            // A week off keeps its name: "No classes (reading week)". One day of it has none.
+            let start = date;
+            let is_long = weekdays(DateSpan {
+                start,
+                end: end.unwrap_or(date),
+            }) >= LONG_BREAK_WEEKDAYS;
+            let label = match is_long {
+                true => name.or(phrase),
+                false => phrase.or(name),
+            };
             Some(ValidDate {
                 kind: ClaimKind::Break,
                 date,
@@ -1192,13 +1202,18 @@ fn check_row<'a>(
     })
 }
 
-/// The nearest line before `row` that heads a week column: it starts with the word for week
-/// and has no number ("Week | Topic | Date", "Week  Date", "周次").
-fn week_header_before(source: &SourceMaterial, row: &str) -> Option<String> {
+/// Whether a line heads a week column: it starts with the word for week and has no number ("Week |
+/// Topic | Date", "Week  Date", "周次").
+pub(super) fn heads_week_column(line: &str) -> bool {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^[\s|*#_]*(?:(?:week|wk|semaine|sem)(?-u:\b)|[周週])[^\d]*$")
             .expect("valid regex")
     });
+    line.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(line)
+}
+
+/// The nearest line before `row` that heads a week column.
+fn week_header_before(source: &SourceMaterial, row: &str) -> Option<String> {
     let row_at = quote_position(&source.parts, row)?;
     let mut before = 0;
     let mut header = None;
@@ -1206,7 +1221,7 @@ fn week_header_before(source: &SourceMaterial, row: &str) -> Option<String> {
         if before >= row_at {
             break;
         }
-        if line.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(line) {
+        if heads_week_column(line) {
             header = Some(line.trim().to_string());
         }
         before += match_form(line)
@@ -2315,6 +2330,39 @@ mod tests {
             assert_eq!(found, Vec::from_iter(expected), "{quote}");
             assert_eq!(result.weeks.len(), usize::from(numbered), "{quote}");
             assert!(result.dropped.is_empty(), "{quote}");
+        }
+    }
+
+    #[test]
+    fn a_week_off_keeps_its_name_and_one_day_of_it_has_none() {
+        for (line, week, day, label) in [
+            (
+                "Week 8 | Oct 26–30 | No classes (term break)",
+                8,
+                "10-26",
+                "term break",
+            ),
+            (
+                "Week 8 | Oct 26 | No classes October 26–30 (term break)",
+                8,
+                "10-26",
+                "term break",
+            ),
+            (
+                "Week 10 | Nov 9 | No class on November 11 (fall break)",
+                10,
+                "11-09",
+                "No class",
+            ),
+        ] {
+            let result = validate(
+                &extraction(no_break_claims(), vec![break_row(week, day, line, "")]),
+                &with_schedule(line),
+                &context(),
+            );
+            let breaks = result.row_breaks.iter();
+            let found: Vec<_> = breaks.map(|b| (b.label.as_str(), b.date, b.end)).collect();
+            assert_eq!(found.first().map(|b| b.0), Some(label), "{line}");
         }
     }
 

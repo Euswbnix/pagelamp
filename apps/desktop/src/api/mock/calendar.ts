@@ -3,6 +3,8 @@
 // still taking this" and "These dates are right" behave plausibly in `pnpm dev:mock`. The real
 // rules live in pagelamp-core; nothing here is meant to match them beyond what the UI shows.
 
+import { breaksClash } from "@/lib/calendarInput";
+import { addDays, mondayOf, parseIso } from "@/lib/isoDate";
 import type { Confidence, CourseDatesInput, CourseTimeline } from "../generated";
 import type {
   CourseGroup,
@@ -12,6 +14,8 @@ import type {
   LifecycleState,
   TermResolution,
 } from "../types";
+
+export { addDays, mondayOf };
 
 export type CalendarFields = Pick<
   CourseTimeline,
@@ -37,26 +41,9 @@ export function isoOf(date: Date): string {
   return `${date.getFullYear()}-${m}-${d}`;
 }
 
-function parseIso(iso: string): Date {
-  const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
-  return new Date(y, m - 1, d);
-}
-
 /** Local calendar date `days` from `now`. */
 export function dayFrom(now: Date, days: number): string {
   return isoOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days));
-}
-
-export function addDays(iso: string, days: number): string {
-  const d = parseIso(iso);
-  return isoOf(new Date(d.getFullYear(), d.getMonth(), d.getDate() + days));
-}
-
-/** The Monday of the week containing `iso`. */
-export function mondayOf(iso: string): string {
-  const d = parseIso(iso);
-  const back = (d.getDay() + 6) % 7; // Monday = 0
-  return addDays(iso, -back);
 }
 
 /** The day teaching starts: the date itself, or the next Monday for a Saturday or Sunday. */
@@ -70,7 +57,7 @@ export function mondayFrom(now: Date, weeks: number): string {
   return addDays(mondayOf(isoOf(now)), weeks * 7);
 }
 
-function daysBetween(from: string, to: string): number {
+export function daysBetween(from: string, to: string): number {
   return Math.round((parseIso(to).getTime() - parseIso(from).getTime()) / DAY);
 }
 
@@ -244,7 +231,7 @@ export function withStudentDates(
         state: "ended",
         confidence: "high",
         since: addDays(end, 21),
-        evidence_items: [ev("exams_over", { date: addDays(end, 21) })],
+        evidence_items: [ev("classes_ended", { date: end })],
       }),
     };
   }
@@ -289,7 +276,10 @@ export function withoutStudentDates(
         phase_confidence: "low",
         term: resolution({ outer_frame: term.outer_frame, not_used: term.not_used }),
         evidence_items: synced.evidence_items.filter(
-          (item) => !["student_dates", "legacy_dates", "student_end_used"].includes(item.code),
+          (item) =>
+            !["student_dates", "legacy_dates", "student_end_used", "first_half_end"].includes(
+              item.code,
+            ),
         ),
       }),
     },
@@ -409,6 +399,8 @@ export function datesProblem(input: CourseDatesInput): string | null {
       "a break lies outside the course's dates",
     input.breaks.some((b) => daysBetween(b.start, b.end) + 1 > 35) &&
       "a break is longer than 5 weeks",
+    input.breaks.some((b, i) => input.breaks.slice(i + 1).some((other) => breaksClash(b, other))) &&
+      "two breaks share the same days: make them one",
   ].filter((problem): problem is string => !!problem);
   return problems.length > 0 ? problems.join("; ") : null;
 }

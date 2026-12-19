@@ -162,6 +162,39 @@ describe("AI policy tab", () => {
       await waitFor(() => expect(toggle).toBeChecked());
     });
 
+    it("says why a sync turned it off, until the student turns it on", async () => {
+      const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
+      await api.setCourseAiAccess(DEMO101, false);
+      const real = api.courseOverview.bind(api);
+      vi.spyOn(api, "courseOverview").mockImplementation(async (id) => {
+        const overview = await real(id);
+        // Like the facade: names only while it is off for this reason.
+        const off = !overview.course.ai_access;
+        return { ...overview, ai_access_off_for: off ? ["{{product}} 1", "Old notes"] : [] };
+      });
+      const { user } = await openCourse(DEMO101, { api, query: "tab=policy" });
+      const toggle = screen.getByRole("switch", { name: LABEL });
+      const reason =
+        "PageLamp turned this off because files of {{product}} 1 and Old notes, which your AI app wasn't allowed to read, were in this course's folder. You can turn it on again.";
+      expect(screen.getByText(reason)).toBeInTheDocument();
+      expect(toggle).toHaveAccessibleDescription(
+        `${reason} Your AI app can still see deadlines and course structure, but not the materials. PageLamp doesn't read this course's syllabus with AI either.`,
+      );
+
+      // "No AI" keeps the materials away by itself: turning this on would change nothing.
+      await user.click(screen.getByRole("radio", { name: "No AI" }));
+      await user.click(screen.getByRole("button", { name: "Save AI policy" }));
+      await waitFor(() => expect(toggle).toHaveAttribute("aria-disabled", "true"));
+      expect(screen.queryByText(reason)).toBeNull();
+      await user.click(screen.getByRole("radio", { name: "Not set" }));
+      await user.click(screen.getByRole("button", { name: "Save AI policy" }));
+      expect(await screen.findByText(reason)).toBeInTheDocument();
+
+      await user.click(toggle);
+      await waitFor(() => expect(toggle).toBeChecked());
+      expect(screen.queryByText(reason)).toBeNull();
+    });
+
     it("withholds the materials of a 'No AI' course whatever the switch says", async () => {
       const { user, api } = await openCourse(DEMO310, { query: "tab=policy" });
       const setAccess = vi.spyOn(api, "setCourseAiAccess");

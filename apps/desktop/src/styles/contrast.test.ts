@@ -163,6 +163,29 @@ function INPUT_INK(ctx: Ctx, t: (name: string) => string): Rgba {
   return [ink[0], ink[1], ink[2], 0.5];
 }
 
+/** The dialog overlay (ui/dialog.tsx, alert-dialog.tsx: bg-black/10). */
+const DIM: Rgba = [0, 0, 0, 0.1];
+
+/** shell.css turns glass.css's sheen off on every floating surface (its unscoped rule). */
+const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8");
+const FLOATS_HAVE_SHEEN = !/^\.pl-float::before \{\s*display: none;\s*\}/m.test(
+  shellCss.replace(/\/\*[\s\S]*?\*\//g, ""),
+);
+
+/**
+ * A floating surface (dialog, popover, menu) over what is behind it: the glass tint and, if it
+ * has one, the sheen at its strongest (its first stop, at the top, where titles and descriptions
+ * are). Increased contrast has no sheen (glass.css). The toolbar row and the accessory bar keep
+ * theirs and aren't modelled here.
+ */
+function floating(ctx: Ctx, t: (name: string) => string, behind: Rgba): Rgba {
+  const glass = over(parse(t("pl-color-glass-tint")), behind);
+  if (ctx.more || !FLOATS_HAVE_SHEEN) return glass;
+  const top = /oklch\([^)]*\)/.exec(t("pl-glass-regular-sheen"));
+  if (!top) throw new Error("no colour in --pl-glass-regular-sheen");
+  return over(parse(top[0]), glass);
+}
+
 /** Mica approximations used by the spec's measurements (§8): #F3F3F3 / #202020. */
 const MICA = { light: parse("#f3f3f3"), dark: parse("#202020") };
 
@@ -216,6 +239,9 @@ describe("Lamplight token contrast (WCAG AA)", () => {
       raised,
       popover: parse(t("pl-color-surface-popover")),
       glass: over(parse(t("pl-color-glass-tint")), content),
+      // Popovers and menus over the page; dialogs over the dialog overlay (black 10 %) over it.
+      "floating glass": floating(ctx, t, content),
+      "dialog glass over dim": floating(ctx, t, over(DIM, content)),
       "hover on content": wash(content),
       "hover on raised": wash(raised),
       "selected row on content": wash(content, 0.09),
@@ -225,6 +251,8 @@ describe("Lamplight token contrast (WCAG AA)", () => {
       surfaces["mica card"] = card;
       // Callouts on Mica are a 5 % ink wash (content.css), hovers another 5 % on top.
       surfaces["mica callout"] = wash(card);
+      surfaces["floating glass on mica"] = floating(ctx, t, card);
+      surfaces["dialog glass over dim mica"] = floating(ctx, t, over(DIM, card));
       surfaces["hover on mica callout"] = wash(wash(card));
     }
     // index.css: error text is the danger colour mixed a quarter of the way to ink.

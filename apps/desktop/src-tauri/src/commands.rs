@@ -25,10 +25,11 @@ use pagelamp_app::{
 use pagelamp_app::{ApplyDatesReport, ReplacedDates, SessionCourses};
 use pagelamp_app::{
     CalendarBatchEvent, CalendarRunOutcome, CourseCalendarView, CourseDatesInput, LifecycleSummary,
-    ReadCalendarOptions, SyllabusOffer,
+    ProposalPreview, ReadCalendarOptions, SyllabusOffer,
 };
 use pagelamp_app::{
     PurgeReport, RemovalPreview, RemovalReport, RemoveOptions, RemovedCourse, RestoreOutcome,
+    SourceRemoval, SourceRemovalPreview,
 };
 use pagelamp_app::{StartupTasks, UpdateChannel, UpdateCheckRecord, UpdatePrefs};
 use pagelamp_core::ai::{AiFeature, MaterialSharing};
@@ -110,8 +111,22 @@ pub async fn update_source_secret(
         .await
 }
 
+/// What removing the source would do with its folders of downloads (the question before it).
 #[tauri::command]
-pub async fn remove_source(backend: State<'_, Backend>, source_id: String) -> CmdResult<()> {
+pub async fn source_removal_preview(
+    backend: State<'_, Backend>,
+    source_id: String,
+) -> CmdResult<SourceRemovalPreview> {
+    backend
+        .blocking(move |app| app.source_removal_preview(&source_id))
+        .await
+}
+
+#[tauri::command]
+pub async fn remove_source(
+    backend: State<'_, Backend>,
+    source_id: String,
+) -> CmdResult<SourceRemoval> {
     backend
         .blocking(move |app| app.remove_source(&source_id))
         .await
@@ -472,7 +487,8 @@ pub async fn purge_removed_courses(
         .await
 }
 
-/// A purged course only; the next sync brings it back.
+/// A purged course only, with the student's settings for it; the next sync adds it back if its
+/// source still lists it.
 #[tauri::command]
 pub async fn forget_removed_course(
     backend: State<'_, Backend>,
@@ -560,6 +576,18 @@ pub async fn save_proposal_dates(
 ) -> CmdResult<CourseCalendarView> {
     backend
         .blocking(move |app| app.save_proposal_dates(proposal_id, dates))
+        .await
+}
+
+/// What accepting a proposal with the student's answers would put in force (nothing is stored).
+#[tauri::command]
+pub async fn preview_calendar_proposal(
+    backend: State<'_, Backend>,
+    proposal_id: i64,
+    edits: Option<CourseDatesInput>,
+) -> CmdResult<ProposalPreview> {
+    backend
+        .blocking(move |app| app.preview_calendar_proposal(proposal_id, edits))
         .await
 }
 

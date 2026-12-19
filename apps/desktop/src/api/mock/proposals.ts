@@ -4,7 +4,7 @@
 // calendar module with its own state beside the mock database.
 
 import { calendarToInput } from "@/lib/calendarInput";
-import type { BackendRef, BlockReason, GenEvent, ModelChoice } from "../ai";
+import type { BackendRef, BlockReason, GenEvent, ModelChoice, ModelErrorKind } from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import type {
@@ -12,6 +12,7 @@ import type {
   AiLabel,
   CalendarBatchEvent,
   CalendarCandidate,
+  CalendarChange,
   CalendarOrigin,
   CalendarProposal,
   CalendarRunOutcome,
@@ -20,11 +21,20 @@ import type {
   CourseCalendarView,
   CourseDatesInput,
   MaterialView,
+  ProposalPreview,
   ProposedDate,
 } from "../types";
 import { aiMaterialsState } from "../types";
 import type { MockActivity } from "./activity";
-import { addDays, dayFrom, isoOf, mondayFrom } from "./calendar";
+import {
+  addDays,
+  datesProblem,
+  daysBetween,
+  isoOf,
+  mondayFrom,
+  mondayOf,
+  withCourseDates,
+} from "./calendar";
 import {
   isSharingScenario,
   type MockCourse,
@@ -40,6 +50,7 @@ type ProposalsApi = Pick<
   | "scanCourseCalendar"
   | "acceptCalendarProposal"
   | "saveProposalDates"
+  | "previewCalendarProposal"
   | "acceptPassingProposals"
   | "dismissCalendarProposal"
   | "syllabusReadingOffers"
@@ -86,6 +97,131 @@ const SCORES: Partial<Record<CalendarCandidate["reason"], number>> = {
 /** The core's MAX_CANDIDATES_WITH_TEXT. */
 const PLACES = 4;
 
+/** The facade's batch_failure: what every further course of a batch would meet too. */
+const EVERY_COURSE: ReadonlySet<ModelErrorKind> = new Set<ModelErrorKind>([
+  "not_signed_in",
+  "auth_rejected",
+  "key_needs_workspace",
+  "billing_or_quota",
+  "usage_limit",
+  "rate_limited",
+  "model_not_found",
+  "network",
+  "runtime_missing",
+  "runtime_verify_failed",
+  "runtime_outdated",
+  "unsupported",
+]);
+/** A failure of the service, perhaps over one course's text: the batch ends at the second. */
+const SERVICE: ReadonlySet<ModelErrorKind> = new Set<ModelErrorKind>(["overloaded", "timeout"]);
+
+const newOutcome = (courseId: string): CalendarRunOutcome => ({
+  course_id: courseId,
+  proposal_id: null,
+  passing: false,
+  blocked: null,
+  error: null,
+  model_error: null,
+  retry_after_secs: null,
+  not_tried: false,
+});
+
+/**
+ * The calendar the dates form's input stands for; `from`: the proposal the student answered, if
+ * the dates are answers to one.
+ */
+function calendarOf(input: CourseDatesInput, from?: CourseCalendar): CourseCalendar {
+  const first = input.first_class ?? "";
+  const firstWeek = input.first_week_number ?? 1;
+  const second = input.second_segment ?? null;
+  const weeksBefore = input.last_class
+    ? Math.floor(daysBetween(mondayOf(first), mondayOf(input.last_class)) / 7) + 1
+    : 0;
+  const last = second ? second.last_class : input.last_class;
+  const exams = input.exams_end ?? null;
+  return {
+    segments: [
+      { first_class: first, last_class: input.last_class ?? null, first_week_number: firstWeek },
+      ...(second
+        ? [
+            {
+              first_class: second.first_class,
+              last_class: second.last_class ?? null,
+              first_week_number:
+                second.first_week_number ??
+                (second.restart_numbering ? 1 : firstWeek + weeksBefore),
+            },
+          ]
+        : []),
+    ],
+    breaks: input.breaks.map((b) => ({
+      kind: b.kind,
+      span: { start: b.start, end: b.end },
+      numbered: b.numbered,
+      label: b.label ?? "",
+    })),
+    exam_period:
+      exams === null
+        ? null
+        : exams === from?.exam_period?.end
+          ? from.exam_period
+          : { start: last ? addDays(last, 1) : exams, end: exams },
+    final_exam_on: null,
+    weeks: [],
+  };
+}
+
+/** The core's same_dates, as far as the mock's proposals differ. */
+function sameDates(a: CourseCalendar, b: CourseCalendar): boolean {
+  const key = (c: CourseCalendar) =>
+    JSON.stringify([
+      c.segments,
+      c.breaks.map((x) => [x.span.start, x.span.end, x.numbered]).sort(),
+      c.exam_period?.end ?? null,
+    ]);
+  return key(a) === key(b);
+}
+
+/** The core's changes(): `from` in force (null: none), then `to`, with today's week and phase. */
+function changesOf(
+  from: { calendar: CourseCalendar | null; week: number | null; phase: string },
+  to: { calendar: CourseCalendar; week: number | null; phase: string },
+): CalendarChange[] {
+  const out: CalendarChange[] = [];
+  const add = (code: CalendarChange["code"], params: Record<string, string | null | undefined>) =>
+    out.push({
+      code,
+      params: Object.entries(params).flatMap(([key, value]) => (value ? [{ key, value }] : [])),
+    });
+  if (from.calendar === null) add("new_calendar", {});
+  else {
+    const now = from.calendar;
+    const then = to.calendar;
+    const moved = (
+      code: CalendarChange["code"],
+      was: string | null | undefined,
+      will: string | null | undefined,
+    ) => {
+      if (will && was !== will) add(code, { from: was, to: will });
+    };
+    moved("first_class_moved", now.segments[0]?.first_class, then.segments[0]?.first_class);
+    moved("last_class_moved", now.segments.at(-1)?.last_class, then.segments.at(-1)?.last_class);
+    moved("exams_end_moved", now.exam_period?.end, then.exam_period?.end);
+    const onlyIn = (a: CourseCalendar, b: CourseCalendar) =>
+      a.breaks.filter(
+        (x) => !b.breaks.some((y) => y.span.start === x.span.start && y.span.end === x.span.end),
+      );
+    for (const b of onlyIn(then, now))
+      add("break_added", { kind: b.kind, start: b.span.start, end: b.span.end });
+    for (const b of onlyIn(now, then))
+      add("break_removed", { kind: b.kind, start: b.span.start, end: b.span.end });
+  }
+  if (from.week !== to.week)
+    add("week_today_changes", { from: from.week?.toString(), to: to.week?.toString() });
+  if (from.phase !== to.phase) add("phase_changes", { from_phase: from.phase, to_phase: to.phase });
+  return out;
+}
+
 export function createProposalsMock(deps: {
   db: MockDb;
   scenario: MockScenario;
@@ -128,6 +264,13 @@ export function createProposalsMock(deps: {
   /** The readings running now, by generation id, and the batches. */
   const running = new Map<string, { courseId: string; cloud: boolean; codex: boolean }>();
   const runningBatches = new Set<string>();
+  /** Course id → the reading or batch that has it (the facade's claim_calendars). */
+  const claimed = new Map<string, string>();
+  const alreadyRead = () =>
+    new ApiError(
+      "busy",
+      "This course's syllabus is being read already: wait for it, or stop it first.",
+    );
 
   function stateOf(courseId: string): CourseState {
     let state = states.get(courseId);
@@ -231,7 +374,11 @@ export function createProposalsMock(deps: {
     return {
       course_id: c.course.id,
       accepted: state.accepted,
-      proposals: state.proposals,
+      proposals: state.proposals.map((p) => {
+        // What accepting it changes, as its preview says it (one outcome_of in the facade).
+        const { calendar: _, ...after } = preview(p.id, null);
+        return { ...p, ...after };
+      }),
       status: statusOf(state),
       candidates,
       // In the facade's order (reading_block): what no model could read first.
@@ -253,10 +400,20 @@ export function createProposalsMock(deps: {
     throw new ApiError("not_found", `No calendar proposal ${id}`);
   }
 
-  /** `own`: the dates come from the form the student saved, so none of them is in doubt. */
+  /**
+   * `own`: the dates come from the form the student saved, so what the materials don't show, or
+   * don't say any more, is settled. Else words that are gone make the calendar stale, and in doubt.
+   */
   function accept(id: number, edits: CourseDatesInput | null, own = false): CourseCalendarView {
     const { c, state, proposal } = findProposal(id);
-    const inDoubt = !own && (proposal.not_shown ?? []).length > 0;
+    // Dates without a first day are taken all the same: tests need a calendar that has none.
+    const problem = edits?.first_class ? datesProblem(edits) : null;
+    if (problem) throw new ApiError("invalid", problem);
+    const gone = proposal.lost_quotes_in ?? [];
+    const lost = own ? [] : gone;
+    const stale = lost.length > 0;
+    const inDoubt = stale || (!own && (proposal.not_shown ?? []).length > 0);
+    const calendar = edits ? calendarOf(edits, proposal.calendar) : proposal.calendar;
     deps.applyCalendar(
       c,
       edits ?? calendarToInput(proposal.calendar),
@@ -267,18 +424,74 @@ export function createProposalsMock(deps: {
     state.accepted = {
       id: proposal.id,
       origin: proposal.origin,
-      calendar: proposal.calendar,
-      dates: proposal.dates,
+      calendar,
+      dates: own && gone.length > 0 ? [] : proposal.dates,
       ai_label: proposal.ai_label ?? null,
       accepted_at: now().toISOString(),
-      stale: false,
+      // In force as any other, and it says at once that the materials have changed.
+      stale,
       stale_since: null,
       changed_materials: [],
+      lost_quotes_in: lost,
       in_doubt: inDoubt,
     };
-    state.proposals = state.proposals.filter((p) => p.id !== id);
+    // Another proposal with the same dates has nothing left to ask, unless it settles a doubt.
+    const settles = (p: CalendarProposal) => stale || (p.passing && inDoubt);
+    state.proposals = state.proposals.filter(
+      (p) => p.id !== id && (settles(p) || !sameDates(p.calendar, calendar)),
+    );
     sync(c);
     return view(c);
+  }
+
+  /**
+   * The student saved the dates form (null: cleared it): those dates are in force, and a proposal
+   * of the same ones has nothing left to ask (the facade's set_student_calendar).
+   */
+  function saveOwn(c: MockCourse, dates: CourseDatesInput | null) {
+    const state = stateOf(c.course.id);
+    if (dates === null) state.accepted = null;
+    else {
+      const calendar = calendarOf(dates);
+      state.accepted = {
+        id: nextId++,
+        origin: "user",
+        calendar,
+        dates: [],
+        ai_label: null,
+        accepted_at: now().toISOString(),
+        stale: false,
+        stale_since: null,
+        changed_materials: [],
+        lost_quotes_in: [],
+      };
+      state.proposals = state.proposals.filter((p) => !sameDates(p.calendar, calendar));
+    }
+    sync(c);
+  }
+
+  /** What accepting it with these answers would put in force; nothing is stored. */
+  function preview(id: number, edits: CourseDatesInput | null): ProposalPreview {
+    const { c, state, proposal } = findProposal(id);
+    const problem = edits && datesProblem(edits);
+    if (problem) throw new ApiError("invalid", problem);
+    const calendar = edits ? calendarOf(edits, proposal.calendar) : proposal.calendar;
+    const then = withCourseDates(c.timeline, edits ?? calendarToInput(calendar), isoOf(now()));
+    const { current_week, phase } = then.timeline;
+    const week = current_week ?? null;
+    return {
+      calendar,
+      resulting_week_today: week,
+      resulting_phase: phase,
+      changes: changesOf(
+        {
+          calendar: state.accepted?.calendar ?? null,
+          week: c.timeline.current_week ?? null,
+          phase: c.timeline.phase,
+        },
+        { calendar, week, phase },
+      ),
+    };
   }
 
   // ---- scenario "proposals" -------------------------------------------------------------------
@@ -401,6 +614,7 @@ export function createProposalsMock(deps: {
     const fitted = byCode("DEM332");
     const unlabelled = byCode("DEM240");
     const legacy = byCode("DEM205");
+    const outdated = byCode("PHS170");
     const aiLabel: AiLabel = {
       backend_label: "Demo AI (API key)",
       model: "demo-model-1",
@@ -480,17 +694,6 @@ export function createProposalsMock(deps: {
         { reason: "unsupported_quote", count: 2 },
         { reason: "date_not_in_quote", count: 1 },
       ];
-      base.changes = [
-        {
-          code: "break_added",
-          params: [
-            { key: "kind", value: "reading_week" },
-            { key: "start", value: on(3) },
-            { key: "end", value: on(3, 4) },
-          ],
-        },
-        { code: "exams_end_moved", params: [{ key: "to", value: on(12, 1) }] },
-      ];
       stateOf(fitted.course.id).proposals.push(base);
       sync(fitted);
     }
@@ -498,17 +701,7 @@ export function createProposalsMock(deps: {
     if (unlabelled) {
       addMaterial(unlabelled, "Syllabus.pdf", "file", 0, "not_downloaded");
       const info = addMaterial(unlabelled, "Course information", "page", 3);
-      const scan = proposal(unlabelled, "scan", info, {
-        resulting_week_today: 4,
-        changes: [
-          {
-            code: "week_today_changes",
-            // Unknown today: no `from`.
-            params: [{ key: "to", value: "4" }],
-          },
-          { code: "new_calendar", params: [] },
-        ],
-      });
+      const scan = proposal(unlabelled, "scan", info);
       stateOf(unlabelled.course.id).proposals.push(scan);
       sync(unlabelled);
     }
@@ -516,7 +709,8 @@ export function createProposalsMock(deps: {
     if (legacy) {
       const outline = addMaterial(legacy, "Course outline (updated)", "syllabus", 6);
       const old = proposal(legacy, "ai", outline, { ai_label: aiLabel });
-      // Accepted before: in force on the timeline, as accepting puts it; gone stale since, so
+      // Accepted before: in force on the timeline, as accepting puts it; gone stale since (words
+      // it quotes left the outline, and nothing stored says when), so
       // the facade trusts it at medium at most, and so the week and the phase it gives (no
       // module unlock of high confidence decides them here).
       deps.applyCalendar(legacy, calendarToInput(old.calendar), "ai", aiLabel, true);
@@ -528,10 +722,24 @@ export function createProposalsMock(deps: {
         ai_label: aiLabel,
         accepted_at: new Date(now().getTime() - 9 * 86_400_000).toISOString(),
         stale: true,
-        stale_since: dayFrom(now(), -2),
-        changed_materials: [outline.title],
+        stale_since: null,
+        changed_materials: [outline.id],
+        lost_quotes_in: [outline.title],
       };
       sync(legacy);
+    }
+
+    if (outdated) {
+      // Read before the outline was changed: some of the words it quotes are gone, so it can't be
+      // accepted with the ones that are shown in full, and the course is offered for reading again.
+      const outline = addMaterial(outdated, "Course outline (revised)", "syllabus", 6);
+      const old = proposal(outdated, "ai", outline, {
+        ai_label: aiLabel,
+        passing: false,
+        lost_quotes_in: [outline.title],
+      });
+      stateOf(outdated.course.id).proposals.push(old);
+      sync(outdated);
     }
   }
 
@@ -600,7 +808,10 @@ export function createProposalsMock(deps: {
     // From here a change to the course's AI settings stops the reading (`stopCourse`). Not known
     // to send to the cloud until its gate has passed.
     running.set(generationId, { courseId, cloud: false, codex: false });
+    const owner = claimed.get(courseId);
+    if (batchId === null && owner === undefined) claimed.set(courseId, generationId);
     try {
+      if (owner !== undefined && owner !== batchId) throw alreadyRead();
       const course = blockedOf(c, candidatesOf(c));
       if (course)
         throw new ApiError("blocked", "AI reading can't run for this course.", { blocked: course });
@@ -670,6 +881,7 @@ export function createProposalsMock(deps: {
       return made;
     } finally {
       running.delete(generationId);
+      if (claimed.get(courseId) === generationId) claimed.delete(courseId);
     }
   }
 
@@ -692,7 +904,8 @@ export function createProposalsMock(deps: {
 
   /**
    * A batch reading: one course after another until done or stopped by its own id. A course whose
-   * own reading was stopped (its settings changed) is only one outcome, like in the facade.
+   * own reading was stopped (its settings changed) is only one outcome, like in the facade; at a
+   * failure that every course would meet, the rest isn't tried.
    */
   async function readBatch(
     courseIds: string[],
@@ -701,13 +914,19 @@ export function createProposalsMock(deps: {
     onEvent: (event: CalendarBatchEvent) => void,
   ): Promise<CalendarRunOutcome[]> {
     const outcomes: CalendarRunOutcome[] = [];
+    const courses = [...new Set(courseIds)];
     runningBatches.add(batchId);
+    // Read by another run as the batch starts: left to it, also when it ends before their turn.
+    const taken = new Set(courses.filter((id) => claimed.has(id)));
+    for (const id of courses) if (!taken.has(id)) claimed.set(id, batchId);
+    let stumbled = false;
     try {
-      for (const [index, courseId] of courseIds.entries()) {
+      for (const [index, courseId] of courses.entries()) {
         if (cancelled.has(batchId)) break;
-        onEvent({ type: "course_started", course_id: courseId, index, total: courseIds.length });
+        onEvent({ type: "course_started", course_id: courseId, index, total: courses.length });
         let outcome: CalendarRunOutcome;
         try {
+          if (taken.has(courseId)) throw alreadyRead();
           const made = await readOne(
             courseId,
             `${batchId}/${courseId}`,
@@ -715,21 +934,38 @@ export function createProposalsMock(deps: {
             (event) => onEvent({ type: "gen", course_id: courseId, event }),
             batchId,
           );
-          outcome = { course_id: courseId, proposal_id: made.id, passing: made.passing };
+          outcome = { ...newOutcome(courseId), proposal_id: made.id, passing: made.passing };
         } catch (error) {
           const e = error instanceof ApiError ? error : null;
           outcome = {
-            course_id: courseId,
-            passing: false,
+            ...newOutcome(courseId),
             blocked: e?.kind === "blocked" ? e.blocked : null,
             error: e?.kind === "blocked" ? null : (e?.kind ?? "internal"),
+            model_error: e?.model_error ?? null,
+            retry_after_secs: e?.retry_after_secs ?? null,
           };
+        } finally {
+          if (claimed.get(courseId) === batchId) claimed.delete(courseId);
         }
         outcomes.push(outcome);
         onEvent({ type: "course_finished", outcome });
+        const failure = outcome.model_error;
+        if (failure && EVERY_COURSE.has(failure)) break;
+        if (failure && SERVICE.has(failure)) {
+          if (stumbled) break;
+          stumbled = true;
+        } else if (failure || outcome.proposal_id != null) {
+          stumbled = false;
+        }
       }
     } finally {
       runningBatches.delete(batchId);
+      for (const [id, owner] of claimed) if (owner === batchId) claimed.delete(id);
+    }
+    if (!cancelled.has(batchId)) {
+      for (const id of courses.slice(outcomes.length)) {
+        outcomes.push({ ...newOutcome(id), not_tried: true });
+      }
     }
     return outcomes;
   }
@@ -806,6 +1042,8 @@ export function createProposalsMock(deps: {
 
     saveProposalDates: (proposalId, dates) => respond(() => accept(proposalId, dates, true)),
 
+    previewCalendarProposal: (proposalId, edits) => respond(() => preview(proposalId, edits)),
+
     acceptPassingProposals: (proposalIds) =>
       respond(() =>
         proposalIds.map((id) => {
@@ -832,9 +1070,14 @@ export function createProposalsMock(deps: {
         db.courses
           .filter((c) => {
             const candidates = candidatesOf(c);
+            const { accepted, proposals } = stateOf(c.course.id);
             return (
               c.lifecycle.group !== "past" &&
-              !stateOf(c.course.id).accepted &&
+              !accepted &&
+              // The student's own dates, or an AI proposal that waits for them and still has
+              // its words in the materials.
+              !c.timeline.term.student_start &&
+              !proposals.some((p) => p.origin === "ai" && !p.lost_quotes_in?.length) &&
               blockedOf(c, candidates) === null
             );
           })
@@ -852,6 +1095,7 @@ export function createProposalsMock(deps: {
 
   return {
     api: { ...api, ...runs } satisfies ProposalsApi,
+    saveOwn,
     forgetAi,
     cancelAll,
     stopCourse,

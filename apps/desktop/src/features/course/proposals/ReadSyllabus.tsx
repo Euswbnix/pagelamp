@@ -13,10 +13,11 @@ import { SharingNotAllowedNotice } from "@/features/ai/MaterialSharingNotices";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
+import { type ReadingState, useInRunningBatch } from "@/stores/calendarReadings";
 import { translateWithText } from "../timeline/evidence";
 import { COURSE_BLOCKS, useBlockText } from "./blockText";
 import { ReadingMaterials } from "./ReadingMaterials";
-import { type ReadingState, useCalendarReading } from "./useCalendarReading";
+import { useCalendarReading } from "./useCalendarReading";
 
 /** The "Read with AI" heading: where the stale banner's "Read the syllabus again" goes. */
 export const READ_SYLLABUS_HEADING = "read-syllabus-heading";
@@ -33,12 +34,15 @@ export function ReadSyllabus({ course }: { course: Course }) {
   const view = useCourseCalendar(course.id);
   const blockText = useBlockText();
   const reading = useCalendarReading(course.id);
+  const inBatch = useInRunningBatch(course.id);
   const request: EstimateRequest = { feature: "course_calendar", courses: [course.id] };
   const estimate = useCostEstimate(request);
   const name = course.code ?? course.name;
 
   const block = view.data?.blocked ?? null;
   const courseBlock = block !== null && COURSE_BLOCKS.has(block) ? block : null;
+  const nothingListed =
+    courseBlock === "no_readable_materials" && view.data?.candidates.length === 0;
   const sharingNotAllowed = estimate.data?.would_block === "material_sharing_not_allowed";
   // §7.12: without a model the button says so and leads to Settings, nothing more.
   const noModel = estimate.data?.would_block === "no_model_chosen";
@@ -63,13 +67,22 @@ export function ReadSyllabus({ course }: { course: Course }) {
         {/* The steps before Generate outlive a swap of it (e.g. a note still being read). */}
         <GenerateSteps fallbackFocus={() => document.getElementById(READ_SYLLABUS_HEADING)}>
           {courseBlock ? (
-            <p className="text-sm">{blockText(courseBlock)}</p>
+            <p className="text-sm">
+              {nothingListed ? t("sources.noneToRead") : blockText(courseBlock)}
+            </p>
           ) : sharingNotAllowed ? (
             <SharingNotAllowedNotice courseId={course.id} courseName={name}>
               <WithoutCloud />
             </SharingNotAllowedNotice>
           ) : state.phase === "running" ? (
             <ReadingProgress state={state} onStop={() => void reading.stop()} />
+          ) : inBatch ? (
+            <p className="text-sm">
+              {t("reading.inBatch")}{" "}
+              <Link to={paths.courses} className="underline underline-offset-4">
+                {t("reading.toBatch")}
+              </Link>
+            </p>
           ) : noModel ? (
             <Button asChild variant="outline">
               <Link to={paths.settings}>{t("reading.setUp")}</Link>

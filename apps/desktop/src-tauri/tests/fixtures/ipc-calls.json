@@ -49,6 +49,12 @@
     }
   },
   {
+    "cmd": "source_removal_preview",
+    "args": {
+      "sourceId": "folder:contract-test"
+    }
+  },
+  {
     "cmd": "remove_source",
     "args": {
       "sourceId": "folder:contract-test"
@@ -413,6 +419,13 @@
         "breaks": [],
         "second_segment": null
       }
+    }
+  },
+  {
+    "cmd": "preview_calendar_proposal",
+    "args": {
+      "proposalId": 1,
+      "edits": null
     }
   },
   {
