@@ -249,6 +249,79 @@ fn collect() -> (Arc<Mutex<Vec<GenEvent>>>, impl Fn(GenEvent) + Send + Sync) {
     (events, move |event| sink.lock().unwrap().push(event))
 }
 
+/// The model is told what it can't know (the day, the plan's days, the hours and days off the
+/// scheduler goes by) and writes in the app's language; what it is asked to focus on is sent,
+/// and the estimate before the click counts it all.
+#[tokio::test]
+async fn a_plan_s_prompt_has_the_day_the_time_and_the_app_s_language() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&json!({"tasks": [
+            task(Some("202"), "review", "重读第 3 周讲义", &[], 5),
+            task(Some("202"), "prepare_deadline", "写出 A2 的答案", &[], 5),
+        ]})))
+        .mount(&server)
+        .await;
+    let note = "Focus on the parts of A2 that I found hardest last week. ".repeat(8);
+    let request = StudyPlanRequest {
+        horizon_days: Some(10),
+        hours_per_week: Some(6),
+        days_off: vec![DayOfWeek::Sunday, DayOfWeek::Wednesday],
+        note: Some(note.clone()),
+        ui_language: Some("zh-CN".into()),
+        ..StudyPlanRequest::default()
+    };
+    let (events, on_event) = collect();
+    let draft = app
+        .generate_study_plan(request, "plan-zh", on_event)
+        .await
+        .unwrap();
+    // The graded-work filter reads Chinese too.
+    let titles: Vec<&str> = draft.plan.items.iter().map(|i| i.title.as_str()).collect();
+    assert_eq!(titles, ["重读第 3 周讲义"]);
+    assert_eq!(draft.warnings[0].code, PlanWarningCode::GradedWorkLeftOut);
+
+    let body = String::from_utf8(chat_requests(&server).await[0].body.clone()).unwrap();
+    let named = |day: NaiveDate| day.format("%A, %Y-%m-%d").to_string();
+    for told in [
+        format!("Today: {}", named(day(0))),
+        format!("The plan: today to {} (10 days)", named(day(9))),
+        "Study time: 6 hours a week, 72 minutes on each study day".into(),
+        "Days off: Wednesday, Sunday".into(),
+        "Write your answer in Simplified Chinese".into(),
+        "found hardest last week".into(),
+    ] {
+        assert!(body.contains(&told), "{told:?} is not in {body}");
+    }
+
+    let estimate = |note: Option<String>| {
+        app.estimate_generation(&EstimateRequest::StudyPlan {
+            horizon_days: Some(10),
+            courses: Vec::new(),
+            note,
+        })
+        .unwrap()
+        .input_tokens
+    };
+    let events = events.lock().unwrap().clone();
+    let run = events.iter().find_map(|event| match event {
+        GenEvent::Context { input_tokens, .. } => *input_tokens,
+        _ => None,
+    });
+    let (run, with, without) = (run.unwrap(), estimate(Some(note)), estimate(None));
+    assert!(with >= run, "{with} < {run}");
+    assert!(without < run, "{without}: the note counts");
+
+    // Without a language the plan is in English, as a note is.
+    app.generate_study_plan(StudyPlanRequest::default(), "plan-en", |_| {})
+        .await
+        .unwrap();
+    let body = String::from_utf8(chat_requests(&server).await[1].body.clone()).unwrap();
+    assert!(body.contains("Write your answer in English."));
+}
+
 #[tokio::test]
 async fn a_draft_is_scheduled_filtered_accepted_and_ticked() {
     let temp = tempfile::tempdir().unwrap();
@@ -507,6 +580,7 @@ async fn no_course_to_plan_for_is_known_before_the_click_and_sends_nothing() {
         app.estimate_generation(&EstimateRequest::StudyPlan {
             horizon_days: None,
             courses: courses.iter().map(|c| c.to_string()).collect(),
+            note: None,
         })
     };
     // No model chosen comes first.

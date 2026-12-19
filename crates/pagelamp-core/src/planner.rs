@@ -145,17 +145,24 @@ pub struct PlannerOutput {
     pub dropped_material_ids: u32,
 }
 
+/// The minutes a study day holds: the week's hours shared among the days that aren't off, at most
+/// `MAX_MINUTES_PER_DAY`. (What a plan's prompt tells the model too.)
+pub fn minutes_per_day(hours_per_week: u32, days_off: &[Weekday]) -> u32 {
+    let off: HashSet<Weekday> = days_off.iter().copied().collect();
+    let study_days_per_week = (7 - off.len().min(7)) as u32;
+    (hours_per_week.saturating_mul(60))
+        .checked_div(study_days_per_week)
+        .unwrap_or(0)
+        .min(MAX_MINUTES_PER_DAY)
+}
+
 /// Put `tasks` on days (see the module docs).
 pub fn schedule(tasks: &[PlanTask], input: &PlannerInput<'_>) -> PlannerOutput {
     let horizon = input.horizon_days.clamp(1, MAX_HORIZON_DAYS);
     let start = input.start;
     let end = start + Duration::days(i64::from(horizon) - 1);
     let days_off: HashSet<Weekday> = input.days_off.iter().copied().collect();
-    let study_days_per_week = (7 - days_off.len().min(7)) as u32;
-    let per_day = (input.hours_per_week.saturating_mul(60))
-        .checked_div(study_days_per_week)
-        .unwrap_or(0)
-        .min(MAX_MINUTES_PER_DAY);
+    let per_day = minutes_per_day(input.hours_per_week, input.days_off);
     let mut capacity: BTreeMap<NaiveDate, u32> = (0..horizon)
         .map(|offset| start + Duration::days(i64::from(offset)))
         .filter(|day| !days_off.contains(&day.weekday()))
@@ -405,7 +412,8 @@ enum Wording {
 fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
     let words: Vec<String> = text
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
+        // "A2's answers" is "A2 answers".
+        .filter(|w| !w.is_empty() && *w != "s")
         .map(str::to_lowercase)
         .collect();
     let numbered = |w: &str, prefix: &str| {
@@ -459,7 +467,7 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
             || (PRODUCE_VERBS.contains(&w.as_str())
                 // Handing in is the student's deadline, not a task to write it.
                 && !(w == "submit" && wording == Wording::Sentence)
-                && next(4).any(|n| outputs.contains(&n.as_str())))
+                && next(5).any(|n| outputs.contains(&n.as_str())))
     });
     // Going over something first ("Review the posted solutions") is study.
     cue.is_some_and(|at| {
@@ -762,6 +770,7 @@ mod tests {
             "Write A2's answers on Monday.",
             "Solve HW3 before Friday.",
             "Draft the essay for Assignment 1 and hand it in.",
+            "Write the Problem Set 2's answers today.",
             "The answer to question 2 of A2 is 12.",
             "For quiz 3 the answers are B and D.",
             "Answer the midterm questions at home.",

@@ -162,6 +162,7 @@ async fn a_stored_codex_routing_blocks_and_clean_up_still_works() {
     let plan = EstimateRequest::StudyPlan {
         horizon_days: None,
         courses: Vec::new(),
+        note: None,
     };
     // What the plan covers is checked first, as for every feature: with no course, that's it.
     assert_eq!(

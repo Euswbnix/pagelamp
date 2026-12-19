@@ -460,6 +460,69 @@ async fn a_note_is_written_from_structure_and_progress_only() {
     assert_eq!(kept[0].meta.backend_label, "Ollama");
 }
 
+/// The note's own text says what to do as much as the focus does: a sentence that asks for graded
+/// work goes, and is counted. The model is told the day and the week, and gets room to think;
+/// what it writes doesn't grow with that.
+#[tokio::test]
+async fn the_note_s_text_is_checked_like_its_focus() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&json!({
+            "note": "Problem Set 2 is due soon. Write Problem Set 2's answers today. It is \
+                     reading week for DEMO101.",
+            "focus": [{
+                "text": format!("Re-read the week 3 slides. {}", "And then read on. ".repeat(40)),
+                "course_id": null
+            }],
+        })))
+        .mount(&server)
+        .await;
+    let note = app
+        .write_weekly_note("note-graded", click(), |_| {})
+        .await
+        .unwrap();
+    assert_eq!(
+        note.text,
+        "Problem Set 2 is due soon. It is reading week for DEMO101."
+    );
+    assert_eq!(note.graded_work_left_out, 1);
+    let focus = &note.focus[0].text;
+    assert!(
+        focus.chars().count() <= 240 && focus.ends_with("read on."),
+        "{focus}"
+    );
+
+    let body = sent(&server, 0).await;
+    let monday = this_monday();
+    for told in [
+        format!("Today: {}", day(0).format("%A, %Y-%m-%d")),
+        format!(
+            "This week: Monday, {monday} to Sunday, {}",
+            monday + chrono::TimeDelta::days(6)
+        ),
+        "\"num_predict\":3000".into(),
+    ] {
+        assert!(body.contains(&told), "{told:?} is not in {body}");
+    }
+
+    // Nothing left of it is no note.
+    reset_listing(&server).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&json!({
+            "note": "Write Problem Set 2's answers.",
+            "focus": [{ "text": "Rest", "course_id": null }],
+        })))
+        .mount(&server)
+        .await;
+    let err = app
+        .write_weekly_note("note-none", click(), |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(err.model_error, Some(ModelErrorKind::BadOutput));
+}
+
 #[tokio::test]
 async fn an_empty_answer_is_bad_output_and_nothing_to_write_about_is_blocked() {
     let temp = tempfile::tempdir().unwrap();

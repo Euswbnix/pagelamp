@@ -15,7 +15,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use chrono::{Duration, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate, Weekday};
 
 use super::{
     Block, CitationTarget, ContextCourse, ContextManifest, GatedContext, LeftOutMaterial,
@@ -31,6 +31,7 @@ use crate::lifecycle::is_active;
 use crate::model::{
     AiMaterialsState, Chunk, Course, EventKind, Material, MaterialKind, Module, TextStatus,
 };
+use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
 use crate::store::Store;
 use crate::term::ResolvedTerm;
 use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
@@ -66,7 +67,10 @@ const STUDY_WORDS: [&str; 8] = [
 /// How much course text a context may hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContextBudget {
-    /// Characters of material text, shared fairly among the materials.
+    /// Bytes of material text (UTF-8), shared fairly among the materials. Bytes, not letters, on
+    /// purpose: what is limited is tokens, and a text of a language whose letters take three
+    /// bytes (Chinese) has about as many tokens to a byte as an English one, so the same number
+    /// of letters would cost about three times as much.
     pub max_chars: usize,
 }
 
@@ -91,6 +95,77 @@ pub struct PlanScope {
     pub courses: Vec<String>,
     /// Days ahead the plan covers (deadlines in this window are listed).
     pub horizon_days: u32,
+    /// The student's study hours a week (0: not said) and the weekdays without study: what the
+    /// scheduler puts the tasks into, so the model is told.
+    pub hours_per_week: u32,
+    pub days_off: Vec<Weekday>,
+}
+
+/// "Friday, 2026-12-18".
+fn named_day(day: NaiveDate) -> String {
+    format!("{}, {day}", day_name(day.weekday()))
+}
+
+fn day_name(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Mon => "Monday",
+        Weekday::Tue => "Tuesday",
+        Weekday::Wed => "Wednesday",
+        Weekday::Thu => "Thursday",
+        Weekday::Fri => "Friday",
+        Weekday::Sat => "Saturday",
+        Weekday::Sun => "Sunday",
+    }
+}
+
+/// What a model can't know and a plan depends on: which day it is, the days the plan covers, and
+/// how much time there is on them.
+fn plan_facts(scope: &PlanScope, at: AsOf) -> String {
+    let days = scope.horizon_days.clamp(1, MAX_HORIZON_DAYS);
+    let last = at.today + Duration::days(i64::from(days) - 1);
+    let mut facts = format!(
+        "Today: {}\nThe plan: today to {} ({days} days)",
+        named_day(at.today),
+        named_day(last)
+    );
+    if scope.hours_per_week > 0 {
+        let _ = write!(
+            facts,
+            "\nStudy time: {} hours a week, {} minutes on each study day",
+            scope.hours_per_week,
+            minutes_per_day(scope.hours_per_week, &scope.days_off)
+        );
+    }
+    let mut off = scope.days_off.clone();
+    off.sort_by_key(Weekday::num_days_from_monday);
+    off.dedup();
+    let off: Vec<&str> = off.into_iter().map(day_name).collect();
+    let _ = write!(
+        facts,
+        "\nDays off: {}",
+        if off.is_empty() {
+            "none".to_string()
+        } else {
+            off.join(", ")
+        }
+    );
+    facts
+}
+
+/// Which day it is, the week a note is for (Monday to Sunday), and the names of the days its
+/// deadlines are on, so that the model has none to work out.
+fn note_facts(at: AsOf) -> String {
+    let monday = at.today - Duration::days(i64::from(at.today.weekday().num_days_from_monday()));
+    let next: Vec<String> = (1..=i64::from(NOTE_DEADLINE_DAYS))
+        .map(|days| named_day(at.today + Duration::days(days)))
+        .collect();
+    format!(
+        "Today: {}\nThis week: {} to {}\nThe next days: {}",
+        named_day(at.today),
+        named_day(monday),
+        named_day(monday + Duration::days(6)),
+        next.join("; ")
+    )
 }
 
 /// Structure only, for a study plan: the courses in scope with their week, this and next
@@ -115,6 +190,7 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
                     course_structure(store, course, at, &lends, scope.horizon_days, &mut context)?;
                 context.blocks.push(Block::Structure(text));
             }
+            context.state_first(plan_facts(scope, at));
             Ok(context)
         })
         .map_err(GateError::from)
@@ -219,6 +295,7 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                     context.blocks.push(Block::Structure(text));
                 }
             }
+            context.state_first(note_facts(at));
             Ok(context)
         })
         .map_err(GateError::from)
@@ -297,6 +374,7 @@ pub fn week_context_including(
             None => header.push_str("Week: unknown (recent materials)"),
         }
         context.blocks.push(Block::Structure(header));
+        let mut cut = String::new();
         for ((view, hash, chunks), share) in candidates.iter().zip(shares) {
             let mut used = 0;
             let mut ords = Vec::new();
@@ -329,6 +407,7 @@ pub fn week_context_including(
             context.summary.materials_included += 1;
             if ords.len() < chunks.len() {
                 context.summary.materials_trimmed += 1;
+                let _ = write!(cut, "\n- {}", view.title);
             }
             context.manifest.materials.push(ManifestEntry {
                 material_id: view.id.clone(),
@@ -338,6 +417,12 @@ pub fn week_context_including(
         }
         if context.summary.materials_included == 0 {
             return Ok(Err(BlockReason::NoReadableMaterials));
+        }
+        // Text that stops in the middle of a thought isn't all the course says about it.
+        if !cut.is_empty() {
+            context.blocks.push(Block::Structure(format!(
+                "Only the first part of these materials is given, the rest was too long:{cut}"
+            )));
         }
         context.summary.courses.push(ContextCourse {
             course_id: course.id.clone(),
@@ -376,6 +461,14 @@ impl GatedContext {
             .iter()
             .filter(|block| matches!(block, Block::Material { .. }))
             .count()
+    }
+
+    /// Put `facts` before everything else. A context without course data stays empty
+    /// (`is_empty`: there is nothing to write about).
+    fn state_first(&mut self, facts: String) {
+        if !self.is_empty() {
+            self.blocks.insert(0, Block::Facts(facts));
+        }
     }
 }
 

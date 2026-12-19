@@ -178,6 +178,8 @@ pub struct CitationTarget {
 /// One piece of a context, in order.
 #[derive(Clone, Debug)]
 enum Block {
+    /// What PageLamp itself knows: today's date, the student's hours. Never words from a course.
+    Facts(String),
     /// Titles, kinds, dates, week numbers and deadlines of the courses in scope.
     Structure(String),
     /// Text of one material chunk range of a `readable` course, citable by `handle`.
@@ -236,7 +238,7 @@ impl GatedContext {
     pub fn citations(&self) -> impl Iterator<Item = (&str, &CitationTarget)> {
         self.blocks.iter().filter_map(|block| match block {
             Block::Material { handle, target, .. } => Some((handle.as_str(), target)),
-            Block::Structure(_) => None,
+            Block::Facts(_) | Block::Structure(_) => None,
         })
     }
 
@@ -245,6 +247,11 @@ impl GatedContext {
         let mut out = String::new();
         for block in &self.blocks {
             match block {
+                Block::Facts(text) => {
+                    out.push_str("<pagelamp_facts>\n");
+                    out.push_str(&defang(text));
+                    out.push_str("\n</pagelamp_facts>\n");
+                }
                 Block::Structure(text) => {
                     out.push_str("<course_structure>\n");
                     out.push_str(&defang(text));
@@ -389,7 +396,12 @@ pub fn assemble_in(
 }
 
 /// The wrapper tags of a rendered prompt.
-const WRAPPER_TAGS: [&str; 3] = ["course_material", "course_structure", "student_note"];
+const WRAPPER_TAGS: [&str; 4] = [
+    "course_material",
+    "course_structure",
+    "pagelamp_facts",
+    "student_note",
+];
 
 /// `text` with every opening or closing wrapper tag (any case) defanged to `&lt;…`, so course
 /// text can't end its wrapper early or pretend to be another block.

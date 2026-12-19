@@ -156,6 +156,7 @@ pub async fn plan(app: &App, args: PlanArgs, json: bool) -> anyhow::Result<()> {
         days_off: args.days_off.into_iter().map(DayOfWeek::from).collect(),
         courses: args.courses,
         note: args.note,
+        ui_language: None,
         override_budget: args.over_budget,
     };
     let draft = app
@@ -373,6 +374,12 @@ fn print_explanation(explanation: &WeeklyExplanation) {
         println!(
             "Left out: {} ({why}; include it with --include {})",
             material.title, material.material_id
+        );
+    }
+    let in_part = explanation.meta.context.materials_trimmed;
+    if in_part > 0 {
+        println!(
+            "{in_part} material(s) were too long to send whole: only the first part was read."
         );
     }
     println!(

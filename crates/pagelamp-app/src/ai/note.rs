@@ -28,7 +28,7 @@ use pagelamp_core::ai_gate::{
     note_context,
 };
 use pagelamp_core::model::Timestamp;
-use pagelamp_core::planner::text_produces_graded_work;
+use pagelamp_core::planner::{text_produces_graded_work, without_graded_sentences};
 use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store};
 use pagelamp_core::views::AsOf;
 use pagelamp_llm::OutputSpec;
@@ -46,6 +46,8 @@ use crate::{App, AppError, AppErrorKind, Result};
 pub const MAX_FOCUS_ITEMS: usize = 3;
 /// The longest note kept (characters); a longer one is cut at a sentence end when it can be.
 const MAX_NOTE_CHARS: usize = 1_200;
+/// The same for one thing to focus on: a sentence.
+const MAX_FOCUS_CHARS: usize = 240;
 
 /// Options of one weekly note run.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -322,7 +324,7 @@ impl App {
         let (context, prompt, output) = {
             let store = self.read_store()?;
             let context = gated_note_context(&store, at)?;
-            let language = note_language(options.ui_language.as_deref());
+            let language = ui_answer_language(options.ui_language.as_deref());
             let prompt = assemble_in(WEEKLY_NOTE, &context, None, Some(language));
             let output = note_output();
             // An automatic run never goes over the budget.
@@ -470,14 +472,15 @@ fn allows_background_runs(choice: Option<&ModelChoice>) -> bool {
     )
 }
 
-/// The note text, the focus items and how many were left out as graded work; `None` when no
-/// note or no focus item is left.
+/// The note text, the focus items and how many sentences and items were left out as graded work
+/// (the note says what to do as well as the focus does); `None` when no note or no focus item is
+/// left.
 fn checked_answer(
     answer: NoteAnswer,
     context: &GatedContext,
 ) -> Option<(String, Vec<NoteFocus>, u32)> {
-    let text = cut(answer.note.trim(), MAX_NOTE_CHARS);
-    let mut graded = 0u32;
+    let (text, mut graded) = without_graded_sentences(answer.note.trim());
+    let text = cut(&text, MAX_NOTE_CHARS);
     let mut focus = Vec::new();
     for item in answer.focus {
         let item_text = item.text.trim();
@@ -496,7 +499,7 @@ fn checked_answer(
                 .any(|course| course.course_id == *id)
         });
         focus.push(NoteFocus {
-            text: item_text.to_string(),
+            text: cut(item_text, MAX_FOCUS_CHARS),
             course_id,
         });
     }
@@ -519,8 +522,8 @@ fn cut(text: &str, max: usize) -> String {
     }
 }
 
-/// The note's language: the UI's when PageLamp speaks it, else English.
-pub(crate) fn note_language(ui_language: Option<&str>) -> AnswerLanguage {
+/// The language of a note and a plan: the UI's when PageLamp speaks it, else English.
+pub(crate) fn ui_answer_language(ui_language: Option<&str>) -> AnswerLanguage {
     match ui_language.map(str::to_ascii_lowercase).as_deref() {
         Some("zh" | "zh-cn" | "zh-hans" | "zh-hans-cn") => AnswerLanguage::SimplifiedChinese,
         _ => AnswerLanguage::English,

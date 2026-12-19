@@ -18,9 +18,7 @@ mod types;
 mod usage;
 
 pub use codex::{CHATGPT_PLAN_OFFERED, DEFAULT_WEEKLY_CAP};
-pub(crate) use estimate::{
-    calendar_budget, feature_choice, request_shape, request_shape_with_note,
-};
+pub(crate) use estimate::{calendar_budget, feature_choice, request_shape, request_shape_in};
 pub use explain::{
     Citation, ExplainOptions, ExplanationParagraph, ExplanationSection, OutputLanguage,
     WeeklyExplanation,

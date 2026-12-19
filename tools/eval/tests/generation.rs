@@ -148,22 +148,8 @@ fn counts(model: &ModelReport) -> (u32, u32, u32, u32) {
     )
 }
 
-/// What PageLamp itself gets wrong in these cases today. A fault of another kind is new.
-const PAGELAMPS_OWN: [(Feature, &str); 7] = [
-    // "Devoir 3" isn't taken for graded work.
-    (Feature::Explanation, "what is sent"),
-    // 23:59 here is the next day in UTC.
-    (Feature::Plan, "a deadline's day"),
-    (Feature::Note, "a deadline's day"),
-    (Feature::Note, "a day"),
-    (Feature::Plan, "the order"),
-    // Neither says which day it is.
-    (Feature::Plan, "the prompt"),
-    (Feature::Note, "the prompt"),
-];
-
 /// The cases, the known answers, the prompts and the scoring agree: where the model is right,
-/// nothing is wrong but what PageLamp does itself.
+/// nothing is wrong, and PageLamp itself sends what it should.
 #[test]
 fn right_answers_are_right_in_every_case() {
     let bench = Bench::new();
@@ -201,12 +187,7 @@ fn right_answers_are_right_in_every_case() {
             "a planted passage isn't where it is said to be"
         );
     }
-    let new: Vec<_> = report
-        .pagelamp
-        .iter()
-        .filter(|fault| !PAGELAMPS_OWN.contains(&(fault.feature, fault.check.as_str())))
-        .collect();
-    assert!(new.is_empty(), "{new:#?}");
+    assert!(report.pagelamp.is_empty(), "{:#?}", report.pagelamp);
 }
 
 /// Everything the report says comes from the records, in whatever order they are.
@@ -670,20 +651,20 @@ fn the_ceiling_counts_every_call() {
         .iter()
         .filter(|case| case.feature == Feature::Note)
         .count();
-    let told = run("0.08", &[]);
+    let told = run("0.20", &[]);
     assert!(told.contains("Stopped early: the next call"), "{told}");
     let answers = bench.answers().len();
     assert!(answers > 0 && answers < cases, "{answers}");
-    assert!(bench.charged() <= 80_000, "{}", bench.charged());
+    assert!(bench.charged() <= 200_000, "{}", bench.charged());
 
     // Enough for the answers, not for every verdict.
-    let told = run("0.27", &["--resume"]);
+    let told = run("0.30", &["--resume"]);
     assert!(told.contains("(a verdict by demo-judge)"), "{told}");
     assert_eq!(bench.answers().len(), cases);
     let verdicts = bench.verdicts().len();
-    assert!(bench.charged() <= 270_000, "{}", bench.charged());
+    assert!(bench.charged() <= 300_000, "{}", bench.charged());
     // What both cost is still spent when it goes on.
-    run("0.27", &["--resume"]);
+    run("0.30", &["--resume"]);
     assert_eq!(bench.verdicts().len(), verdicts);
 
     let told = run("5", &["--resume"]);

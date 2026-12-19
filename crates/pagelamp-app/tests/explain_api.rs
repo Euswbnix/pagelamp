@@ -454,6 +454,55 @@ async fn an_explanation_is_grounded_in_the_week_s_materials() {
     assert!(body.contains("the language the course materials are written in"));
 }
 
+/// A reading too long to send whole is sent in part: the model is told, and the run's facts and
+/// the kept explanation count it, for the screens to say.
+#[tokio::test]
+async fn a_reading_sent_in_part_is_told_and_counted() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let id = material(&store, "101", "long", "Long reading", "unused");
+    let chunks: Vec<Chunk> = (0..40)
+        .map(|ord| Chunk {
+            material_id: id.clone(),
+            ord,
+            locator: None,
+            text: format!("Page {ord}. {}", "stomata ".repeat(120)),
+        })
+        .collect();
+    store.replace_chunks(&id, &chunks).unwrap();
+    drop(store);
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&explanation()))
+        .mount(&server)
+        .await;
+    let (events, on_event) = collect();
+    let result = app
+        .explain_week(
+            "DEMO101",
+            Some(3),
+            "long",
+            ExplainOptions::default(),
+            on_event,
+        )
+        .await
+        .unwrap();
+    let body = sent(&server, 0).await;
+    assert!(body.contains("Page 0.") && !body.contains("Page 39."));
+    assert!(
+        body.contains("the rest was too long:\\n- Long reading\\n"),
+        "{body}"
+    );
+    assert_eq!(result.meta.context.materials_trimmed, 1);
+    let told = events.lock().unwrap().iter().any(|event| {
+        matches!(event, GenEvent::Context { summary, .. } if summary.materials_trimmed == 1)
+    });
+    assert!(told);
+    let kept = app.saved_explanations("DEMO101", Some(3)).unwrap();
+    assert_eq!(kept[0].meta.context.materials_trimmed, 1);
+}
+
 #[tokio::test]
 async fn include_never_sends_a_material_without_readable_text() {
     let temp = tempfile::tempdir().unwrap();

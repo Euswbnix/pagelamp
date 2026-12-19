@@ -502,6 +502,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                 FeatureArg::StudyPlan => EstimateRequest::StudyPlan {
                     horizon_days: days,
                     courses,
+                    note: None,
                 },
                 FeatureArg::WeeklyExplanation => {
                     let [course] = <[String; 1]>::try_from(courses).map_err(|_| {
