@@ -440,6 +440,7 @@ pub(super) fn week_dates(
     }
     let own = |mention: &DateMention| {
         is_after_number(row, mention)
+            || is_before_number(row, mention)
             || is_whole_cell(row, &cells, mention, columns)
             || ends_row_under_date(row, mention, headings)
     };
@@ -482,6 +483,19 @@ fn holds(cell: &Range<usize>, mention: &DateMention) -> bool {
 /// "Week 3 (Sept 21)", "3 | Sept 21".
 pub(super) fn is_after_number(row: &str, mention: &DateMention) -> bool {
     BEFORE_OWN_DATE.is_match(&row[..mention.range.start])
+}
+
+/// "January 8 (week 1): Lines", "- Sept 8 - Week 1": the date opens the row, and the week's number
+/// comes right after it.
+pub(super) fn is_before_number(row: &str, mention: &DateMention) -> bool {
+    static OPENING: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"^\s*(?:#{1,6}\s+|[-*+•·]\s+)?(?:\*\*|__)?\s*$"));
+    static WEEK: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^(?:\*\*|__)?[\s(（\[,:·–—-]{1,3}(?:(?:week|wk|semaine|woche)\s*\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])",
+        )
+    });
+    OPENING.is_match(&row[..mention.range.start]) && WEEK.is_match(&row[mention.range.end..])
 }
 
 /// A cell of its own, whose heading (if known) isn't about deadlines, and that no "due" before
@@ -1384,6 +1398,16 @@ mod tests {
             ("7 Midterm Oct 20", Some(&header), &[(10, 20)]),
             ("7\nMidterm\nOct 20", None, &[(10, 20)]),
             ("| 7 | Oct 20 | Midterm |", None, &[(10, 20)]),
+            // The date first, then the number.
+            (
+                "- January 8 (week 1): Lines, quiz on Jan 11",
+                None,
+                &[(1, 8)],
+            ),
+            ("**Sept 8** – Week 1 – Maps", None, &[(9, 8)]),
+            ("9月21日（第3周）：测验", None, &[(9, 21)]),
+            ("Quiz on January 11 (week 1)", None, &[]),
+            ("January 11: quiz (week 1)", None, &[]),
             // Only the date column's.
             ("| 8 | Essay 1 (Nov 2) |  |", Some(&header), &[]),
             ("| 8 | Reading week | 1 | Nov 2 |", Some(&due), &[]),
