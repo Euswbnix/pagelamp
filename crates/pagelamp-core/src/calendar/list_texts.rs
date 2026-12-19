@@ -348,6 +348,8 @@ fn only_the_courses_own_first_class_settles_the_schedule() {
     for said in [
         "First class: September 9, 2026. First class: September 11, 2026.\n",
         "First class of Module 1: September 9, 2026.\n",
+        "The first unit's first class is on September 9, 2026.\n",
+        "The course begins on September 9, 2026.\n",
         "The course runs from September 9 to December 8, 2026.\n",
     ] {
         let found = read(&format!("{said}{EXAMS}{table}\n{other}"));
@@ -422,6 +424,15 @@ fn points_beside_the_schedule_fill_no_week() {
         let alone = read(&format!("{EXAMS}{table}"));
         assert_eq!(read(&format!("{EXAMS}{table}\n{points}")), alone, "{table}");
     }
+    let table = schedule("2026-09-09", FORMS[1]);
+    let points = list("2026-09-11", &[2, 4, 14, 15], "Grelbin {n}", FORMS[2]);
+    let outline = format!("DEMO101 Demo, Fall 2026\n{EXAMS}{table}\n{points}");
+    let found = inputs(&[("outline", &outline)], FALL).scan(None).unwrap();
+    let last = found.calendar.weeks.last().unwrap();
+    assert_eq!(
+        (last.number, last.starts_on.to_string().as_str()),
+        (13, "2026-12-02")
+    );
 }
 
 /// Something else after the last class, on a day on which the class doesn't meet by the text.
@@ -604,10 +615,14 @@ fn a_moved_class_leaves_its_list_the_schedule() {
 /// Where no list has rows for four weeks, none is taken for the schedule, so no row is left out.
 #[test]
 fn without_a_list_of_some_length_every_row_counts() {
-    let few = list("2026-09-11", &[3, 6, 9], "Grelbin {n}", FORMS[1]);
+    let points = list("2026-09-11", &[3, 6, 9], "Grelbin {n}", FORMS[1]);
+    let topics = "Week | Date | Topic\n3 | Sep 25 | Rivers of trade\n6 | Oct 16 | Wells\n\
+                  9 | Nov 6 | Public squares\n";
     let ends = "Week 1 (Sep 9): Maps\nWeek 13 (Dec 2): Harbours\n";
-    for text in [format!("{ends}\n{few}"), format!("{few}\n{ends}")] {
-        assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+    for few in [&points, topics] {
+        for text in [format!("{ends}\n{few}"), format!("{few}\n{ends}")] {
+            assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+        }
     }
 }
 
@@ -820,11 +835,13 @@ fn a_row_given_twice_counts_once() {
     let mut answer = scan::scan(&inputs.sources);
     assert_eq!(answer.weeks.len(), 14);
     let once = result(inputs.propose(&answer, &inputs.sources, None).ok());
-    let again: Vec<_> = answer.weeks[..13].to_vec();
-    answer.weeks.extend(again);
-    let twice = result(inputs.propose(&answer, &inputs.sources, None).ok());
-    assert_eq!(twice, once);
-    assert!(once == WEDNESDAYS || once.contains("LastClass"), "{once}");
+    assert_eq!(once, "09-09..? exams 12-09..12-22 LastClass");
+    let rows = answer.weeks.clone();
+    for given in [12, 13] {
+        answer.weeks = [&rows[..], &rows[..given]].concat();
+        let twice = result(inputs.propose(&answer, &inputs.sources, None).ok());
+        assert_eq!(twice, once, "{given}");
+    }
 }
 
 /// A table whose first or last column names work lists work, as the only table too.
