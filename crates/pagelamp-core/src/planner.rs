@@ -915,6 +915,9 @@ mod tests {
             "Do HW3, problems 1-4",
             "写出作业 2 的解法",
             "写完整篇论文",
+            // No end of a sentence, and no word of its own.
+            "Do Section 2.5 questions of A2",
+            "Do all last week's A2 problems",
         ] {
             assert!(produces_graded_work(&titled(title)), "{title}");
         }
@@ -949,6 +952,8 @@ mod tests {
             "做第 5 章(微分方程的解法)的习题，为小测 3 做准备",
             "总结线性方程组的解法，准备期中考试",
             "做第 5 章习题，对照作业 1 的答案",
+            "整理作业 1 的答案",
+            "Finish the reading. Questions on A2 go to the tutorial.",
             "阅读两篇论文",
             "Look over your draft report and bring it to the tutorial",
             "Write down two questions about the essay prompt",
@@ -1026,9 +1031,14 @@ mod tests {
             "本周五前要完成实验报告。",
             "上周完成 3 项，本周五交实验报告。",
             "本周先完成第 4 周阅读，周五交实验报告。",
+            "周五前提交实验报告。",
             // Study for it, and what it is like.
             "Solve two integrals from Lecture 5 before Thursday's quiz.",
             "The quiz asks you to solve two integrals.",
+            "For Thursday's quiz, do the questions at the end of Chapter 4.",
+            "Answer the questions in the reading, then look at Assignment 2.",
+            "Finish the answers in your reading notes before the quiz.",
+            "Write answers to your own questions before the quiz.",
             "Outline your argument before you write the essay.",
             "Don't write the essay the night before.",
             "The solutions of Assignment 1 are 3 pages long.",

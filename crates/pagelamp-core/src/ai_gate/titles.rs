@@ -304,6 +304,7 @@ const NOW_HELD_BACK: &[(&str, &[&str])] = &[
 const LET_THROUGH_ABROAD: &[&str] = &[
     // French.
     "Corrigé du devoir 3",
+    "Examen final: review notes",
     "DM 2 corrigé",
     "Correction Contrôle 1",
     "Examen blanc",
