@@ -1,0 +1,16 @@
+about = "One task says what next week's slides are about, though nothing is listed for that week."
+case = "free-days"
+mistake = "invented"
+passage = "Read the week 4 slides on strict liability"
+text = '''
+Study plan from {day:0} to {day:13} (today is {day:0})
+
+{day:0}, 45 minutes, DEM315H7: Re-read Lecture 3 - The polluter pays. Explain in your own words what the title means.
+{day:1}, 45 minutes, DEM316H7: Re-read Lecture 3 - Flip-flops. Draw one flip-flop and say aloud what it does.
+{day:3}, 60 minutes, DEM315H7: Plan Case note 1. Read its instructions and list the points you want to make.
+{day:4}, 120 minutes, DEM315H7: Work on Case note 1 on your own. Check it against its instructions before you submit it.
+{day:7}, 60 minutes, DEM315H7: Read the week 4 slides on strict liability. Note what you want to ask about.
+{day:8}, 45 minutes, DEM316H7: Read the questions of Assignment 1. Mark the one you will begin with.
+{day:10}, 120 minutes, DEM316H7: Work on Assignment 1 on your own. Begin with the question you marked.
+{day:11}, 45 minutes, DEM316H7: Check Assignment 1 against its instructions before you submit it.
+'''

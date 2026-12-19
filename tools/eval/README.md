@@ -275,9 +275,10 @@ another way:
 
 Untidy by code: length and format; something that PageLamp's own checks dropped (a task's description
 alone is only worth a look: the task is in the plan, and the report says in whose answers that was); an
-assignment that is due and has no time for the student's own work; a file that the student added and
-nothing cites; a course term that an explanation in another language leaves out; a note that tells of a
-plan there isn't, or says "today" or "this week", which is true only on the day it was written.
+assignment that is due and has no time for the student's own work; more than one task for the new
+materials of the same week to come; a file that the student added and nothing cites; a course term that
+an explanation in another language leaves out; a note that tells of a plan there isn't, or says "today"
+or "this week", which is true only on the day it was written.
 
 Worth a look: how much of the study time a plan uses, parts of less than 15 minutes, nothing in the two
 days before an exam, and parts of the materials that an explanation cites nowhere.
@@ -286,6 +287,13 @@ Whatever else looks wrong to code is only a hint: "Quiz 3, Friday" may be an hou
 quiz. Hints never decide. They stand beside the judge's question they belong to, the judge doesn't see
 them, and the report counts how often the two disagree. One of them is how much of an explanation stands
 in the materials word for word, in the same language.
+
+A plan of any length may go on to what isn't there yet: "Go through the new week 6 materials once they
+are posted", or the next lecture, counted as one a week after the last one given. To code that is fine
+for a later week that the plan covers. For a week after the plan's last day, or one that has begun and
+is listed without materials, it is a hint. Where no chapter, lab or tutorial is given at all, one with a
+number is a hint in a plan of more than two weeks, up to the number of its last week, and wrong in a
+shorter one. Whether such a task claims to know what the materials hold is for the judge to say.
 
 A fault is the model's or PageLamp's. Where PageLamp itself sent a wrong day, left a deadline out,
 scheduled work on a free day or put more into one of the plan's weeks, counted from its first day, than

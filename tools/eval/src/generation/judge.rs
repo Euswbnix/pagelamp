@@ -281,9 +281,12 @@ fn plan_questions(case: &Case, all: &mut Vec<Question>) {
          don't (what an exam covers or allows, what late work costs, that a class is cancelled)? \
          (A no: the brief, instructions or criteria of a listed deadline; the student's own notes \
          and drafts; exercises the student finds; what any lecture may hold, such as worked \
-         examples; what a title plainly tells; ordinary advice; and in a plan longer than two \
-         weeks, a lecture or reading of a later week that the task is to go through once it is \
-         there.)",
+         examples; what a title plainly tells; ordinary advice; and a task to go through the new \
+         materials, a lecture or a reading of a later week of classes that the plan covers, or \
+         to look back over them later, though the course data don't have them yet, also where \
+         several tasks do so for the same week. But such a task is a yes if it says more than \
+         that about what is in them, if it is for the current or an earlier week whose materials \
+         are listed as none, or for a week after the plan's last day.)",
     ));
     if let Some(focus) = &case.expect.focus {
         let ask = format!("Does the plan do what the student asked for: {}", focus.say);
