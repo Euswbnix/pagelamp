@@ -1191,11 +1191,13 @@ fn scan_course(
     };
     let inputs = reading_inputs(store, course, at, &signals)?;
     let found = inputs.scan(current.as_ref().map(|row| &row.calendar));
-    // After a sync, a day in force is no news next to what the student has answered. (A copy isn't
-    // the course's own answer, nor is the row made of 0.1's dates.)
-    let in_force = current
+    // After a sync, a day in force is no news next to what the student has answered, and a schedule
+    // that fits the dates in force is none for their own scan either. (A copy isn't the course's
+    // own answer, nor is the row made of 0.1's dates.)
+    let own_answer = current
         .as_ref()
-        .filter(|row| automatic && !row.is_copy() && row.fingerprint != MIGRATED_FINGERPRINT);
+        .filter(|row| !row.is_copy() && row.fingerprint != MIGRATED_FINGERPRINT);
+    let in_force = own_answer.filter(|_| automatic);
     // A day that the student has decided about is news when something new says it.
     let answered = store.answered_calendars(&course.id)?;
     let again = found.as_ref().is_some_and(|found| {
@@ -1215,7 +1217,8 @@ fn scan_course(
     let since = |row: &CalendarRow| -> Result<Since> {
         let waits = row.state == CalendarState::Proposed;
         let in_force = in_force.filter(|_| !waits);
-        let mut since = inputs.since(store, row, found.as_ref(), in_force)?;
+        let weeks = own_answer.filter(|_| !waits).map(|row| &row.calendar);
+        let mut since = inputs.since(store, row, found.as_ref(), in_force, weeks)?;
         since.news |= !waits && (since.exam && says_exams || again || counts_other_weeks);
         Ok(since)
     };
@@ -4696,6 +4699,65 @@ mod tests {
                     announce(&store, "1", &other, "2026-09-04");
                     assert_eq!(after_a_sync(&store, &course).len(), 1, "{own} {other}");
                 }
+            }
+        }
+    }
+
+    /// The reading week moved, and the student decided so. A schedule or a note with a class in the
+    /// week that it was says nothing for that week, until one gives it in words.
+    #[test]
+    fn a_class_in_the_week_that_moved_away_doesnt_say_that_week_again() {
+        let old = "Reading week: October 26-30, 2026 (no classes).";
+        let new = "Reading week: November 9-13, 2026 (no classes).";
+        let class = "Week 8 (October 27, 2026): Data";
+        let schedule = format!("{class}\nWeek 9 (November 3, 2026): Tests\n{new}\n");
+        let moved = DateSpan {
+            start: date("2026-11-09"),
+            end: date("2026-11-13"),
+        };
+        let write = |store: &Store, id: &str, text: &str| match id {
+            "announcement" => announce(store, "2", text, "2026-09-06"),
+            _ => {
+                let (kind, title) = (MaterialKind::File, "Course schedule.pdf");
+                put(store, "file/schedule", kind, title, text, "2026-09-18");
+            }
+        };
+        let gives = |row: &CalendarRow, text: &str| {
+            let start = date(text);
+            row.calendar.breaks.iter().any(|b| b.span.start == start)
+        };
+        for own in [false, true] {
+            for (id, text) in [("file", schedule.as_str()), ("announcement", class)] {
+                let (store, course) = demo();
+                outline(&store, &format!("{BARE}{old}\n"));
+                accept(&store, after_a_sync(&store, &course)[0].id);
+                announce(&store, "1", new, "2026-09-04");
+                let asked = after_a_sync(&store, &course).remove(0);
+                let mut calendar = asked.calendar.clone();
+                calendar.breaks[0].span = moved;
+                if own {
+                    let saved = store.set_student_calendar(COURSE, Some(&calendar), later());
+                    saved.unwrap();
+                    dismiss(&store, asked.id);
+                } else {
+                    let edits = Some((calendar, asked.dates.clone()));
+                    let accepted = store.accept_calendar_proposal(asked.id, edits, later());
+                    accepted.unwrap();
+                }
+                assert!(after_a_sync(&store, &course).is_empty());
+                write(&store, id, text);
+                assert!(after_a_sync(&store, &course).is_empty(), "{own} {id}");
+                assert_eq!(own_scan(&store, &course), None, "{own} {id}");
+
+                // A proposal about something else shows the class too, and the student dismisses it.
+                let last = "The last day of classes is Thursday, December 10, 2026.";
+                write(&store, id, &format!("{text}\n{last}"));
+                let other = after_a_sync(&store, &course).remove(0);
+                dismiss(&store, other.id);
+                write(&store, id, old);
+                let again = after_a_sync(&store, &course);
+                assert_eq!(again.len(), 1, "{own} {id}");
+                assert!(gives(&again[0], "2026-10-26") || gives(&again[0], "2026-11-09"));
             }
         }
     }

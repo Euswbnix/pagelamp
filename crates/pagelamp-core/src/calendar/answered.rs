@@ -88,13 +88,21 @@ impl<'a> Told<'a> {
     /// Every day of it, also the ones to choose from, with its half and what gives it. A
     /// schedule's weeks make no other dates.
     fn each(&self) -> impl Iterator<Item = (Day, u32, &'a [DateEvidence])> + use<'a> {
+        self.each_with(|_| true)
+    }
+
+    fn each_with(
+        &self,
+        counts: fn(&CalendarConflict) -> bool,
+    ) -> impl Iterator<Item = (Day, u32, &'a [DateEvidence])> + use<'a> {
         let dates = self.dates.iter().filter(|d| d.kind != DateKind::WeekStart);
         let dates = dates.flat_map(|d| {
             let others = d.alternatives.iter();
             let others = others.map(|o| ((d.kind, o.date, o.end), d.segment, &o.evidence[..]));
             iter::once(((d.kind, d.date, d.end), d.segment, &d.evidence[..])).chain(others)
         });
-        let options = self.conflicts.iter().flat_map(|c| {
+        let conflicts = self.conflicts.iter().filter(move |c| counts(c));
+        let options = conflicts.flat_map(|c| {
             let options = c.options.iter();
             options.map(|o| ((c.kind, o.date, o.end), c.segment, &o.evidence[..]))
         });
@@ -103,12 +111,15 @@ impl<'a> Told<'a> {
 
     /// Its days with the words that give them: none for PageLamp's other evidence.
     fn evidence(&self) -> BTreeMap<Day, Vec<&'a DateEvidence>> {
-        let mut days: BTreeMap<Day, Vec<&DateEvidence>> = BTreeMap::new();
-        for (day, _, evidence) in self.each() {
-            let quoted = evidence.iter().filter(|e| e.quote.is_some());
-            days.entry(day).or_default().extend(quoted);
-        }
-        days
+        by_day(self.each())
+    }
+
+    /// Its days with the words that say them. Where a schedule has a class in a break, the question
+    /// about it has that break as its only option and quotes the class, which speaks against it.
+    /// (What gives the break stands with its date.)
+    fn said(&self) -> BTreeMap<Day, Vec<&'a DateEvidence>> {
+        let is_choice = |c: &CalendarConflict| c.kind != DateKind::BreakSpan || c.options.len() > 1;
+        by_day(self.each_with(is_choice))
     }
 
     fn days(&self) -> BTreeSet<Day> {
@@ -205,13 +216,14 @@ impl ReadingInputs {
     /// What the scan finds now (`found`) next to what `row` told the student. Materials that are
     /// read now and weren't for the row count for what the scan finds with them and not without
     /// them. The calendar `in_force` has been decided about too: what it has, and the days that
-    /// its row told, are no news.
+    /// its row told, are no news. Nor are the numbers of a schedule that fits the calendar `weeks`.
     pub fn since(
         &self,
         store: &Store,
         row: &CalendarRow,
         found: Option<&Assembled>,
         in_force: Option<&CalendarRow>,
+        weeks: Option<&CourseCalendar>,
     ) -> Result<Since> {
         // (It is so at most syncs, and another scan would say the same.)
         if self.reads_the_same_as(row) && !row.manifest.is_empty() {
@@ -274,7 +286,7 @@ impl ReadingInputs {
             }
         }
         // (The usual number, which no material says, is no news.)
-        since.news |= speaks_against(found, &new, calendar);
+        since.news |= speaks_against(found, &new, weeks);
 
         // A new material has a class in the school's reading week: the weeks after it have other
         // numbers then than in force.
@@ -509,6 +521,18 @@ fn has_week(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
     *kind == DateKind::BreakSpan && week.is_some() && breaks.any(|b| weekdays(b.span) == week)
 }
 
+/// The words that give each day.
+fn by_day<'a>(
+    days: impl Iterator<Item = (Day, u32, &'a [DateEvidence])>,
+) -> BTreeMap<Day, Vec<&'a DateEvidence>> {
+    let mut words: BTreeMap<Day, Vec<&DateEvidence>> = BTreeMap::new();
+    for (day, _, evidence) in days {
+        let quoted = evidence.iter().filter(|e| e.quote.is_some());
+        words.entry(day).or_default().extend(quoted);
+    }
+    words
+}
+
 /// Whether a reading says a day again that the student was told next to another one for the same
 /// date, and has decided about (`answered`): "December 8 after all", or the draft they turned down
 /// is confirmed. It counts if a material says it that didn't when they decided: one that none of
@@ -539,7 +563,7 @@ pub fn says_a_day_again(
             && between.contains(day)
             && !in_force.is_some_and(|calendar| has_day(calendar, day) || has_week(calendar, day))
     };
-    let named = Told { dates, conflicts }.evidence();
+    let named = Told { dates, conflicts }.said();
     let mut named = named.into_iter().filter(|(day, _)| is_open(day));
     named.any(|(day, words)| {
         let is_new = |words: &&DateEvidence| {
@@ -554,7 +578,7 @@ pub fn says_a_day_again(
 /// Whether the material had said this day when `row` was made: with the same text, or an earlier
 /// one that the row quotes for it.
 fn had_said(row: &CalendarRow, day: &Day, now: &ManifestEntry) -> bool {
-    let days = Told::by_row(row).evidence();
+    let days = Told::by_row(row).said();
     let mut words = days.get(day).into_iter().flatten();
     row.manifest.iter().any(|then| is_same_text(then, now))
         || words.any(|words| words.material_id == now.material_id)
