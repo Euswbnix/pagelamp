@@ -1443,7 +1443,8 @@ mod tests {
             end: date("2026-12-21"),
         });
         let store = demo_store();
-        (put(&store, &scanned), put(&store, &read));
+        put(&store, &scanned);
+        put(&store, &read);
         store
             .set_student_calendar(COURSE, Some(&typed), now)
             .unwrap();
