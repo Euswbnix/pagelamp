@@ -5149,6 +5149,45 @@ mod tests {
         }
     }
 
+    /// A second schedule with the numbers that the card's own one had tells nothing new, also about
+    /// the week that was only an option there.
+    #[test]
+    fn a_second_schedule_with_the_numbers_of_the_first_is_no_news() {
+        let schedule = |topic: &str| {
+            format!("Week 9 (November 3, 2026): {topic}\nWeek 10 (November 10, 2026): Tests")
+        };
+        let (store, course) = demo();
+        outline(&store, &format!("{BARE}{A_WEEK}\n"));
+        accept(&store, after_a_sync(&store, &course)[0].id);
+        let moved = "Reading week: October 26-30, 2026 (no classes).";
+        announce(&store, "1", moved, "2026-09-02");
+        let file = |id: &str, title: &str, text: &str| {
+            put(&store, id, MaterialKind::File, title, text, "2026-09-18");
+        };
+        file("file/schedule", "Course schedule.pdf", &schedule("Data"));
+        let card = after_a_sync(&store, &course).remove(0);
+        assert!(has_the_schools_week(&card.calendar) && card.calendar.breaks[0].numbered);
+        let is_option =
+            |o: &AlternativeDate| o.date == date("2026-11-09") && o.numbered == Some(true);
+        let mut questions = card.checks.conflicts.iter();
+        assert!(questions.any(|c| c.options.iter().any(is_option)));
+        // The student counts the weeks in another way.
+        accept(&store, card.id);
+        let mut own = card.calendar.clone();
+        own.breaks[0].numbered = false;
+        let saved = store.set_student_calendar(COURSE, Some(&own), later());
+        saved.unwrap();
+        assert!(after_a_sync(&store, &course).is_empty());
+
+        // The note isn't read any more, and another file has the rows.
+        announce(&store, "2", "Welcome to the course.", "2026-09-05");
+        announce(&store, "3", "The room has changed.", "2026-09-07");
+        assert!(after_a_sync(&store, &course).is_empty());
+        remove(&store, "file/schedule");
+        file("file/second", "Class schedule.pdf", &schedule("Maps"));
+        assert!(after_a_sync(&store, &course).is_empty());
+    }
+
     /// The student turned down another reading week, on a card that had the one in force as its
     /// other option. The card doesn't say that a class gives that week a number, so this is still
     /// news when the outline names it.
@@ -5232,6 +5271,22 @@ mod tests {
             assert!(after_a_sync(&store, &course).is_empty(), "{after}");
             assert_eq!(own_scan(&store, &course), None, "{after}");
         }
+    }
+
+    /// The first day of a final exam isn't a reason to ask after a sync, also where a dismissed
+    /// card had told it.
+    #[test]
+    fn an_outline_that_takes_over_the_first_final_exam_waits_for_the_student() {
+        let (store, course) = demo();
+        outline(&store, BARE);
+        accept(&store, after_a_sync(&store, &course)[0].id);
+        let exam = "The final exam is on December 14, 2026.";
+        announce(&store, "1", &format!("{A_WEEK}\n{exam}"), "2026-09-02");
+        let card = after_a_sync(&store, &course).remove(0);
+        assert_eq!(card.calendar.final_exam_on, Some(date("2026-12-14")));
+        dismiss(&store, card.id);
+        outline(&store, &format!("{BARE}{exam}\n"));
+        assert!(after_a_sync(&store, &course).is_empty());
     }
 
     /// The card asked which of two reading weeks is right, and the student dismissed it. Then the
