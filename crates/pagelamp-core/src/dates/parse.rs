@@ -424,7 +424,12 @@ fn is_round_the_clock(numeric: &Captures<'_>) -> bool {
 /// Every date and date range in `text` (normalised first; ranges point into the normalised
 /// text), in order. Ambiguous numeric dates are left out unless `order` says how to read them.
 pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
-    let text = normalise(text);
+    dates_in(&normalise(text), order)
+}
+
+/// `find_dates` in normalised text, or in a piece cut out of it: the ranges point into `text`
+/// itself. (A piece need not be normalised any more: "_Course" of "Nov 9_Course".)
+pub(crate) fn dates_in(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
     let month_first = order.and_then(NumericOrder::month_first);
     let mut found: Vec<DateMention> = Vec::new();
     for pattern in [
@@ -434,23 +439,23 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
         &*DASHED_DAY_FIRST,
         &*DASHED_MONTH_FIRST,
     ] {
-        for captures in pattern.captures_iter(&text) {
-            found.extend(month_name_date(&text, &captures));
+        for captures in pattern.captures_iter(text) {
+            found.extend(month_name_date(text, &captures));
         }
     }
-    found.extend(german_dates(&text, order, &found));
+    found.extend(german_dates(text, order, &found));
     // "September 10:00" names no day.
-    found.retain(|m| !is_time(&text, m));
-    for captures in ISO.captures_iter(&text) {
+    found.retain(|m| !is_time(text, m));
+    for captures in ISO.captures_iter(text) {
         found.extend(simple_date(&captures, DateForm::Iso, None));
     }
-    for captures in CHINESE.captures_iter(&text) {
+    for captures in CHINESE.captures_iter(text) {
         let weekday = captures
             .name("cwd")
             .and_then(|m| chinese_weekday(m.as_str()));
         found.extend(simple_date(&captures, DateForm::Chinese, weekday));
     }
-    for captures in NUMERIC.captures_iter(&text) {
+    for captures in NUMERIC.captures_iter(text) {
         if month_first == Some(false) || !is_round_the_clock(&captures) {
             found.extend(numeric_date(&captures, month_first));
         }
@@ -465,7 +470,7 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
             .last()
             .is_some_and(|last| mention.range.start < last.range.end);
         if !overlaps {
-            kept.extend(month_name_readings(&text, std::mem::take(&mut run)));
+            kept.extend(month_name_readings(text, std::mem::take(&mut run)));
             run.push(mention);
             continue;
         }
@@ -477,10 +482,10 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
             run.push(mention);
         }
     }
-    kept.extend(month_name_readings(&text, run));
-    let kept = without_overlaps(&text, kept);
-    let dates = with_listed_days(&text, join_ranges(&text, kept));
-    join_between(&text, without_open_ends(&text, dates))
+    kept.extend(month_name_readings(text, run));
+    let kept = without_overlaps(text, kept);
+    let dates = with_listed_days(text, join_ranges(text, kept));
+    join_between(text, without_open_ends(text, dates))
 }
 
 /// Each date begins where the one before it has ended: "mar" in "2 Mar 29 Nov" is the first

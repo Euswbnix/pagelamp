@@ -158,6 +158,11 @@ pub(crate) fn class_day(instant: Timestamp, resolved: &ResolvedTerm, at: AsOf) -
     }
 }
 
+/// What `f` gives, or none when it panics.
+fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(|| expect_panics(f))).ok()
+}
+
 impl ReadingInputs {
     /// The candidate set's fingerprint: the same materials with the same text give the same one.
     /// Without the name of a course's own folder, which starts the ids of its files: a new name
@@ -189,8 +194,18 @@ impl ReadingInputs {
     /// and assemble a proposal (V2–V11, §7.6); `BadOutput` when the run as a whole isn't
     /// usable (V10). `current` is the calendar in force, if any. The same materials are looked
     /// through again without the reader (`second_look`): what they state in plain words, and
-    /// what they show of the proposal.
+    /// what they show of the proposal. An answer that makes this panic may have been paid for: it
+    /// is a `BadOutput` too, so that its run is recorded.
     pub fn propose(
+        &self,
+        extraction: &CalendarExtraction,
+        sources: &HashMap<String, SourceMaterial>,
+        current: Option<&CourseCalendar>,
+    ) -> Result<Assembled, BadOutput> {
+        guarded(|| self.propose_unguarded(extraction, sources, current)).unwrap_or(Err(BadOutput))
+    }
+
+    fn propose_unguarded(
         &self,
         extraction: &CalendarExtraction,
         sources: &HashMap<String, SourceMaterial>,
@@ -211,17 +226,17 @@ impl ReadingInputs {
         })
     }
 
-    /// The answer may have been paid for: a second look that panics takes nothing from it. Then
-    /// nothing shows its dates either, so it doesn't pass.
+    /// A second look that panics takes nothing from the answer. Then nothing shows its dates
+    /// either, so it doesn't pass.
     fn assemble_after(
         &self,
         validated: &Validated,
         current: Option<&CourseCalendar>,
         second_look: impl FnOnce() -> CrossChecks,
     ) -> Result<Assembled, BadOutput> {
-        match catch_unwind(AssertUnwindSafe(|| expect_panics(second_look))) {
-            Ok(checks) => self.assemble(validated, checks, current),
-            Err(_) => {
+        match guarded(second_look) {
+            Some(checks) => self.assemble(validated, checks, current),
+            None => {
                 let assembled = self.assemble(validated, self.checks.clone(), current)?;
                 Ok(Assembled {
                     low_quality: true,
@@ -2527,6 +2542,13 @@ pub(super) mod tests {
         let after = after.unwrap();
         assert_eq!(after.calendar, good.calendar);
         assert!(after.low_quality && !after.passing);
+    }
+
+    /// The last step too: such an answer is no proposal, and its run can still be recorded.
+    #[test]
+    fn a_panic_after_the_answer_is_a_bad_output() {
+        assert_eq!(guarded(|| 1), Some(1));
+        assert_eq!(guarded(|| -> i32 { panic!("demo") }), None);
     }
 
     #[test]

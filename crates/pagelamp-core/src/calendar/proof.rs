@@ -35,7 +35,7 @@ use super::validate::{
 use super::{forms, scan, wording};
 use crate::calendar::extraction::WeekKind;
 use crate::dates::parse::{
-    DateMention, NumericOrder, PartialDate, Placement, find_dates, normalise, numeric_order,
+    DateMention, NumericOrder, PartialDate, Placement, dates_in, normalise, numeric_order,
     place_after, place_end,
 };
 use crate::dates::{add_days, days_between, monday_of};
@@ -304,8 +304,7 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         lectures |= forms::has_lectures(&text);
     }
     for place in facts.days_off.iter_mut().filter(|_| lectures) {
-        let quote = place.evidence.quote.as_deref();
-        place.simple &= !quote.is_some_and(forms::is_only_no_seminar);
+        place.simple &= !forms::is_only_no_seminar(&place.evidence.words());
     }
     facts
 }
@@ -390,10 +389,10 @@ impl Place<'_> {
             let before = before.filter(|line| dates_first && is_date(line));
             if count == 1
                 && let Some(day) = before.or(lines.get(at + 1).filter(is_date))
-                && find_dates(line, self.order).is_empty()
+                && dates_in(line, self.order).is_empty()
             {
                 let both = format!("{line}: {}", day.trim());
-                self.read_classes(&both, &find_dates(&both, self.order), facts);
+                self.read_classes(&both, &dates_in(&both, self.order), facts);
             }
             match before {
                 Some(day) => self.read_list_of_days_off(&[lines[heading], day], facts),
@@ -414,14 +413,14 @@ impl Place<'_> {
     /// The day of a line that opens with a date, the line, and its other words, which may stand
     /// on the next line.
     fn dated_row(&self, line: &str, next: &str) -> Option<(NaiveDate, String, String)> {
-        let dates = find_dates(line, self.order);
+        let dates = dates_in(line, self.order);
         let date = dates.first()?;
         if !wording::opens_with_date(line, self.order) {
             return None;
         }
         let words = &line[date.range.end..];
         let alone = !words.chars().any(char::is_alphanumeric);
-        let row = match alone && find_dates(next, self.order).is_empty() {
+        let row = match alone && dates_in(next, self.order).is_empty() {
             true => format!("{line}: {}", next.trim()),
             false => line.to_string(),
         };
@@ -440,7 +439,7 @@ impl Place<'_> {
         let days = |on: NaiveDate| days_between(self.first_class, on);
         let is_other = |on: NaiveDate| !(-BEFORE_COURSE_DAYS..=A_YEAR_DAYS).contains(&days(on));
         let full = |on: PartialDate| NaiveDate::from_ymd_opt(on.year?, on.month, on.day);
-        let mut dates = find_dates(text, self.order).into_iter();
+        let mut dates = dates_in(text, self.order).into_iter();
         let mut terms = scan::stated_terms(text).filter_map(stated_term_start);
         (dates.any(|date| full(date.start).is_some_and(is_other)) || terms.any(is_other))
             .then(|| self.quote(text))
@@ -452,7 +451,7 @@ impl Place<'_> {
             return;
         };
         let names = wording::names_days_off(heading).is_some_and(|named| named.own);
-        let dates = find_dates(heading, self.order);
+        let dates = dates_in(heading, self.order);
         let words = dates
             .first()
             .map_or(*heading, |date| &heading[..date.range.start]);
@@ -472,7 +471,7 @@ impl Place<'_> {
                 continue;
             }
             let both = format!("{words} {}", item.trim());
-            self.read_days_off(&both, &find_dates(&both, self.order), None, None, facts);
+            self.read_days_off(&both, &dates_in(&both, self.order), None, None, facts);
         }
     }
 
@@ -485,7 +484,7 @@ impl Place<'_> {
         facts: &mut Facts,
     ) -> Option<NaiveDate> {
         let week = wording::row_number(row, columns);
-        let dates = find_dates(row, self.order);
+        let dates = dates_in(row, self.order);
         let found = wording::week_dates(row, columns, self.order);
         let own = found.dates.first();
         if let Some((week, date)) = week.zip(own) {
@@ -507,7 +506,7 @@ impl Place<'_> {
             let others = dates.iter().filter(outside).filter(in_statement);
             if others.count() > 0 {
                 let words = &row[statement];
-                let dates = find_dates(words, self.order);
+                let dates = dates_in(words, self.order);
                 self.read_classes(words, &dates, facts);
                 self.read_dated_classes(words, &dates, facts);
             } else if let Some(day) = class_day
@@ -530,7 +529,7 @@ impl Place<'_> {
     }
 
     fn read_sentence(&self, sentence: &str, facts: &mut Facts) {
-        let dates = find_dates(sentence, self.order);
+        let dates = dates_in(sentence, self.order);
         self.read_classes(sentence, &dates, facts);
         if forms::has_unread_class_day(sentence, &dates) {
             facts.unread.push(self.quote(sentence));
@@ -1000,8 +999,7 @@ impl Claimed<'_> {
     fn days_off_in(&self, week: NaiveDate) -> Option<DateSpan> {
         let stated = self.breaks.iter().filter(|(_, words)| !words.is_empty());
         let stated = stated.map(|(span, words)| {
-            let quotes = words.iter().filter_map(|words| words.quote.as_deref());
-            let is_day = span.start < span.end || quotes.into_iter().any(forms::names_its_day);
+            let is_day = span.start < span.end || says(words, forms::names_its_day);
             (*span, is_day)
         });
         let rows = self.facts.off.iter();
@@ -1285,7 +1283,7 @@ fn week_around(day: NaiveDate, days: i64) -> DateSpan {
 fn has_class(row: &ValidWeek) -> bool {
     static A_DAY: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)(?-u:\b)day[\s.!)|*_]*$").expect("valid proof regex"));
-    let quote = row.evidence.quote.as_deref().unwrap_or_default();
+    let quote = &row.evidence.words();
     let named = || wording::names_days_off(quote).is_some_and(|named| named.own);
     row.kind == WeekKind::Teaching
         && !row.called_off.unwrap_or_else(named)
@@ -1301,8 +1299,7 @@ pub(super) fn is_only_work(row: &ValidWeek) -> bool {
 
 /// Whether words that a date comes from are so.
 fn says(evidence: &[DateEvidence], is_so: impl Fn(&str) -> bool) -> bool {
-    let mut quotes = evidence.iter().filter_map(|e| e.quote.as_deref());
-    quotes.any(is_so)
+    evidence.iter().any(|evidence| is_so(&evidence.words()))
 }
 
 /// The last day of a schedule of class days that runs to the final exams.
@@ -1331,7 +1328,7 @@ pub(super) fn last_before_exams(
 /// Whether a row's words hold another date than its own: "Week 12 (December 1 & 3)" may be two
 /// classes, two sections, or a class and a lab.
 fn has_second_day(row: &ValidWeek) -> bool {
-    let quote = row.evidence.quote.as_deref().unwrap_or_default();
+    let quote = row.evidence.words();
     // (The order of "12/1 & 12/3" is the material's; here they only have to be two.)
     let orders = [
         None,
@@ -1339,7 +1336,7 @@ fn has_second_day(row: &ValidWeek) -> bool {
         Some(NumericOrder::DayFirst),
     ];
     orders.into_iter().any(|order| {
-        let dates = find_dates(quote, order);
+        let dates = dates_in(&quote, order);
         let days = dates.iter().flat_map(|date| [Some(date.start), date.end]);
         let mut days: Vec<(u32, u32)> = days.flatten().map(|day| (day.month, day.day)).collect();
         days.sort_unstable();

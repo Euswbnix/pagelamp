@@ -347,9 +347,9 @@ impl Field {
     /// may be another part of its words: "No classes October 19–23 (reading week)".)
     fn is_reading_week(&self) -> bool {
         let quotes = || {
-            let mut quotes = self.evidence.iter().filter_map(|e| e.quote.as_deref());
+            let mut quotes = self.evidence.iter().map(DateEvidence::words);
             weekdays(self.span()) >= LONG_BREAK_WEEKDAYS
-                && quotes.any(|quote| wording::break_week(quote).is_some())
+                && quotes.any(|quote| wording::break_week(&quote).is_some())
         };
         self.break_kind() == BreakKind::ReadingWeek
             || wording::break_week(&self.label).is_some()
@@ -1318,9 +1318,8 @@ fn first_of_rows(weeks: &[ValidWeek]) -> Option<(Field, Vec<AlternativeDate>)> {
 
 /// Whether a row's date is a day off ("Labour Day, no class").
 fn is_day_off(row: &ValidWeek) -> bool {
-    let quote = row.evidence.quote.as_deref().unwrap_or_default();
     row.called_off
-        .unwrap_or_else(|| wording::names_break(quote) == Some(true))
+        .unwrap_or_else(|| wording::names_break(&row.evidence.words()) == Some(true))
 }
 
 /// The first classes the materials state in plain words, for a reader that gave none: where the
@@ -1584,8 +1583,7 @@ fn school_weeks(
                 .filter_map(|row| row_of(row).stated);
             // The text may number a week that no reader gave as a row.
             let named_off = |mark: &WeekMark| {
-                let words = mark.evidence.quote.as_deref().unwrap_or_default();
-                wording::names_days_off(words).is_some_and(|named| named.own)
+                wording::names_days_off(&mark.evidence.words()).is_some_and(|named| named.own)
             };
             let mut numbered = facts.marks.iter().filter(|mark| !named_off(mark));
             stated.any(|row| week.contains(row.on) || makes_break_week(week, row.monday))

@@ -18,7 +18,7 @@ use super::extraction::{ClaimKind, WeekKind};
 use super::scan::break_phrase;
 use crate::dates::add_days;
 use crate::dates::parse::{
-    DateMention, NumericOrder, Placement, find_dates, normalise, numeric_order, place_after,
+    DateMention, NumericOrder, Placement, dates_in, normalise, numeric_order, place_after,
     place_end,
 };
 
@@ -246,7 +246,7 @@ pub(super) fn week_cell(row: &str, headings: Option<&[String]>) -> Option<u32> {
     if cells.len() > 1 {
         return cell_number(&row[cells.get(column)?.clone()]);
     }
-    let first = find_dates(row, None).into_iter().next()?;
+    let first = dates_in(row, None).into_iter().next()?;
     let opens = !row[..first.range.start].chars().any(char::is_alphanumeric);
     if !(opens && column == 1 && DATE_HEADING.is_match(&headings[0])) {
         return None;
@@ -483,7 +483,7 @@ pub(super) fn week_dates(
     headings: Option<&[String]>,
     order: Option<NumericOrder>,
 ) -> WeekDates {
-    let mentions = find_dates(row, order);
+    let mentions = dates_in(row, order);
     let cells = row_cells(row, headings);
     let columns = headings.filter(|headings| headings.len() == cells.len());
     if let Some(columns) = columns {
@@ -840,7 +840,7 @@ pub(super) fn names_break(row: &str) -> Option<bool> {
     }
     let rest = BREAK_WORD.replace_all(row, " ");
     let rest = BREAK_FILLER.replace_all(&rest, " ");
-    let dates = find_dates(&rest, None);
+    let dates = dates_in(&rest, None);
     let in_date = |at: usize| dates.iter().any(|date| date.range.contains(&at));
     let words = rest
         .split(|c: char| !c.is_alphabetic())
@@ -881,7 +881,7 @@ pub(super) fn names_week_off(row: &str, order: Option<NumericOrder>) -> bool {
     if is_name(row) || cells.len() > 1 && cells.iter().any(|cell| is_name(&row[cell.clone()])) {
         return true;
     }
-    let dates = find_dates(row, order);
+    let dates = dates_in(row, order);
     let after_date = dates.iter().find(|date| is_after_number(row, date));
     let number = || BEFORE_OWN_DATE_START.find(row).map(|found| found.end());
     let Some(from) = after_date.map(|date| date.range.end).or_else(number) else {
@@ -955,7 +955,7 @@ fn week_names(text: &str) -> Vec<Range<usize>> {
     }
     // "Reading Week 3" is the third of them; "Reading week 26–30 October" isn't.
     static COUNTED: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s+\d{1,2}(?-u:\b)"));
-    let dates = find_dates(text, None);
+    let dates = dates_in(text, None);
     let counted = |name: &Range<usize>| {
         COUNTED.find(&text[name.end..]).is_some_and(|number| {
             let digits = number.as_str().trim_start().len();
@@ -1107,7 +1107,7 @@ static AND_ALSO: LazyLock<Regex> = LazyLock::new(|| {
 /// read twice.
 pub(super) fn lists_both(text: &str, one: (u32, u32), other: (u32, u32)) -> bool {
     let text = normalise(text);
-    let dates = find_dates(&text, numeric_order(&text));
+    let dates = dates_in(&text, numeric_order(&text));
     let is = |date: &DateMention, day| (date.start.month, date.start.day) == day;
     dates.windows(2).any(|pair| {
         (is(&pair[0], one) && is(&pair[1], other) || is(&pair[0], other) && is(&pair[1], one))
@@ -1124,14 +1124,14 @@ pub(super) fn cell_number(cell: &str) -> Option<u32> {
 
 /// Whether nothing but marks stands before the first date of a line.
 pub(super) fn opens_with_date(line: &str, order: Option<NumericOrder>) -> bool {
-    let dates = find_dates(line, order);
+    let dates = dates_in(line, order);
     let first = dates.first();
     first.is_some_and(|date| !line[..date.range.start].chars().any(char::is_alphanumeric))
 }
 
 /// Whether a cell holds only a date (or a range of days).
 pub(super) fn is_date_cell(cell: &str, order: Option<NumericOrder>) -> bool {
-    let dates = find_dates(cell, order);
+    let dates = dates_in(cell, order);
     let [date] = &dates[..] else { return false };
     let outside = [&cell[..date.range.start], &cell[date.range.end..]];
     !outside
@@ -1214,7 +1214,7 @@ pub(super) fn row_number(line: &str, headings: Option<&[String]>) -> Option<u32>
     let headings = headings?;
     week_cell(line, Some(headings)).or_else(|| {
         // Cells that can't be told apart, under "Week".
-        let dates = find_dates(line, None);
+        let dates = dates_in(line, None);
         let number = BARE.captures(line)?.name("n")?;
         let is_day = dates
             .iter()
@@ -1302,7 +1302,7 @@ fn without_other_breaks(text: &str) -> String {
             && ON.is_match(sentence)
             && OF_THE_MARK.is_match(sentence)
             && !DAY.is_match(sentence)
-            && find_dates(sentence, Some(NumericOrder::German)).is_empty()
+            && dates_in(sentence, Some(NumericOrder::German)).is_empty()
     };
     for sentence in sentences(text).into_iter().filter(is_share) {
         let at = sentence.as_ptr() as usize - text.as_ptr() as usize;
@@ -1407,7 +1407,7 @@ pub(super) fn days_off_in(
     if !week_dates.own || is_named_week(row) {
         return Vec::new();
     }
-    let dates = find_dates(row, order);
+    let dates = dates_in(row, order);
     let mut out = Vec::new();
     let ends = |(at, c): (usize, char)| {
         (matches!(c, '|' | '\n') || ends_statement(row, at, c)).then(|| at + c.len_utf8())
@@ -1505,7 +1505,7 @@ pub(super) fn break_dates(
         cell.is_some_and(|cell| mentions_break(&row[cell.clone()]))
             && !is_deadline(row, mention, &BREAK_WORD)
     };
-    find_dates(row, order)
+    dates_in(row, order)
         .into_iter()
         .filter(|mention| in_named_cell(mention) || own.dates.contains(mention))
         .collect()
@@ -1514,6 +1514,7 @@ pub(super) fn break_dates(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dates::parse::find_dates;
 
     fn heading(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| name.to_string()).collect()

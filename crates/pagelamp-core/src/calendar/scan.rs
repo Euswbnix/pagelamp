@@ -39,7 +39,7 @@ use super::validate::{
 };
 use super::wording;
 use crate::dates::parse::{
-    DateMention, NumericOrder, PartialDate, find_dates, normalise, numeric_order, week_number,
+    DateMention, NumericOrder, PartialDate, dates_in, normalise, numeric_order, week_number,
 };
 
 /// How far (in bytes of the line) a keyword looks for its date.
@@ -287,7 +287,7 @@ fn is_week_row(line: &str, listed: bool, order: Option<NumericOrder>) -> bool {
     if ROW_WEEK_TOKEN.is_match(line) {
         return true;
     }
-    let dates = find_dates(line, order);
+    let dates = dates_in(line, order);
     let first = dates.first();
     if let Some(mark) = LISTED.find(line)
         && ROW_WEEK_TOKEN.is_match(&line[mark.end()..])
@@ -359,7 +359,7 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                 }
                 let names_break = || wording::names_break(line) == Some(true);
                 let opens_with_date = || {
-                    let dates = find_dates(line, order);
+                    let dates = dates_in(line, order);
                     dates.first().is_some_and(|date| opens_with(line, date))
                 };
                 if line.is_empty() {
@@ -421,7 +421,7 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                         // (And no more: "… and our first field trip is on September 19.")
                         let first = |claim: &ExtractedClaim| claim.kind == ClaimKind::FirstClass;
                         began = matches!(&claims[..], [claim] if first(claim))
-                            && find_dates(sentence, order).len() == 1;
+                            && dates_in(sentence, order).len() == 1;
                         rows.claims.extend(claims);
                         rows.claims.extend(stated_breaks(sentence, order, key));
                     }
@@ -566,7 +566,7 @@ fn leave_out_the_schools(
         let order = || numeric_order(&sources.get(&claim.source).map(all_text).unwrap_or_default());
         orders.entry(&claim.source).or_insert_with(order);
     }
-    let dates = |claim: &ExtractedClaim| find_dates(&claim.quote, orders[claim.source.as_str()]);
+    let dates = |claim: &ExtractedClaim| dates_in(&claim.quote, orders[claim.source.as_str()]);
     let schools = |claim: &ExtractedClaim| {
         // (The quote of a long line may be cut to the part without the words.)
         let Some(at) = claim.quote.find(&claim.label) else {
@@ -673,7 +673,7 @@ pub fn plain_statements(sources: &HashMap<String, SourceMaterial>) -> CalendarEx
         // "The university's last day of classes" isn't the course's.
         let before = &claim.quote[..after];
         !SCHOOL.is_match(before)
-            && find_dates(&claim.quote, order)
+            && dates_in(&claim.quote, order)
                 .iter()
                 .find(|mention| mention.range.start >= after)
                 .is_some_and(|mention| {
@@ -704,7 +704,7 @@ fn heads_rows(lines: &[&str], index: usize, order: Option<NumericOrder>) -> bool
     let next = lines.get(index + 1).copied().unwrap_or_default();
     WEEK_FIRST.is_match(lines[index])
         && ROW_NUMBER.is_match(next)
-        && find_dates(next, order)
+        && dates_in(next, order)
             .iter()
             .any(|date| wording::is_after_number(next, date))
 }
@@ -781,7 +781,7 @@ fn dates_first(block: &[&str], order: Option<NumericOrder>) -> bool {
 fn is_label(line: &str, order: Option<NumericOrder>) -> bool {
     line.chars().count() <= MAX_LABEL_LINE_CHARS
         && KEYWORDS.iter().any(|keyword| keyword.words.is_match(line))
-        && find_dates(line, order).is_empty()
+        && dates_in(line, order).is_empty()
 }
 
 /// The header of a one-cell-per-line table starting at `index` ("Week", or "Days" and then
@@ -1000,7 +1000,7 @@ impl Rows<'_> {
 
 /// The breaks of a week or more that a sentence states.
 fn stated_breaks(sentence: &str, order: Option<NumericOrder>, source: &str) -> Vec<ExtractedClaim> {
-    let mentions = find_dates(sentence, order);
+    let mentions = dates_in(sentence, order);
     // A range this long is a term's, not a break's.
     let long_enough = |mention: &DateMention| {
         let Some(end) = &mention.end else { return true };
@@ -1045,7 +1045,7 @@ fn claims_after(
     source: &str,
 ) -> Vec<ExtractedClaim> {
     let line = line.trim();
-    let mentions = find_dates(line, order);
+    let mentions = dates_in(line, order);
     if mentions.is_empty() {
         return Vec::new();
     }

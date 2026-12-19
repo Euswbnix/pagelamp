@@ -47,7 +47,7 @@ use super::text::{
 };
 use super::wording::{self, OffDay};
 use crate::dates::parse::{
-    DateMention, NumericOrder, PartialDate, Placement, find_dates, leading_week_number, normalise,
+    DateMention, NumericOrder, PartialDate, Placement, dates_in, leading_week_number, normalise,
     numeric_order, place_after, place_end, place_first, week_number,
 };
 use crate::dates::{add_days, days_between, monday_of, week_one_monday};
@@ -135,6 +135,14 @@ pub struct DateEvidence {
     pub url: Option<String>,
     /// The date follows from other rows of a validated table, not from this row's words.
     pub derived: bool,
+}
+
+impl DateEvidence {
+    /// The quote as the rules read it. (A reader quotes its material as it stands, with
+    /// ideographic spaces and full-width digits.)
+    pub(super) fn words(&self) -> String {
+        normalise(self.quote.as_deref().unwrap_or_default())
+    }
 }
 
 /// Why a claim or row was dropped.
@@ -767,7 +775,7 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
     let full =
         |on: &DateMention| NaiveDate::from_ymd_opt(on.start.year?, on.start.month, on.start.day);
     // (The frame of a course without a known term may begin inside the older one.)
-    let (older, others): (Vec<_>, Vec<_>) = find_dates(&normalise(&text), numeric_order(&text))
+    let (older, others): (Vec<_>, Vec<_>) = dates_in(&normalise(&text), numeric_order(&text))
         .iter()
         .filter_map(full)
         .partition(|date| (0..OLDER_TERM_DAYS).contains(&days_between(own, *date)));
@@ -900,7 +908,7 @@ fn check_claim<'a>(
     found.part = part;
     // "… during reading week, from October 26 to October 30": the quote may be the days only.
     let statement = wording::statement(&words.before, text, &words.after);
-    let dates = find_dates(&statement, order);
+    let dates = dates_in(&statement, order);
     let own = dates
         .iter()
         .find(|m| (m.start.month, m.start.day) == (found.start.month, found.start.day));
@@ -952,7 +960,7 @@ fn claim_dates(
     claimed: Claimed,
     claimed_end: Option<Claimed>,
 ) -> Option<Found> {
-    let all = find_dates(text, order);
+    let all = dates_in(text, order);
     let mentions: Vec<&DateMention> = all
         .iter()
         .filter(|mention| !wording::is_deadline_for(kind, text, mention))
@@ -1221,7 +1229,7 @@ fn check_row<'a>(
         .and_then(|given| wording::heading_cells(&original_text(source, given).text))
         .or_else(|| wording::headings(&before));
     let title = wording::title(&before);
-    let mentions = find_dates(&text, order);
+    let mentions = dates_in(&text, order);
     let opens_with_date = mentions
         .first()
         .is_some_and(|first| !text[..first.range.start].chars().any(char::is_alphanumeric));

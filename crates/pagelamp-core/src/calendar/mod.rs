@@ -8,6 +8,8 @@
 pub mod answered;
 pub mod assemble;
 pub mod candidates;
+#[cfg(test)]
+mod close_texts;
 pub mod extraction;
 mod forms;
 #[cfg(test)]

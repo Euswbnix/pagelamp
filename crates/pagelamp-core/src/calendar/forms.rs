@@ -12,7 +12,7 @@ use chrono::{Datelike, NaiveDate, Weekday};
 use regex::Regex;
 
 use super::wording::{self, NamedDaysOff};
-use crate::dates::parse::{DateMention, NumericOrder, PartialDate, find_dates};
+use crate::dates::parse::{DateMention, NumericOrder, PartialDate, dates_in};
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("valid form regex")
@@ -416,7 +416,7 @@ fn dates_are(
         Some(NumericOrder::DayFirst),
         Some(NumericOrder::German),
     ];
-    let mentions = orders.iter().flat_map(|order| find_dates(text, *order));
+    let mentions = orders.iter().flat_map(|order| dates_in(text, *order));
     let mentions: Vec<DateMention> = mentions.collect();
     let is_day = |mention: &&DateMention| {
         on.is_some_and(|on| (mention.start.month, mention.start.day) == (on.month(), on.day()))
@@ -706,7 +706,7 @@ pub(super) fn class_weekdays(text: &str) -> Vec<Weekday> {
         if wording::names_days_off(statement).is_some() {
             continue;
         }
-        let dates = find_dates(statement, None);
+        let dates = dates_in(statement, None);
         let in_date = |at: usize| dates.iter().any(|date| date.range.contains(&at));
         let after_name = |at: usize| {
             let name = CLASSES.find_iter(&statement[..at]).last();
@@ -950,7 +950,7 @@ pub(super) fn is_off(words: &str) -> bool {
             r"(?i)^\W*(?:off(?:\s+week)?|week\s+off|n/a|none|no\s+hay\s+clases?|semana\s+de\s+lectura|receso|feriado|semaine\s+d['’]étude|秋假|期中假|[复復][习習][周週])\W*$",
         )
     });
-    let dates = find_dates(words, None);
+    let dates = dates_in(words, None);
     let mut parts = parts(words, &dates).into_iter().map(|part| &words[part]);
     parts.any(|part| OFF.is_match(part)) && !holds_class(words)
 }
@@ -963,7 +963,7 @@ pub(super) fn names_its_day(sentence: &str) -> bool {
             r"(?i)\b(?:thanksgiving|good\s+friday|easter\s+monday|(?:labou?r|family|victoria|canada|remembrance|memorial|veterans|independence)\s+day|action\s+de\s+gr[âa]ce|vendredi\s+saint|lundi\s+de\s+p[âa]ques|karfreitag|ostermontag|pfingstmontag)\b|国庆节|國慶節",
         )
     });
-    let mut dates = find_dates(sentence, None).into_iter();
+    let mut dates = dates_in(sentence, None).into_iter();
     !wording::opens_with_date(sentence, None)
         && (dates.any(|date| date.start.weekday.is_some()) || HOLIDAY.is_match(sentence))
 }
@@ -1000,7 +1000,7 @@ fn says_of_day(words: &str) -> Vec<OnDay> {
     if wording::names_days_off(words).is_some_and(|named| named.own) {
         return Vec::new();
     }
-    let dates = find_dates(words, None);
+    let dates = dates_in(words, None);
     let says = |part: Range<usize>| {
         let inside = dates
             .iter()
@@ -1110,6 +1110,7 @@ fn parts(text: &str, dates: &[DateMention]) -> Vec<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dates::parse::find_dates;
 
     /// Last or first, month, day, and "" for a clear statement of the whole course's.
     fn said(text: &str) -> Vec<(&'static str, u32, u32, &'static str)> {
