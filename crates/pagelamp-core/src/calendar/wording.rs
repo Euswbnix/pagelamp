@@ -198,6 +198,24 @@ fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
     }
 }
 
+/// Whether the cells of a row that name days off all stand under a heading for something beside the
+/// classes: "No meeting" below "Tutorial".
+pub(super) fn is_only_beside_off(row: &str, headings: Option<&[String]>) -> bool {
+    let cells = row_cells(row, headings);
+    let Some(columns) = headings.filter(|headings| headings.len() == cells.len()) else {
+        return false;
+    };
+    // (Not "Lecture / Lab".)
+    let is_beside = |heading: &str| {
+        let rest = BESIDE_CLASSES.replace_all(heading, " ");
+        rest != heading && !rest.contains(char::is_alphabetic)
+    };
+    let names = names_of_days_off(row);
+    let under = |name: &Range<usize>| cells.iter().position(|cell| cell.contains(&name.start));
+    let is_off_beside = |name| under(name).is_some_and(|at| is_beside(&columns[at]));
+    !names.is_empty() && names.iter().all(is_off_beside)
+}
+
 /// The statements of a schedule row: the sentences of its cells.
 pub(super) fn row_statements(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
     let cells = row_cells(row, headings).into_iter();

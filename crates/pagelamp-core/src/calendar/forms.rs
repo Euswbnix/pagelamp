@@ -1122,6 +1122,11 @@ pub(super) fn days_off(
         }
         _ => 0..text.len(),
     };
+    // "Lecture as usual, no seminar", "Cells; no seminar": the course may have lectures too.
+    static PART: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^no\s+(?:seminar|workshop)s?$"));
+    let only_part = row.is_some()
+        && names.iter().all(|name| PART.is_match(&text[name.clone()]))
+        && says_more(&(0..about.start));
     let plain = without(text, dates.iter().map(|date| &date.range));
     let plain = wording::without_asides(&plain) + &plain;
     let in_part = |at: usize| about.contains(&at);
@@ -1133,6 +1138,7 @@ pub(super) fn days_off(
                 && !in_part_of_break
                 && !in_words_only
                 && !says_more(&about)
+                && !only_part
                 && !others.iter().any(of_another),
         named,
         dates: others
@@ -1796,6 +1802,7 @@ mod tests {
             ("Week 6 (Oct 12–16): Cells; no class on Monday", 0, 1),
             ("Week 6 (Oct 12–16): Cells (no class on October 12)", 1, 0),
             ("6 | Oct 13 | No class | Read chapter 5", 0, 0),
+            ("Week 6 (Oct 13): No seminar, Smith away", 0, 0),
             (
                 "6 | Oct 12–16 | Thanksgiving, no class Monday; essay due October 16",
                 0,
@@ -1815,6 +1822,8 @@ mod tests {
             "6 | Oct 13 | No class, but we meet on October 15",
             "6 | Oct 13 | Customs of holidays",
             "6 | Oct 13 | Not a holiday",
+            "Week 6 (Oct 13): Lecture as usual, no seminar",
+            "6 | Oct 13 | Cells | No seminar",
         ] {
             assert!(!off(row).simple, "{row}");
         }

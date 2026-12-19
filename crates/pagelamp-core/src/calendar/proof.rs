@@ -544,7 +544,12 @@ impl Place<'_> {
                 });
             }
         }
+        let before = facts.days_off.len();
         self.read_days_off(row, &dates, Some(&found), week, facts);
+        if wording::is_only_beside_off(row, columns) {
+            let of_row = facts.days_off[before..].iter_mut();
+            of_row.for_each(|off| off.simple = false);
+        }
         day.map(|day| day.start)
     }
 
@@ -2074,6 +2079,21 @@ mod tests {
             row("Week 6 (Oct 12-16): no class, but the lab on Thursday is open"),
             [DaysOff]
         );
+        // Of a part of the course beside its classes.
+        assert_eq!(row("Week 6 (Oct 13): topic; no seminar"), [DaysOff]);
+        assert_eq!(row("Week 6 (Oct 13): No seminar (conference)"), []);
+        let off = |heading: &str| {
+            let row = |week: i64| {
+                let day = add_days(day("2026-09-08"), 7 * (week - 1));
+                let last = if week == 6 { "No meeting" } else { "-" };
+                format!("{week}\t{}\tTopic {week}\t{last}\n", day.format("%b %-d"))
+            };
+            let rows: String = (1..=13).map(row).collect();
+            let text = format!("{DATES}\nWeek\tDate\tTopic\t{heading}\n{rows}");
+            super::tests::left(&text)
+        };
+        assert_eq!(off("Tutorial"), [DaysOff]);
+        assert_eq!(off("Notes"), []);
         // A list under its heading. (The scan has the first one.)
         assert_eq!(left("No class:\nOctober 13\nOctober 15"), [DaysOff]);
         assert_eq!(left("Holidays:\n- November 10 (conference)"), [DaysOff]);
