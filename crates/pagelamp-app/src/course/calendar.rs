@@ -5509,20 +5509,19 @@ mod tests {
         }
     }
 
-    /// The dates in force have the school's reading week. The student dismissed a schedule with a
-    /// class in it, which is gone since: a note that writes the week tells their own scan nothing.
+    /// The dates in force have the school's reading week. The student dismissed a card without it, as
+    /// a note had a class in that week, and with another last class. The note that now names the week
+    /// tells their own scan nothing: the last class is the one they turned down.
     #[test]
     fn the_schools_week_in_force_is_no_news_to_the_own_scan() {
         let (store, course) = demo_at_school();
         outline(&store, BARE);
         let in_force = accept(&store, after_a_sync(&store, &course)[0].id);
         assert!(has_the_schools_week(&in_force.calendar));
-        announce(
-            &store,
-            "1",
-            "Midterm test: October 28, 2026, in class.",
-            "2026-09-01",
-        );
+        let last = "Correction: the last day of classes is Friday, December 4, 2026.";
+        announce(&store, "2", last, "2026-09-02");
+        let test = "Midterm test: October 28, 2026, in class.";
+        announce(&store, "1", test, "2026-09-01");
         let asked = after_a_sync(&store, &course);
         assert_eq!(asked.len(), 1);
         assert!(!has_the_schools_week(&asked[0].calendar));
