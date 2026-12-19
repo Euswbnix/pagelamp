@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate, Weekday};
 
 use super::CourseCalendar;
 use super::assemble::{Assembled, CalendarConflict, DateKind, ProposedDate};
@@ -33,8 +33,8 @@ type Counts = BTreeMap<Day, (Option<u32>, Option<bool>)>;
 /// What a scan finds now, next to what a row told the student.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Since {
-    /// An outline that the row was made from isn't the course's any more, or has another text:
-    /// the student is asked again, also about the same dates.
+    /// An outline that gave one of the row's dates isn't the course's any more, or has another
+    /// text: the student is asked again, also about the same dates.
     pub outline: bool,
     /// Another day, another day to choose from, or other week numbers.
     pub news: bool,
@@ -112,6 +112,22 @@ impl<'a> Told<'a> {
 
     fn days(&self) -> BTreeSet<Day> {
         self.evidence().into_keys().collect()
+    }
+
+    /// The days that stand next to another one for the same date: the other readings of it, and
+    /// the options of a conflict.
+    fn choices(&self) -> BTreeSet<Day> {
+        let dates = self.dates.iter().map(|d| {
+            let others = d.alternatives.iter().map(|o| (d.kind, o.date, o.end));
+            let days = others.chain([(d.kind, d.date, d.end)]);
+            days.collect::<BTreeSet<Day>>()
+        });
+        let conflicts = self.conflicts.iter().map(|c| {
+            let options = c.options.iter();
+            options.map(|o| (c.kind, o.date, o.end)).collect()
+        });
+        let groups = dates.chain(conflicts).filter(|days| days.len() > 1);
+        groups.flatten().collect()
     }
 
     /// How it counts the weeks. (A day off takes no week, whether or not a schedule has a row for
@@ -219,6 +235,14 @@ impl ReadingInputs {
         // Days whose week the student was told, or has in force, with another number, and now with
         // a new material or a changed outline: what they have.
         let mut new = Counts::new();
+        // (A schedule without days can have given a number, and the row doesn't quote it for that.)
+        let gives = found.map(|found| quoted_materials(&found.dates, &found.conflicts));
+        let gives = gives.unwrap_or_default();
+        let has_changed = |then: &ManifestEntry| {
+            let id = &then.material_id;
+            gives.contains(id.as_str()) && !self.is_announcement(id) && !self.is_there(then)
+        };
+        let has_changed = since.outline || row.manifest.iter().any(has_changed);
         let (told, without) = (then.counts(), without.counts());
         let in_force = calendar.map(counts_of).unwrap_or_default();
         for (day, count) in now.counts() {
@@ -229,7 +253,7 @@ impl ReadingInputs {
             let Some(known) = answers.next().filter(|_| !is_known) else {
                 continue;
             };
-            if since.outline || without.get(&day) != Some(&count) {
+            if has_changed || without.get(&day) != Some(&count) {
                 new.insert(day, *known);
             }
             if told.is_some() {
@@ -276,21 +300,29 @@ impl ReadingInputs {
     }
 
     /// Whether `row` was made from materials (the student's own dates and a copy weren't), and
-    /// its outlines are still the course's, with the same text. One that isn't read now is: an
-    /// announcement has its place, the student took it out, or its copy was deleted.
+    /// the outlines that gave its dates are still the course's, with the same text. One that isn't
+    /// read now is: an announcement has its place, the student took it out, or its copy was
+    /// deleted.
     fn has_the_outlines_of(&self, row: &CalendarRow) -> bool {
+        // A page that is read and gives no date can change every week.
+        let quoted = quoted_materials(&row.dates, &row.checks.conflicts);
+        let gave_a_date = |id: &str| quoted.is_empty() || quoted.contains(id);
         // An AI also reads the dated parts of other materials.
         let is_outline = |entry: &&ManifestEntry| {
             let mut candidates = self.candidates.iter().map(|c| &c.candidate.material_id);
             !self.is_announcement(&entry.material_id)
+                && gave_a_date(&entry.material_id)
                 && (row.origin == CalendarOrigin::Scan
                     || candidates.any(|id| *id == entry.material_id))
         };
-        let is_there = |entry: &ManifestEntry| {
-            let mut texts = self.texts.iter();
-            texts.any(|(text, _)| is_same_text(text, entry))
-        };
-        !row.manifest.is_empty() && row.manifest.iter().filter(is_outline).all(is_there)
+        let mut outlines = row.manifest.iter().filter(is_outline);
+        !row.manifest.is_empty() && outlines.all(|entry| self.is_there(entry))
+    }
+
+    /// Whether the course still has this text, also if the student has taken it out.
+    fn is_there(&self, entry: &ManifestEntry) -> bool {
+        let mut texts = self.texts.iter();
+        texts.any(|(text, _)| is_same_text(text, entry))
     }
 
     /// (By its id: it may be gone.)
@@ -435,21 +467,98 @@ fn has_day(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
     }
 }
 
+/// Whether the calendar has a break with the same weekdays: "October 26-30" is the week from
+/// October 24 to November 1.
+fn has_week(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
+    let weekdays = |span: DateSpan| {
+        let is_weekday = |day: &NaiveDate| !matches!(day.weekday(), Weekday::Sat | Weekday::Sun);
+        let days = span
+            .start
+            .iter_days()
+            .take_while(move |day| *day <= span.end);
+        let mut days = days.filter(is_weekday);
+        let first = days.next();
+        first.map(|first| (first, days.last().unwrap_or(first)))
+    };
+    let end = end.unwrap_or(*date);
+    let week = weekdays(DateSpan { start: *date, end });
+    let mut breaks = calendar.breaks.iter();
+    *kind == DateKind::BreakSpan && week.is_some() && breaks.any(|b| weekdays(b.span) == week)
+}
+
+/// Whether a reading says a day again that the student was told next to another one for the same
+/// date, and has decided about (`answered`): "December 8 after all", or the draft they turned down
+/// is confirmed. It counts if a material says it that didn't when they decided: one that none of
+/// these rows was made from, or that has another text since. The day in force is none, nor is a
+/// final exam while none is in force: it is so after two days were told, and each reminder would
+/// ask.
+pub fn says_a_day_again(
+    dates: &[ProposedDate],
+    conflicts: &[CalendarConflict],
+    manifest: &[ManifestEntry],
+    in_force: Option<&CourseCalendar>,
+    answered: &[CalendarRow],
+) -> bool {
+    let told = || answered.iter().map(Told::by_row);
+    let mut between: BTreeSet<Day> = told().flat_map(|told| told.choices()).collect();
+    // A half has one first class, one last one and one exam period: two proposals can each have
+    // told another day for it.
+    let mut only: BTreeMap<(DateKind, u32), BTreeSet<Day>> = BTreeMap::new();
+    for (day, half, _) in told().flat_map(|told| told.each()) {
+        if day.0 != DateKind::BreakSpan {
+            only.entry((day.0, half)).or_default().insert(day);
+        }
+    }
+    between.extend(only.into_values().filter(|days| days.len() > 1).flatten());
+    let has_exam = in_force.is_some_and(|calendar| calendar.final_exam_on.is_some());
+    let is_open = |day: &Day| {
+        (day.0 != DateKind::FinalExam || has_exam)
+            && between.contains(day)
+            && !in_force.is_some_and(|calendar| has_day(calendar, day) || has_week(calendar, day))
+    };
+    let named = Told { dates, conflicts }.evidence();
+    let mut named = named.into_iter().filter(|(day, _)| is_open(day));
+    named.any(|(day, words)| {
+        let is_new = |words: &&DateEvidence| {
+            let id = &words.material_id;
+            let now = manifest.iter().find(|entry| entry.material_id == *id);
+            now.is_some_and(|now| !answered.iter().any(|row| had_said(row, &day, now)))
+        };
+        words.iter().any(is_new)
+    })
+}
+
+/// Whether the material had said this day when `row` was made: with the same text, or an earlier
+/// one that the row quotes for it.
+fn had_said(row: &CalendarRow, day: &Day, now: &ManifestEntry) -> bool {
+    let days = Told::by_row(row).evidence();
+    let mut words = days.get(day).into_iter().flatten();
+    row.manifest.iter().any(|then| is_same_text(then, now))
+        || words.any(|words| words.material_id == now.material_id)
+}
+
 /// Whether a reading of the dates `in_force` names another day to choose from, with words that
-/// give it: one that this calendar doesn't have, and that no row of `told` told the student.
+/// give it: one that this calendar doesn't have, and that no row of `told` told the student. For
+/// a final exam, no row that they have `answered`.
 pub fn names_another_day<'a>(
     dates: &[ProposedDate],
     conflicts: &[CalendarConflict],
     in_force: &CourseCalendar,
     told: impl IntoIterator<Item = &'a CalendarRow>,
+    answered: &[CalendarRow],
 ) -> bool {
     let told = told.into_iter().flat_map(|row| Told::by_row(row).days());
-    let told: BTreeSet<Day> = told.collect();
+    let mut told: BTreeSet<Day> = told.collect();
     let named = Told { dates, conflicts }.evidence();
-    // (A final exam is `CalendarRow::leaves_nothing_to_ask`'s: a first one is no news.)
+    // (A first final exam is no news. One that moves is `CalendarRow::leaves_nothing_to_ask`'s,
+    // but no calendar has the day while the materials give two.)
+    let is_exam = |day: &Day| day.0 == DateKind::FinalExam;
+    let exams = answered.iter().flat_map(|row| Told::by_row(row).days());
+    told.extend(exams.filter(is_exam));
+    let told_an_exam = told.iter().any(is_exam);
     let mut named = named
         .iter()
-        .filter(|(day, words)| day.0 != DateKind::FinalExam && !words.is_empty());
+        .filter(|(day, words)| (told_an_exam || !is_exam(day)) && !words.is_empty());
     named.any(|(day, _)| !told.contains(day) && !has_day(in_force, day))
 }
 

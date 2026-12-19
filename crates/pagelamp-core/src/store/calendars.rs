@@ -24,7 +24,7 @@ use super::migrate_v4::MIGRATED_FINGERPRINT;
 use super::{Store, TextValue, expect_changed, get_opt_value, get_value, opt_date_text, ts_text};
 use crate::Result;
 use crate::ai_gate::ManifestEntry;
-use crate::calendar::answered::names_another_day;
+use crate::calendar::answered::{names_another_day, says_a_day_again};
 use crate::calendar::assemble::{CalendarChange, CalendarConflict, DateKind, ProposedDate};
 use crate::calendar::candidates::{CandidateSignals, content_key};
 use crate::calendar::proof::NotShown;
@@ -582,8 +582,8 @@ impl Store {
     /// Proposals of the course that have nothing to ask next to the calendar in force
     /// (`CalendarRow::leaves_nothing_to_ask`) count as accepted with it: superseded, so a sync
     /// doesn't propose the same again once the student changes the dates. This one runs before a
-    /// scan, for what was left waiting: one that names another day to choose from, or the first
-    /// day of a final exam, goes on waiting. Returns how many.
+    /// scan, for what was left waiting: one that names another day to choose from, says one again,
+    /// or has the first day of a final exam goes on waiting. Returns how many.
     pub fn settle_calendar_proposals(&self, course_id: &str, now: Timestamp) -> Result<usize> {
         self.settle_proposals(course_id, false, now)
     }
@@ -596,19 +596,23 @@ impl Store {
                 return Ok(0);
             };
             let staleness = self.calendar_staleness(&in_force)?;
+            // (The student's dates are saved also where an older row can't be read.)
+            let answered = match by_student {
+                true => Vec::new(),
+                false => self.answered_calendars(course_id)?,
+            };
+            let asks = |row: &CalendarRow| {
+                let (dates, conflicts) = (&row.dates, &row.checks.conflicts);
+                let own = &in_force.calendar;
+                in_force.has_no_exam_of(dates)
+                    || names_another_day(dates, conflicts, own, [&in_force], &answered)
+                    || says_a_day_again(dates, conflicts, &row.manifest, Some(own), &answered)
+            };
             let mut settled = 0;
             for row in self.calendar_proposals(course_id)? {
                 let (calendar, passing) = (&row.calendar, row.checks.passing);
-                let (dates, conflicts) = (&row.dates, &row.checks.conflicts);
-                if in_force.leaves_nothing_to_ask(&staleness, calendar, dates, passing)
-                    && (by_student
-                        || !in_force.has_no_exam_of(dates)
-                            && !names_another_day(
-                                dates,
-                                conflicts,
-                                &in_force.calendar,
-                                [&in_force],
-                            ))
+                if in_force.leaves_nothing_to_ask(&staleness, calendar, &row.dates, passing)
+                    && (by_student || !asks(&row))
                 {
                     self.settle_calendar_proposal(row.id, now)?;
                     settled += 1;
@@ -723,6 +727,21 @@ impl Store {
                  WHERE course_id = ?1 AND origin = ?2 ORDER BY id DESC"
             ),
             params![course_id, origin.as_str()],
+            calendar_from_row,
+        )
+    }
+
+    /// The course's calendars that the student has answered, whoever made them, newest first: the
+    /// one in force, and those that were accepted, dismissed or closed with such an answer. Not a
+    /// proposal whose words went before they decided.
+    pub fn answered_calendars(&self, course_id: &str) -> Result<Vec<CalendarRow>> {
+        self.query_list(
+            &format!(
+                "SELECT {CALENDAR_COLUMNS} FROM course_calendars
+                 WHERE course_id = ?1 AND state <> 'proposed' AND fingerprint <> ?2
+                 ORDER BY id DESC"
+            ),
+            params![course_id, WITHDRAWN_FINGERPRINT],
             calendar_from_row,
         )
     }
