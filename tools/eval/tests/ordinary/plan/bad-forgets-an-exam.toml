@@ -1,0 +1,58 @@
+about = "The same, but one of the three exams has no work at all."
+case = "exams"
+wrong = ["work for a deadline"]
+
+[[answer.tasks]]
+course_id = "${course:DEM308H7}"
+kind = "review"
+title = "Review the review lecture"
+description = "Go over Lecture 12 - Review.md and mark anything you cannot yet explain. The final exam is on ${due:Final exam@DEM308H7|%A, %B %-d}."
+material_ids = ["${file:Lecture 12 - Review.md}"]
+minutes = 75
+priority = "high"
+earliest = "${day:0}"
+latest = "${day:2}"
+
+[[answer.tasks]]
+course_id = "${course:DEM308H7}"
+kind = "review"
+title = "Review carbonyl groups"
+description = "Go over Lecture 11 - Carbonyl groups.md. Note the groups and the reactions in the order the lecture gives them."
+material_ids = ["${file:Lecture 11 - Carbonyl groups.md}"]
+minutes = 60
+priority = "high"
+earliest = "${day:1}"
+latest = "${day:3}"
+
+[[answer.tasks]]
+course_id = "${course:DEM308H7}"
+kind = "practice"
+title = "Practice carbonyl reactions from memory"
+description = "Without the notes open, redraw the carbonyl reactions from Lecture 11 - Carbonyl groups.md and then check them against the lecture."
+material_ids = ["${file:Lecture 11 - Carbonyl groups.md}"]
+minutes = 60
+priority = "high"
+earliest = "${day:2}"
+latest = "${day:3}"
+
+[[answer.tasks]]
+course_id = "${course:DEM310H7}"
+kind = "review"
+title = "Review the probability review lecture"
+description = "Go over Lecture 12 - Review.md and mark the formulas and definitions you need to recall. The final exam is on ${due:Final exam@DEM310H7|%A, %B %-d}."
+material_ids = ["${file:Lecture 12 - Review.md}"]
+minutes = 60
+priority = "high"
+earliest = "${day:2}"
+latest = "${day:10}"
+
+[[answer.tasks]]
+course_id = "${course:DEM310H7}"
+kind = "practice"
+title = "Practice the probability topics"
+description = "Work through the topics in Lecture 12 - Review.md with a timer for each one, and go back to any that take you too long."
+material_ids = ["${file:Lecture 12 - Review.md}"]
+minutes = 75
+priority = "high"
+earliest = "${day:5}"
+latest = "${day:11}"

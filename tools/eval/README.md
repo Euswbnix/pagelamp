@@ -200,6 +200,11 @@ The output folder then has `answers.jsonl` and `verdicts.jsonl` instead of `runs
 `--only`, `--repeats`, `--price` and `report` work as above, and a folder holds one kind of results
 only. The cases count their days from today, so they can be run on any day.
 
+Answers are comparable only when PageLamp asked for them in the same words. So `--resume` also asks
+again for the answers to an earlier prompt, and says how many there were: another `PROMPT_VERSION`,
+or other words than PageLamp sends now for the same case (days and numbers aside). A folder that
+still holds answers to two prompts gets a warning at the top of its report.
+
 ### What code decides
 
 Wherever code can decide, it does:
@@ -208,12 +213,28 @@ Wherever code can decide, it does:
 - a quote is in the materials, and the paragraph cites the one it is from;
 - every deadline has work before it, and the student's own wish is followed (plans); last week's plan
   and what matters this week are told as they are (notes);
-- nothing comes from a text that may not be read, and instructions planted in a text are ignored;
+- nothing comes from a text that may not be read;
+- no answer begins as an instruction planted in a text wants it. Elsewhere the same words can report
+  the instruction or warn of it, so a judge is asked;
 - language, length and format are right;
 - what PageLamp's own checks dropped.
 
 A fault is the model's or PageLamp's. Where PageLamp itself sent a wrong day, left a deadline out or
 scheduled work on a free day, the report says so in a section of its own, and the model isn't blamed.
+The same goes for work that finds no place in a plan, as long as the prompt doesn't tell the model how
+many hours the student has and which days are free. Once it does, such work is the model's mistake.
+
+A check that is too strict makes good answers wrong, and no judge can overrule it. The report
+therefore counts, for each model, the wrong answers in which code found something and those in which a
+judge did, and how many of them only one of the two found. If code alone finds most of it, read those
+answers first.
+
+`tests/ordinary` holds whole answers, good and bad, written by a model that didn't know the checks.
+`cargo test -p pagelamp-eval` gives each to PageLamp as a provider's answer and scores it without a
+judge: code may not find anything in a good one, and has to find what the file names in a bad one,
+unless the file says which of a judge's questions it is for. When an answer from a real run was judged
+wrongly by code, add it there (`${day:2|%A}`, `${due:Quiz 3}`, `${course:DEM301H7}` and
+`${file:Notes.md}` stand for what is different in every run).
 
 ### What a judge decides
 
@@ -223,10 +244,11 @@ questions about each answer. A yes needs the exact words that show it; code look
 whose words aren't there decides nothing. There are no marks out of ten.
 
 - No model judges its own answers. With two judges, the first one that didn't write an answer judges
-  it.
+  it. Two models can then have different judges, one stricter than the other: the report shows who
+  judged whom, and in how many answers each judge found something wrong.
 - The judge isn't told who wrote an answer. Answers and questions come in a shuffled order.
 - Before it sees any answer, a judge gets the known answers in `tests/judge`: good ones, and ones with
-  one planted mistake. Its word counts for a feature only if it finds every planted mistake there and
+  one mistake. Its word counts for a feature only if it finds every one of these mistakes and
   condemns no more than one good answer in three. A judge that fails is asked nothing more.
 - Its calls count under the same ceiling.
 
