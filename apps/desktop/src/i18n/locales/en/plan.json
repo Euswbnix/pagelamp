@@ -66,6 +66,12 @@
       "too_many_items": "too many tasks"
     }
   },
+  "withoutTask": {
+    "title": "Deadlines in these days without a task in the plan",
+    "hint": "{{product}} doesn't know what you have already handed in.",
+    "more_one": "…and {{count}} more",
+    "more_other": "…and {{count}} more"
+  },
   "warnings": {
     "graded_work_left_out_one": "{{count}} task was left out because it looked like an answer to graded work.",
     "graded_work_left_out_other": "{{count}} tasks were left out because they looked like answers to graded work.",

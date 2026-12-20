@@ -163,6 +163,58 @@ describe("Plan your study", () => {
     expect(within(draft).queryByRole("table")).not.toBeInTheDocument();
   });
 
+  it("names the deadlines without a task, at most five, and how many more", async () => {
+    const api = mockApi();
+    const write = api.generateStudyPlan.bind(api);
+    type Deadlines = Awaited<ReturnType<typeof write>>["without_a_task"];
+    const deadline = (n: number) => ({
+      title: `Problem Set ${n}`,
+      kind: "assignment_due" as const,
+      due: `2026-10-0${n}`,
+    });
+    let deadlines: Deadlines;
+    let course: string | null = null;
+    vi.spyOn(api, "generateStudyPlan").mockImplementation(async (...args) => {
+      const draft = await write(...args);
+      course = draft.plan.items[0]?.course_id ?? null;
+      const listed = deadlines?.map((d, i) => ({ ...d, course_id: i === 0 ? course : null }));
+      return { ...draft, without_a_task: listed };
+    });
+    const { user } = renderRoute("/plan", { api });
+    const title = "Deadlines in these days without a task in the plan";
+    const rows = (draft: HTMLElement) => {
+      expect(within(draft).getByRole("heading", { name: title })).toBeInTheDocument();
+      const list = within(draft).getByRole("list", { name: title });
+      return within(list)
+        .getAllByRole("listitem")
+        .map((row) => row.textContent);
+    };
+    const draftOf = async (next: Deadlines) => {
+      const draft = screen.queryByRole("region", { name: "Your draft plan" });
+      if (draft) await user.click(within(draft).getByRole("button", { name: "Discard" }));
+      deadlines = next;
+      await user.click(await ready());
+      return screen.findByRole("region", { name: "Your draft plan" });
+    };
+
+    await planForm();
+    let draft = await draftOf([1, 2, 3, 4, 5].map(deadline));
+    expect(rows(draft)).toHaveLength(5);
+    expect(rows(draft)[0]).toMatch(/^\S.* · Problem Set 1 \(Thu, Oct 1\)$/);
+    // Without a course there is no course, and nothing in its place.
+    expect(rows(draft)[1]).toBe("Problem Set 2 (Fri, Oct 2)");
+    draft = await draftOf([1, 2, 3, 4, 5, 6, 7, 8].map(deadline));
+    expect(rows(draft)).toHaveLength(6);
+    expect(rows(draft)[4]).toBe("Problem Set 5 (Mon, Oct 5)");
+    expect(rows(draft)[5]).toBe("…and 3 more");
+    // None, or a draft from before there was such a list: nothing is said.
+    for (const none of [[], undefined]) {
+      draft = await draftOf(none);
+      expect(within(draft).queryByRole("heading", { name: title })).not.toBeInTheDocument();
+      expect(within(draft).queryByText(/already handed in/)).not.toBeInTheDocument();
+    }
+  });
+
   it("says what's missing before anything is sent", async () => {
     const { user } = renderRoute("/plan", { api: mockApi() });
     await planForm();

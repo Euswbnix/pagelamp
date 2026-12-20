@@ -159,12 +159,36 @@ extension MockService {
                 items: items, notes: nil
             ),
             unscheduled: unscheduled,
-            withoutATask: [],
+            withoutATask: withoutATask(courses, today: today, horizon: Int(horizon)),
             // The "model" also proposed doing an assignment itself: dropped, only counted.
             warnings: [PlanWarning(code: .gradedWorkLeftOut, count: 1)]
         )
         db.features.runs.planDrafts[generationId] = draft
         return draft
+    }
+
+    /// The deadlines of the plan's days and the tests on the day after, soonest first, without each
+    /// course's next test: its review is for that one.
+    private func withoutATask(_ courses: [MockCourse], today: Date, horizon: Int) -> [PlanDeadline] {
+        func iso(_ days: Int) -> String {
+            IsoDate.string(from: calendar.date(byAdding: .day, value: days, to: today) ?? today, calendar: calendar)
+        }
+        let (first, last, dayAfter) = (iso(0), iso(horizon - 1), iso(horizon))
+        func isTest(_ kind: EventKind) -> Bool { kind == .quizDue || kind == .exam }
+        return courses.flatMap { course in
+            var left = course.deadlines.compactMap { deadline -> PlanDeadline? in
+                let event = deadline.event
+                guard let when = event.dueAt ?? event.startsAt else { return nil }
+                let due = IsoDate.string(from: when, calendar: calendar)
+                let isHere = isTest(event.kind)
+                    ? due > first && due <= dayAfter
+                    : event.kind == .assignmentDue && due >= first && due <= last
+                guard isHere else { return nil }
+                return PlanDeadline(courseId: course.course.id, title: event.title, kind: event.kind, due: due)
+            }.sorted { $0.due < $1.due }
+            if let next = left.firstIndex(where: { isTest($0.kind) }) { left.remove(at: next) }
+            return left
+        }.sorted { $0.due < $1.due }
     }
 
     private static func dayOfWeek(_ date: Date, calendar: Calendar) -> DayOfWeek {

@@ -8,6 +8,7 @@ import { ApiError } from "../errors";
 import type {
   DayOfWeek,
   GeneratedStudyPlan,
+  PlanDeadline,
   PlanLimits,
   StudyPlanRequest,
   UnscheduledTask,
@@ -209,7 +210,7 @@ export function createPlanMock(deps: {
       },
       plan: { horizon_start: start, horizon_end: end, items },
       unscheduled,
-      without_a_task: [],
+      without_a_task: withoutATask(courses, start, end, isoOf(addDays(today, horizon))),
       // The "model" also proposed doing an assignment itself: dropped, only counted.
       warnings: [{ code: "graded_work_left_out", count: 1 }],
     };
@@ -281,6 +282,35 @@ export function createPlanMock(deps: {
       return removed;
     },
   };
+}
+
+/**
+ * The deadlines of the plan's days and the tests on the day after (`dayAfter`), soonest first,
+ * without each course's next test: its review is for that one.
+ */
+function withoutATask(
+  courses: readonly MockCourse[],
+  start: string,
+  end: string,
+  dayAfter: string,
+): PlanDeadline[] {
+  const left = courses.flatMap((c) => {
+    const deadlines = c.deadlines.flatMap(({ kind, title, due_at, starts_at }) => {
+      const when = due_at ?? starts_at;
+      if (!when) return [];
+      const due = isoOf(new Date(when));
+      const isTest = kind === "quiz_due" || kind === "exam";
+      const isHere = isTest
+        ? due > start && due <= dayAfter
+        : kind === "assignment_due" && due >= start && due <= end;
+      return isHere ? [{ course_id: c.course.id, title, kind, due, isTest }] : [];
+    });
+    deadlines.sort((a, b) => a.due.localeCompare(b.due));
+    const next = deadlines.find((deadline) => deadline.isTest);
+    return deadlines.filter((deadline) => deadline !== next);
+  });
+  left.sort((a, b) => a.due.localeCompare(b.due));
+  return left.map(({ isTest: _, ...deadline }) => deadline);
 }
 
 function addDays(date: Date, days: number): Date {

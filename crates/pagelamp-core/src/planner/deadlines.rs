@@ -281,6 +281,10 @@ impl Meant {
         };
         let has_number =
             |shared: &BTreeSet<String>| has(shared, &|one| one.contains('#') && is_telling(one));
+        let is_numbered = linked
+            .iter()
+            .chain(&unlinked)
+            .any(|(_, shared)| has_number(shared));
         let is_kind = |one: &str| one.starts_with("kind:");
         let names_place = title.named.keys().any(|one| one.starts_with(PLACE));
         let is_plain = named.iter().any(|(at, shared)| {
@@ -379,7 +383,10 @@ impl Meant {
             perhaps,
             hands_in,
             is_plain,
-            loose: Loose::of(&text, &title),
+            loose: Loose {
+                is_told: is_numbered && !names_several,
+                ..Loose::of(&text, &title)
+            },
         }
     }
 }
@@ -1035,9 +1042,19 @@ impl Title {
 }
 
 /// A last look at a title before a deadline is listed: what has the same number and a word in
-/// common may name it, however the rest is read.
+/// common may name it, however the rest is read. In two languages no word is, so there the number
+/// is enough ("阅读第4次讨论课的文献" for "Tutorial participation 4").
 struct Loose {
+    is_chinese: bool,
+    /// A task that names one deadline by its number: "独立完成作业3" is for Assignment 3, so it
+    /// isn't also for Discussion 3.
+    is_told: bool,
+    /// The kinds of work and tests that it names.
+    kinds: BTreeSet<String>,
     numbers: BTreeSet<u32>,
+    /// Also the number of a review or a draft: "First review for Quiz 2". Between two languages it
+    /// isn't left out, for "第二次备忘录" begins like "第二次备考".
+    all_numbers: BTreeSet<u32>,
     /// The first letters of its words, and what it names.
     words: BTreeSet<String>,
     /// "Part 1" is never "Part 2", and "Module 1 quiz 1" never "Module 2 quiz 1".
@@ -1077,6 +1094,7 @@ impl Loose {
         let mut numbers: BTreeSet<u32> =
             in_text.filter_map(|found| found[1].parse().ok()).collect();
         let in_list = |list: &str, word: &str| list.split_whitespace().any(|one| one == word);
+        let mut all_numbers = BTreeSet::new();
         // "The first and second labs", but not the "First review for Quiz 2".
         let words = text.split(|c: char| !c.is_ascii_alphanumeric());
         let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
@@ -1085,11 +1103,13 @@ impl Loose {
             let is_of_study = [OF_ANY_BLOCK, MORE_WORDS]
                 .iter()
                 .any(|list| in_list(list, next));
+            all_numbers.extend(ordinal(word));
             if next == "and" || !is_of_study {
                 numbers.extend(ordinal(word));
             }
         }
         for found in COUNTED_ZH.captures_iter(&text) {
+            all_numbers.extend(numbers_zh(&found[1]));
             let behind = found.get(0).map_or("", |all| &text[all.end()..]);
             if DOES_ZH.find(behind).is_none_or(|does| does.start() > 0) {
                 numbers.extend(numbers_zh(&found[1]));
@@ -1100,6 +1120,7 @@ impl Loose {
             named.filter(|(one, _)| is_telling(one) && !one.starts_with(CODE))
         };
         numbers.extend(names().flat_map(|(_, numbers)| numbers));
+        all_numbers.extend(&numbers);
         let of_any = |word: &str| {
             let lists = [OF_STUDY, PLACES, MORE_WORDS, OF_ANY_BLOCK];
             lists.iter().any(|list| in_list(list, word))
@@ -1110,10 +1131,15 @@ impl Loose {
         let mut words: BTreeSet<String> =
             words.map(|word| word.chars().take(4).collect()).collect();
         words.extend(names().map(|(one, _)| one.clone()));
+        let is_kind = |one: &&String| one.starts_with("kind:") || one.starts_with(TEST);
         let places = read.named.iter();
         let places = places.filter(|(one, numbers)| one.starts_with(PLACE) && !numbers.is_empty());
         Loose {
+            is_chinese: read.is_chinese,
+            is_told: false,
+            kinds: read.named.keys().filter(is_kind).cloned().collect(),
             numbers,
+            all_numbers,
             words,
             places: places
                 .map(|(one, numbers)| (one.clone(), numbers.clone()))
@@ -1122,8 +1148,17 @@ impl Loose {
     }
 
     fn may_be(&self, theirs: &Loose) -> bool {
-        !self.numbers.is_disjoint(&theirs.numbers)
-            && !self.words.is_disjoint(&theirs.words)
+        // ("复习小测4" isn't for Assignment 4.)
+        let is_other_kind = !self.kinds.is_empty()
+            && !theirs.kinds.is_empty()
+            && self.kinds.is_disjoint(&theirs.kinds);
+        let is_foreign = self.is_chinese != theirs.is_chinese && !is_other_kind && !self.is_told;
+        let is_alike = if is_foreign {
+            !self.all_numbers.is_disjoint(&theirs.all_numbers)
+        } else {
+            !self.numbers.is_disjoint(&theirs.numbers) && !self.words.is_disjoint(&theirs.words)
+        };
+        is_alike
             && !self.places.iter().any(|(place, numbers)| {
                 let theirs = theirs.places.get(place);
                 theirs.is_some_and(|theirs| numbers.is_disjoint(theirs))
@@ -2007,6 +2042,58 @@ mod tests {
             let deadlines = [("c1", "Tasting sheet", DUE, 10), ("c1", title, DUE, 20)];
             let left = listed(&deadlines, &[(task.0, "c1", task.1, 10)]);
             assert!(!left.iter().any(|one| one == title), "{task:?}: {left:?}");
+        }
+    }
+
+    /// No word of the two titles is the same, so the number tells.
+    #[test]
+    fn in_another_language_the_same_number_is_enough() {
+        let none: [&str; 0] = [];
+        let read = TaskKind::Read;
+        for (title, task) in [
+            (
+                "Tutorial participation 4",
+                (read, "阅读第4次讨论课文献，准备发言"),
+            ),
+            ("Workshop 2", (read, "预习第二次工作坊")),
+            ("Reading response 5", (read, "阅读第5次回应要用的文章")),
+            ("Memo 2", (read, "读第二次备忘录的文章")),
+            ("第二次回应", (read, "Read for the second reading response")),
+            (
+                "第3次讨论课",
+                (read, "Read the texts for the third discussion"),
+            ),
+            ("讨论课3", (read, "Read the texts for discussion 3")),
+        ] {
+            let deadlines = [("c1", title, DUE, 16)];
+            assert_eq!(
+                listed(&deadlines, &[(task.0, "c1", task.1, 10)]),
+                none,
+                "{task:?}"
+            );
+        }
+        // Who does Assignment 3 does nothing for Discussion 3, unless the title names several.
+        let two = [
+            ("c1", "Assignment 3", DUE, 12),
+            ("c1", "Discussion 3", DUE, 26),
+        ];
+        let only = (WORK, "c1", "独立完成作业3", 10);
+        assert_eq!(listed(&two, &[only]), ["Discussion 3"]);
+        let both = (WORK, "c1", "完成作业3，准备第3次讨论", 10);
+        assert_eq!(listed(&two, &[both]), none);
+        // Another number, the number of a week or a chapter, and another kind of work.
+        for (title, task) in [
+            ("Tutorial participation 4", (read, "阅读第3次讨论课文献")),
+            ("Tutorial participation 4", (read, "阅读第4周指定章节")),
+            ("Film review 4", (read, "阅读第4章")),
+            ("Assignment 4", (read, "看第4次小测的错题")),
+        ] {
+            let deadlines = [("c1", title, DUE, 16)];
+            assert_eq!(
+                listed(&deadlines, &[(task.0, "c1", task.1, 10)]),
+                [title],
+                "{task:?}"
+            );
         }
     }
 

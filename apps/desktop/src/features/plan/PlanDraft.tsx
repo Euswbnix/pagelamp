@@ -12,11 +12,14 @@ import { groupPlanByDate } from "@/features/courses/lib/plan";
 import { formatIsoDate, formatIsoDay } from "@/lib/format";
 import { useFocusOnMount } from "@/lib/useFocusOnMount";
 
+/** How many deadlines without a task are named, the soonest first. */
+const SHOWN_DEADLINES = 5;
+
 /**
  * The draft to review (design §5.1, §7): by day and course, with what PageLamp left out and why,
- * which courses were planned from structure only, and the AI-generated line. Accept saves it as
- * the study plan; Write again runs the same request, with its "≈ $x" like the first run; Discard
- * drops it.
+ * the deadlines of its days that no task is for, which courses were planned from structure only,
+ * and the AI-generated line. Accept saves it as the study plan; Write again runs the same request,
+ * with its "≈ $x" like the first run; Discard drops it.
  */
 export function PlanDraft({
   draft,
@@ -37,6 +40,7 @@ export function PlanDraft({
   const { t, i18n } = useTranslation("plan");
   const courses = useCourses();
   const headingId = useId();
+  const withoutTaskId = useId();
   // Cells name their day and column explicitly (`headers`): rowgroup scope isn't read everywhere.
   const tableId = useId();
   const col = (name: string) => `${tableId}-${name}`;
@@ -44,6 +48,8 @@ export function PlanDraft({
   // The draft replaces the progress (and its Stop): the focus goes to its heading.
   const headingRef = useFocusOnMount<HTMLHeadingElement>();
   const { plan, unscheduled, warnings, meta } = draft;
+  // (A draft that an earlier version wrote has no such list.)
+  const withoutTask = draft.without_a_task ?? [];
   const days = groupPlanByDate(plan.items);
   const label = (id: string | null | undefined) => courseLabelFor(id, courses.data);
   const structureOnly = meta.context.courses
@@ -174,6 +180,38 @@ export function PlanDraft({
                 </span>
               </li>
             ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {withoutTask.length > 0 ? (
+        <div className="space-y-2">
+          <div>
+            <h3 id={withoutTaskId} className="text-sm font-medium">
+              {t("withoutTask.title")}
+            </h3>
+            <p className="text-sm text-muted-foreground">{t("withoutTask.hint")}</p>
+          </div>
+          <ul aria-labelledby={withoutTaskId} className="space-y-1 text-sm">
+            {withoutTask.slice(0, SHOWN_DEADLINES).map((deadline, index) => (
+              // Two can share a title and a day; the list is fixed for this draft.
+              // biome-ignore lint/suspicious/noArrayIndexKey: a draft's list never changes
+              <li key={index}>
+                {label(deadline.course_id) ? (
+                  <span className="text-muted-foreground">{label(deadline.course_id)} · </span>
+                ) : null}
+                {deadline.title}
+                <span className="text-muted-foreground">
+                  {" "}
+                  ({formatIsoDay(deadline.due, i18n.language)})
+                </span>
+              </li>
+            ))}
+            {withoutTask.length > SHOWN_DEADLINES ? (
+              <li className="text-muted-foreground">
+                {t("withoutTask.more", { count: withoutTask.length - SHOWN_DEADLINES })}
+              </li>
+            ) : null}
           </ul>
         </div>
       ) : null}

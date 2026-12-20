@@ -1,5 +1,6 @@
 // The words of Plan your study (the shared `plan.*` strings): the run's headline and stages, the
-// draft's summary, days, minutes, warnings and what was left unscheduled.
+// draft's summary, days, minutes, warnings, what was left unscheduled and the deadlines without a
+// task.
 
 import Foundation
 import PageLampKit
@@ -67,6 +68,20 @@ public struct PlanText: Sendable {
     public func structureOnly(_ courses: [String]) -> String? {
         guard !courses.isEmpty else { return nil }
         return l10n("plan.structureOnly", ["courses": courses.formatted(.list(type: .and).locale(l10n.locale))])
+    }
+
+    /// How many deadlines without a task are named, the soonest first.
+    static let shownDeadlines = 5
+
+    /// The deadlines without a task that the draft names (they come soonest first).
+    public static func shown(_ withoutATask: [PlanDeadline]) -> [PlanDeadline] {
+        Array(withoutATask.prefix(shownDeadlines))
+    }
+
+    /// "…and 3 more", or nil if all are named.
+    public func more(_ withoutATask: [PlanDeadline]) -> String? {
+        let more = withoutATask.count - Self.shownDeadlines
+        return more > 0 ? l10n.plural("plan.withoutTask.more", count: more) : nil
     }
 
     /// The draft's tasks by day, in date order (tasks keep their order within a day).
