@@ -316,9 +316,10 @@ jobs:
           fetch linuxdeploy-07333c6-x86_64.AppImage \
             https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage \
             36a2d7e274d12e1050d0e9ecfe11d339ed54720b2bec464c286d53f8b07f5c62
+          # Upstream builds this one anew on the 1st of every month, also from an unchanged commit.
           fetch linuxdeploy-plugin-appimage.AppImage \
             https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage \
-            49d6a17160675a6bd1781699aae6bdf7692d98552e02a3671d2183d10547842e
+            31e9f25d8f6169cd27cf443facf36232f95a47dd890b007adcda375cacc1b098
       # Any other tool download of tauri-bundler goes to a host that never resolves (RFC 2606), so
       # a CLI update that wants a new tool fails here instead of fetching it unchecked.
       - name: Bundle the packages
