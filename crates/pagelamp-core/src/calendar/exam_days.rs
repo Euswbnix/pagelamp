@@ -443,6 +443,17 @@ pub(super) fn statement_with(text: &str, quote: &str) -> String {
     with.next().unwrap_or(quote)
 }
 
+/// Whether the words of a text that there is no final exam are of this course, and of all of it: not
+/// "In DEMO205, there is no final exam", "Evening section: no final exam".
+pub(super) fn is_of_this_course(
+    text: &str,
+    quote: &str,
+    is_own_code: impl Fn(&str) -> bool,
+) -> bool {
+    let said = statement_with(text, quote);
+    forms::is_of_the_course(&said) && !names_another_course(&said, &is_own_code)
+}
+
 /// Whether a text with this quote says plainly that the final exam is on `on` (`says_its_day`), in
 /// the quote's statement or in another one.
 pub(super) fn says_day_in(
@@ -524,8 +535,8 @@ pub(super) fn says_its_day(
                 }
                 None => {
                     let after = &text[name.end..];
-                    let start = text[..day.start].rfind(['.', '!', '?', '\n', ';', '。', '；']);
-                    let before = &text[start.map_or(0, |start| start + 1)..day.start];
+                    let ends = ['.', '!', '?', '\n', ';', '。', '！', '？', '；'];
+                    let before = text[..day.start].rsplit(ends).next().unwrap_or_default();
                     let before = before.trim_start_matches(|c: char| !c.is_alphanumeric());
                     !names_something_else(before)
                         && (forms::is_exams_day(text, name, &day) || is_day_of_it(text, name, &day))
@@ -552,7 +563,7 @@ fn is_day_of_it(text: &str, name: &Range<usize>, date: &Range<usize>) -> bool {
     });
     static START: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)^(?:.*[.!?:;,，。：；\n])?\s*(?:on|le|am|[在于於])?\s*(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s*)?$",
+            r"(?i)^(?:.*[.!?:;,，。：；！？\n])?\s*(?:on|le|am|[在于於])?\s*(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s*)?$",
         )
     });
     let between = text.get(date.end..name.start);
@@ -830,6 +841,40 @@ mod tests {
             "The final exam was on December 14 and December 16, 2026.",
         ];
         assert_eq!(wrong(&lines, &[]), []);
+    }
+
+    /// The mark before the day, or before the sentence, can be any (a full-width one has more bytes).
+    #[test]
+    fn any_mark_can_stand_before_the_day() {
+        let marks = ".!?\n;:,()|/–—-。！？；：，、（）【】《》“”…·\u{a0}\u{3000}";
+        for mark in marks.chars() {
+            for day in ["December 16, 2026", "16. Dezember 2026", "2026年12月16日"] {
+                for name in ["final exam", "Abschlussklausur", "期末考试"] {
+                    plain(&format!("教室已确定{mark}{day}{name}{mark}"));
+                    plain(&format!("Room set{mark} {day}: {name}{mark}"));
+                }
+            }
+            for line in [
+                "Our final exam is on December 16, 2026.",
+                "On December 16, 2026 we write the final exam.",
+                "L'examen final est le 16 décembre 2026.",
+                "Die Abschlussklausur findet am 16. Dezember 2026 statt.",
+                "期末考试：2026年12月16日。",
+                "12月16日期末考试。",
+            ] {
+                plain(&format!("{mark}{line}"));
+                plain(&format!("教室已确定{mark}{line}"));
+                plain(&line.replace([',', ':', '：'], &mark.to_string()));
+            }
+        }
+        let lines = [
+            "教室已确定；12月16日期末考试。",
+            "教室已确定。12月16日期末考试。",
+            "教室已确定！12月16日期末考试。",
+            "Raum steht fest；16. Dezember 2026: Abschlussklausur",
+            "The room is set; December 16, 2026: final exam",
+        ];
+        assert_eq!(wrong(&lines, &[16]), []);
     }
 
     /// What belongs to a sentence stands on the next line, or after it.

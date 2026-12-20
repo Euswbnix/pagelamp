@@ -2451,10 +2451,11 @@ mod tests {
                 accept(first.id);
             }
             schedule("December 15");
-            // The student's own scan also says two days that the materials give.
-            announce(&store, "1", "Final exam: December 16, 2026.", "2026-11-12");
+            // The page's day is no news by itself. Beside another one of an announcement it is.
             assert!(after_a_sync(&store, &course).is_empty());
-            let both = own_scan(&store, &course).unwrap();
+            announce(&store, "1", "Final exam: December 16, 2026.", "2026-11-12");
+            let both = after_a_sync(&store, &course).remove(0);
+            assert_eq!(exam_days(&both).len(), 2);
             assert_eq!(both.calendar.final_exam_on, None);
             store.dismiss_calendar_proposal(both.id, later()).unwrap();
             remove(&store, "announcement/1");
@@ -3937,6 +3938,61 @@ mod tests {
         remove(&store, "announcement/3");
         let card = after_a_sync(&store, &course).remove(0);
         assert_eq!(exam_days(&card), [date("2026-12-16")]);
+    }
+
+    /// The announcement is corrected to another course: this one has its final exam again.
+    #[test]
+    fn the_day_comes_back_when_no_final_exam_is_of_another_course() {
+        for (text, is_back) in [
+            ("In DEMO205, there is no final exam.", true),
+            ("In DEMO205,\nthere is no final exam.", true),
+            ("DEMO205: the final exam has been cancelled.", true),
+            ("Evening section: there is no final exam.", true),
+            (
+                "To repeat it: there is no final exam in this course.",
+                false,
+            ),
+        ] {
+            let (store, course) = demo();
+            outline(&store, &format!("{DATES}Final exam: December 16, 2026."));
+            accept(&store, after_a_sync(&store, &course).remove(0).id);
+            let none = "There is no final exam in this course.";
+            announce(&store, "1", none, "2026-09-10");
+            let card = after_a_sync(&store, &course).remove(0);
+            assert_eq!(accept(&store, card.id).calendar.final_exam_on, None);
+            announce(&store, "1", text, "2026-09-10");
+            let cards = after_a_sync(&store, &course);
+            let days: Vec<_> = cards.iter().flat_map(exam_days).collect();
+            let expected: &[&str] = if is_back { &["2026-12-16"] } else { &[] };
+            let expected: Vec<_> = expected.iter().map(|day| date(day)).collect();
+            assert_eq!(days, expected, "{text}");
+        }
+    }
+
+    /// Dates are in force without a final exam, and the outline gives its day later: a sync doesn't
+    /// say that. It asks about both days once an announcement gives another one.
+    #[test]
+    fn an_announced_day_is_news_beside_the_outlines() {
+        let (store, course) = demo();
+        accept(&store, after_a_sync(&store, &course).remove(0).id);
+        outline(&store, &format!("{DATES}Final exam: December 14, 2026."));
+        assert!(after_a_sync(&store, &course).is_empty());
+        let text = "The final exam will be held on December 16, 2026.";
+        announce(&store, "1", text, "2026-09-20");
+        let card = after_a_sync(&store, &course).remove(0);
+        let mut days = exam_days(&card);
+        days.sort();
+        assert_eq!(days, ["2026-12-14", "2026-12-16"].map(date));
+        // Two announcements with two days are still left to the student's own scan.
+        dismiss(&store, card.id);
+        let (store, course) = demo();
+        accept(&store, after_a_sync(&store, &course).remove(0).id);
+        outline(&store, &format!("{DATES}Final exam: December 14, 2026."));
+        for (id, day) in [("1", 16), ("2", 17)] {
+            let text = format!("The final exam will be held on December {day}, 2026.");
+            announce(&store, id, &text, "2026-09-20");
+        }
+        assert!(after_a_sync(&store, &course).is_empty());
     }
 
     /// The student turned "There is no final exam" down, or accepted it and put the day in again, and

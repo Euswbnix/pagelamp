@@ -29,7 +29,7 @@ use super::text::calendar_parts;
 use super::validate::{
     DateEvidence, SourceMaterial, ValidDate, ValidWeek, Validated, ValidationContext, validate,
 };
-use super::{forms, lists, proof};
+use super::{lists, proof};
 use crate::ai_gate::{GatedContext, ManifestEntry};
 use crate::dates::course_date;
 use crate::dates::parse::normalise;
@@ -322,8 +322,7 @@ impl ReadingInputs {
         facts.no_final_exam.retain(|none| {
             let source = this_year.get(&none.material_id);
             let text = source.map(|source| normalise(&all_text(source)));
-            let said = exam_days::statement_with(&text.unwrap_or_default(), &none.words());
-            forms::is_of_the_course(&said) && !exam_days::names_another_course(&said, &is_own)
+            exam_days::is_of_this_course(&text.unwrap_or_default(), &none.words(), is_own)
         });
         CrossChecks {
             stated: looked.dates,

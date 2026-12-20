@@ -48,7 +48,7 @@ describe("course dates form v2", () => {
       last_class: "2026-12-08",
       exams_end: "2026-12-22",
       final_exam_on: null,
-      no_final_exam: true,
+      no_final_exam: false,
       breaks: [
         {
           kind: "reading_week",
@@ -160,7 +160,7 @@ const CALENDAR: CourseDatesInput = {
   last_class: "2026-12-04",
   exams_end: "2026-12-22",
   final_exam_on: null,
-  no_final_exam: true,
+  no_final_exam: false,
   breaks: [
     {
       kind: "reading_week",
@@ -834,7 +834,8 @@ describe("course dates form v2 — Week 0", () => {
     );
   });
 
-  it("keeps the final exam in force, and takes it out when its field is cleared", async () => {
+  // A proposal that adds one or takes it away waits for an answer: the dates say nothing of it.
+  it("says something about the final exam only when its field was changed", async () => {
     const api = fallTerm();
     const exam = { final_exam_on: "2026-12-15", no_final_exam: false };
     await api.setCourseDates(FITTED, { ...CALENDAR, ...exam });
@@ -846,17 +847,24 @@ describe("course dates form v2 — Week 0", () => {
     await user.click(saveButton());
     await screen.findByText(/^Saved, and used in/);
     const dates = { ...CALENDAR, exams_end: null };
-    expect(setDates).toHaveBeenLastCalledWith(FITTED, { ...dates, ...exam });
+    expect(dates).toMatchObject({ final_exam_on: null, no_final_exam: false });
+    expect(setDates).toHaveBeenLastCalledWith(FITTED, dates);
     const inForce = async () =>
       (await api.courseCalendar(FITTED)).accepted?.calendar.final_exam_on ?? null;
     expect(await inForce()).toBe("2026-12-15");
-    // Dates that say nothing about it keep it too.
-    await api.setCourseDates(FITTED, { ...dates, final_exam_on: null, no_final_exam: false });
-    expect(await inForce()).toBe("2026-12-15");
+    expect(field).toHaveValue("2026-12-15");
+
+    await user.clear(field);
+    await user.type(field, "2026-12-17");
+    await user.click(saveButton());
+    const moved = { ...dates, final_exam_on: "2026-12-17" };
+    await waitFor(() => expect(setDates).toHaveBeenLastCalledWith(FITTED, moved));
+    expect(await inForce()).toBe("2026-12-17");
 
     await user.clear(field);
     await user.click(saveButton());
-    await waitFor(() => expect(setDates).toHaveBeenLastCalledWith(FITTED, dates));
+    const none = { ...dates, no_final_exam: true };
+    await waitFor(() => expect(setDates).toHaveBeenLastCalledWith(FITTED, none));
     expect(await inForce()).toBeNull();
     expect(field).toHaveValue("");
   });

@@ -521,11 +521,17 @@ impl ReadingInputs {
         let (own, others): (Vec<_>, Vec<_>) = there.map(|(text, _)| text).partition(is_its);
         for text in own.into_iter().chain(others) {
             let is_same = then.is_some_and(|then| is_same_text(text, then));
-            // (Another text of its own can say it of one section only, with the same words.)
+            // (Another text of its own can say it of one section only, or of another course, with
+            // the same words.)
+            let is_own = |code: &str| self.validation.own_name.has_code(code);
+            let says = |text: &String| {
+                let words = forms::no_final_exam(text);
+                words.is_some_and(|words| exam_days::is_of_this_course(text, words, is_own))
+            };
             let still_says = || -> Result<bool> {
                 let parts = calendar_parts(&store.get_chunks(&text.material_id, 0, None)?);
                 let mut parts = parts.iter().map(|part| normalise(&part.text));
-                Ok(is_its(&text) && parts.any(|text| forms::says_no_final_exam(&text)))
+                Ok(is_its(&text) && parts.any(|text| says(&text)))
             };
             if is_same || still_says()? {
                 return store.get_material(&text.material_id);
@@ -636,10 +642,10 @@ impl ReadingInputs {
     }
 
     /// Whether what is `found` has a day for the final exam that the student hasn't been told on
-    /// any proposal they have `answered`, and an announcement says it plainly. Not two such days,
-    /// unless one announcement gives both: one of them is wrong, and a sync doesn't ask which (one
-    /// that an older "There is no final exam" took away is none of them). Nor the day that only the
-    /// outline or the school gives.
+    /// any proposal they have `answered`, and an announcement says it plainly. Not two such days of
+    /// announcements, unless one gives both: one of them is wrong, and a sync doesn't ask which (one
+    /// that an older "There is no final exam" took away is none of them). The day that only the
+    /// outline or the school gives is no news, and the card asks about it next to an announced one.
     pub fn has_a_new_exam(
         &self,
         store: &Store,
@@ -676,10 +682,15 @@ impl ReadingInputs {
             none.is_some_and(|none| posted.is_none_or(|posted| posted < none))
         };
         let was_taken_away = |words: &[&DateEvidence]| words.iter().all(is_older);
+        let is_announced = |words: &[&DateEvidence]| {
+            let mut words = words.iter();
+            words.any(|words| self.is_announcement(&words.material_id))
+        };
+        let is_new = |day: &Day, words: &[&DateEvidence]| {
+            is_exam(day) && !is_told(day) && is_announced(words) && !was_taken_away(words)
+        };
         let now = Told::by_scan(Some(found)).evidence().into_iter();
-        let new: Vec<_> = now
-            .filter(|(day, words)| is_exam(day) && !is_told(day) && !was_taken_away(words))
-            .collect();
+        let new: Vec<_> = now.filter(|(day, words)| is_new(day, words)).collect();
         let says = |id: &str, (_, words): &(Day, Vec<&DateEvidence>)| {
             words.iter().any(|words| words.material_id == id)
         };

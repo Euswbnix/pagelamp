@@ -224,15 +224,21 @@ function breaksOverlap({ breaks }: DatesState): boolean {
   return breaks.some((one, i) => breaks.slice(i + 1).some((other) => breaksClash(one, other)));
 }
 
-/** `initial`: what the form was filled with, for the numbering the student left as it was. */
-function toInput(s: DatesState, initial: DatesState): CourseDatesInput {
+/**
+ * `initial`: what the form was filled with, for the numbering the student left as it was. A final
+ * exam left as it was is no answer either to a proposal that adds one or takes it away: the dates
+ * then say nothing about it, and the day in force stays. (`accepts`: they are a proposal's own
+ * dates, which say all that it has.)
+ */
+function toInput(s: DatesState, initial: DatesState, accepts = false): CourseDatesInput {
+  const saysExam = accepts || s.finalExam !== initial.finalExam;
   return {
     first_class: s.first || null,
     first_week_number: firstWeekNumber(s, initial),
     last_class: s.last || null,
     exams_end: s.examsEnd || null,
-    final_exam_on: s.finalExam || null,
-    no_final_exam: !s.finalExam,
+    final_exam_on: (saysExam && s.finalExam) || null,
+    no_final_exam: saysExam && !s.finalExam,
     breaks: s.breaks.map((b) => ({
       kind: b.kind,
       start: b.start,
@@ -468,7 +474,7 @@ export function CourseDatesForm({
       return;
     }
     if (applying) void saveAndApply();
-    else void save(toInput(state, initial), edit ? edit.savedMessage : t("form.saved"));
+    else void save(toInput(state, initial, !!edit), edit ? edit.savedMessage : t("form.saved"));
   }
 
   // A missing date is said on its own field; anything else can be any date's.

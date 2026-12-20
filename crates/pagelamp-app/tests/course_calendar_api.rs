@@ -3057,8 +3057,14 @@ fn a_final_exam_goes_only_when_the_student_says_so() {
         let waiting = app.course_calendar("DEMO202").unwrap().proposals;
         waiting.iter().map(|card| card.id).collect::<Vec<_>>()
     };
-    assert_eq!(save(Some(unsaid(&calendar))), None);
-    assert_eq!(waits(), [id]);
+    let another = CourseDatesInput {
+        last_class: Some(day(69)),
+        ..unsaid(&calendar)
+    };
+    for unsaid in [unsaid(&calendar), another, unsaid(&calendar)] {
+        assert_eq!(save(Some(unsaid)), None);
+        assert_eq!(waits(), [id]);
+    }
     assert_eq!(save(Some(none(&calendar))), None);
     assert_eq!(waits(), [0; 0]);
 
