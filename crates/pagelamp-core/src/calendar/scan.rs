@@ -17,7 +17,7 @@
 //!   have one cell per line ("Week", "Topic", "Date", "1", "Demo basics", "Sept 8"); their cells
 //!   are joined back into rows by the header's column count and the next week number, since a row
 //!   may have fewer cells (quote matching treats line breaks as spaces). Week 0 is accepted; a
-//!   break's row needs no number.
+//!   break's row needs no number, and may have the break's name in its place.
 //! - The stated term: the first "Fall 2026"-style phrase.
 //! - Left out: the school's dates where the course states its own, the dates of one part of the
 //!   course, and an earlier year's outline beside this year's.
@@ -906,10 +906,20 @@ fn numbered_rows<'a>(
         // A break's row without a number, alone or after a numbered one.
         let from = if own.is_some() { at + 2 } else { at };
         // (It starts after a full row, else with its dash, else with its first date.)
+        // Only after a full row with its own words: "Reading week | October 27" could be the last
+        // cells of the row above. Where they name a whole week, its other cells don't matter.
+        let is_named = |at: usize| {
+            let next = lines.get(at + 1).map(|cell| cell.trim());
+            let is_week = end <= at + columns && wording::break_week(lines[at]).is_some();
+            (own.is_none() || at == full)
+                && next.is_some_and(|cell| wording::is_date_cell(cell, order))
+                && (is_week || names_break(at, end))
+        };
         let is_dash = |at: &usize| matches!(lines[*at].trim(), "-" | "–" | "—" | "*");
         let starts = (from..end).filter(|at| own.is_some() && *at == full);
         let mut starts = starts.chain((from..end).filter(is_dash)).chain(from..end);
-        let loose = starts.find(|start| no_number(*start) && names_break(*start, end));
+        let loose =
+            starts.find(|start| no_number(*start) && names_break(*start, end) || is_named(*start));
         match (own, loose) {
             (None, Some(start)) if start == at => {}
             (None, _) => break,
@@ -1973,6 +1983,70 @@ mod tests {
         }
     }
 
+    /// In a table with one cell a line, a break's row may have its name where the others have their
+    /// number.
+    #[test]
+    fn a_row_may_begin_with_the_name_of_its_break() {
+        use WeekKind::{Break, Teaching};
+        let row = |week, on: &str, kind| (week, Some(on.to_string()), kind);
+        let expected = [
+            row(7, "10-20", Teaching),
+            row(0, "10-27", Break),
+            row(8, "11-03", Teaching),
+            row(9, "11-10", Teaching),
+        ];
+        for number in ["", "Week "] {
+            for (name, rest) in [
+                ("Reading week", "No class"),
+                ("Fall break", "–"),
+                ("Reading week", "Catch up on the readings"),
+            ] {
+                for body in [
+                    format!(
+                        "Week\nDate\nTopic\n{number}7\nOct 20\nFish\n{name}\nOct 27\n{rest}\n\
+                         {number}8\nNov 3\nBirds\n{number}9\nNov 10\nAnts"
+                    ),
+                    format!(
+                        "Week\nTopic\nDate\n{number}7\nFish\nOct 20\n{name}\nOct 27\n\
+                         {number}8\nBirds\nNov 3\n{number}9\nAnts\nNov 10"
+                    ),
+                    format!(
+                        "Week\nDate\nTopic\nReading\n{number}7\nOct 20\nFish\nCh. 7\n\
+                         {name}\nOct 27\n{rest}\n{number}8\nNov 3\nBirds\nCh. 8\n\
+                         {number}9\nNov 10\nAnts\nCh. 9"
+                    ),
+                ] {
+                    assert_eq!(rows_in(&body), expected, "{body}");
+                }
+            }
+        }
+        // A holiday is a break only if the row says nothing else.
+        for (rest, is_break) in [("No class", true), ("Bring your draft on Tuesday", false)] {
+            let body = format!("Week\nDate\nTopic\n7\nNov 17\nFish\nThanksgiving\nNov 24\n{rest}");
+            let mut expected = vec![row(7, "11-17", Teaching)];
+            expected.extend(is_break.then(|| row(0, "11-24", Break)));
+            assert_eq!(rows_in(&body), expected, "{body}");
+        }
+        // Below the table, or longer than a row: these are no cells of a row.
+        for below in [
+            "Reading week\nOct 27\nOffice hours\nMondays",
+            "Reading week: October 26-30\nOffice hours on Mondays",
+            "Reading week\nNo class",
+        ] {
+            let body = format!("Week\nDate\nTopic\n7\nOct 20\nFish\n{below}");
+            assert_eq!(rows_in(&body), [row(7, "10-20", Teaching)], "{body}");
+        }
+        // It is the week's own topic, and the date behind it is another column's.
+        let due = "Week\nDate\nTopic\nDue\n7\nOct 20\nFish\nOct 23\n8\nOct 27\nReading week\nOct 30\n\
+                   9\nNov 3\nBirds\nNov 6";
+        let expected = [
+            row(7, "10-20", Teaching),
+            row(8, "10-27", Break),
+            row(9, "11-03", Teaching),
+        ];
+        assert_eq!(rows_in(due), expected);
+    }
+
     /// The second look at another reader's answer takes only a date right after its keyword.
     #[test]
     fn plain_statements_are_the_sure_ones() {
@@ -2182,6 +2256,40 @@ mod tests {
         assert_eq!(a.calendar.weeks.len(), 4);
         assert_eq!(a.calendar.segments[0].first_week_number, 0);
         assert_eq!(a.resulting_week_today, Some(3));
+    }
+
+    /// The same when a row begins with the name of its break: its date is the break's, and the week
+    /// above keeps its own.
+    #[test]
+    fn an_html_row_without_a_number_gives_its_break() {
+        for (week, rest) in [
+            ("Week ", "<td>No class</td>"),
+            ("", "<td>Catch up</td>"),
+            ("", ""),
+        ] {
+            let rows = [(6, 13), (7, 20)].map(|(number, day)| {
+                format!("<tr><td>{week}{number}</td><td>October {day}</td><td>Fish</td></tr>")
+            });
+            let segments = pagelamp_extract::extract_html(&format!(
+                "<p>Fall 2026. First class: September 8. Last class: December 8.</p>\
+                 <table><tr><th>Week</th><th>Date</th><th>Topic</th></tr>{}\
+                 <tr><td>Reading week</td><td>October 27</td>{rest}</tr>\
+                 <tr><td>{week}8</td><td>November 3</td><td>Birds</td></tr></table>",
+                rows.concat()
+            ));
+            let parts = segments.into_iter().map(|s| TextPart {
+                locator: s.locator,
+                text: s.text,
+            });
+            let sources = HashMap::from([material("outline", parts.collect())]);
+            let a = calendar_of(&sources, date(2026, 10, 20));
+            let breaks = a.calendar.breaks.iter();
+            let breaks: Vec<_> = breaks
+                .map(|b| (b.span.start, b.span.end, b.numbered))
+                .collect();
+            let week_off = (date(2026, 10, 26), date(2026, 10, 30), false);
+            assert_eq!(breaks, [week_off], "{week} {rest}");
+        }
     }
 
     #[test]

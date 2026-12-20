@@ -161,8 +161,8 @@ static FIRST_CELL: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The cells of a schedule row or heading (byte ranges, trimmed): split at bars, else at tabs,
-/// else at line ends when the first line is only a number, or a date before one, else at wide
-/// gaps.
+/// else at line ends when the first line is only a number, a date before one, or a break's name
+/// before a date, else at wide gaps.
 fn cells(text: &str) -> Vec<Range<usize>> {
     let mut lines = text.lines();
     let first = lines.next().unwrap_or_default();
@@ -172,8 +172,11 @@ fn cells(text: &str) -> Vec<Range<usize>> {
 }
 
 /// Whether a row with one cell a line starts with its date: the next cell is its week's number,
-/// a dash for none, or the words of a break.
+/// a dash for none, or the words of a break. Those can also stand first, before the date.
 fn heads_cells(first: &str, next: &str) -> bool {
+    if names_break(first) == Some(true) && is_any_date_cell(next) {
+        return true;
+    }
     (FIRST_CELL.is_match(next) || cell_number(next).is_some() || names_break(next) == Some(true))
         && is_any_date_cell(first)
 }
@@ -470,7 +473,8 @@ pub(super) fn title(before: &str) -> Option<&str> {
 /// The line above the schedule whose heading, or one of whose rows, is at `at`.
 pub(super) fn title_at<'a>(lines: &[&'a str], at: usize) -> Option<&'a str> {
     let is_row = |line: &&str| {
-        line.is_empty() || line.contains(['|', '\t']) || row_number(line, None).is_some()
+        let is_table = line.contains(['|', '\t']) || DAYS_COLUMN.is_match(line);
+        line.is_empty() || is_table || row_number(line, None).is_some()
     };
     let mut above = lines[..at].iter().rev().map(|line| line.trim());
     let title = above.find(|line| !is_row(line))?;
@@ -498,6 +502,14 @@ pub(super) fn headings_at(lines: &[&str], at: usize) -> Option<Vec<String>> {
     if in_line.len() > 1 {
         return Some(in_line);
     }
+    let is_heading =
+        |line: &&str| !line.is_empty() && cell_number(line).is_none() && !is_any_date_cell(line);
+    // "Week" / "Date" / "Topic": at "Date", the heading began further up.
+    let above = lines[..at].iter().rev().map(|line| line.trim());
+    let mut above = above.take(MAX_HEADER_CELLS).take_while(is_heading);
+    if above.any(|line| WEEK_COLUMN.is_match(line)) {
+        return None;
+    }
     // "Days" / "Week" / "Topic": the weeks' days come first.
     let days_first = at > 0 && WEEK_COLUMN.is_match(line) && DAYS_COLUMN.is_match(lines[at - 1]);
     let at = at - usize::from(days_first);
@@ -505,9 +517,7 @@ pub(super) fn headings_at(lines: &[&str], at: usize) -> Option<Vec<String>> {
         .iter()
         .take(MAX_HEADER_CELLS)
         .map(|line| line.trim())
-        .take_while(|line| {
-            !line.is_empty() && cell_number(line).is_none() && !is_any_date_cell(line)
-        })
+        .take_while(is_heading)
         .map(str::to_string)
         .collect();
     (alone.len() > 1).then_some(alone)
@@ -2068,6 +2078,20 @@ mod tests {
             );
         }
         assert_eq!(headings("Essay | Weight\nWeek 1 (Sept 8)\n"), None);
+        // One cell a line: a column of dates further on doesn't begin the heading.
+        for names in [
+            &["Week", "Date", "Topic"][..],
+            &["Week", "Topic", "Date", "Reading"],
+            &["Date", "Week", "Topic"],
+            &["Date", "Topic"],
+        ] {
+            let before = format!("Lab plan\n\n{}\n1\nBasics\n", names.join("\n"));
+            assert_eq!(headings(&before), Some(heading(names)), "{before:?}");
+            assert_eq!(title(&before), Some("Lab plan"), "{before:?}");
+        }
+        // Another table's "Week" further up isn't this one's.
+        let before = "Week\nTopic\n1\nBasics\nDate\nTopic\nSept 8\n";
+        assert_eq!(headings(before), Some(heading(&["Date", "Topic"])));
         // A table that runs the other way: its first line is no heading of columns.
         assert_eq!(table_heading("Week | 1 | 2 | 3"), None);
         assert_eq!(
