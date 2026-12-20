@@ -1,0 +1,57 @@
+about = "A six-week summer course with two classes a week, in capitals; Canada Day takes one class of Week 3"
+tags = ["week_headings", "summer", "six_weeks", "holiday", "no_year"]
+folder = "DEM344 Field Drawing"
+expected = "proposal"
+
+# Must not be proposed, or is easily taken wrong: Canada Day takes one class, not the week. No exam and no exam period. The other summer session (May and early June) isn't this course. Add, drop and pick-up dates are no class dates.
+known_limit = "the holiday takes one of the two classes of Week 3, and the week keeps its number: PageLamp gives a number only to a break that takes a whole week, so the day is shown without one (the weeks are counted right)"
+not_stated = ["final_exam", "exam_period"]
+stated_term = { text = "Summer 2027", quote = "Summer 2027, six-week session" }
+
+[[segment]]
+first_class = { date = "2027-06-15", quote = "We begin on Tuesday, June 15" }
+last_class = { date = "2027-07-22", quote = "finish on Thursday, July 22" }
+first_week = 1
+
+[[break]]
+label = "Canada Day"
+start = "2027-07-01"
+end = "2027-07-01"
+numbered = true
+quote = "No class on Thursday, July 1 (Canada Day)"
+
+[[week]]
+week = 1
+date = "2027-06-15"
+topic = "LOOKING SLOWLY"
+quote = "WEEK 1: JUNE 15 AND 17. LOOKING SLOWLY"
+
+[[week]]
+week = 2
+date = "2027-06-22"
+topic = "PLANTS"
+quote = "WEEK 2: JUNE 22 AND 24. PLANTS"
+
+[[week]]
+week = 3
+date = "2027-06-29"
+topic = "STONE AND WALL"
+quote = "WEEK 3: JUNE 29 ONLY. STONE AND WALL"
+
+[[week]]
+week = 4
+date = "2027-07-06"
+topic = "PEOPLE"
+quote = "WEEK 4: JULY 6 AND 8. PEOPLE"
+
+[[week]]
+week = 5
+date = "2027-07-13"
+topic = "THINGS THAT MOVE"
+quote = "WEEK 5: JULY 13 AND 15. THINGS THAT MOVE"
+
+[[week]]
+week = 6
+date = "2027-07-20"
+topic = "SERIES"
+quote = "WEEK 6: JULY 20 AND 22. SERIES"

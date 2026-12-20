@@ -5920,6 +5920,46 @@ mod tests {
         }
     }
 
+    /// The same in a table that starts with the day, as a web page gives it (a line for each cell)
+    /// or with tabs: the week's number is in its own column. A week that moves asks once.
+    #[test]
+    fn a_new_topic_in_a_table_that_starts_with_the_day_asks_nothing() {
+        // (From `moved` on, each week is seven days later.)
+        let table = |between: &str, topic: &str, moved: i64| {
+            let row = |week: i64| {
+                let later = week - 1 + i64::from(week >= moved);
+                let day = date("2026-09-08") + TimeDelta::weeks(later);
+                let day = day.format("%b %-d").to_string();
+                [day, week.to_string(), format!("{topic} {week}")].join(between) + "\n"
+            };
+            let heading = ["Date", "Week", "Topic"].join(between);
+            format!(
+                "{BARE}\n{heading}\n{}",
+                (1..=13).map(row).collect::<String>()
+            )
+        };
+        for between in ["\n", "\t"] {
+            let (store, course) = demo();
+            outline(&store, &table(between, "Cells", 99));
+            let card = after_a_sync(&store, &course).remove(0);
+            let weeks = card.dates.iter().filter(|d| d.kind == DateKind::WeekStart);
+            assert!(weeks.count() > 4, "{between:?}");
+            accept(&store, card.id);
+            for topic in ["Genes", "Rivers and maps"] {
+                outline(&store, &table(between, topic, 99));
+                assert!(after_a_sync(&store, &course).is_empty(), "{between:?}");
+                assert_eq!(own_scan(&store, &course), None, "{between:?}");
+            }
+            outline(&store, &table(between, "Genes", 8));
+            let asked = after_a_sync(&store, &course);
+            assert_eq!(asked.len(), 1, "{between:?}");
+            accept(&store, asked[0].id);
+            assert!(after_a_sync(&store, &course).is_empty(), "{between:?}");
+            outline(&store, &table(between, "Cells", 8));
+            assert!(after_a_sync(&store, &course).is_empty(), "{between:?}");
+        }
+    }
+
     /// A day in force that only the student or an AI gave is no news, but a schedule that counts
     /// its week in another way is.
     #[test]

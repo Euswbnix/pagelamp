@@ -1,0 +1,41 @@
+about = "French (France): a full-year course in two semesters, each with its own first and last class and breaks; work planned by month"
+tags = ["full_year", "french", "france", "holiday"]
+folder = "DEM334 Atelier d'archives orales"
+expected = "proposal"
+
+# Must not be proposed, or is easily taken wrong: The months aren't weeks. The stop at the end of the year is only the gap between the semesters: it has no dates of its own. No exam in the first semester.
+not_stated = ["final_exam", "weeks"]
+stated_term = { text = "Cours annuel 2026-2027", quote = "Cours annuel 2026-2027" }
+exam_period = { start = "2027-05-24", end = "2027-06-04", quote = "la session d'examens, du 24 mai au 4 juin 2027" }
+
+[[segment]]
+first_class = { date = "2026-09-16", quote = "Première séance : mercredi 16 septembre 2026" }
+last_class = { date = "2026-12-09", quote = "Dernière séance avant l'interruption de fin d'année : mercredi 9 décembre 2026" }
+
+[[segment]]
+first_class = { date = "2027-01-20", quote = "Reprise : mercredi 20 janvier 2027" }
+last_class = { date = "2027-05-12", quote = "Fin de l'atelier : mercredi 12 mai 2027" }
+
+[[break]]
+label = "Vacances de la Toussaint"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "Vacances de la Toussaint : du 26 au 30 octobre, pas d'atelier"
+
+[[break]]
+label = "Jour férié"
+start = "2026-11-11"
+end = "2026-11-11"
+quote = "Mercredi 11 novembre, jour férié : pas d'atelier"
+
+[[break]]
+label = "Vacances d'hiver"
+start = "2027-02-15"
+end = "2027-02-19"
+quote = "Vacances d'hiver : du 15 au 19 février, pas d'atelier"
+
+[[break]]
+label = "Vacances de printemps"
+start = "2027-04-12"
+end = "2027-04-23"
+quote = "Vacances de printemps : du 12 au 23 avril, pas d'atelier"

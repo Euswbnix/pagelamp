@@ -1,0 +1,97 @@
+# The text says when the course begins (the Monday section) and when it ends (the Thursday section). A student of one section
+# has other first and last days: L0101 January 11 to April 5, L0201 January 12 to April 6, L5101 January 14 to April 8.
+# The date of a week is the first date in its row, the Monday. Week 6 is listed here as the break, not as a [[week]].
+# There is no final exam; the outline still names the exam period. April 15 is the portfolio's due date.
+about = "One outline for three sections on different days, a date column for each; reading week is week 6"
+tags = ["week_table", "html", "winter", "sections", "reading_week_numbered"]
+folder = "DEM207H1 Writing Plainly"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+week_header = "Week L0101 Mon L0201 Tue L5101 Thu Topic Piece due in class"
+stated_term = { text = "Winter 2027", quote = "Common outline for all three sections, Winter 2027" }
+exam_period = { start = "2027-04-12", end = "2027-04-27", quote = "The exam period is April 12–27" }
+
+[[segment]]
+first_class = { date = "2027-01-11", quote = "The course begins on Monday, January 11" }
+last_class = { date = "2027-04-08", quote = "ends on Thursday, April 8" }
+first_week = 1
+
+[[break]]
+label = "Reading week"
+start = "2027-02-15"
+end = "2027-02-19"
+numbered = true
+quote = "Reading week is February 15–19 this year"
+
+[[week]]
+week = 1
+date = "2027-01-11"
+topic = "Say it out loud first"
+quote = "1 Jan 11 Jan 12 Jan 14 Say it out loud first"
+
+[[week]]
+week = 2
+date = "2027-01-18"
+topic = "Short words"
+quote = "2 Jan 18 Jan 19 Jan 21 Short words"
+
+[[week]]
+week = 3
+date = "2027-01-25"
+topic = "Who does what: verbs"
+quote = "3 Jan 25 Jan 26 Jan 28 Who does what: verbs"
+
+[[week]]
+week = 4
+date = "2027-02-01"
+topic = "Numbers people can picture"
+quote = "4 Feb 1 Feb 2 Feb 4 Numbers people can picture"
+
+[[week]]
+week = 5
+date = "2027-02-08"
+topic = "Cutting"
+quote = "5 Feb 8 Feb 9 Feb 11 Cutting"
+
+[[week]]
+week = 7
+date = "2027-02-22"
+topic = "Letters that get an answer"
+quote = "7 Feb 22 Feb 23 Feb 25 Letters that get an answer"
+
+[[week]]
+week = 8
+date = "2027-03-01"
+topic = "Instructions"
+quote = "8 Mar 1 Mar 2 Mar 4 Instructions"
+
+[[week]]
+week = 9
+date = "2027-03-08"
+topic = "Explaining a risk"
+quote = "9 Mar 8 Mar 9 Mar 11 Explaining a risk"
+
+[[week]]
+week = 10
+date = "2027-03-15"
+topic = "Editing each other"
+quote = "10 Mar 15 Mar 16 Mar 18 Editing each other"
+
+[[week]]
+week = 11
+date = "2027-03-22"
+topic = "Web pages"
+quote = "11 Mar 22 Mar 23 Mar 25 Web pages"
+
+[[week]]
+week = 12
+date = "2027-03-29"
+topic = "Writing for children"
+quote = "12 Mar 29 Mar 30 Apr 1 Writing for children"
+
+[[week]]
+week = 13
+date = "2027-04-05"
+topic = "Reading aloud"
+quote = "13 Apr 5 Apr 6 Apr 8 Reading aloud"

@@ -8,8 +8,15 @@
 pub mod answered;
 pub mod assemble;
 pub mod candidates;
+#[cfg(test)]
+mod close_texts;
+#[cfg(test)]
+mod exam_texts;
 pub mod extraction;
 mod forms;
+#[cfg(test)]
+mod list_texts;
+mod lists;
 #[cfg(test)]
 mod no_wrong_pass;
 mod numbering;

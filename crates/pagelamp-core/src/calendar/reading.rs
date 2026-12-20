@@ -8,6 +8,7 @@
 //! Everything after that is pure.
 
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use chrono::NaiveDate;
 
@@ -17,13 +18,16 @@ use super::assemble::{
 };
 use super::candidates::{CandidateSignals, ScoredCandidate, candidates_in};
 use super::extraction::{CalendarExtraction, ClaimKind, StatedTerm};
-use super::proof;
-use super::scan::{plain_statements, scan};
+use super::scan::{plain_statements, scan, without_earlier_years};
 use super::schedule::Schedule;
 use super::text::rebuild_parts;
-use super::validate::{SourceMaterial, ValidDate, Validated, ValidationContext, validate};
+use super::validate::{
+    SourceMaterial, ValidDate, ValidWeek, Validated, ValidationContext, validate,
+};
+use super::{lists, proof};
 use crate::ai_gate::{GatedContext, ManifestEntry};
 use crate::dates::course_date;
+use crate::diagnostics::expect_panics;
 use crate::ingest::sha256_hex;
 use crate::model::{Course, EventKind, Timestamp};
 use crate::store::Store;
@@ -159,6 +163,11 @@ pub(crate) fn class_day(instant: Timestamp, resolved: &ResolvedTerm, at: AsOf) -
     }
 }
 
+/// What `f` gives, or none when it panics.
+fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(|| expect_panics(f))).ok()
+}
+
 impl ReadingInputs {
     /// The candidate set's fingerprint: the same materials with the same text give the same one.
     /// Without the name of a course's own folder, which starts the ids of its files: a new name
@@ -190,8 +199,18 @@ impl ReadingInputs {
     /// and assemble a proposal (V2–V11, §7.6); `BadOutput` when the run as a whole isn't
     /// usable (V10). `current` is the calendar in force, if any. The same materials are looked
     /// through again without the reader (`second_look`): what they state in plain words, and
-    /// what they show of the proposal.
+    /// what they show of the proposal. An answer that makes this panic may have been paid for: it
+    /// is a `BadOutput` too, so that its run is recorded.
     pub fn propose(
+        &self,
+        extraction: &CalendarExtraction,
+        sources: &HashMap<String, SourceMaterial>,
+        current: Option<&CourseCalendar>,
+    ) -> Result<Assembled, BadOutput> {
+        guarded(|| self.propose_unguarded(extraction, sources, current)).unwrap_or(Err(BadOutput))
+    }
+
+    fn propose_unguarded(
         &self,
         extraction: &CalendarExtraction,
         sources: &HashMap<String, SourceMaterial>,
@@ -207,10 +226,32 @@ impl ReadingInputs {
             .values()
             .filter(|source| self.sources.contains_key(&source.material_id))
             .map(|source| (source.material_id.clone(), source.clone()));
-        let checks = self.second_look(&validated, outlines.collect());
-        let mut assembled = self.assemble(&validated, checks, current)?;
+        let mut assembled = self.assemble_after(&validated, current, || {
+            self.second_look(&validated, outlines.collect())
+        })?;
         assembled.off_when_read = off_when_read(&assembled.dates, sources);
         Ok(assembled)
+    }
+
+    /// A second look that panics takes nothing from the answer. Then nothing shows its dates
+    /// either, so it doesn't pass.
+    fn assemble_after(
+        &self,
+        validated: &Validated,
+        current: Option<&CourseCalendar>,
+        second_look: impl FnOnce() -> CrossChecks,
+    ) -> Result<Assembled, BadOutput> {
+        match guarded(second_look) {
+            Some(checks) => self.assemble(validated, checks, current),
+            None => {
+                let assembled = self.assemble(validated, self.checks.clone(), current)?;
+                Ok(Assembled {
+                    low_quality: true,
+                    passing: false,
+                    ..assembled
+                })
+            }
+        }
     }
 
     /// What the materials the reader had (`read`, by their ids) state in plain words
@@ -251,11 +292,22 @@ impl ReadingInputs {
     fn assemble(
         &self,
         validated: &Validated,
-        checks: CrossChecks,
+        mut checks: CrossChecks,
         current: Option<&CourseCalendar>,
     ) -> Result<Assembled, BadOutput> {
+        // Which list is the schedule, by the rows of both readers: the scan's say where the
+        // lists are in the text, whatever order another reader gives its rows in.
+        let mut validated = validated.clone();
+        let rows: Vec<&ValidWeek> = checks.rows.iter().chain(&validated.weeks).collect();
+        let stated = [false, true].map(|last| checks.facts.stated_class(last));
+        let (beside, unclear) = lists::beside(&rows, &checks.facts.weekdays, stated);
+        let rows = checks.rows.iter_mut().chain(&mut validated.weeks);
+        for (row, beside) in rows.zip(beside) {
+            row.beside = beside;
+        }
+        checks.unclear = unclear;
         assemble(&AssembleInput {
-            validated,
+            validated: &validated,
             checks,
             current,
             current_week: self.current_week,
@@ -307,15 +359,19 @@ impl ReadingInputs {
         self.scan_of(&self.sources, current)
     }
 
-    /// `scan`, of these materials only.
+    /// `scan`, of these materials only. An outline of an earlier year among them is left out as
+    /// long as the others give a proposal.
     pub(super) fn scan_of(
         &self,
         sources: &HashMap<String, SourceMaterial>,
         current: Option<&CourseCalendar>,
     ) -> Option<Assembled> {
-        let validated = validate(&scan(sources), sources, &self.validation);
-        let checks = self.second_look(&validated, sources.clone());
-        self.assemble(&validated, checks, current).ok()
+        let of = |sources: &HashMap<String, SourceMaterial>| {
+            let validated = validate(&scan(sources), sources, &self.validation);
+            let checks = self.second_look(&validated, sources.clone());
+            self.assemble(&validated, checks, current).ok()
+        };
+        of(&without_earlier_years(sources, &self.validation)).or_else(|| of(sources))
     }
 }
 
@@ -1093,6 +1149,482 @@ pub(super) mod tests {
         let both = [("new", this_year), ("a old", old)];
         let proposal = inputs(&both, FALL).scan(None).unwrap();
         assert_eq!(breaks(&proposal), []);
+        // An outline whose heading still has last year's term is read when nothing else has dates.
+        let no_dates = "Fall 2026. The dates will be announced in class.";
+        let old = "Fall 2025\nThe first class is on Tuesday, September 8, 2026.\nThe last class is on Tuesday, December 8, 2026.\n";
+        let both = [("new", no_dates), ("a old", old)];
+        let proposal = inputs(&both, FALL).scan(None).unwrap();
+        assert_eq!(proposal.calendar.segments[0].first_class, day("2026-09-08"));
+    }
+
+    /// An outline of last year beside this year's is left out; one of this year that only names
+    /// an older term is read.
+    #[test]
+    fn only_an_outline_headed_by_an_older_term_is_left_out() {
+        let this_year = format!(
+            "Fall 2026\n{FALL_DATES}{BREAK_IN_TEXT}{}",
+            tuesdays("", false, |_| true)
+        );
+        let beside = |title: &str, text: &str| {
+            let both = [("outline", this_year.as_str()), (title, text)];
+            let proposal = inputs(&both, FALL).scan(None).unwrap();
+            let off = breaks(&proposal).len();
+            (off, proposal.passing, open(&proposal))
+        };
+        let dates = "First class: Tuesday, September 9\nLast class: Tuesday, December 2\n\
+            No class on November 11.\n";
+        for (title, heading) in [
+            ("old", "DEMO101 Landscapes, Fall 2025"),
+            (
+                "old",
+                "# DEMO101 Landscapes\n\n**Fall 2025** — Mondays, 1:10 to 2:30",
+            ),
+            ("old", "Course outline DEMO101 Fall 2025"),
+            ("old", "Fall 2025 important dates"),
+            ("old", "风景导论 2025年秋季教学大纲"),
+            ("old", "2025—2026学年第一学期"),
+            ("Syllabus Fall 2025.pdf", "DEMO101 Landscapes"),
+        ] {
+            assert_eq!(
+                beside(title, &format!("{heading}\n{dates}")),
+                (1, true, vec![]),
+                "{heading}"
+            );
+            // A day of this year in it, or this year's term: the heading may be a leftover.
+            for more in ["There is no class on November 10, 2026.", "Fall 2026"] {
+                let (_, passing, _) = beside(title, &format!("{heading}\n{dates}{more}\n"));
+                assert!(!passing, "{heading} {more}");
+            }
+        }
+        for heading in [
+            "Outline (based on the Fall 2025 outline, revised in August)",
+            "Changes to the schedule compared with Fall 2025",
+            "Main text: Larkin, Stones and Rivers (2nd printing, Spring 2019)",
+            "DEMO101 Landscapes (DEMO100 before Fall 2024)",
+            "DEMO101 Landscapes (was DEMO100, Fall 2024)",
+            "Fall 2024 students asked for shorter readings.",
+            "Course approved Spring 2019",
+            "First taught: Fall 2024",
+            "Instructor: R. Vale, winner of the Fall 2024 teaching award",
+            "Seminar (Prüfungsordnung ab WiSe 2019/20)",
+            "2023—2024学年第一学期制定",
+            "本大纲在2025年秋季版本的基础上修订",
+            // Every term before the last one named isn't an earlier one.
+            "The course is offered again in Fall 2027.",
+            "DEMO101 Landscapes, Fall 2027",
+        ] {
+            // It isn't clear which year its days are of: that is listed.
+            let (_, passing, open) =
+                beside("page", &format!("{heading}\nNo class on November 10.\n"));
+            assert!(!passing, "{heading}");
+            let year = [NotShownCode::AnotherYear, NotShownCode::Year];
+            assert!(
+                open.iter().any(|code| year.contains(code)),
+                "{heading} {open:?}"
+            );
+        }
+        // This year's term is named, after an older one.
+        for heading in [
+            "This outline replaces the one of Fall 2025.\nFall 2026",
+            "2023—2024学年第一学期制定，2026年秋季使用",
+            "Students admitted before Fall 2024 need a form.\n2026-2027 Fall Semester",
+        ] {
+            let text = format!("{heading}\nNo class on November 10.\n");
+            assert_eq!(beside("page", &text).0, 2, "{heading}");
+        }
+    }
+
+    /// Last year's outline takes nothing from this year's beside it, and shows nothing alone.
+    #[test]
+    fn last_years_outline_takes_nothing_from_this_years() {
+        let this_year = format!(
+            "Fall 2026\n{FALL_DATES}{BREAK_IN_TEXT}{}",
+            tuesdays("", false, |_| true)
+        );
+        let scan = |materials: &[(&str, &str)], today: &str| inputs(materials, today).scan(None);
+        let days = |found: &Assembled| {
+            let half = &found.calendar.segments[0];
+            (half.first_class, half.last_class, breaks(found).len())
+        };
+        let full = (day("2026-09-08"), Some(day("2026-12-01")), 1);
+        let dates = "First class: September 9.\nLast class: December 2.\n\
+            Reading week: October 27 to 31.\n";
+        let in_2025 = dates
+            .replace("9.", "9, 2025.")
+            .replace("2.", "2, 2025.")
+            .replace("31.", "31, 2025.");
+        for (says, settled) in [
+            ("The course is offered again in Fall 2026.", true),
+            ("DEMO101 will next be offered in Fall 2026.", true),
+            ("Le cours sera offert de nouveau à l'automne 2026.", true),
+            ("下次开课：2026年秋季", true),
+            // Only its full dates show that this one is last year's.
+            ("Registration for Fall 2026 is open.", false),
+        ] {
+            for (dates, settled) in [(dates, settled), (in_2025.as_str(), true)] {
+                let old = format!("DEMO101 Landscapes, Fall 2025\n{says}\n{dates}");
+                let alone = scan(&[("old", &old)], FALL);
+                assert!(alone.is_none_or(|found| !found.passing), "{old}");
+                let found = scan(&[("outline", &this_year), ("old", &old)], FALL).unwrap();
+                assert_eq!(found.passing, settled, "{old}");
+                assert!(!settled || days(&found) == full, "{old}");
+            }
+        }
+        // This year's outline may cite an older term, and so may a note beside it.
+        let notes = "Fall 2026. The first class is on September 8, 2026.";
+        for cites in [
+            "Readings: Larkin, Stones, Spring 2019.",
+            "Adapted from Fall 2024.",
+        ] {
+            let text = "The first class is on September 8, 2026.\n\
+                The last class is on December 1, 2026.\n\
+                Reading week: October 26 to 30, 2026.\n";
+            let found = scan(
+                &[("outline", &format!("{text}{cites}")), ("note", notes)],
+                FALL,
+            );
+            assert_eq!(days(&found.unwrap()), full, "{cites}");
+        }
+        // An old file's name, and days on which it was changed, over this year's outline.
+        let kept = "DEMO101, Fall 2026\nFirst class: September 8.\nLast class: December 1.\n\
+            Reading week: October 26 to 30.\nWritten September 3, 2025, changed October 1, 2025.";
+        let found = scan(&[("Syllabus Fall 2025", kept), ("note", notes)], FALL).unwrap();
+        assert_eq!(days(&found), full);
+        let exam = "The final exam of Fall 2024 is posted. Our final exam is on December 17, 2026.";
+        let found = scan(&[("outline", &this_year), ("note", exam)], FALL).unwrap();
+        assert_eq!(found.calendar.final_exam_on, Some(day("2026-12-17")));
+        // Without a known term both years may be in the frame: last year's outline alone keeps
+        // its own year, and beside this year's nothing passes.
+        let old = format!("DEMO101 Landscapes, Fall 2025\n{in_2025}");
+        let alone = scan(&[("old", &old)], "2026-04-20").unwrap();
+        let last_year = (day("2025-09-09"), Some(day("2025-12-02")), 1);
+        assert_eq!(days(&alone), last_year);
+        let both = [("outline", this_year.as_str()), ("old", old.as_str())];
+        assert!(!scan(&both, "2026-04-20").unwrap().passing);
+        // Where the frame begins inside last year's term, its later days aren't this year's.
+        let found = scan(&both, "2026-06-15").unwrap();
+        assert_eq!((found.passing, days(&found)), (true, full));
+    }
+
+    /// The university's dates, and "the course runs", where the class meets on other days.
+    #[test]
+    fn the_terms_dates_must_fit_the_rows() {
+        // Week 1 is that of `first`; a row every seven days.
+        let rows = |first: &str, count: u64| -> String {
+            let row = |week| (week + 1, add_days(day(first), 7 * week).format("%B %-d"));
+            let rows = (0..i64::try_from(count).unwrap()).map(row);
+            rows.map(|(week, on)| format!("Week {week} ({on}): Maps\n"))
+                .collect()
+        };
+        let (first, last) = (NotShownCode::FirstClass, NotShownCode::LastClass);
+        let listed = |text: &str| {
+            let mut listed = open(&scanned(&format!("DEMO101, Fall 2026\n{text}")));
+            listed.retain(|code| [first, last].contains(code));
+            listed
+        };
+        let (tuesdays, wednesdays) = (rows("2026-09-08", 13), rows("2026-09-09", 13));
+        let mondays = rows("2026-09-07", 13);
+        let from_2 = wednesdays.split_once('\n').unwrap().1.to_string();
+        let half = rows("2026-09-09", 6) + "Week 7: Maps\nWeek 8: Maps\n";
+        for (words, rows, expected) in [
+            (
+                "The course runs from September 8 to December 22.",
+                &wednesdays,
+                vec![first, last],
+            ),
+            (
+                "The course runs from September 9 to December 16.",
+                &wednesdays,
+                vec![last],
+            ),
+            (
+                "The course runs from September 9 to December 2.",
+                &wednesdays,
+                vec![],
+            ),
+            (
+                "First day of classes: September 9. Last day of classes: December 4.",
+                &wednesdays,
+                vec![last],
+            ),
+            // The last class is a week after the last row, or the rows stand for their weeks.
+            (
+                "First day of classes: September 8. Last day of classes: December 8.",
+                &tuesdays,
+                vec![],
+            ),
+            (
+                "First day of classes: September 9. Last day of classes: December 2.",
+                &mondays,
+                vec![],
+            ),
+            (
+                "The course runs from September 9 to December 2.",
+                &mondays,
+                vec![],
+            ),
+            // The text says that the class meets on that day too.
+            (
+                "Lectures: Tuesdays and Thursdays. First day of classes: September 8. Last day of classes: December 3.",
+                &tuesdays,
+                vec![],
+            ),
+            (
+                "Les cours commencent le mardi 8 septembre 2026. Les cours se terminent le mardi 1er décembre 2026.",
+                &tuesdays,
+                vec![],
+            ),
+            (
+                "Les cours commencent le mardi 8 septembre 2026. Les cours finissent le vendredi 4 décembre 2026.",
+                &tuesdays,
+                vec![last],
+            ),
+            // Week 1 is a week later.
+            (
+                "The course runs from September 9 to December 2.",
+                &rows("2026-09-16", 12),
+                vec![NotShownCode::FirstClass],
+            ),
+            // The first row that is listed is Week 2.
+            (
+                "The course runs from September 9 to December 2.",
+                &from_2,
+                vec![],
+            ),
+            // The later rows have no dates.
+            (
+                "The course runs from September 9 to October 28.",
+                &half,
+                vec![],
+            ),
+            // One unit of several: its end isn't the course's.
+            (
+                "Exam period: December 9 to 22.\nThis unit begins on September 9 and ends on October 14.\nUnit 2: Sea",
+                &wednesdays,
+                vec![],
+            ),
+            (
+                "Vorlesungsbeginn: 8. September. Vorlesungsende: 5. Dezember.",
+                &tuesdays,
+                vec![last],
+            ),
+        ] {
+            assert_eq!(listed(&format!("{words}\n{rows}")), expected, "{words}");
+        }
+    }
+
+    /// Deadlines with a week's number are no classes, in lists and in tables of their own.
+    #[test]
+    fn deadlines_give_no_first_and_no_last_class() {
+        let scan = |text: &str| {
+            let head = "DEMO101, Fall 2026\nFinal exam period: December 9 to 22.\n";
+            inputs(&[("outline", &format!("{head}{text}"))], FALL).scan(None)
+        };
+        let ends = |found: &Assembled| {
+            let half = &found.calendar.segments[0];
+            (half.first_class, half.last_class)
+        };
+        let rows: String = (0..13)
+            .map(|week| {
+                let on = add_days(day("2026-09-09"), 7 * week).format("%b %-d");
+                format!("Week {} ({on}): Maps\n", week + 1)
+            })
+            .collect();
+        let due = [
+            ("Sept 11", 1, "Survey due"),
+            ("Oct 2", 4, "Essay 1 due"),
+            ("Nov 20", 11, "Essay 2"),
+            ("Dec 4", 13, "Final paper due"),
+        ];
+        let list = |form: &dyn Fn(&str, u32, &str) -> String| -> String {
+            due.iter()
+                .map(|(on, week, what)| form(on, *week, what))
+                .collect()
+        };
+        let lists = [
+            list(&|on, week, what| format!("- {on} (week {week}): {what}\n")),
+            list(&|on, week, what| format!("Week {week} ({on}): {what}\n")),
+            "Assessment | Week | Due date | Weight\n".to_string()
+                + &list(&|on, week, what| format!("{what} | {week} | {on} | 25%\n")),
+            "Tutorial\tWeek\tDate\n".to_string()
+                + &list(&|on, week, _| format!("T{week}\t{week}\t{on}\n")),
+            "What | Week | Due\n".to_string()
+                + &list(&|on, week, what| format!("{what} | {week} | {on}\n")),
+        ];
+        let (first, last) = (day("2026-09-09"), day("2026-12-02"));
+        for list in &lists {
+            assert!(scan(list).is_none(), "{list}");
+            // With the schedule, above it and below it.
+            for text in [format!("{rows}\n{list}"), format!("{list}\n{rows}")] {
+                let found = scan(&text).unwrap();
+                assert_eq!(
+                    (ends(&found), open(&found)),
+                    ((first, Some(last)), vec![]),
+                    "{text}"
+                );
+            }
+            let stated = scan(&format!("Our first class is on September 9.\n{list}")).unwrap();
+            assert_eq!(ends(&stated), (first, None), "{list}");
+        }
+        // The list's day before the first class, and one after the stated last class.
+        let early = scan(&format!("- Sept 8 (week 1): Survey due\n{rows}")).unwrap();
+        assert_eq!(ends(&early), (first, Some(last)));
+        let late = format!("{rows}Our last class is on December 2.\n{}", lists[0]);
+        assert_eq!(scan(&late).unwrap().conflicts, vec![]);
+        // In the schedule itself the first row may name only what is due.
+        let survey = scan(&rows.replacen("Maps", "Survey due", 1)).unwrap();
+        assert_eq!(ends(&survey), (first, Some(last)));
+        // A row with a topic is a class, and work due on the day of the class may be one.
+        let last_row = |what: &str| {
+            let found = scan(&format!(
+                "{}Week 13 (Dec 2): {what}",
+                &rows[..rows.rfind("Week 13").unwrap()]
+            ));
+            ends(&found.unwrap()).1
+        };
+        assert_eq!(last_row("Soil, final paper due"), Some(last));
+        assert_eq!(last_row("Final paper due"), None);
+    }
+
+    /// The column of a table in which work is due has no dates of the weeks.
+    #[test]
+    fn a_german_column_of_work_doesnt_date_the_weeks() {
+        let scan = |heading: &str, row: &dyn Fn(u32, &str, &str) -> String| {
+            let rows: String = (0..12)
+                .map(|week| {
+                    let on = |from| add_days(day(from), 7 * week).format("%d.%m.%Y").to_string();
+                    row(
+                        u32::try_from(week).unwrap() + 1,
+                        &on("2026-09-08"),
+                        &on("2026-09-15"),
+                    )
+                })
+                .collect();
+            let text = format!(
+                "DEMO101, Fall 2026\nDie Vorlesung und die Übung finden im Haus statt.\n{heading}\n{rows}"
+            );
+            inputs(&[("outline", &text)], FALL).scan(None)
+        };
+        for column in [
+            "Übungsblatt",
+            "Übung",
+            "Fällig am",
+            "Hausaufgaben",
+            "Lektüre bis",
+            "Abgabedatum",
+        ] {
+            let table = scan(&format!("Woche | Thema | {column}"), &|week, _, due| {
+                format!("{week} | Karten | {due}\n")
+            });
+            assert!(table.is_none(), "{column}");
+            let dated = scan(
+                &format!("Woche | Datum | Thema | {column}"),
+                &|week, on, due| format!("{week} | {on} | Karten | {due}\n"),
+            );
+            assert_eq!(
+                dated.unwrap().calendar.segments[0].first_class,
+                day("2026-09-08"),
+                "{column}"
+            );
+        }
+        for column in ["Datum", "Termin", "Datum (von – bis)"] {
+            let table = scan(&format!("Woche | Thema | {column}"), &|week, on, _| {
+                format!("{week} | Karten | {on}\n")
+            });
+            assert_eq!(
+                table.unwrap().calendar.segments[0].first_class,
+                day("2026-09-08"),
+                "{column}"
+            );
+        }
+    }
+
+    /// A table from a web page with one cell a line, each row with its date before its number.
+    #[test]
+    fn a_web_table_may_start_with_its_dates() {
+        // Wednesdays; `row` stands for the week of October 14, `free` for that of October 28.
+        let read = |row: &str, free: &str| {
+            let mut text = String::from(
+                "DEMO101, Fall 2026\nFirst class: September 9. Last class: December 2.\n\n\
+                 Date\nWeek\nTopic\n",
+            );
+            let mut number = 0;
+            for week in 0..13 {
+                let on = add_days(day("2026-09-09"), 7 * week).format("%b %-d");
+                number += u32::from(week != 7);
+                text += &match week {
+                    5 => format!("{on}\n{number}\n{row}\n"),
+                    7 => format!("{on}\n{free}\n"),
+                    _ => format!("{on}\n{number}\nMaps and mills\n"),
+                };
+            }
+            let found = scanned(&text);
+            (breaks(&found), open(&found))
+        };
+        let reading_week = (span("2026-10-26", "2026-10-30"), false);
+        let monday = (span("2026-10-12", "2026-10-12"), false);
+        let wednesday = (span("2026-10-14", "2026-10-14"), true);
+        for (row, off) in [
+            ("Forests; no class on Monday", monday),
+            ("Forests (no class on Monday)", monday),
+            ("Thanksgiving Monday, no class; Forests", monday),
+            ("No class on Monday (Thanksgiving)", monday),
+            ("No class on October 12", monday),
+            ("No class (conference)", wednesday),
+            ("No class on Wednesday", wednesday),
+            ("Class cancelled", wednesday),
+        ] {
+            assert_eq!(
+                read(row, "-\nReading week"),
+                (vec![off, reading_week], vec![]),
+                "{row}"
+            );
+        }
+        // The row's one date stands for the week.
+        for free in [
+            "–\nReading week",
+            "Reading week",
+            "-\nNo class: reading week",
+        ] {
+            assert_eq!(
+                read("Soils and stones", free),
+                (vec![reading_week], vec![]),
+                "{free}"
+            );
+        }
+    }
+
+    /// The order of the numbers is the material's, also in the table's first row.
+    #[test]
+    fn a_web_tables_first_row_may_have_its_date_in_numbers() {
+        for (heading, dates, first) in [
+            (
+                "Das Seminar findet im Haus statt.\n\nDatum\nWoche\nThema",
+                "%d.%m.%Y",
+                "2026-09-08",
+            ),
+            (
+                "Das Seminar findet im Haus statt.\n\nDatum\nWoche\nThema",
+                "%d.%m.",
+                "2026-09-08",
+            ),
+            ("Date\nWeek\nTopic", "%-m/%-d", "2026-09-08"),
+            ("Date\nSemaine\nSujet", "%d/%m", "2026-09-08"),
+        ] {
+            let rows: String = (0..12)
+                .map(|week| {
+                    let on = add_days(day(first), 7 * week).format(dates);
+                    format!("{on}\n{}\nKarten\n", week + 1)
+                })
+                .collect();
+            let text = format!("DEMO101, Fall 2026\n{heading}\n{rows}");
+            let segment = &scanned(&text).calendar.segments[0];
+            assert_eq!(
+                (segment.first_class, segment.first_week_number),
+                (day(first), 1),
+                "{dates}"
+            );
+        }
     }
 
     #[test]
@@ -1828,6 +2360,123 @@ pub(super) mod tests {
         }
     }
 
+    /// "No seminar" takes the class away where the seminar is the class; beside lectures of their
+    /// own it may be a group's, and is listed.
+    #[test]
+    fn no_seminar_beside_lectures_is_listed() {
+        for (text, off) in [
+            ("No seminar on October 13.", true),
+            ("There are no seminars on October 13.", true),
+            (
+                "No seminar on October 13.\nGuest lecture: October 20.",
+                true,
+            ),
+            (
+                "Lectures: Tuesdays 10-12.\nNo seminars on October 13.",
+                false,
+            ),
+            (
+                "The lecture is on Tuesday.\nNo seminar on October 13.",
+                false,
+            ),
+            (
+                "Vorlesung: Dienstag, 10 Uhr.\nKein Seminar am October 13.",
+                false,
+            ),
+            // The lecture is off too.
+            (
+                "Lectures: Tuesdays 10-12.\nNo lecture and no seminar on October 13.",
+                true,
+            ),
+        ] {
+            let p = scanned(&format!(
+                "Fall 2026\n{FALL_DATES}{text}\n{}",
+                tuesdays("", false, |_| true)
+            ));
+            let has = breaks(&p).contains(&(span("2026-10-13", "2026-10-13"), true))
+                || breaks(&p)
+                    .iter()
+                    .any(|(days, _)| days.contains(day("2026-10-13")));
+            let listed = open(&p).contains(&NotShownCode::DaysOff);
+            assert_eq!((has, listed), (off, !off), "{text}");
+        }
+        // Also where a model gives the day.
+        for (lectures, listed) in [("", false), ("Lectures: Tuesdays 10-12.\n", true)] {
+            let off = "No seminar on October 13.";
+            let text = format!(
+                "{FALL_DATES}{lectures}{off}\n{}",
+                tuesdays("", false, |_| true)
+            );
+            let mut claims = fall_claims();
+            claims.push(claim(ClaimKind::Break, "2026-10-13", None, off));
+            let p = read(&text, claims, vec![]);
+            assert_eq!(
+                open(&p).contains(&NotShownCode::DaysOff),
+                listed,
+                "{lectures}"
+            );
+        }
+    }
+
+    /// A wide space or a tab ends a column: the topic in the next one isn't the last class's.
+    #[test]
+    fn a_topic_in_the_next_column_leaves_the_last_class() {
+        for (words, last) in [
+            ("Last class  Presentations", Some("2026-12-01")),
+            ("Last class\tReview", Some("2026-12-01")),
+            ("Last class presentations", None),
+        ] {
+            let rows = tuesdays("Oct 27: Reading week, no class", false, |_| true);
+            let rows = rows.replacen("(Dec 1): topic", &format!("(Dec 1): {words}"), 1);
+            assert!(rows.contains(words), "{rows}");
+            let text = format!("Fall 2026\nClasses begin September 8, 2026.\n{rows}");
+            let p = scanned(&text);
+            let found = p.calendar.segments[0].last_class;
+            assert_eq!(found, last.map(day), "{words}");
+            assert_eq!(p.passing, last.is_some(), "{words}: {:?}", open(&p));
+        }
+    }
+
+    /// A lesson about holidays is a class; a row with nothing but a break's name isn't.
+    #[test]
+    fn a_lesson_about_holidays_is_a_class() {
+        for (words, off) in [
+            ("Unité 5 : Les vacances", false),
+            ("Les vacances", false),
+            ("Les vacances d'été", false),
+            ("Colette, Vacances", false),
+            ("Lesson 5: 假期", false),
+            ("Kapitel 5: Weihnachtsferien", false),
+            ("Bachmann, Osterwoche", false),
+            ("Brecht, Weihnachtspause", false),
+            ("Vacances d'automne", true),
+            ("Pas de cours", true),
+            ("Semaine de relâche", true),
+            ("Weihnachtspause", true),
+            ("Feiertag (keine Vorlesung)", true),
+            ("Feiertag: keine Sitzung", true),
+            ("假期", true),
+            ("国庆假期", true),
+            ("国庆节假期", true),
+            ("国庆节，假期停课", true),
+        ] {
+            let rows = tuesdays("", false, |_| true).replacen(
+                "(Oct 6): topic",
+                &format!("(Oct 6): {words}"),
+                1,
+            );
+            assert!(rows.contains(words), "{rows}");
+            let p = scanned(&format!("Fall 2026\n{FALL_DATES}{rows}"));
+            let mut days = breaks(&p).into_iter().map(|(days, _)| days);
+            assert_eq!(
+                days.any(|days| days.contains(day("2026-10-06"))),
+                off,
+                "{words}"
+            );
+            assert!(off || open(&p).contains(&NotShownCode::DaysOff), "{words}");
+        }
+    }
+
     #[test]
     fn a_reading_heading_is_no_reading_week() {
         for (text, named) in [
@@ -2065,6 +2714,33 @@ pub(super) mod tests {
         assert_eq!(asks(&proposal, DateKind::BreakSpan), [["2026-10-26"]]);
         let quotes = &proposal.conflicts[0].options[0].evidence;
         assert_eq!(quotes.len(), 3, "the break's, and one for each class");
+    }
+
+    /// What the reader answered stays a proposal, but not one that passes.
+    #[test]
+    fn a_second_look_that_panics_takes_nothing_from_the_answer() {
+        let text = "Fall 2026\n\
+            The first class is on September 10. The last class is on December 3.\n\
+            Week 1 (September 10): Soap\nWeek 2 (September 17): Glass\n\
+            Week 12 (November 26): Tiles\nWeek 13 (December 3): Review\n";
+        let inputs = inputs(&[("outline", text)], FALL);
+        let validated = validate(&scan(&inputs.sources), &inputs.sources, &inputs.validation);
+        let good = inputs.assemble_after(&validated, None, || {
+            inputs.second_look(&validated, inputs.sources.clone())
+        });
+        let good = good.unwrap();
+        assert!(good.passing, "{:?}", good.not_shown);
+        let after = inputs.assemble_after(&validated, None, || panic!("demo"));
+        let after = after.unwrap();
+        assert_eq!(after.calendar, good.calendar);
+        assert!(after.low_quality && !after.passing);
+    }
+
+    /// The last step too: such an answer is no proposal, and its run can still be recorded.
+    #[test]
+    fn a_panic_after_the_answer_is_a_bad_output() {
+        assert_eq!(guarded(|| 1), Some(1));
+        assert_eq!(guarded(|| -> i32 { panic!("demo") }), None);
     }
 
     #[test]
@@ -2506,6 +3182,32 @@ pub(super) mod tests {
             "Midterm test: October 28, in class.",
             "Guest lecture on October 28.",
             "The seminar meets on October 28 in the library.",
+            // Moved to another room or another hour from that day on.
+            "Lectures are moved online from October 28.",
+            "Lectures are moved online from October 28 to November 2.",
+            "The seminar has moved to Room 210 from October 28.",
+            "The seminar is moved from October 28 on to Room 210.",
+            "The lecture has moved to Room 12, starting from October 28.",
+            "The class is moved to 11:00 from October 28.",
+            "The lecture time is shifted by one hour from October 28.",
+            "Le cours est déplacé en salle 12 à partir du 28 octobre.",
+            // Moved to that day.
+            "The lecture of October 12 is moved to October 28.",
+            "The class on October 12 is rescheduled to October 28.",
+            "The midterm has been postponed to October 28, in class.",
+            "The midterm is postponed until October 28.",
+            "The quiz is postponed till October 28.",
+            "The lab is moved to the 28th of October.",
+            "The lab is shifted from October 12 to Wednesday, October 28.",
+            "The class is moved from October 12 to October 28.",
+            "Le cours du 12 octobre est déplacé au 28 octobre.",
+            "Le cours est déplacé du 12 au 28 octobre.",
+            "La séance est reportée du 12 au 28 octobre.",
+            "La séance du 12 octobre est reportée au 28 octobre.",
+            "Die Vorlesung vom 12. Oktober wird auf den 28. Oktober verlegt.",
+            "Die Sitzung vom 12. Oktober ist auf den 28. Oktober verschoben.",
+            "10月12日的课改到10月28日。",
+            "10月12日的课移到10月28日。",
         ] {
             let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
             assert_eq!(schools_week(&p), None, "{words}");
@@ -2582,6 +3284,13 @@ pub(super) mod tests {
             "Essay 2 is due in class on October 28.",
             "Hand in your lab report in the lab on October 28.",
             "Lectures run until October 28 in room 5.",
+            "The midterm is moved from before to after October 28.",
+            "The lecture is moved from October 28 to November 4.",
+            "The lecture is moved from October 28 to another day.",
+            "The lecture is moved temporarily from October 28 to November 2.",
+            "The class has been moved forward by a week from October 28 to October 21.",
+            "Le cours est déplacé du 28 octobre au 4 novembre.",
+            "The deadline of the lab report is moved to October 28.",
         ] {
             let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
             assert_eq!(schools_week(&p), Some(false), "{words}");
@@ -2594,6 +3303,21 @@ pub(super) mod tests {
             "Essay 2",
             "Founders Day",
             "",
+            "OFF",
+            "Off week",
+            "None",
+            "n/a",
+            "x",
+            "no tutorials",
+            "No labs this week",
+            "Semaine d'étude",
+            "No hay clase",
+            "Receso",
+            "Feriado",
+            "Semana de lectura",
+            "秋假",
+            "期中假",
+            "复习周",
         ] {
             let text = wednesdays(|week, on| {
                 let words = if week == 8 { eighth } else { topic(week) };
@@ -2605,6 +3329,26 @@ pub(super) mod tests {
                 .any(|(span, _)| span.contains(day("2026-10-28")));
             assert!(off, "{eighth}: {:?}", p.calendar.breaks);
             assert_eq!(week(&p, "2026-11-04"), Some(8), "{eighth}");
+        }
+        // Words that only begin like these are about the class.
+        for eighth in [
+            "No new material: midterm",
+            "Off-campus visit",
+            "No Exit",
+            "复习课",
+            "No tutorials, lecture as usual",
+        ] {
+            let text = wednesdays(|week, on| {
+                let words = if week == 8 { eighth } else { topic(week) };
+                Some(format!("Wed {on} | {words}"))
+            });
+            let p = scanned_at_school(&text);
+            assert_eq!(schools_week(&p), None, "{eighth}");
+            let mut places = p.not_shown.iter();
+            assert!(
+                places.any(|what| what.code == NotShownCode::ClassInReadingWeek),
+                "{eighth}"
+            );
         }
         // Two dated lines are no schedule of class days, nor are three of different weekdays; in
         // doubt, three on one weekday are.
@@ -2627,8 +3371,238 @@ pub(super) mod tests {
         }
     }
 
-    /// A numbered line that starts with its date counts like any other: a test is held then, and
-    /// work that is due isn't.
+    /// Two weeks of one half that only the school takes off, and one number left out: whichever
+    /// of the two the outline means, only a number between them shows it.
+    #[test]
+    fn of_two_weeks_of_the_school_a_number_between_them_shows_which_is_left_out() {
+        let (october, november) = (
+            span(SCHOOL_WEEK.0, SCHOOL_WEEK.1),
+            span("2026-11-09", "2026-11-13"),
+        );
+        // The Wednesdays from September 9 to December 2 (0 to 12): 7 and 9 are in these weeks.
+        let read = |off: usize, shown: &[usize]| {
+            let row = |at: &usize| {
+                let on = add_days(day("2026-09-09"), 7 * *at as i64).format("%b %-d");
+                let number = at + 1 - usize::from(*at > off);
+                format!("Week {number} ({on}): {}\n", TOPICS[*at])
+            };
+            let rows: String = shown.iter().map(row).collect();
+            let mut inputs = inputs(&[("outline", &format!("{WEDNESDAYS}{rows}"))], FALL);
+            inputs.checks.school_reading_weeks = vec![october, november];
+            inputs.scan(None).unwrap()
+        };
+        let both = [NotShownCode::WeekAfterBreak, NotShownCode::WeekAfterBreak];
+        for off in [7, 9] {
+            // Rows at the start and the end only, and beside one of the two weeks, but not between
+            // them: the same text for both meanings.
+            for shown in [&[0, 1, 11, 12][..], &[0, 1, 6, 11, 12], &[0, 1, 10, 11, 12]] {
+                let p = read(off, shown);
+                assert!(!p.passing, "{off} {shown:?}");
+                assert_eq!(open(&p), both, "{off} {shown:?}");
+                let places = p.not_shown.iter().map(|what| (what.date, what.end));
+                let weeks = [october, november].map(|week| (Some(week.start), Some(week.end)));
+                assert!(places.eq(weeks), "{off} {shown:?}");
+                let after = ["2026-11-04", "2026-11-18"].map(|on| week(&p, on));
+                assert!(p.not_shown.iter().map(|what| what.week).eq(after));
+            }
+            // With the week between them: what is left out before it and after it is known, so
+            // each of the two is, also where nothing else stands beside one of them.
+            for shown in [
+                &[0, 1, 8, 11, 12][..],
+                &[0, 1, 6, 8, 11, 12],
+                &[0, 1, 8, 10, 11, 12],
+                &[0, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12],
+            ] {
+                let p = read(off, shown);
+                assert_eq!(open(&p), [], "{off} {shown:?}");
+                assert!(p.passing, "{off} {shown:?}");
+                let numbered: Vec<bool> = p.calendar.breaks.iter().map(|b| b.numbered).collect();
+                assert_eq!(numbered, [off != 7, off != 9], "{shown:?}");
+                let between = if off == 7 { 8 } else { 9 };
+                assert_eq!(week(&p, "2026-11-04"), Some(between), "{shown:?}");
+            }
+        }
+        // Both or neither left out: the start and the end are enough.
+        for (last, number) in [(11, 8), (13, 9)] {
+            let rows = format!("Week 1 (Sep 9): Rivers\nWeek {last} (Dec 2): Harbours\n");
+            let mut inputs = inputs(&[("outline", &format!("{WEDNESDAYS}{rows}"))], FALL);
+            inputs.checks.school_reading_weeks = vec![october, november];
+            let p = inputs.scan(None).unwrap();
+            assert_eq!((open(&p), p.passing), (vec![], true), "{last}");
+            assert_eq!(week(&p, "2026-11-04"), Some(number), "{last}");
+        }
+        // In two halves of a year each has its own start and end: the first goes through its
+        // week, the second past it.
+        let text = "First class: September 10, 2026.\n\
+                    Last class of the fall term: December 3, 2026.\n\
+                    First class of the winter term: January 14, 2027.\n\
+                    Last class: April 8, 2027.\n\
+                    Week 1 (Sep 10): Rivers\nWeek 13 (Dec 3): Harbours\n\
+                    Week 14 (Jan 14): Maps\nWeek 25 (Apr 8): Review\n";
+        let mut inputs = inputs(&[("outline", text)], FALL);
+        let winter = span("2027-02-15", "2027-02-19");
+        inputs.checks.school_reading_weeks = vec![october, winter];
+        let p = inputs.scan(None).unwrap();
+        assert_eq!(breaks(&p), [(october, true), (winter, false)]);
+        assert_eq!((open(&p), p.passing), (vec![], true));
+        assert_eq!(week(&p, "2027-02-25"), Some(19));
+    }
+
+    /// One number left out, and a day off of the outline's own in another week of the gap: the
+    /// number may be that week's and not the one of the school's week.
+    #[test]
+    fn a_day_off_of_the_outline_may_be_the_week_that_is_left_out() {
+        // Wednesdays from September 9 to December 2 without week 9 (November 4): November 2 is
+        // the Monday of that week.
+        let numbered = |shown: &[usize]| -> String {
+            let row = |at: &usize| {
+                let on = add_days(day("2026-09-07"), 7 * *at as i64).format("%b %-d");
+                let number = at + 1 - usize::from(*at > 8);
+                format!("Week {number} ({on}): {}\n", TOPICS[*at])
+            };
+            shown.iter().map(row).collect()
+        };
+        let (around, all) = ([0, 1, 5, 6, 10, 11, 12], [0, 1, 5, 6, 7, 9, 10, 11, 12]);
+        for own in [
+            "Nov 2: Recess\n",
+            "Nov 2: No class\n",
+            "No class on November 2.\n",
+            "No class on November 4 (holiday).\n",
+        ] {
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{}{own}", numbered(&around)));
+            assert!(!p.passing, "{own}");
+            let place = p
+                .not_shown
+                .iter()
+                .find(|what| what.date == Some(day(SCHOOL_WEEK.0)));
+            let code = place.map(|what| what.code);
+            assert_eq!(
+                code,
+                Some(NotShownCode::WeekAfterBreak),
+                "{own} {:?}",
+                p.not_shown
+            );
+            // The numbers beside it show that the school's week has a class.
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{}{own}", numbered(&all)));
+            assert_eq!(schools_week(&p), None, "{own}");
+        }
+        // So does a row that says only that there is nothing, not one with work or a topic.
+        for (words, settled) in [
+            ("OFF", false),
+            ("n/a", false),
+            ("Semana de lectura", false),
+            ("Receso", false),
+            ("复习周", false),
+            ("Essay 1 due", true),
+            ("Quiz 1", true),
+            ("Soils", true),
+            ("TBA", true),
+            ("No tutorials", true),
+            ("None; quiz 1", true),
+        ] {
+            let text = format!("{WEDNESDAYS}{}Nov 4: {words}\n", numbered(&around));
+            let p = scanned_at_school(&text);
+            let places = open(&p);
+            let asked = places.contains(&NotShownCode::WeekAfterBreak);
+            assert_eq!(asked, !settled, "{words} {places:?}");
+        }
+        // Days off over a weekend are in two weeks: the class day's counts. Where the meeting
+        // days are stated, a week with a class left in it isn't the one that is left out.
+        let dates =
+            "The first class is on September 14, 2026.\nThe last class is on December 7, 2026.\n";
+        let rows = "Week 1 (Sep 14): Rivers\nWeek 2 (Sep 21): Maps\nWeek 4 (Oct 5): Soils\n\
+                    Week 11 (Nov 30): Roads\nWeek 12 (Dec 7): Harbours\n";
+        let between = "Week 5 (Oct 12): Rain\nWeek 6 (Oct 19): Wind\n";
+        for (meets, own, settled) in [
+            (
+                "",
+                "No classes from Friday, October 9 to Monday, October 12.",
+                false,
+            ),
+            (
+                "Lectures: Mondays.",
+                "No classes from Friday, October 9 to Monday, October 12.",
+                false,
+            ),
+            ("", "No classes October 10-11.", true),
+            (
+                "Lectures: Mondays.",
+                "No class on Friday, October 16 (Founders Day).",
+                true,
+            ),
+            (
+                "Lectures: Mondays.",
+                "No class on October 13 (Thanksgiving).",
+                true,
+            ),
+            ("Lectures: Mondays.", "No classes October 13-14.", true),
+            (
+                "Lectures: Mondays.",
+                "No class on Monday, October 12 (Thanksgiving).",
+                false,
+            ),
+            ("Lectures: Mondays.", "Tue Oct 13: No class", false),
+            ("Lectures: Mondays.", "Oct 13: No class", false),
+            ("", "No class on Friday, October 16.", false),
+            (
+                "Lectures: Mondays and Thursdays.",
+                "No class on October 12 and October 15.",
+                false,
+            ),
+            (
+                "Lectures: Mondays and Thursdays.",
+                "No class on Monday, October 12 (Thanksgiving).",
+                true,
+            ),
+        ] {
+            let p = scanned_at_school(&format!("{dates}{meets}\n{rows}{own}\n"));
+            let asked = open(&p).contains(&NotShownCode::WeekAfterBreak);
+            assert_eq!(asked, !settled, "{meets} {own} {:?}", open(&p));
+            let p = scanned_at_school(&format!("{dates}{meets}\n{rows}{between}{own}\n"));
+            assert!(
+                !open(&p).contains(&NotShownCode::WeekAfterBreak),
+                "{meets} {own}"
+            );
+        }
+        // A day off whose week has a number, or with a number between it and the school's week,
+        // takes nothing from it; nor does one in that week, or where no number is left out.
+        for (rows, own) in [
+            (
+                "Week 6 (Oct 14): Rain\n",
+                "No class on October 12 (holiday).\n",
+            ),
+            (
+                "Week 7 (Oct 21): Rain\n",
+                "No class on October 12 (holiday).\n",
+            ),
+            ("", "Oct 28: Recess\n"),
+            ("", ""),
+        ] {
+            let text = format!(
+                "{WEDNESDAYS}Week 1 (Sep 9): Rivers\nWeek 2 (Sep 16): Maps\n{rows}\
+                 Week 11 (Nov 25): Roads\nWeek 12 (Dec 2): Harbours\n{own}"
+            );
+            let p = scanned_at_school(&text);
+            assert_eq!((open(&p), p.passing), (vec![], true), "{rows}{own}");
+            assert_eq!(schools_week(&p), Some(false), "{rows}{own}");
+        }
+        let rows = "Week 1 (Sep 9): Rivers\nWeek 13 (Dec 2): Harbours\n";
+        let own = "No class on October 12 (holiday).\n";
+        let p = scanned_at_school(&format!("{WEDNESDAYS}{rows}{own}"));
+        assert_eq!((open(&p), p.passing), (vec![], true));
+        assert_eq!(schools_week(&p), Some(true));
+        // One in the other half of a year has nothing to do with it.
+        let p = scanned_at_school(
+            "First class: September 10, 2026.\nLast class of the fall term: December 3, 2026.\n\
+             First class of the winter term: January 14, 2027.\nLast class: April 8, 2027.\n\
+             Week 1 (Sep 10): Rivers\nNo class on January 21 (holiday).\n",
+        );
+        assert_eq!(schools_week(&p), Some(false));
+        assert!(!open(&p).contains(&NotShownCode::WeekAfterBreak));
+    }
+
+    /// A row with a number and a date in the school's week is a week with classes, also where the
+    /// date comes first. A sentence is one if a test is held then, not if only work is due.
     #[test]
     fn a_test_in_the_schools_week_is_a_class_also_where_the_date_comes_first() {
         for (words, count) in [
@@ -2643,11 +3617,25 @@ pub(super) mod tests {
             ("Essay 1 due", false),
             ("Assignment 2 due", false),
         ] {
-            let text = wednesdays(|week, on| {
-                let words = if week == 8 { words } else { topic(week) };
-                Some(format!("{on} - Week {week}: {words}"))
-            });
-            let p = scanned_at_school(&text);
+            let eighth = |week: u32| if week == 8 { words } else { topic(week) };
+            let rows = [
+                wednesdays(|week, on| Some(format!("{on} - Week {week}: {}", eighth(week)))),
+                wednesdays(|week, on| Some(format!("Week {week} ({on}): {}", eighth(week)))),
+            ];
+            for text in &rows {
+                let p = scanned_at_school(text);
+                assert_eq!(schools_week(&p), None, "{text}");
+                assert_eq!(week(&p, "2026-11-04"), Some(9), "{text}");
+            }
+            let sentences: String = (1..=13)
+                .filter(|week| [1, 7, 8, 9, 13].contains(week))
+                .map(|week| {
+                    let on = add_days(day("2026-09-09"), 7 * (i64::from(week) - 1));
+                    let on = on.format("%B %-d");
+                    format!("In week {week} ({on}): {}.\n", eighth(week))
+                })
+                .collect();
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{sentences}"));
             assert_eq!(schools_week(&p), (!count).then_some(true), "{words}");
             assert_eq!(week(&p, "2026-11-04"), Some(9), "{words}");
         }
@@ -2732,6 +3720,51 @@ pub(super) mod tests {
             list(13)
         ));
         assert_eq!(schools_week(&p), Some(false));
+    }
+
+    /// A holiday's row with a number and the days of its week is counted: then the other weeks
+    /// with a number leave the school's week out.
+    #[test]
+    fn a_numbered_week_off_in_the_list_leaves_the_schools_week_out() {
+        let outline = |row: &dyn Fn(u32, &str, &str) -> String, school: bool| {
+            let mut text = "The first class is on September 14, 2026.\n\
+                The last class is on December 7, 2026.\nDate | Week | Topic\n"
+                .to_string();
+            let mut number = 0;
+            for week in 0..13 {
+                let on = add_days(day("2026-09-14"), 7 * week);
+                if !school && on == day("2026-10-26") {
+                    continue;
+                }
+                number += 1;
+                let days = format!(
+                    "{}-{}",
+                    on.format("%b %-d"),
+                    add_days(on, 4).format("%b %-d")
+                );
+                let off = on == day("2026-10-12");
+                let words = if off {
+                    "No class (Thanksgiving)"
+                } else {
+                    TOPICS[week as usize]
+                };
+                text += &row(number, &days, words);
+            }
+            scanned_at_school(&text)
+        };
+        let p = outline(
+            &|number, days, words| format!("{days} | {number} | {words}\n"),
+            false,
+        );
+        assert_eq!((schools_week(&p), open(&p)), (Some(false), vec![]));
+        assert_eq!(week(&p, "2026-11-02"), Some(7));
+        // With a class in that week too, all of them have a number.
+        let p = outline(
+            &|number, days, words| format!("{days} | {number} | {words}\n"),
+            true,
+        );
+        assert_eq!(schools_week(&p), None);
+        assert_eq!(week(&p, "2026-11-02"), Some(8));
     }
 
     /// Such a list also fills the weeks that the outline's own breaks leave, with another row off,

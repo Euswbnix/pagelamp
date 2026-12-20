@@ -52,7 +52,7 @@ fn first_class_words() -> String {
 }
 
 fn last_class_words() -> String {
-    format!("The last day of classes is {}.", spoken(day(70)))
+    format!("The last class is on {}.", spoken(day(70)))
 }
 
 /// Rows of the schedule near its start and its end, which show how the weeks are counted.
@@ -835,7 +835,7 @@ async fn a_removed_outline_is_not_searched_for_dates_either() {
     let temp = tempfile::tempdir().unwrap();
     let app = app_with_courses(temp.path());
     let other_dates = format!(
-        "Classes begin {}. The last day of classes is {}.",
+        "Classes begin {}. The last class is on {}.",
         spoken(day(-12)),
         spoken(day(71))
     );

@@ -8,8 +8,8 @@ use super::scan::{cell_table, heads_columns, heads_rows};
 use super::text::TextPart;
 use super::validate::{DateEvidence, MAX_QUOTE_CHARS, heads_week_column};
 use super::wording::{
-    cell_number, heading_of, headings_at, heads_week, heads_work, is_beside_classes, row_number,
-    says_no_classes, week_dates, with_weekdays,
+    cell_number, heading_of, headings_at, heads_week, heads_work, is_about_work, is_before_number,
+    is_beside_classes, row_number, says_no_classes, week_column, week_dates, with_weekdays,
 };
 use crate::dates::parse::{
     DateMention, NumericOrder, find_dates, leading_week_number, normalise, numeric_order,
@@ -383,7 +383,8 @@ impl Line {
     /// A row of a table with one cell a line, read as the scan reads it.
     fn of_cells(cells: &[&str], columns: &[String], order: Option<NumericOrder>) -> Line {
         let row = cells.join("\n");
-        let number = cells.first().and_then(|cell| cell_number(cell));
+        let number = cells.get(week_column(columns).unwrap_or(0));
+        let number = number.and_then(|cell| cell_number(cell));
         let (days, own) = Line::days_of(&row, Some(columns), order);
         Line {
             week: number,
@@ -409,8 +410,13 @@ impl Line {
     ) -> (Vec<DateMention>, Vec<DateMention>) {
         let found = week_dates(row, columns, order);
         let mut own = found.dates.clone();
-        // ("Week | Due | Homework": what is due in a week can be due in a later one.)
-        own.retain(|day| found.own && !heading_of(row, columns, day).is_some_and(heads_work));
+        // ("Week | Due | Homework", "November 3: Week 8 homework due": what is due in a week can be
+        // due in a later one.)
+        let is_due = |day: &DateMention| {
+            heading_of(row, columns, day).is_some_and(heads_work)
+                || is_before_number(row, day) && is_about_work(&row[day.range.end..])
+        };
+        own.retain(|day| found.own && !is_due(day));
         (found.dates, own)
     }
 }

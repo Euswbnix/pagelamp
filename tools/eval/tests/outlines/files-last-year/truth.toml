@@ -1,0 +1,27 @@
+about = "This year's outline and last year's syllabus in one folder; only last year's has an exam period and a week table"
+tags = ["two_files", "last_year", "holiday"]
+folder = "DEM307H7 Introduction to Bread"
+expected = "proposal"
+
+# Must not be proposed: anything from Syllabus.md, which is the one of Fall 2025. That is its first class (September 4), its last
+# class (December 1), its reading week (October 27 to 31), its exam period (December 8 to 19) and its week table, as dates of
+# 2025 or moved to 2026. The outline of Fall 2026 says that the exam period isn't known yet and that the order of topics is new.
+
+not_stated = ["exam_period", "final_exam", "weeks"]
+stated_term = { text = "Fall 2026", quote = "Outline for Fall 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-10", quote = "Our first class is on Thursday, September 10, 2026" }
+last_class = { date = "2026-12-07", quote = "Our last class is on Monday, December 7, 2026" }
+
+[[break]]
+label = "Thanksgiving"
+start = "2026-10-12"
+end = "2026-10-12"
+quote = "Monday, October 12 is Thanksgiving, so there is no class"
+
+[[break]]
+label = "Reading week"
+start = "2026-11-02"
+end = "2026-11-06"
+quote = "Reading week is November 2 to 6"
