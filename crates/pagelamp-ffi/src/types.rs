@@ -2300,6 +2300,9 @@ pub enum ChangeCode {
     BreakAdded,
     BreakRemoved,
     ExamsEndMoved,
+    ExamsRemoved,
+    FinalExamMoved,
+    FinalExamRemoved,
     WeekTodayChanges,
     PhaseChanges,
 }

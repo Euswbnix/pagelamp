@@ -297,11 +297,21 @@ On the main branch for the next pre-release; in no release yet.
   "The last class is on December 4", posted in the second week, was never read. An announcement that
   your dates or a waiting proposal quote now stays among those that are read, so newer ones no
   longer bring up dates again that you have answered. Up to four announcements are read (it was
-  two), beside the other materials and not in place of one. And of outlines whose titles name an
-  earlier year, at most the latest two are read before other materials: four old ones could take all
-  the places of this year's. Beside this year's outline, an old one is left out by its file's name
-  too ("Syllabus_F25.pdf"), not only by "Fall 2025" in its title or above its text. A number that
-  may be something else, such as "HIST 2025" or "Sections 24-25", doesn't count as a year.
+  two), beside the other materials and not in place of one: first the newest that gives a first or a
+  last class, then the newest with a reading week, the newest with an exam and so on. So a course
+  that you add in the middle of a term gets them too, and so does the second half of a course that
+  runs for a whole school year. An announcement that you take out makes room for another one. When a
+  teacher goes back to an earlier day, a sync asks again, also if it is in the same words as before.
+  And of outlines whose titles name an earlier year, at most the latest two are read before other
+  materials: four old ones could take all the places of this year's. Beside this year's outline, an
+  old one is left out by its file's name too ("Syllabus_F25.pdf"), not only by "Fall 2025" in its
+  title or above its text. A number that may be something else, such as "HIST 2025" or "Sections
+  24-25", doesn't count as a year.
+- A card with new dates for a course keeps the days off, the reading week and the exams of your
+  dates while the announcement that gave them is still in the course. Newer announcements could take
+  its place, and accepting a card about the last class then also took the exam away. A newer
+  announcement still moves them. When a card takes an exam away or moves it, *What changes* says so,
+  as it did for a reading week.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the

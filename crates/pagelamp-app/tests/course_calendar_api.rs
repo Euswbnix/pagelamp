@@ -1825,6 +1825,42 @@ async fn a_source_of_dated_parts_is_unticked_and_ticked_like_the_others() {
     assert!(added.iter().any(|c| c.material_id == plain && c.included));
 }
 
+/// An AI read the dated parts of lecture slides, and they gave it the reading week: the proposal
+/// has them among what was read for it, not among what had no place.
+#[tokio::test]
+async fn the_dated_parts_that_an_ai_quotes_were_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let monday = week_one_monday(day(28));
+    let friday = monday + TimeDelta::days(4);
+    let week = format!(
+        "Reading week: {} to {} (no classes).",
+        spoken(monday),
+        spoken(friday)
+    );
+    let kind = MaterialKind::File;
+    add_material(&store, "101", "file/lecture", kind, "Lecture 1", &week);
+    let server = with_local_model(&app).await;
+    let mut said = good_extraction();
+    let mut off = claim("break", monday, &week, "c3");
+    off["end_date"] = json!(friday.to_string());
+    said["claims"].as_array_mut().unwrap().push(off);
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&said))
+        .mount(&server)
+        .await;
+    let options = ReadCalendarOptions::default();
+    let read = app.read_course_calendar("DEMO101", "gen-1", options, |_| {});
+    let read = read.await.unwrap();
+    let row = store.calendar_row(read.id).unwrap().unwrap();
+    assert_eq!(row.calendar.breaks.len(), 1, "{:?}", row.checks);
+    let lecture = format!("{SOURCE}/file/lecture");
+    let mut made_from = row.read_for_it();
+    assert!(made_from.any(|text| text.material_id == lecture));
+}
+
 /// A material of dated parts that the student unticked gives its dated parts again when ticked,
 /// also when the list doesn't show it at that moment (no candidate is read, so nothing goes
 /// along with one), or when another choice is made with it.

@@ -25,10 +25,11 @@
 //!   (`may_download`).
 //! - An announcement counts if it is from the 21 days before teaching starts, from the 120 days
 //!   before it and names a reading week, midterm, exam, schedule or week number, or from the 120
-//!   days after it and gives a date (`gives_date`). Read are the 2 closest to the start, the
-//!   newest one, and those that the calendar in force or a waiting proposal quotes for a date
-//!   (`announcement_ids`). They take none of the 4 places of the others: the newest one is read in
-//!   every course, and which ones a calendar quotes doesn't change what else is read.
+//!   days after it (or later, until the course ends) and gives a date (`gives_date`). Read are the
+//!   newest with each kind of date that the scan finds, those that the calendar in force or a
+//!   waiting proposal quotes for a date, and the 2 closest to the start (`announcement_ids`). They
+//!   take none of the 4 places of the others, and which ones a calendar quotes doesn't change which
+//!   is the newest of a kind. At most 4 are read. One that the student removed takes no place.
 //! - At equal scores, a material whose title names an earlier year than the course's comes last
 //!   ("Syllabus Fall 2025"), the latest year first. Only 2 of them are read by their score, and
 //!   further ones after everything else.
@@ -58,7 +59,7 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use super::answered::quoted_materials;
-use super::scan;
+use super::scan::{self, FoundDate};
 use super::text::{TextPart, rebuild_parts};
 use crate::ai_gate::looks_like_assessment;
 use crate::dates::parse::{PartialDate, find_dates, numeric_order};
@@ -66,7 +67,7 @@ use crate::dates::{Tz, course_date, days_between};
 use crate::lifecycle::{CourseGroup, CourseLifecycle};
 use crate::model::{AiMaterialsState, Chunk, Course, Material, MaterialKind, TextStatus};
 use crate::store::{CalendarRow, Store};
-use crate::term::ResolvedTerm;
+use crate::term::{ResolvedTerm, TermResolution};
 use crate::views::{AsOf, CourseData};
 
 /// Candidates with text that a reading uses beside the announcements (the student's adds may go
@@ -76,6 +77,18 @@ pub const MAX_CANDIDATES_WITH_TEXT: usize = 4;
 pub const MAX_ANNOUNCEMENTS: usize = 4;
 /// Of those, the ones closest to the start of teaching.
 const CLOSEST_ANNOUNCEMENTS: usize = 2;
+/// The kinds of dates, in the order in which the newest announcements with them get a place. There
+/// is no calendar without a first class, and only the last three kinds stay in a proposal while
+/// their words aren't read (`ReadingInputs::kept`).
+const KINDS: [&[FoundDate]; 3] = [
+    &[FoundDate::FirstClass, FoundDate::LastClass],
+    &[
+        FoundDate::WeekOff,
+        FoundDate::ExamPeriod,
+        FoundDate::FinalExam,
+    ],
+    &[FoundDate::DayOff, FoundDate::Other],
+];
 /// Materials whose titles name a year before the course's that are read by their score, the latest
 /// years': further ones come after everything else.
 const MAX_EARLIER_YEARS: usize = 2;
@@ -95,7 +108,7 @@ const MIN_SYLLABUS_CHARS: usize = 200;
 /// Announcements posted this many days before teaching starts are candidates.
 const ANNOUNCEMENT_LEAD_DAYS: i64 = 21;
 /// Announcements this many days from the start are candidates when they name a calendar word;
-/// after it only with a date.
+/// after it only with a date, and until the course's last day (`last_day`) if that is later.
 const ANNOUNCEMENT_REACH_DAYS: i64 = 120;
 
 /// A school year that names two years ends before this month.
@@ -240,11 +253,12 @@ pub struct CandidateMaterial<'a> {
     /// The text gives one of the course's dates, or may (`gives_date`; only needed for
     /// announcements).
     pub gives_date: bool,
-    /// The scan finds one of the course's dates, a week's or a week off in it (only needed for
-    /// announcements).
-    pub scanned_date: bool,
+    /// The kinds of dates that the scan finds in it (only needed for announcements).
+    pub(super) scanned: BTreeSet<FoundDate>,
     /// The calendar in force or a waiting proposal quotes it for a date.
     pub quoted: bool,
+    /// It gave a date in force, and those words aren't in it any more.
+    pub edited: bool,
     /// How many years before the course the title names; 0 if none, or the course's own, and for
     /// an announcement.
     pub years_before: usize,
@@ -1029,65 +1043,77 @@ fn signal(
     }
 }
 
-/// The announcements that may be candidates, up to 4 in all and none with an assessment-looking
-/// title:
-/// - those that a calendar quotes for a date;
+/// The announcements that are candidates, up to 4 in all, none with an assessment-looking title
+/// and none that the student has taken out. In this order:
+/// - the newest with each kind of date that the scan finds: first those with a first or a last
+///   class, then those with a week off, an exam period or a final exam, then those with a day off
+///   or anything else. Between the first two, those that gave a date in force and were edited: with
+///   those words gone the date goes, so what they say now has to be read;
+/// - those that a calendar quotes for a date, the newest first;
 /// - the 2 closest to the start of teaching;
-/// - of the others the newest in which the scan finds a date. If there is none, or a calendar
-///   quotes it, the newest without one, for an AI to read. (Not an older one with a date: each sync
-///   would then bring up what is said further back, with nothing new in the course.)
+/// - the newest of the others in which the scan finds nothing, for an AI to read. (It comes first
+///   while the scan finds nothing in any.)
 ///
-/// The first to be read is the newest of all, one in which the scan finds a date before one without.
-/// Then come the quoted ones, the newest first, the closest and the newest of the others.
+/// The newest of a kind is the same whether a calendar quotes it or not. If a quoted one made room
+/// for the one before it, each sync would bring up what is said further back, with nothing new in
+/// the course.
 ///
-/// The closest and the newest are posted from 21 days before the start, within 120 days before it
-/// and naming a calendar word, or within 120 days after it and giving a date.
+/// All but the quoted ones are posted from 21 days before the start, within 120 days before it and
+/// naming a calendar word, or after it and giving a date: within 120 days, or until `last_day`.
 fn announcement_ids(
     materials: &[CandidateMaterial<'_>],
+    signals: &CandidateSignals,
     teaching_start: Option<NaiveDate>,
+    last_day: Option<NaiveDate>,
     tz: Option<Tz>,
 ) -> Vec<String> {
     let mut posts: Vec<&CandidateMaterial<'_>> = materials
         .iter()
         .filter(|entry| entry.material.kind == MaterialKind::Announcement && !entry.graded)
+        .filter(|entry| signals.choice_of(entry.material) != Some(false))
         .collect();
     posts.sort_by_key(|entry| (Reverse(entry.material.published_at), &entry.material.id));
     // How far from the start of teaching, if it counts there.
     let distance = |entry: &CandidateMaterial<'_>| {
         let posted = course_date(entry.material.published_at?, tz);
         let offset = days_between(teaching_start?, posted);
+        let in_reach = offset.abs() <= ANNOUNCEMENT_REACH_DAYS;
         let counts = match offset {
-            1.. => entry.gives_date,
-            _ => offset >= -ANNOUNCEMENT_LEAD_DAYS || entry.names_calendar,
+            1.. => entry.gives_date && (in_reach || last_day.is_some_and(|last| posted <= last)),
+            _ => offset >= -ANNOUNCEMENT_LEAD_DAYS || in_reach && entry.names_calendar,
         };
-        Some(offset.abs()).filter(|days| counts && *days <= ANNOUNCEMENT_REACH_DAYS)
-    };
-    let mut closest: Vec<(i64, &str)> = posts
-        .iter()
-        .filter_map(|entry| Some((distance(entry)?, entry.material.id.as_str())))
-        .collect();
-    closest.sort();
-    closest.truncate(CLOSEST_ANNOUNCEMENTS);
-    let is_close = |entry: &CandidateMaterial<'_>| {
-        let mut closest = closest.iter();
-        closest.any(|(_, id)| *id == entry.material.id)
+        counts.then_some(offset.abs())
     };
     let mut fitting = posts.clone();
     fitting.retain(|entry| distance(entry).is_some());
-    fitting.sort_by_key(|entry| !entry.scanned_date);
-    let newest = fitting.first().copied();
-    let (close, others): (Vec<_>, Vec<_>) = fitting.into_iter().partition(|entry| is_close(entry));
-    let scanned = others.iter().find(|entry| entry.scanned_date);
-    let newest_other = scanned.filter(|entry| !entry.quoted).or_else(|| {
-        let mut others = others.iter();
-        others.find(|entry| !entry.scanned_date && !entry.quoted)
-    });
-    let quoted = posts.iter().copied().filter(|entry| entry.quoted);
-    let read = newest
-        .into_iter()
-        .chain(quoted)
-        .chain(close)
-        .chain(newest_other.copied());
+    let mut closest = fitting.clone();
+    closest.sort_by_key(|entry| (distance(entry), &entry.material.id));
+    closest.truncate(CLOSEST_ANNOUNCEMENTS);
+    let newest_with = |kinds: &[FoundDate]| {
+        let mut seen = BTreeSet::new();
+        let mut newest = fitting.clone();
+        newest.retain(|entry| {
+            let found = entry.scanned.iter().filter(|kind| kinds.contains(kind));
+            // (Each kind is marked as seen: no `any`.)
+            found.filter(|kind| seen.insert(**kind)).count() > 0
+        });
+        newest
+    };
+    let [classes, others @ ..] = KINDS;
+    let mut read: Vec<&CandidateMaterial<'_>> = newest_with(classes);
+    let edited = posts.iter().filter(|entry| entry.edited);
+    read.extend(edited.filter(|entry| !entry.scanned.is_empty()));
+    read.extend(others.into_iter().flat_map(newest_with));
+    if read.is_empty() {
+        read.extend(fitting.first());
+    }
+    read.extend(posts.iter().filter(|entry| entry.quoted));
+    read.extend(&closest);
+    let is_other = |entry: &&&CandidateMaterial<'_>| {
+        let is_close = closest.iter().any(|c| c.material.id == entry.material.id);
+        entry.scanned.is_empty() && !entry.quoted && !is_close
+    };
+    read.extend(fitting.iter().find(is_other));
     let mut ids: Vec<String> = Vec::new();
     for entry in read {
         if ids.len() < MAX_ANNOUNCEMENTS && !ids.contains(&entry.material.id) {
@@ -1106,6 +1132,14 @@ pub(super) fn teaching_start(resolved: &ResolvedTerm) -> Option<NaiveDate> {
         .map(|segment| segment.first_class)
         .or(resolution.week_one_monday)
         .or(resolution.outer_frame.map(|frame| frame.start))
+}
+
+/// The last day that the course is known to have: of its classes, its exams or its term. A course
+/// of a whole school year has notes in its second half too.
+fn last_day(resolution: &TermResolution) -> Option<NaiveDate> {
+    let classes = resolution.teaching.iter().map(|segment| segment.last_class);
+    let term = resolution.outer_frame.map(|frame| frame.end);
+    classes.chain([resolution.exams_end, term]).flatten().max()
 }
 
 /// A term, a year or a school year that a title names.
@@ -1341,16 +1375,19 @@ pub fn score_candidates(
     materials: &[CandidateMaterial<'_>],
     signals: &CandidateSignals,
     teaching_start: Option<NaiveDate>,
+    last_day: Option<NaiveDate>,
     tz: Option<Tz>,
 ) -> Vec<ScoredCandidate> {
-    let announcements = announcement_ids(materials, teaching_start, tz);
+    let announcements = announcement_ids(materials, signals, teaching_start, last_day, tz);
     // Each with its place among those with the same score.
     let mut scored: Vec<(usize, &CandidateMaterial<'_>, ScoredCandidate)> = Vec::new();
     for entry in materials {
         let material = entry.material;
         let choice = signals.choice_of(material);
         let place = announcements.iter().position(|id| *id == material.id);
-        let found = signal(entry, signals, place.is_some());
+        // (One that the student took out stays in the list, to be put back.)
+        let is_listed = place.is_some() || choice == Some(false);
+        let found = signal(entry, signals, is_listed);
         let (reason, score) = match (found, choice) {
             (Some(found), _) => found,
             (None, Some(true)) if material.kind != MaterialKind::ExternalLink => {
@@ -1431,15 +1468,20 @@ pub fn score_candidates(
     scored
 }
 
-/// The materials that the course's calendar in force or a waiting proposal quotes for a date.
-fn quoted_ids(store: &Store, course: &Course) -> crate::Result<BTreeSet<String>> {
-    let mut rows = store.calendar_proposals(&course.id)?;
-    rows.extend(store.accepted_calendar(&course.id)?);
+/// The materials that the course's calendar in force or a waiting proposal quotes for a date. (Not
+/// one whose date it only keeps: with a place for that one the next scan would find something else,
+/// with nothing new in the course.)
+fn quoted_ids(rows: &[CalendarRow]) -> BTreeSet<String> {
     let quoted = |row: &CalendarRow| {
-        let ids = quoted_materials(&row.dates, &row.checks.conflicts);
-        ids.into_iter().map(str::to_string).collect::<Vec<_>>()
+        let quoted = quoted_materials(&row.dates, &row.checks.conflicts);
+        let is_kept = |id: &&str| {
+            let mut others = row.checks.passed_over.iter();
+            others.any(|other| other.material_id == **id)
+        };
+        let ids = quoted.into_iter().filter(|id| !is_kept(id));
+        ids.map(str::to_string).collect::<Vec<_>>()
     };
-    Ok(rows.iter().flat_map(quoted).collect())
+    rows.iter().flat_map(quoted).collect()
 }
 
 /// The course's candidates, read from the store (without the `dated_parts` ones, which need
@@ -1512,12 +1554,13 @@ pub fn course_may_download(store: &Store, course: &Course, at: AsOf) -> crate::R
     Ok(may_download(course, &lifecycle))
 }
 
-/// Whether an announcement gives a date of the course, and whether the scan finds it. One that only
-/// an AI reads may be any date in a text with a calendar word, or a week off by its number ("There
-/// is no class in Week 8").
-fn gives_date(chunks: &[Chunk]) -> (bool, bool) {
-    if scan::finds_dates(&rebuild_parts(chunks)) {
-        return (true, true);
+/// Whether an announcement gives a date of the course, and the kinds of those that the scan finds.
+/// One that only an AI reads may be any date in a text with a calendar word, or a week off by its
+/// number ("There is no class in Week 8").
+fn gives_date(chunks: &[Chunk]) -> (bool, BTreeSet<FoundDate>) {
+    let scanned = scan::found_dates(&rebuild_parts(chunks));
+    if !scanned.is_empty() {
+        return (true, scanned);
     }
     let has_date = |chunk: &Chunk| {
         let order = numeric_order(&chunk.text);
@@ -1529,7 +1572,7 @@ fn gives_date(chunks: &[Chunk]) -> (bool, bool) {
     };
     let gives = chunks.iter().any(has_word) && chunks.iter().any(has_date)
         || chunks.iter().any(has_week_off);
-    (gives, false)
+    (gives, scanned)
 }
 
 /// `course_candidates` over rows already loaded.
@@ -1547,7 +1590,14 @@ pub(crate) fn candidates_in(
         .iter()
         .map(|m| (m.id.as_str(), m.name.as_str()))
         .collect();
-    let quoted = quoted_ids(store, course)?;
+    let mut rows = store.calendar_proposals(&course.id)?;
+    let in_force = store.accepted_calendar(&course.id)?;
+    let edited = match &in_force {
+        Some(row) => store.calendar_staleness(row)?.lost_words_of,
+        None => Vec::new(),
+    };
+    rows.extend(in_force);
+    let quoted = quoted_ids(&rows);
     let own = OwnName::of(course);
     let documents = data.materials.iter().filter(|m| is_document(m));
     let titles = count_titles(documents.map(|m| m.title.as_str()), &own);
@@ -1563,9 +1613,9 @@ pub(crate) fn candidates_in(
             true => store.get_chunks(&material.id, 0, None)?,
             false => Vec::new(),
         };
-        let (gives_date, scanned_date) = match material.kind {
+        let (gives_date, scanned) = match material.kind {
             MaterialKind::Announcement => gives_date(&chunks),
-            _ => (false, false),
+            _ => (false, BTreeSet::new()),
         };
         let title = &material.title;
         let says = if is_document(material) {
@@ -1605,8 +1655,9 @@ pub(crate) fn candidates_in(
             text_chars: chunks.iter().map(|c| c.text.chars().count()).sum(),
             names_calendar: chunks.iter().any(|c| CALENDAR_WORDS.is_match(&c.text)),
             gives_date,
-            scanned_date,
+            scanned,
             quoted: quoted.contains(&material.id),
+            edited: edited.contains(&material.id),
             // ("Changes since 2025" is no outline.)
             years_before: teaching_start
                 .filter(|_| material.kind != MaterialKind::Announcement)
@@ -1616,7 +1667,13 @@ pub(crate) fn candidates_in(
             graded,
         });
     }
-    let mut candidates = score_candidates(&entries, signals, teaching_start, resolved.tz);
+    let mut candidates = score_candidates(
+        &entries,
+        signals,
+        teaching_start,
+        last_day(&resolved.resolution),
+        resolved.tz,
+    );
     if !may_download(course, lifecycle) {
         for scored in &mut candidates {
             scored.candidate.downloadable = false;
@@ -1798,6 +1855,7 @@ pub(super) mod tests {
 
     use super::*;
     use crate::model::{CourseUpsert, DownloadBlock, MaterialUpsert, SourceKind, SourceRecord};
+    use crate::term::{DateSpan, TeachingSegment};
 
     fn date(text: &str) -> NaiveDate {
         NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
@@ -1927,7 +1985,8 @@ pub(super) mod tests {
             names_calendar: false,
             gives_date: false,
             quoted: false,
-            scanned_date: false,
+            edited: false,
+            scanned: BTreeSet::new(),
             years_before: 0,
             title_names: title_signal(&material.title),
             dated_title: false,
@@ -1939,7 +1998,7 @@ pub(super) mod tests {
         entries: &[CandidateMaterial<'_>],
         signals: &CandidateSignals,
     ) -> Vec<(String, CandidateReason, u32, bool, Option<CandidateLeftOut>)> {
-        score_candidates(entries, signals, Some(date("2026-09-08")), None)
+        score_candidates(entries, signals, Some(date("2026-09-08")), None, None)
             .into_iter()
             .map(|s| {
                 (
@@ -3200,7 +3259,7 @@ pub(super) mod tests {
             choices: [("removed".to_string(), false), ("x4".to_string(), true)].into(),
             ..CandidateSignals::default()
         };
-        let scored = score_candidates(&entries, &signals, None, None);
+        let scored = score_candidates(&entries, &signals, None, None, None);
         let by_id = |id: &str| {
             scored
                 .iter()
@@ -3235,8 +3294,19 @@ pub(super) mod tests {
     }
 
     /// Announcements by id: when they were posted, and what is in them: `c`alendar words, a `d`ate
-    /// next to one, a date that the `s`can finds, `q`uoted by a calendar.
+    /// next to one, or what the scan finds (the `f`irst or `l`ast class, a `w`eek off, an exam
+    /// `p`eriod, the final `e`xam, a day `o`ff, something else (`x`)); `q`uoted by a calendar,
+    /// `t`aken out by the student.
     fn read_posts(posts: &[(&str, &str, &str)]) -> Vec<String> {
+        let kinds = [
+            ('f', FoundDate::FirstClass),
+            ('l', FoundDate::LastClass),
+            ('w', FoundDate::WeekOff),
+            ('p', FoundDate::ExamPeriod),
+            ('e', FoundDate::FinalExam),
+            ('o', FoundDate::DayOff),
+            ('x', FoundDate::Other),
+        ];
         let materials: Vec<Material> = posts
             .iter()
             .map(|(id, posted, _)| {
@@ -3248,21 +3318,46 @@ pub(super) mod tests {
         let entries: Vec<CandidateMaterial<'_>> = materials
             .iter()
             .zip(posts)
-            .map(|(post, (_, _, has))| CandidateMaterial {
-                names_calendar: has.contains(['c', 'd', 's']),
-                gives_date: has.contains(['d', 's']),
-                scanned_date: has.contains('s'),
-                quoted: has.contains('q'),
-                ..entry(post)
+            .map(|(post, (_, _, has))| {
+                let scanned = kinds.iter().filter(|(letter, _)| has.contains(*letter));
+                let scanned: BTreeSet<FoundDate> = scanned.map(|(_, kind)| *kind).collect();
+                let gives_date = has.contains('d') || !scanned.is_empty();
+                CandidateMaterial {
+                    names_calendar: has.contains('c') || gives_date,
+                    gives_date,
+                    scanned,
+                    quoted: has.contains('q'),
+                    edited: has.contains('g'),
+                    ..entry(post)
+                }
             })
             .collect();
+        let taken_out = posts.iter().filter(|(_, _, has)| has.contains('t'));
+        let taken_out: Vec<&str> = taken_out.map(|(id, _, _)| *id).collect();
+        let signals = CandidateSignals {
+            choices: taken_out.iter().map(|id| (id.to_string(), false)).collect(),
+            ..CandidateSignals::default()
+        };
         // Without a known start only what a calendar quotes is a candidate.
-        let unknown = score_candidates(&entries, &CandidateSignals::default(), None, None);
-        let quoted = entries.iter().filter(|entry| entry.quoted).count();
-        assert_eq!(unknown.len(), quoted.min(MAX_ANNOUNCEMENTS));
-        let scored = score(&entries, &CandidateSignals::default());
-        let ids = scored.into_iter().map(|found| found.0);
-        ids.collect()
+        let unknown = score_candidates(&entries, &signals, None, None, None);
+        let unknown = unknown.iter().filter(|found| found.candidate.included);
+        let is_quoted = |has: &str| has.contains('q') && !has.contains('t');
+        let quoted = posts.iter().filter(|(_, _, has)| is_quoted(has)).count();
+        assert_eq!(unknown.count(), quoted.min(MAX_ANNOUNCEMENTS));
+        // What the student took out is listed and not read.
+        let (read, others): (Vec<_>, Vec<_>) = score(&entries, &signals)
+            .into_iter()
+            .partition(|found| found.3);
+        let others: BTreeSet<String> = others
+            .into_iter()
+            .map(|found| {
+                assert_eq!(found.4, Some(CandidateLeftOut::ExcludedByStudent));
+                found.0
+            })
+            .collect();
+        let taken_out = taken_out.into_iter().map(str::to_string);
+        assert_eq!(others, taken_out.collect::<BTreeSet<_>>());
+        read.into_iter().map(|found| found.0).collect()
     }
 
     #[test]
@@ -3273,13 +3368,13 @@ pub(super) mod tests {
             ("2026-09-08", "", true),
             // Before the start: a calendar word is enough, for 120 days.
             ("2026-05-11", "c", true),
-            ("2026-05-10", "s", false),
+            ("2026-05-10", "l", false),
             // After it: only with a date.
             ("2026-09-09", "", false),
             ("2026-09-09", "c", false),
             ("2026-09-09", "d", true),
             ("2027-01-06", "d", true),
-            ("2027-01-07", "s", false),
+            ("2027-01-07", "l", false),
         ] {
             let read = read_posts(&[("post", posted, has)]);
             assert_eq!(read.len(), usize::from(counts), "{posted} {has}");
@@ -3300,13 +3395,17 @@ pub(super) mod tests {
         };
         assert_eq!(
             of("The last day of classes is December 4, 2026."),
-            (true, true)
+            (true, [FoundDate::LastClass].into())
         );
-        assert_eq!(of("The midterm review is on October 20."), (true, false));
-        assert_eq!(of("There is no class in Week 8."), (true, false));
+        let nothing = BTreeSet::new;
+        assert_eq!(
+            of("The midterm review is on October 20."),
+            (true, nothing())
+        );
+        assert_eq!(of("There is no class in Week 8."), (true, nothing()));
         // A week off that nobody can place, and a week with classes.
-        assert_eq!(of("Enjoy the reading week!"), (false, false));
-        assert_eq!(of("The quiz is in week 7."), (false, false));
+        assert_eq!(of("Enjoy the reading week!"), (false, nothing()));
+        assert_eq!(of("The quiz is in week 7."), (false, nothing()));
     }
 
     #[test]
@@ -3322,11 +3421,87 @@ pub(super) mod tests {
             ("e", "2026-08-30", ""),
         ];
         assert_eq!(with(&more), ["d", "b", "a"]);
-        // One with a date that the scan finds comes before a newer one without.
-        let more = [("c", "2026-09-30", "s"), ("d", "2026-10-07", "d")];
-        assert_eq!(with(&more), ["c", "b", "a"]);
+        // One with a date that the scan finds comes before a newer one without, which an AI may
+        // read if there is room.
+        let more = [("c", "2026-09-30", "l"), ("d", "2026-10-07", "d")];
+        assert_eq!(with(&more), ["c", "b", "a", "d"]);
         // The newest may be one of the closest: there is a third all the same.
         assert_eq!(with(&[("c", "2026-08-30", "")]), ["b", "a", "c"]);
+    }
+
+    /// Two announcements between two syncs, or all of them at a first sync in the middle of a term:
+    /// what a newer one doesn't say again is read too.
+    #[test]
+    fn the_newest_announcement_with_each_kind_of_date_is_read() {
+        let before = [("a", "2026-09-02", ""), ("b", "2026-09-05", "")];
+        let with = |more: &[(&str, &str, &str)]| read_posts(&[&before, more].concat());
+        let (old, week) = (("old", "2026-09-15", "w"), ("week", "2026-09-17", "w"));
+        let last = ("last", "2026-09-19", "l");
+        assert_eq!(with(&[week, last]), ["last", "week", "b", "a"]);
+        assert_eq!(with(&[old, week, last]), ["last", "week", "b", "a"]);
+        // A note with two dates is the newest for both.
+        let both = ("both", "2026-09-24", "lw");
+        assert_eq!(with(&[old, week, last, both]), ["both", "b", "a"]);
+        let (exam, both) = (("exam", "2026-09-16", "e"), ("both", "2026-09-24", "we"));
+        assert_eq!(with(&[week, exam, both]), ["both", "b", "a"]);
+        // A day off doesn't stand for the reading week, and comes after the course's main dates.
+        let day = ("day", "2026-10-05", "o");
+        assert_eq!(with(&[week, day]), ["week", "day", "b", "a"]);
+        let (exam, row) = (("exam", "2026-10-01", "e"), ("row", "2026-10-08", "x"));
+        let all = [week, last, day, exam, row];
+        assert_eq!(with(&all), ["last", "exam", "week", "row"]);
+        // Four in all: of five main dates the first and the last class come first, however old
+        // the note is (without a first class there is no calendar).
+        let more = [("period", "2026-10-09", "p"), ("first", "2026-09-10", "f")];
+        let all = [&all[..], &more].concat();
+        assert_eq!(with(&all), ["last", "first", "period", "exam"]);
+        // But the date in force that an edited note takes back is told with what it says now, if
+        // that is a date.
+        let edited = [("week", "2026-09-17", "wqg"), ("none", "2026-09-16", "qg")];
+        let all = [&all[1..], &edited].concat();
+        assert_eq!(with(&all), ["last", "first", "week", "period"]);
+        // The same ones whether a calendar quotes them or not: no older one comes in for them.
+        for n in 0..1u32 << 4 {
+            let quote = |(at, post): (usize, (&'static str, &'static str, &'static str))| {
+                let (id, posted, has) = post;
+                let quoted = match has {
+                    "w" => "wq",
+                    "l" => "lq",
+                    "e" => "eq",
+                    _ => "oq",
+                };
+                (id, posted, if n & (1 << at) > 0 { quoted } else { has })
+            };
+            let notes: Vec<_> = [week, last, exam, day]
+                .into_iter()
+                .enumerate()
+                .map(quote)
+                .collect();
+            let older = [old, ("older", "2026-09-12", "l")];
+            let read = with(&[&older, &notes[..]].concat());
+            assert_eq!(read, ["last", "exam", "week", "day"], "{n}");
+        }
+    }
+
+    #[test]
+    fn an_announcement_that_the_student_took_out_takes_no_place() {
+        let before = [("a", "2026-09-02", ""), ("b", "2026-09-05", "")];
+        let with = |more: &[(&str, &str, &str)]| read_posts(&[&before, more].concat());
+        let old = ("old", "2026-09-15", "w");
+        // The one before it is the newest with a reading week then.
+        assert_eq!(with(&[old, ("new", "2026-09-17", "w")]), ["new", "b", "a"]);
+        assert_eq!(with(&[old, ("new", "2026-09-17", "wt")]), ["old", "b", "a"]);
+        assert_eq!(
+            with(&[old, ("new", "2026-09-17", "wqt")]),
+            ["old", "b", "a"]
+        );
+        let near = [
+            ("near", "2026-09-07", "t"),
+            ("exam", "2026-10-01", "e"),
+            ("day", "2026-10-02", "ot"),
+        ];
+        assert_eq!(with(&near), ["exam", "b", "a"]);
+        assert_eq!(read_posts(&[("only", "2026-09-07", "t")]), [""; 0]);
     }
 
     #[test]
@@ -3334,13 +3509,13 @@ pub(super) mod tests {
         let before = [("a", "2026-09-02", ""), ("b", "2026-09-05", "")];
         let with = |more: &[(&str, &str, &str)]| read_posts(&[&before, more].concat());
         // After the newest, before the closest, and up to 4 in all.
-        let c = ("c", "2026-09-16", "sq");
-        let (d, e) = (("d", "2026-09-23", "s"), ("e", "2026-09-30", "s"));
+        let c = ("c", "2026-09-16", "lq");
+        let (d, e) = (("d", "2026-09-23", "l"), ("e", "2026-09-30", "l"));
         assert_eq!(with(&[c, d, e]), ["e", "c", "b", "a"]);
-        let quoted = |(id, posted, _)| (id, posted, "sq");
+        let quoted = |(id, posted, _)| (id, posted, "lq");
         assert_eq!(with(&[c, quoted(d), e]), ["e", "d", "c", "b"]);
-        let many = [c, quoted(d), quoted(e), ("f", "2026-10-05", "sq")];
-        let more = [&many[..], &[("g", "2026-10-07", "s")]].concat();
+        let many = [c, quoted(d), quoted(e), ("f", "2026-10-05", "lq")];
+        let more = [&many[..], &[("g", "2026-10-07", "l")]].concat();
         assert_eq!(with(&more), ["g", "f", "e", "d"]);
         // However it was found: long before the start, or without a date of its own.
         assert_eq!(with(&[("c", "2026-03-02", "q")]), ["b", "c", "a"]);
@@ -3441,6 +3616,76 @@ pub(super) mod tests {
         };
         assert!(notes(&[], &added).iter().any(|id| id == left_out));
         assert!(notes(&[left_out], &added).iter().any(|id| id == left_out));
+    }
+
+    /// The second half of a course of a whole school year lost all its notes.
+    #[test]
+    fn announcements_are_read_until_the_course_ends() {
+        let (store, _) = store_of_course("Intro to Demo Studies");
+        for (id, posted) in [
+            ("winter", "2027-01-18"),
+            ("spring", "2027-04-20"),
+            ("after", "2027-05-02"),
+        ] {
+            add_text(&store, id, "Update", "Our last class is April 6, 2027.");
+            let sql = "UPDATE materials SET kind = 'announcement', published_at = ?1 WHERE id = ?2";
+            let posted = format!("{posted}T12:00:00Z");
+            store.conn().execute(sql, [posted.as_str(), id]).unwrap();
+        }
+        let read = |start: &str, end: &str| {
+            let sql = "UPDATE courses SET term_start = ?1, term_end = ?2";
+            store.conn().execute(sql, [start, end]).unwrap();
+            let course = store.get_course("c").unwrap().unwrap();
+            let at = AsOf {
+                now: at("2027-05-03"),
+                today: date("2027-05-03"),
+                tz: None,
+            };
+            let found = course_candidates(&store, &course, at, &CandidateSignals::default());
+            let found = found.unwrap().into_iter().map(|found| found.candidate);
+            let read = found.filter(|candidate| candidate.included);
+            read.map(|candidate| candidate.material_id)
+                .collect::<BTreeSet<_>>()
+        };
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<BTreeSet<_>>();
+        assert_eq!(read("2026-09-07", "2027-04-30"), ids(&["winter", "spring"]));
+        // A course of the fall, and one that is shorter than 120 days.
+        assert_eq!(read("2026-09-07", "2026-12-22"), ids(&[]));
+        assert_eq!(
+            read("2027-01-04", "2027-02-26"),
+            ids(&["winter", "spring", "after"])
+        );
+    }
+
+    /// The latest of the days that end a course: its term can be over before its classes or exams.
+    #[test]
+    fn the_last_day_of_a_course_is_the_latest_that_is_known() {
+        let last = |classes: Option<&str>, exams: Option<&str>, term: Option<&str>| {
+            let start = date("2026-09-08");
+            let halves = [Some("2026-12-04"), classes].into_iter().flatten();
+            let resolution = TermResolution {
+                teaching: halves
+                    .map(|last| TeachingSegment {
+                        first_class: start,
+                        last_class: Some(date(last)),
+                        first_week_number: 1,
+                    })
+                    .collect(),
+                exams_end: exams.map(date),
+                outer_frame: term.map(|end| DateSpan {
+                    start,
+                    end: date(end),
+                }),
+                ..TermResolution::default()
+            };
+            last_day(&resolution)
+        };
+        assert_eq!(last(None, None, None), Some(date("2026-12-04")));
+        let [april, may] = ["2027-04-09", "2027-05-01"];
+        let fall = Some("2026-12-22");
+        assert_eq!(last(Some(april), fall, fall), Some(date(april)));
+        assert_eq!(last(Some(april), Some(may), fall), Some(date(may)));
+        assert_eq!(last(Some(april), fall, Some(may)), Some(date(may)));
     }
 
     /// Last years' outlines are still in the course, and this year's has another name.
