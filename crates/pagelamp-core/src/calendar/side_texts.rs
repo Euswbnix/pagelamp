@@ -25,6 +25,20 @@ fn fridays_called(name: &str) -> String {
     fridays(1).replace("Topic", name)
 }
 
+/// A table with the topics of other weeks.
+fn other_topics(table: &str) -> String {
+    let rows: Vec<_> = table.lines().filter_map(|l| l.rsplit_once(" | ")).collect();
+    let topics = rows[1..].iter().cycle().skip(5);
+    let others = rows[1..].iter().zip(topics);
+    let others = others.map(|((start, _), (_, topic))| format!("{start} | {topic}\n"));
+    format!(
+        "{} | {}\n{}",
+        rows[0].0,
+        rows[0].1,
+        others.collect::<String>()
+    )
+}
+
 const ALL: [i64; 13] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 
 /// The last or the first class in a form of its own was set aside for its look, and nobody looked at
@@ -283,15 +297,31 @@ fn work_in_a_table_of_its_own_may_be_the_last_class() {
 #[test]
 fn two_days_in_two_tables_are_one_schedule() {
     let (one, two) = (part("2026-09-08", 1..=13, 1), part("2026-09-10", 1..=13, 1));
-    let two = two.replace("and", "or");
+    let two = other_topics(&two);
     let named = |table: &str, day: &str| table.replace("Date", day);
     let both = "09-08..12-03 exams 12-09..12-22";
+    let (tuesday, thursday) = (named(&one, "Tuesday"), named(&two, "Thursday"));
     for text in [
-        format!("{}\n{}", named(&one, "Tuesday"), named(&two, "Thursday")),
-        format!("{}\n{}", named(&two, "Thursday"), named(&one, "Tuesday")),
+        format!("{tuesday}\n{thursday}"),
+        format!("{thursday}\n{tuesday}"),
         format!("Tuesdays\n{one}\nThursdays\n{two}"),
+        format!("Lectures\n{tuesday}\nThursday lectures\n{thursday}"),
     ] {
         assert_eq!(read(&format!("{EXAMS}{text}")), both, "{text}");
+    }
+    // Two groups have the same topics, something else has a name of its own, and without the days'
+    // names nothing says that the class has two.
+    let same = named(&part("2026-09-10", 1..=13, 1), "Thursday");
+    for text in [
+        format!("LEC 01\n{tuesday}\nLEC 02\n{same}"),
+        format!("{tuesday}\n{same}"),
+        format!("Lectures\n{tuesday}\nFilm Screenings\n{thursday}"),
+        format!("{tuesday}\nGuest Speakers\n{thursday}"),
+        format!("{one}\n{two}"),
+    ] {
+        let found = read(&format!("{EXAMS}{text}"));
+        let is_open = found.contains("FirstClass") && found.contains("LastClass");
+        assert!(is_open, "{text}{found}");
     }
     // Also where the text names both days.
     for names in [["Section A", "Section B"], ["Gruppe 1", "Gruppe 2"]] {
@@ -365,6 +395,88 @@ fn what_a_list_is_called_goes_before_its_length() {
         }
         assert_eq!(read(&format!("{EXAMS}{side}")), fridays);
     }
+}
+
+/// The course is a workshop itself, or its rows are cases and labs, and a shorter list of guests
+/// stands below: what the list of guests says of itself is no reason to leave out the longer one.
+#[test]
+fn guests_are_no_schedule_beside_a_longer_list() {
+    let guests = |weeks: &[i64], title: &str| {
+        let rows = list("2026-09-11", weeks, "{n}", FORMS[1]).replace("Topic", "Speaker");
+        let names = "ABCDEFGHI".char_indices().map(|(at, c)| (at + 1, c));
+        let rows = names.fold(rows, |rows, (at, c)| {
+            rows.replace(&format!(" | {at}\n"), &format!(" | {c}na Ruiz\n"))
+        });
+        format!("{title}\n{rows}")
+    };
+    let is_open = |text: &str| {
+        let found = read(text);
+        let is_open = found.contains("FirstClass") && found.contains("LastClass");
+        assert!(is_open, "{text}{found}");
+    };
+    let few = guests(&[1, 5, 9, 12], "Visiting Authors");
+    for name in ["Workshop", "Tutorial", "Lab", "Rehearsal", "Discussion"] {
+        let table = schedule("2026-09-09", FORMS[1]);
+        for table in [table.replace("Topic", name), table] {
+            let said = format!("{name}s: Wednesdays, 2:00-4:00 pm\n{EXAMS}");
+            is_open(&format!("{said}{name} Schedule\n{table}\n{few}"));
+        }
+    }
+    let nine = guests(&[1, 2, 4, 5, 7, 9, 10, 12, 13], "Guest Speakers");
+    for what in ["Case {n}", "Lab {n}", "Problem set {n}", "Paper {n}"] {
+        let rows = list("2026-09-09", &ALL[..12], what, FORMS[1]);
+        for title in ["Class Schedule\n", "Lectures\n", ""] {
+            is_open(&format!("{EXAMS}{title}{rows}\n{nine}"));
+        }
+    }
+}
+
+/// The last class on another day of the week than the others, below them: as the only row of its
+/// week or as one more, and under any title. Not what is due there, and no day off.
+#[test]
+fn a_last_class_on_another_weekday_is_asked_about() {
+    let said = "Lectures: Wednesdays, 10:00-12:00\n";
+    let found = |weeks: usize, title: &str, row: &str| {
+        let points = part("2026-09-09", 1..=weeks, 2);
+        read(&format!("{said}{EXAMS}{points}\n{title}{row}\n"))
+    };
+    for title in ["Final session\n", "Make-up class\n", "Presentations\n", ""] {
+        for (weeks, row) in [
+            (12, "- Week 13 (Dec 3): Course synthesis"),
+            (13, "- Week 13 (Dec 4): Course synthesis"),
+            (13, "Week 13 (Dec 4): Course synthesis"),
+            (13, "- Week 13 (Dec 4): Review, final paper due"),
+        ] {
+            let found = found(weeks, title, row);
+            assert!(found.contains("LastClass"), "{title}{row} {found}");
+        }
+    }
+    for row in [
+        "- Week 13 (Dec 4): Essay 2 due",
+        "- Week 13 (Dec 4): Grelbin 2 due",
+        "- Week 14 (Dec 8): Study day, no class",
+    ] {
+        assert_eq!(found(13, "", row), WEDNESDAYS, "{row}");
+    }
+}
+
+/// Tables of three weeks each, whose third headings differ, and a point after the last one.
+#[test]
+fn a_point_after_short_tables_is_asked_about() {
+    let parts = [
+        (1..=3, "Rivers"),
+        (4..=6, "Towns"),
+        (7..=9, "Trade"),
+        (10..=12, "Print"),
+    ];
+    let parts = parts.map(|(weeks, name)| part("2026-09-09", weeks, 1).replace("Topic", name));
+    let tables = parts.join("\n");
+    let found = |row: &str| read(&format!("{EXAMS}{tables}\n{row}\n"));
+    let whole = "09-09..11-25 exams 12-09..12-22";
+    assert_eq!(found(""), whole);
+    assert_eq!(found("- Week 13 (Dec 2): Essay 2 due"), whole);
+    let open = "09-09..? exams 12-09..12-22 LastClass";
+    assert_eq!(found("- Week 13 (Dec 2): Capstone lecture"), open);
 }
 
 /// Tutorials in the weeks after the last lecture may be classes or not.
@@ -506,6 +618,8 @@ fn a_class_in_a_sentence_beside_the_table_is_no_secret() {
         "12\u{6708}2\u{65e5}\u{ff08}\u{7b2c}13\u{5468}\u{ff09}\u{662f}\u{6700}\u{540e}\u{4e00}\u{6b21}\u{6b63}\u{5f0f}\u{6388}\u{8bfe}\u{3002}",
         "Week 13 (Dec 2) is the last time we meet.",
         "In week 13 (December 2) we look back at the course.",
+        "In week 13 (December 2) we review for the final exam.",
+        "In week 13 (December 2) we cover loops and break statements.",
     ] {
         let found = read(&format!("{EXAMS}{table}\n{sentence}\n"));
         assert!(
@@ -518,6 +632,7 @@ fn a_class_in_a_sentence_beside_the_table_is_no_secret() {
         "Week 12 (Nov 25) is for presentations.",
         "Our last guest lecture is on November 18.",
         "There is no class in week 13 (December 2).",
+        "In week 13 (December 2) the exercises for the final exam are due.",
     ] {
         let found = read(&format!("{EXAMS}{table}\n{sentence}\n"));
         assert_eq!(found, "09-09..11-25 exams 12-09..12-22", "{sentence}");

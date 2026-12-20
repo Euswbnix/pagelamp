@@ -444,16 +444,21 @@ fn points_beside_the_schedule_fill_no_week() {
     );
 }
 
-/// Something else after the last class, on a day on which the class doesn't meet by the text.
+/// Something else after the last class may be one too, also on a day on which the class doesn't meet
+/// by the text; but not in the time of the exams.
 #[test]
-fn an_event_after_the_last_class_is_asked_about_on_a_day_of_class() {
+fn an_event_after_the_last_class_is_asked_about() {
     let table = schedule("2026-09-09", FORMS[1]);
     let event = "Week | Date | Event\n13 | Dec 4 | Open evening\n";
     let read = |said: &str| read(&format!("{said}{EXAMS}{table}\n{event}"));
-    assert_eq!(read("Lectures: Wednesdays, 10-12\n"), WEDNESDAYS);
     let open = "09-09..? exams 12-09..12-22 LastClass";
     assert_eq!(read(""), open);
+    let wednesdays = "Lectures: Wednesdays, 10-12\n";
+    assert_eq!(read(wednesdays), open);
     assert_eq!(read("Lectures: Wednesdays and Fridays, 10-12\n"), open);
+    let event = event.replace("13 | Dec 4", "14 | Dec 11");
+    let found = super::close_texts::read(&format!("{wednesdays}{EXAMS}{table}\n{event}"));
+    assert_eq!(found, WEDNESDAYS);
 }
 
 /// Four dated rows beside a longer list without dates, all in the same words: which is the schedule

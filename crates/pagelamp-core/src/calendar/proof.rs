@@ -754,7 +754,7 @@ pub(super) struct Claimed<'a> {
     pub final_exam: Option<Quoted<'a>>,
     /// Every row of a schedule: the reader's, and those PageLamp finds itself.
     pub rows: Vec<&'a ValidWeek>,
-    /// Two lists of them may be the schedule.
+    /// The ends that they leave open (`lists::beside`).
     pub unclear: Unclear,
     pub facts: &'a Facts,
 }

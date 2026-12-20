@@ -1,8 +1,9 @@
 //! Which of the lists of dated rows in a course's materials is its schedule (docs/design/
 //! v0.3-course-calendar.md §7.2). An outline may have a list of deadlines, labs or quizzes beside
 //! it, whose weeks have numbers and days too. The first and the last class come from the schedule
-//! alone. Which list that is, its shape decides: how many weeks it has and how its rows look, not
-//! what they are about, because no list of words knows every "Poster" and "Case study".
+//! alone. What a list is called says first which one that is, where another one may be it. Then its
+//! shape decides, how many weeks it has and how its rows look, because no list of words knows every
+//! "Poster" and "Case study".
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
@@ -151,6 +152,8 @@ pub(super) struct Said<'a> {
     pub weekdays: &'a [Weekday],
     /// The days of the first and the last class.
     pub stated: [Option<NaiveDate>; 2],
+    /// The days on which exams begin.
+    pub exams: &'a [NaiveDate],
     pub marks: &'a [WeekMark],
 }
 
@@ -240,10 +243,10 @@ impl<'a> List<'a> {
         self.place().is_some_and(RowPlace::is_side_form)
     }
 
-    /// Whether its days are the class's days of the week, but for a few.
+    /// Whether its days are the class's days of the week, but for a few, or the text names none.
     fn is_on(&self, weekdays: &[Weekday]) -> bool {
         let others = |day: &NaiveDate| !weekdays.contains(&day.weekday());
-        self.days().filter(others).count() * 4 <= self.days().count()
+        weekdays.is_empty() || self.days().filter(others).count() * 4 <= self.days().count()
     }
 
     /// Whether most of its rows begin with the same word beside their number and day: "Poster 1"
@@ -274,9 +277,18 @@ impl<'a> List<'a> {
         places.min_by_key(|place| place.line)?.above.as_deref()
     }
 
+    fn title(&self) -> Option<&'a str> {
+        self.above().filter(|line| wording::is_title(line))
+    }
+
+    /// Whether it has a name that says more than that these are the classes: "Guest speakers".
+    fn has_name_of_its_own(&self) -> bool {
+        self.is_called(|name| !name.is_empty() && !wording::names_only_classes(name))
+    }
+
     /// Whether its title or its headings are so.
     fn is_called(&self, names: impl Fn(&str) -> bool) -> bool {
-        let title = self.above().filter(|line| wording::is_title(line));
+        let title = self.title();
         let headings = self.place().and_then(RowPlace::headings);
         title.is_some_and(&names)
             || headings.is_some_and(|headings| names(&wording::own_headings(headings)))
@@ -389,14 +401,38 @@ impl<'a> List<'a> {
                 |line: &str| wording::names_something_else(line) || wording::names_readings(line);
             !list.above().is_some_and(says) && !list.has_items() && is_named(list)
         };
+        // The second one's title says no more than the first one's and the weekday. (The last cell
+        // of the first table is none.)
+        let line = |list: &List<'_>| list.place().map(|place| place.line);
+        let (first, second) = match line(self) <= line(other) {
+            true => (self, other),
+            false => (other, self),
+        };
+        let end = first.rows[first.rows.len() - 1].evidence.words();
+        let title = second.title().unwrap_or_default();
+        let name = wording::without_weekdays(title);
+        let is_same = end.trim_end().ends_with(title)
+            || name == wording::without_weekdays(first.title().unwrap_or_default());
         places.is_some_and(|(own, its)| own.has_columns_of(its, days))
             && own.intersection(&its).count() * 4 >= own.len().max(its.len()) * 3
             && self
                 .weekday()
                 .zip(other.weekday())
                 .is_some_and(|(a, b)| a != b)
+            && (name.is_empty() || is_same)
+            && !self.has_topics_of(other)
             && is_class(self)
             && is_class(other)
+    }
+
+    /// Whether most weeks of both have the same words: two groups' lists.
+    fn has_topics_of(&self, other: &List<'_>) -> bool {
+        let of = |list: &List<'_>| -> BTreeSet<(u32, Option<String>)> {
+            let rows = list.rows.iter();
+            rows.map(|row| (row.week, own_words(row))).collect()
+        };
+        let (own, its) = (of(self), of(other));
+        own.intersection(&its).count() * 2 >= own.len().min(its.len())
     }
 
     /// Whether the list, whose days are after or before the others', is part of the schedule with
@@ -467,6 +503,14 @@ fn names_something_else(row: &ValidWeek) -> bool {
     let words = own_words(row).unwrap_or_default();
     let start: Vec<&str> = words.split_whitespace().take(2).collect();
     wording::names_something_else(&start.join(" "))
+}
+
+/// Whether a row may have a class by its own words: nothing is only due in it, and it is no day
+/// off.
+fn may_have_class(row: &ValidWeek) -> bool {
+    row.work == Work::No
+        && row.kind != WeekKind::Break
+        && !wording::says_day_off(&row.evidence.words())
 }
 
 /// The series in which a row is an item: of its name, and of those with the name that say they are
@@ -615,7 +659,7 @@ pub(super) fn beside(rows: &[&ValidWeek], said: &Said<'_>) -> (Vec<bool>, Unclea
     });
     // What a list is called goes before its length, where another one may be the schedule; and
     // what the text says of the classes before both.
-    let is_on = |list: &List<'_>| weekdays.is_empty() || list.is_on(weekdays);
+    let is_on = |list: &List<'_>| list.is_on(weekdays);
     let may_be = |list: &&&List<'_>| {
         list.weeks() >= MIN_WEEKS
             && list.has_classes()
@@ -642,7 +686,10 @@ pub(super) fn beside(rows: &[&ValidWeek], said: &Said<'_>) -> (Vec<bool>, Unclea
     if dated.first().is_none_or(|list| list.weeks() < MIN_WEEKS) {
         let small = aside.iter().flat_map(|list| &list.at);
         small.for_each(|at| beside[*at] = true);
-        return (beside, Unclear::default());
+        // (The short ones are the schedule together.)
+        let mut unclear = Unclear::default();
+        look_outside(rows, said, &dated, aside, &[], &mut beside, &mut unclear);
+        return (beside, unclear);
     }
     // What the text says of the classes goes before what a list looks like.
     let is_stated = |list: &List<'_>| {
@@ -722,51 +769,15 @@ pub(super) fn beside(rows: &[&ValidWeek], said: &Said<'_>) -> (Vec<bool>, Unclea
     for at in aside.iter().flat_map(|list| &list.at) {
         beside[*at] = true;
     }
-    // A list that was set aside may still have the first or the last class.
-    let mut series: HashMap<String, BTreeSet<u32>> = HashMap::new();
-    for (name, number) in aside
-        .iter()
-        .flat_map(|list| &list.rows)
-        .flat_map(|row| items(row))
-    {
-        series.entry(name).or_default().insert(number);
-    }
-    let may_be = |list: &&List<'_>| is_on(list) && !list.is_no_class(&series);
-    let sides: Vec<&List<'_>> = aside.into_iter().filter(may_be).collect();
-    let marks = said.marks.iter().filter(|mark| {
-        let words = mark.evidence.words();
-        let is_row = |row: &&ValidWeek| row.week == mark.week && own_day(row) == Some(mark.on);
-        !rows.iter().any(is_row)
-            && !wording::is_about_work(&words)
-            && !wording::mentions_break(&words)
-    });
-    let marks: Vec<&WeekMark> = marks.collect();
-    for (at, half) in halves(&schedule).iter().enumerate() {
-        for list in sides.iter().chain(&open) {
-            let days = || list.days().filter(|day| half.has(*day));
-            let Some((first, last)) = days().min().zip(days().max()) else {
-                continue;
-            };
-            let in_half = |row: &ValidWeek| own_day(row).is_some_and(|day| half.has(day));
-            let is_long = list.weeks_where(in_half) >= MIN_WEEKS;
-            unclear.first[at] |= first < half.first || is_long && first != half.first;
-            let is_other = last > half.last || is_long && last != half.last;
-            unclear.last |= half.until.is_none() && is_other;
-        }
-        for mark in marks.iter().filter(|mark| half.has(mark.on)) {
-            unclear.first[at] |= mark.week < half.weeks.0 && mark.on < half.first;
-            let is_after = mark.week > half.weeks.1 && mark.on > half.last;
-            unclear.last |= half.until.is_none() && is_after;
-        }
-        // What the text calls the last class isn't, if a row after it may be one.
-        let [first, last] = said.stated.map(|day| day.filter(|day| half.has(*day)));
-        for (row, at) in sides.iter().flat_map(|list| list.rows.iter().zip(&list.at)) {
-            let day = own_day(row).filter(|day| half.has(*day));
-            beside[*at] &= !day.is_some_and(|day| {
-                first.is_some_and(|first| day < first) || last.is_some_and(|last| last < day)
-            });
-        }
-    }
+    look_outside(
+        rows,
+        said,
+        &schedule,
+        aside,
+        &open,
+        &mut beside,
+        &mut unclear,
+    );
     // A schedule without any dates, and a short list of something with some.
     let numbers = schedule.iter().flat_map(|list| &list.rows);
     let numbers: BTreeSet<u32> = numbers.map(|row| row.week).collect();
@@ -780,6 +791,94 @@ const BOTH: Unclear = Unclear {
     first: [true; 2],
     last: true,
 };
+
+/// Whether the first or the last class may stand outside the schedule: in a list that was set
+/// aside, in one that may be the schedule as well (`open`), or in a line. What may be one is no
+/// longer `beside`, where the text names another day as the first or the last.
+fn look_outside(
+    rows: &[&ValidWeek],
+    said: &Said<'_>,
+    schedule: &[&List<'_>],
+    aside: Vec<&List<'_>>,
+    open: &[&List<'_>],
+    beside: &mut [bool],
+    unclear: &mut Unclear,
+) {
+    let is_on = |list: &List<'_>| list.is_on(said.weekdays);
+    let mut series: HashMap<String, BTreeSet<u32>> = HashMap::new();
+    for (name, number) in aside
+        .iter()
+        .flat_map(|list| &list.rows)
+        .flat_map(|row| items(row))
+    {
+        series.entry(name).or_default().insert(number);
+    }
+    let weeks_of = |lists: &[&List<'_>]| {
+        let rows = lists.iter().flat_map(|list| &list.rows);
+        let weeks: BTreeSet<_> = rows.map(|row| (row.run, row.week)).collect();
+        weeks.len()
+    };
+    // A name or a look says too little of a list that is longer than the schedule, where that has
+    // a name of its own ("Guest speakers"), or the longer list is called the classes.
+    let has_name = schedule
+        .first()
+        .is_some_and(|list| list.has_name_of_its_own());
+    let is_longer = |list: &List<'_>| {
+        weeks_of(&[list]) > weeks_of(schedule)
+            && (has_name || list.title().is_some_and(wording::names_only_classes))
+    };
+    // A few rows on another day of the week may be a class that was moved.
+    let may_be = |list: &&List<'_>| {
+        (is_on(list) || list.weeks() < MIN_WEEKS) && (!list.is_no_class(&series) || is_longer(list))
+    };
+    let sides: Vec<&List<'_>> = aside.into_iter().filter(may_be).collect();
+    let marks = said.marks.iter().filter(|mark| {
+        let words = mark.evidence.words();
+        let is_row = |row: &&ValidWeek| row.week == mark.week && own_day(row) == Some(mark.on);
+        !rows.iter().any(is_row)
+            && (!wording::is_about_work(&words) || forms::prepares_for_exam(&words))
+            && !wording::says_day_off(&words)
+    });
+    let marks: Vec<&WeekMark> = marks.collect();
+    for (at, half) in halves(schedule).iter().enumerate() {
+        for list in sides.iter().chain(open) {
+            let is_exam_time = |day: NaiveDate| {
+                let mut exams = said.exams.iter();
+                exams.any(|from| half.last < *from && *from <= day)
+            };
+            let may_be = |row: &&&ValidWeek| {
+                is_on(list) || may_have_class(row) && !own_day(row).is_some_and(is_exam_time)
+            };
+            let days = || {
+                let rows = list.rows.iter().filter(may_be);
+                rows.filter_map(|row| own_day(row).filter(|day| half.has(*day)))
+            };
+            let Some((first, last)) = days().min().zip(days().max()) else {
+                continue;
+            };
+            let in_half = |row: &ValidWeek| own_day(row).is_some_and(|day| half.has(day));
+            let is_long = list.weeks_where(in_half) >= MIN_WEEKS;
+            unclear.first[at] |=
+                is_on(list) && (first < half.first || is_long && first != half.first);
+            let is_other = last > half.last || is_long && last != half.last;
+            unclear.last |= half.until.is_none() && is_other;
+        }
+        for mark in marks.iter().filter(|mark| half.has(mark.on)) {
+            unclear.first[at] |= mark.week < half.weeks.0 && mark.on < half.first;
+            let is_after = mark.week > half.weeks.1 && mark.on > half.last;
+            unclear.last |= half.until.is_none() && is_after;
+        }
+        // What the text calls the last class isn't, if a row after it may be one.
+        let [first, last] = said.stated.map(|day| day.filter(|day| half.has(*day)));
+        let sides = sides.iter().filter(|list| is_on(list));
+        for (row, at) in sides.flat_map(|list| list.rows.iter().zip(&list.at)) {
+            let day = own_day(row).filter(|day| half.has(*day));
+            beside[*at] &= !day.is_some_and(|day| {
+                first.is_some_and(|first| day < first) || last.is_some_and(|last| last < day)
+            });
+        }
+    }
+}
 
 /// A half of a full year, or the whole term: its first and last day in the schedule, the weeks
 /// of these, and from and until when a day belongs to it.

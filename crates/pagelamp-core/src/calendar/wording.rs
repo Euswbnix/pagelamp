@@ -1032,6 +1032,11 @@ pub(super) fn mentions_break(text: &str) -> bool {
     BREAK_WORD.is_match(&own) || break_phrase(&own).is_some()
 }
 
+/// Whether words say that a day has no class, or name a break of a week: not "break statements".
+pub(super) fn says_day_off(words: &str) -> bool {
+    says_no_classes(words, None) || break_week(words).is_some()
+}
+
 /// The name of a break that takes a whole week.
 pub(super) fn break_week(text: &str) -> Option<&str> {
     let name = week_names(text).into_iter().next()?;
@@ -1552,6 +1557,32 @@ pub(super) fn is_weekday(heading: &str) -> bool {
     static DAY: LazyLock<Regex> =
         LazyLock::new(|| regex(&format!(r"(?i)^\W*{}s?\W*$", super::forms::WEEKDAY)));
     DAY.is_match(heading)
+}
+
+/// Whether a title or the headings of a table say no more than that these are the classes: "Course
+/// schedule", "Lecture topics".
+pub(super) fn names_only_classes(words: &str) -> bool {
+    static KNOWN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            concat!(
+                r"(?i){names}|(?-u:\b)(?:courses?|weekly|weeks?|tentative|detailed|details|schedules?|calendar|outline|programme?|plan|overview|chapters?",
+                r"|and|of|the|for|calendrier|semaines?|du|des|de|par|kurs|semester|termine?|[üu]bersicht|und|der|notes?)(?-u:\b)|[讲講章程表安排教學学进進度周週]",
+            ),
+            names = CLASS_NAMES
+        ))
+    });
+    let rest = KNOWN.replace_all(words, " ");
+    !TOPIC.replace_all(&rest, " ").contains(char::is_alphabetic)
+}
+
+/// The letters and digits of a title, without a day of the week: "Thursday lectures" is "lectures".
+pub(super) fn without_weekdays(title: &str) -> String {
+    static DAY: LazyLock<Regex> =
+        LazyLock::new(|| regex(&format!(r"(?i)(?-u:\b){}s?(?-u:\b)", super::forms::WEEKDAY)));
+    let rest = DAY.replace_all(title, " ").to_lowercase();
+    let words = rest.split(|c: char| !c.is_alphanumeric());
+    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+    words.join(" ")
 }
 
 /// Whether a row with a day names only what isn't the class: "8 | Oct 30 | Essay 1 due", "Lab 5

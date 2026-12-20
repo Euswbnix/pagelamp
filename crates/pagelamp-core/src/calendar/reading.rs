@@ -295,9 +295,14 @@ impl ReadingInputs {
         let mut validated = validated.clone();
         let rows: Vec<&ValidWeek> = checks.rows.iter().chain(&validated.weeks).collect();
         let stated = [false, true].map(|last| checks.facts.stated_class(last));
+        let exams = checks.stated.iter().chain(&validated.dates);
+        let exams =
+            exams.filter(|d| matches!(d.kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam));
+        let exams: Vec<NaiveDate> = exams.map(|d| d.date).collect();
         let said = lists::Said {
             weekdays: &checks.facts.weekdays,
             stated,
+            exams: &exams,
             marks: &checks.facts.marks,
         };
         let (beside, unclear) = lists::beside(&rows, &said);

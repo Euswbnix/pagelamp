@@ -547,7 +547,7 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
 fn is_about_an_exam(after: &str) -> bool {
     static ABOUT_IT: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)^[\s*_,:;.(（–—-]*(?:[\p{L}-]+\s+){0,2}(?:reviews?|revision|study|office\s+hours?|q\s*(?:&|and)\s*a|questions\s+(?:and|&)\s+answers)(?-u:\b)",
+            r"(?i)^[\s*_,:;.(（–—-]*(?:[\p{L}-]+\s+){0,2}(?:reviews?|revision|study\s+(?:sessions?|groups?|hours?|days?)|office\s+hours?|q\s*(?:&|and)\s*a|questions\s+(?:and|&)\s+answers)(?-u:\b)",
         )
     });
     ABOUT_IT.is_match(after)
@@ -587,6 +587,7 @@ pub(super) fn is_exams_day(text: &str, name: &Range<usize>, date: &Range<usize>)
     // (The sentence ends with the next full stop: "… Final exam. The time is TBA.")
     let after = &text[name.end..];
     let after = &after[..after.find(". ").unwrap_or(after.len())];
+    let after = &after.to_lowercase().replace("not cumulative", "");
     between.is_some_and(|between| BETWEEN.is_match(between) && !NO_ROOM.is_match(between))
         && LABEL.is_match(&text[..date.start])
         && ENDS.is_match(after)
@@ -1190,6 +1191,16 @@ pub(super) fn days_off(
 /// Tests that are held, not work that is handed in.
 const TEST: &str = r"(?:quiz(?:zes)?|tests?|mid-?\s?terms?|exams?|examinations?|examens?|intra|partiels?|contr[ôo]les?|klausur|pr[üu]fung)";
 const TEST_ZH: &str = "测验|測驗|小测|小測|考试|考試|期中";
+
+/// "We review for the final exam": a class about a test, unless something is due.
+pub(super) fn prepares_for_exam(words: &str) -> bool {
+    static PREPARES: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            r"(?i)(?-u:\b)(?:review|revis|prepar|practi[cs])\w*\s+(?:\p{{L}}+\s+){{0,4}}{TEST}(?-u:\b)"
+        ))
+    });
+    PREPARES.is_match(words) && !says_due(words)
+}
 
 /// Work that is due, and what else isn't a class on its day.
 static HANDED_IN: LazyLock<Regex> = LazyLock::new(|| {
