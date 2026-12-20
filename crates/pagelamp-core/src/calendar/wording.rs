@@ -506,6 +506,30 @@ pub(super) fn title_at<'a>(lines: &[&'a str], at: usize) -> Option<&'a str> {
     (title.chars().count() <= MAX_TITLE_CHARS && !title.ends_with(['.', '。'])).then_some(title)
 }
 
+/// The line right above a list, or above its headings, by the text before its first row: its
+/// title, or the end of what stands before it.
+pub(super) fn line_above(before: &str) -> Option<&str> {
+    let lines: Vec<&str> = before.lines().collect();
+    let filled = |lines: &[&str]| lines.iter().rposition(|line| !line.trim().is_empty());
+    let last = filled(&lines)?;
+    let is_row = |line: &str| line.contains(['|', '\t']) || row_number(line, None).is_some();
+    let heads = |at: &usize| {
+        let cells = headings_at(&lines, *at).map_or(0, |cells| cells.len());
+        let rows = lines[*at..=last].iter().filter(|l| !l.trim().is_empty());
+        cells > 0 && (rows.clone().count() == 1 || rows.count() == cells)
+    };
+    let mut near = (last.saturating_sub(MAX_HEADER_CELLS)..=last).rev();
+    let above = &lines[..near.find(heads).unwrap_or(last + 1)];
+    let line = above[filled(above)?].trim();
+    let is_line = line.chars().count() <= MAX_HEADER_CHARS && !is_row(line);
+    (is_line && dates_in(line, None).is_empty()).then_some(line)
+}
+
+/// Whether a line above a list is its title, and no sentence.
+pub(super) fn is_title(line: &str) -> bool {
+    line.chars().count() <= MAX_TITLE_CHARS && !line.ends_with(['.', '。', ';', ','])
+}
+
 /// The headings that start at the line `at`, if any do.
 pub(super) fn headings_at(lines: &[&str], at: usize) -> Option<Vec<String>> {
     let line = lines[at];
@@ -632,15 +656,23 @@ static TOPIC: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+/// What a class, or the part of a course that one is about, is called.
+const CLASS_NAMES: &str = r"(?-u:\b)(?:class(?:es)?|lectures?|sessions?|meetings?|seminars?|units?|modules?|months?|days?|cours|s[ée]ances?|unit[ée]s?|mois|jours?|vorlesung(?:en)?|sitzung(?:en)?|einheit(?:en)?|monat|tag)(?-u:\b)|[课課]|单元|單元|月";
+
+/// Whether words name a class or a part of the course: "Lecture 5", "Chapitre 2".
+pub(super) fn names_class(words: &str) -> bool {
+    static CLASS: LazyLock<Regex> = LazyLock::new(|| {
+        let more = r"(?-u:\b)(?:chapters?|s[ée]minaires?|chapitres?|kapitel)(?-u:\b)|[讲講章]";
+        regex(&format!("(?i){CLASS_NAMES}|{more}"))
+    });
+    CLASS.is_match(words) || TOPIC.is_match(words)
+}
+
 /// Whether a table may list something else than classes: a column before the one of the weeks'
 /// numbers has a heading that isn't known ("Component | Week | Date"), and none says that the rows
 /// are classes or what they are about.
 pub(super) fn may_list_work(headings: &[String]) -> bool {
-    static CLASS: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)(?-u:\b)(?:class(?:es)?|lectures?|sessions?|meetings?|seminars?|units?|modules?|months?|days?|cours|s[ée]ances?|unit[ée]s?|mois|jours?|vorlesung(?:en)?|sitzung(?:en)?|einheit(?:en)?|monat|tag)(?-u:\b)|[课課]|单元|單元|月",
-        )
-    });
+    static CLASS: LazyLock<Regex> = LazyLock::new(|| regex(&format!("(?i){CLASS_NAMES}")));
     let Some(week @ 1..) = week_column(headings) else {
         return false;
     };
@@ -686,7 +718,7 @@ pub(super) fn is_before_number(row: &str, mention: &DateMention) -> bool {
         LazyLock::new(|| regex(r"^\s*(?:#{1,6}\s+|[-*+•·]\s+)?(?:\*\*|__)?\s*$"));
     static WEEK: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)^(?:\*\*|__)?[\s(（\[,:·–—-]{1,3}(?:(?:week|wk|semaine|woche)\s*\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])",
+            r"(?i)^\.?(?:\*\*|__)?[\s|(（\[,:·–—-]{1,3}(?:(?:week|wk|semaine|woche)\s*\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])",
         )
     });
     OPENING.is_match(&row[..mention.range.start]) && WEEK.is_match(&row[mention.range.end..])
@@ -1490,6 +1522,94 @@ fn without_dates(mut text: String, order: Option<NumericOrder>) -> String {
     text
 }
 
+/// Whether the title, the headings or the rows of a list name something beside the classes:
+/// "Labs", "Tutorial sessions", "Due date; Assessment", "Quiz 3". Not "Lectures and labs".
+pub(super) fn names_something_else(words: &str) -> bool {
+    const OTHER: &str = concat!(
+        r"(?-u:\b)(?:discussions?|assessments?|grading|rehearsals?|performances?|clinicals?|clinical\s+(?:days?|placements?|rotations?)|field\s*(?:trips?|work|days?)|excursions?|practic(?:um|a|als?)",
+        r"|r[ée]p[ée]titions?|repr[ée]sentations?|sorties?|proben?|auff[üu]hrung(?:en)?|exkursion(?:en)?|praktik(?:um|a))(?-u:\b)|排[练練]|演出|[临臨]床|考察|[实實見见][习習]",
+    );
+    // "Tutorial sessions", "Quiz schedule".
+    static OWN_NAME: LazyLock<Regex> = LazyLock::new(|| {
+        let work = r"(?-u:\b)(?:assignments?|quiz(?:zes)?|exams?|tests?)";
+        let more = "(?:sessions?|class(?:es)?|meetings?|days?|schedule)";
+        regex(&format!(
+            r"(?i)(?:{BESIDE}|{OTHER}|{work})\s+{more}(?-u:\b)"
+        ))
+    });
+    static OTHERS: LazyLock<Regex> = LazyLock::new(|| regex(&format!("(?i){OTHER}")));
+    static SCHEDULE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)(?-u:\b)(?:schedule|calendar|outline|programme?|plan)(?-u:\b)")
+    });
+    let words = SECTION.replace_all(words, " ");
+    let rest = OWN_NAME.replace_all(&words, "\u{1}");
+    (rest.contains('\u{1}') || names_other(&words) || OTHERS.is_match(&words))
+        && !names_class(&rest)
+        && !SCHEDULE.is_match(&rest)
+}
+
+/// Whether the same words name readings: "Reading list".
+pub(super) fn names_readings(words: &str) -> bool {
+    static READINGS: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:readings?|lekt[üu]ren?)(?-u:\b)|[阅閱][读讀]"));
+    READINGS.is_match(words) && !names_class(words)
+}
+
+/// Whether words name one of several groups that each have the class: "Section A", "Gruppe 1".
+pub(super) fn names_section(words: &str) -> bool {
+    SECTION.is_match(words)
+}
+
+static SECTION: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:sections?|groups?|gruppen?|groupes?)\s+(?:[a-z]|\d{1,3}|[ivx]+)(?-u:\b)|[A-Z一二三四1-4]\s*[组組班]",
+    )
+});
+
+/// What the headings of a table say of its rows: not the weeks' numbers and the days.
+pub(super) fn own_headings(headings: &[String]) -> String {
+    let is_days = |cell: &String| WEEK_COLUMN.is_match(cell) || DAYS_COLUMN.is_match(cell);
+    let own = headings.iter().filter(|cell| !is_days(cell));
+    own.map(String::as_str).collect::<Vec<_>>().join("; ")
+}
+
+/// Whether a heading is a month ("September"), or a weekday.
+pub(super) fn is_month(heading: &str) -> bool {
+    dates_in(&format!("{heading} 2"), None).len() == 1
+}
+
+pub(super) fn is_weekday(heading: &str) -> bool {
+    static DAY: LazyLock<Regex> =
+        LazyLock::new(|| regex(&format!(r"(?i)^\W*{}s?\W*$", super::forms::WEEKDAY)));
+    DAY.is_match(heading)
+}
+
+/// Whether a title or the headings of a table say no more than that these are the classes: "Course
+/// schedule", "Lecture topics".
+pub(super) fn names_only_classes(words: &str) -> bool {
+    static KNOWN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            concat!(
+                r"(?i){names}|(?-u:\b)(?:courses?|weekly|weeks?|tentative|detailed|details|schedules?|calendar|outline|programme?|plan|overview|chapters?",
+                r"|and|of|the|for|calendrier|semaines?|du|des|de|par|kurs|semester|termine?|[üu]bersicht|und|der|notes?)(?-u:\b)|[讲講章程表安排教學学进進度周週]",
+            ),
+            names = CLASS_NAMES
+        ))
+    });
+    let rest = KNOWN.replace_all(words, " ");
+    !TOPIC.replace_all(&rest, " ").contains(char::is_alphabetic)
+}
+
+/// The letters and digits of a title, without a day of the week: "Thursday lectures" is "lectures".
+pub(super) fn without_weekdays(title: &str) -> String {
+    static DAY: LazyLock<Regex> =
+        LazyLock::new(|| regex(&format!(r"(?i)(?-u:\b){}s?(?-u:\b)", super::forms::WEEKDAY)));
+    let rest = DAY.replace_all(title, " ").to_lowercase();
+    let words = rest.split(|c: char| !c.is_alphanumeric());
+    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+    words.join(" ")
+}
+
 /// Whether a row with a day names only what isn't the class: "8 | Oct 30 | Essay 1 due", "Lab 5
 /// (October 29): Titration", and not "8 | Oct 29 | Mammals (essay 1 due)".
 pub(super) fn is_beside_classes(row: &str, order: Option<NumericOrder>) -> bool {
@@ -2137,6 +2257,8 @@ mod tests {
                 &[(1, 8)],
             ),
             ("**Sept 8** – Week 1 – Maps", None, &[(9, 8)]),
+            ("9 Sept. (Week 1): Maps", None, &[(9, 9)]),
+            ("9 Sept. | Week 1 | Maps", None, &[(9, 9)]),
             ("9月21日（第3周）：测验", None, &[(9, 21)]),
             ("Quiz on January 11 (week 1)", None, &[]),
             ("January 11: quiz (week 1)", None, &[]),
