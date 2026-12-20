@@ -476,6 +476,13 @@ mod tests {
                 let text = format!("{heading}{}", text.trim_start());
                 assert_eq!(ends(&text), ["09-08", "11-24 or 11-26"], "{text}");
             }
+            // Beside a schedule with a column for its weeks it lists something else.
+            let list = "Event\tDate\nWeek 12: Peer review\tNov 24\nOpen studio\tNov 27\n";
+            for text in tables(&HEADING, &rows) {
+                for text in [format!("{text}\n{list}"), format!("{list}\n{text}")] {
+                    assert_eq!(ends(&text), ["09-08", sure], "{text}");
+                }
+            }
         }
     }
 
