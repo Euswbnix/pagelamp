@@ -124,8 +124,9 @@ pub struct CalendarChecks {
     /// materials say otherwise.
     pub school_weeks_known: bool,
     /// The announcements that were there and had no place among those read (§7.1): what one of
-    /// them says isn't new when it gets a place after the answer. Empty in a row that was stored
-    /// without it.
+    /// them says isn't new when it gets a place after the answer. Also any other material that had
+    /// none and gave a date in force which the proposal keeps. Those that gave one are in the
+    /// manifest too (`CalendarRow::read_for_it`). Empty in a row that was stored without it.
     pub passed_over: Vec<ManifestEntry>,
     /// Today's week and phase once accepted, and what accepting changes, as computed when the
     /// proposal was made.
@@ -200,6 +201,18 @@ impl CalendarRow {
     /// (`Store::withdraw_scan_proposal`).
     pub fn is_withdrawn(&self) -> bool {
         self.fingerprint == WITHDRAWN_FINGERPRINT
+    }
+
+    /// The materials that were read for it. Its manifest also has those that only gave a date in
+    /// force which it keeps: they had no place (`CalendarChecks::passed_over`).
+    pub fn read_for_it(&self) -> impl Iterator<Item = &ManifestEntry> {
+        let had_no_place = |entry: &&ManifestEntry| {
+            let mut others = self.checks.passed_over.iter();
+            others.any(|other| other.material_id == entry.material_id)
+        };
+        self.manifest
+            .iter()
+            .filter(move |entry| !had_no_place(entry))
     }
 
     /// Whether accepting a proposal of the same dates settles something about this calendar in
@@ -373,6 +386,8 @@ pub struct Staleness {
     /// Titles of those a quote is gone from; of a material that is gone, the title it was quoted
     /// with.
     pub lost_quotes_in: Vec<String>,
+    /// The ids of those that are gone or say something else now.
+    pub lost_words_of: Vec<String>,
 }
 
 impl Store {
@@ -478,6 +493,7 @@ impl Store {
                     None => Some(first.title.clone()),
                 };
                 staleness.lost_quotes_in.extend(title);
+                staleness.lost_words_of.push(entry.material_id.clone());
             }
         }
         Ok(staleness)

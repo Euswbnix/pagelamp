@@ -386,6 +386,9 @@ export type ChangeCode =
   | "break_added"
   | "break_removed"
   | "exams_end_moved"
+  | "exams_removed"
+  | "final_exam_moved"
+  | "final_exam_removed"
   | "week_today_changes"
   | "phase_changes";
 /**

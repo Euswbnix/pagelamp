@@ -68,9 +68,10 @@ On the branch for v0.3.0-alpha.3; in no release yet.
   course"), may have the first or the last class, also where the last class is on another day of the
   week ("Final session: Week 13 (Dec 3)"). A schedule with a table for each month or each part is
   read as one, and so are two tables for the class's two days. "Cells; no seminar" is no day off. A
-  week that becomes "Cancelled, instructor away" is noticed. Where it can't be sure it proposes
-  nothing, or lists what to compare. "Dec 14, 2 pm: Final exam" gives the exam's day, not so "Dec
-  14: Final exam, study session", and an exam weeks before the last class is listed.
+  week that becomes "Cancelled, instructor away", "Cancelled: tutorial, lecture" or "Mammals
+  cancelled" is noticed, and one with "Cancelled: quiz 2" is left as it is. Where it can't be sure
+  it proposes nothing, or lists what to compare. "Dec 14, 2 pm: Final exam" gives the exam's day,
+  not so "Dec 14: Final exam, study session", and an exam weeks before the last class is listed.
 - A table in a Word file or on a course page is stored with a line for each row, so the search, the
   notes and the AI features see which words belong together. What PageLamp has already read stays as
   it is until it changes.
@@ -78,11 +79,21 @@ On the branch for v0.3.0-alpha.3; in no release yet.
   "The last class is on December 4", posted in the second week, was never read. An announcement that
   your dates or a waiting proposal quote now stays among those that are read, so newer ones no
   longer bring up dates again that you have answered. Up to four announcements are read (it was
-  two), beside the other materials and not in place of one. And of outlines whose titles name an
-  earlier year, at most the latest two are read before other materials: four old ones could take all
-  the places of this year's. Beside this year's outline, an old one is left out by its file's name
-  too ("Syllabus_F25.pdf"), not only by "Fall 2025" in its title or above its text. A number that
-  may be something else, such as "HIST 2025" or "Sections 24-25", doesn't count as a year.
+  two), beside the other materials and not in place of one: first the newest that gives a first or a
+  last class, then the newest with a reading week, the newest with an exam and so on. So a course
+  that you add in the middle of a term gets them too, and so does the second half of a course that
+  runs for a whole school year. An announcement that you take out makes room for another one. When a
+  teacher goes back to an earlier day, a sync asks again, also if it is in the same words as before.
+  And of outlines whose titles name an earlier year, at most the latest two are read before other
+  materials: four old ones could take all the places of this year's. Beside this year's outline, an
+  old one is left out by its file's name too ("Syllabus_F25.pdf"), not only by "Fall 2025" in its
+  title or above its text. A number that may be something else, such as "HIST 2025" or "Sections
+  24-25", doesn't count as a year.
+- A card with new dates for a course keeps the days off, the reading week and the exams of your
+  dates while the announcement that gave them is still in the course. Newer announcements could take
+  its place, and accepting a card about the last class then also took the exam away. A newer
+  announcement still moves them. When a card takes an exam away or moves it, *What changes* says so,
+  as it did for a reading week.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
