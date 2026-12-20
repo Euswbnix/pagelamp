@@ -2292,6 +2292,77 @@ mod tests {
         }
     }
 
+    /// In one wide cell, a break has its own days: the date below it is the next row's.
+    #[test]
+    fn a_break_with_its_days_takes_no_date_from_the_next_cell() {
+        let own = claim(ClaimKind::Break, "10-26 to 10-30");
+        for wide in [
+            "26–30 oct. : Semaine de lecture (aucun cours)",
+            "October 26–30: Reading week (no lectures or labs)",
+            "Fall Reading Week, October 26 to October 30, no classes",
+            "Welcome to the second half. Oct 26–30: Reading week",
+            "10/26 – 10/30: Reading week (no lectures or labs)",
+        ] {
+            for below in ["2 nov.", "Monday, November 2", "Nov 2 – Nov 6", "11/2"] {
+                let body = format!("{wide}\n{below}\n8\nBirds");
+                assert_eq!(claims_in(&body), std::slice::from_ref(&own), "{body}");
+            }
+        }
+        // (The order of day and month is known from elsewhere.)
+        let numeric = "10/5 – 10/9: Fall reading week (no lectures or labs)\n10/12\n8\nBirds\n\n\
+                       First class: 9/15\nLast class: 11/30";
+        let expected = [
+            claim(ClaimKind::Break, "10-05 to 10-09"),
+            claim(ClaimKind::FirstClass, "09-15"),
+            claim(ClaimKind::LastClass, "11-30"),
+        ];
+        assert_eq!(claims_in(numeric), expected);
+        // A line that the page cut goes on: after a word that asks for more, where the break has no
+        // days yet, with more than a date below, and where the line is about something else.
+        for (cut, expected) in [
+            (
+                "No classes in reading week, October 26–30, and on\nNovember 11 to November 13.",
+                vec![own.clone(), claim(ClaimKind::Break, "11-11 to 11-13")],
+            ),
+            (
+                "The fall reading week (no lectures, no tutorials, no labs, no classes) is\n\
+                 October 26–30",
+                vec![own.clone()],
+            ),
+            (
+                "No classes: fall reading week October 26–30, winter break\n\
+                 December 14 to January 4 (no labs)",
+                vec![own.clone(), claim(ClaimKind::Break, "12-14 to 01-04")],
+            ),
+            (
+                "Classes run every Tuesday from September 8, and the last class is held\nDecember 1",
+                vec![claim(ClaimKind::LastClass, "12-01")],
+            ),
+        ] {
+            assert_eq!(claims_in(cut), expected, "{cut}");
+        }
+        let row = |days: &str, week: u32, topic: &str| {
+            format!("<tr><td>{days}</td><td>{week}</td><td>{topic}</td></tr>")
+        };
+        let segments = pagelamp_extract::extract_html(&format!(
+            "<p>Fall 2026. First class: September 7. Last class: November 30.</p>\
+             <table><tr><th>Date</th><th>Semaine</th><th>Sujet</th></tr>\
+             {}{}<tr><td colspan=\"3\">26–30 oct. : Semaine de lecture (aucun cours)</td></tr>{}</table>",
+            row("12 oct.", 6, "Villes"),
+            row("19 oct.", 7, "Moulins"),
+            row("2 nov.", 8, "Puits"),
+        ));
+        let parts = segments.into_iter().map(|s| TextPart {
+            locator: s.locator,
+            text: s.text,
+        });
+        let sources = HashMap::from([material("outline", parts.collect())]);
+        let a = calendar_of(&sources, date(2026, 10, 20));
+        let breaks: Vec<_> = a.calendar.breaks.iter().map(|b| b.span).collect();
+        let days: Vec<_> = breaks.iter().map(|span| (span.start, span.end)).collect();
+        assert_eq!(days, [(date(2026, 10, 26), date(2026, 10, 30))]);
+    }
+
     #[test]
     fn text_tables_and_week_tokens_give_rows() {
         let body = "Week  Topic  Date\n1  Demo basics  Sept 8\n2  Sampling  Sept 15\n\

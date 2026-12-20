@@ -181,14 +181,16 @@ fn heads_cells(first: &str, next: &str) -> bool {
         && is_any_date_cell(first)
 }
 
-/// Whether a cell is a date, in whatever order the material writes "13.10.2026".
+/// The orders in which a material may write "13.10.2026".
+const ORDERS: [Option<NumericOrder>; 3] = [
+    None,
+    Some(NumericOrder::MonthFirst),
+    Some(NumericOrder::German),
+];
+
+/// Whether a cell is a date, in whatever order the material writes it.
 fn is_any_date_cell(cell: &str) -> bool {
-    let orders = [
-        None,
-        Some(NumericOrder::MonthFirst),
-        Some(NumericOrder::German),
-    ];
-    orders.iter().any(|order| is_date_cell(cell, *order))
+    ORDERS.iter().any(|order| is_date_cell(cell, *order))
 }
 
 /// The cells of a row of the table with these `headings`: also one a line.
@@ -346,12 +348,30 @@ fn starts_anew(line: &str) -> bool {
     line.trim().is_empty() || MARK.is_match(line) || cells(line).len() > 1
 }
 
+/// Whether the statement in `line` goes on in `next`, the line below it. "October 26–30: Reading
+/// week, no classes" may be one wide cell of a web table: it has its days, and a date alone below
+/// it is the next row's.
+fn goes_on_in(line: &str, next: &str) -> bool {
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?:[,&(/–—-]|(?-u:\b)(?:and|or|on|of|from|to|until|et|ou|le|du|au|und|oder|am|vom|bis)(?-u:\b)|和|及|或)\s*$",
+        )
+    });
+    let has_its_days = || {
+        let own = sentences(line).pop().unwrap_or_default();
+        let mut dates = ORDERS.iter().flat_map(|order| dates_in(own, *order));
+        names_break(own) == Some(true) && dates.next().is_some() && !OPEN.is_match(own)
+    };
+    let next_row = || is_any_date_cell(next.lines().next().unwrap_or_default());
+    runs_on(line) && !starts_anew(next) && !(next_row() && has_its_days())
+}
+
 /// How many of `lines`, from the first one, are one wrapped line of running text; a line that
 /// `starts_row` isn't.
 pub(super) fn wrapped(lines: &[&str], starts_row: impl Fn(&str) -> bool) -> usize {
     let more = lines
         .windows(2)
-        .take_while(|pair| runs_on(pair[0]) && !starts_anew(pair[1]) && !starts_row(pair[1]));
+        .take_while(|pair| goes_on_in(pair[0], pair[1]) && !starts_row(pair[1]));
     1 + more.count()
 }
 
@@ -379,7 +399,7 @@ pub(super) fn statement(before: &str, quote: &str, after: &str) -> String {
         let cut = if c == '\n' {
             let line = before[..index].lines().next_back().unwrap_or_default();
             let next = before[index + 1..].lines().next().unwrap_or(quote);
-            !runs_on(line) || starts_anew(next)
+            !goes_on_in(line, next)
         } else {
             ends_statement(before, index, c)
         };
@@ -396,7 +416,7 @@ pub(super) fn statement(before: &str, quote: &str, after: &str) -> String {
         };
         let cut = if c == '\n' {
             let next = after[index + 1..].lines().next().unwrap_or_default();
-            !runs_on(&whole_line()) || starts_anew(next)
+            !goes_on_in(&whole_line(), next)
         } else {
             ends_statement(after, index, c)
         };
@@ -2057,6 +2077,16 @@ mod tests {
             .iter()
             .map(|m| (m.start.month, m.start.day))
             .collect()
+    }
+
+    /// What a quote is part of ends at a wide cell that names a break and its days.
+    #[test]
+    fn a_date_below_a_break_with_its_days_is_another_statement() {
+        let wide = "26–30 oct. : Semaine de lecture (aucun cours)";
+        assert_eq!(statement("", wide, "\n2 nov.\n8\nPuits"), wide);
+        for quote in ["2 nov.", "2 nov.\nPuits"] {
+            assert_eq!(statement(&format!("{wide}\n"), quote, ""), quote);
+        }
     }
 
     #[test]
