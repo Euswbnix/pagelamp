@@ -432,8 +432,8 @@ fn guests_are_no_schedule_beside_a_longer_list() {
             is_open(&format!("{EXAMS}{title}{rows}\n{nine}"));
         }
         // Where the guests have no heading, the longer list is called the classes.
-        let nine = nine.replace("Speaker", "Topic");
         let nine = nine.trim_start_matches("Guest Speakers\n");
+        let nine = nine.replace("Speaker", "Topic");
         is_open(&format!("{EXAMS}Class Schedule\n{rows}\n{nine}"));
     }
 }
@@ -471,7 +471,13 @@ fn a_last_class_on_another_weekday_is_asked_about() {
         let table = part("2026-09-09", 1..=13, 1);
         read(&format!("{said}{last}{EXAMS}{table}\n{row}\n"))
     };
-    assert_ne!(stated("- Week 13 (Dec 4): Make-up class"), WEDNESDAYS);
+    let moved = "- Week 13 (Dec 4): Make-up class";
+    assert_ne!(stated(moved), WEDNESDAYS);
+    // The stated last class isn't the time of the exams.
+    let table = part("2026-09-09", 1..=13, 1);
+    let no_exams = |row: &str| read(&format!("{said}{last}{table}\n{row}\n"));
+    assert_eq!(no_exams(""), "09-09..12-02");
+    assert_eq!(no_exams(moved), "09-09..12-02 LastClass?");
     for row in [
         "- Week 13 (Dec 4): Essay 2 due",
         "- Week 13 (Dec 4): Grelbin 2 due",
@@ -757,6 +763,18 @@ fn stated_days_choose_the_halves_of_a_year() {
     // Both halves are the course's, and the year of its last class changes nothing.
     let both = scan("Last class: March 31, 2027");
     assert_eq!((both.len(), &both), (2, &scan("Last class: March 31")));
+}
+
+/// Only a year that stands with an end of the course, "Final exam: April 21, 2027", is looked at
+/// from that end: the first class of 2026 isn't the end of an earlier year.
+#[test]
+fn the_year_of_a_first_class_is_its_own() {
+    let table = part("2026-09-09", 1..=12, 2);
+    let found = read(&format!(
+        "Lectures: Wednesdays 10-12\nThe first class is on September 9, 2026. The last class is on \
+         November 25, 2026.\nThe spring half begins on January 13.\n{table}"
+    ));
+    assert!(found.starts_with("09-09..11-25"), "{found}");
 }
 
 /// Mondays that stand for their weeks say no day of class, also where the stated last class and
