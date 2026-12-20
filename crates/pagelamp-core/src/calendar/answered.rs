@@ -597,6 +597,13 @@ fn has_day(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
 /// Whether the calendar has a break with the same weekdays: "October 26-30" is the week from
 /// October 24 to November 1.
 fn has_week(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
+    let end = end.unwrap_or(*date);
+    let week = DateSpan { start: *date, end };
+    let mut breaks = calendar.breaks.iter();
+    *kind == DateKind::BreakSpan && breaks.any(|b| has_the_same_weekdays(b.span, week))
+}
+
+fn has_the_same_weekdays(one: DateSpan, other: DateSpan) -> bool {
     let weekdays = |span: DateSpan| {
         let is_weekday = |day: &NaiveDate| !matches!(day.weekday(), Weekday::Sat | Weekday::Sun);
         let days = span
@@ -607,10 +614,36 @@ fn has_week(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
         let first = days.next();
         first.map(|first| (first, days.last().unwrap_or(first)))
     };
-    let end = end.unwrap_or(*date);
-    let week = weekdays(DateSpan { start: *date, end });
-    let mut breaks = calendar.breaks.iter();
-    *kind == DateKind::BreakSpan && week.is_some() && breaks.any(|b| weekdays(b.span) == week)
+    let week = weekdays(one);
+    week.is_some() && week == weekdays(other)
+}
+
+/// The dates that the student `typed`, with a break as the materials (`found`) write it where the
+/// weekdays are the same: the week from October 24 to November 1 is their October 26-30.
+pub fn as_the_materials_write(typed: &CourseCalendar, found: &CourseCalendar) -> CourseCalendar {
+    let mut typed = typed.clone();
+    for own in &mut typed.breaks {
+        let mut breaks = found.breaks.iter();
+        if let Some(same) = breaks.find(|b| has_the_same_weekdays(b.span, own.span)) {
+            own.span = same.span;
+        }
+    }
+    typed
+}
+
+/// Whether the dates that the student `typed` have all that the materials give: the same classes
+/// and breaks, and at most a last class or exams that `found` doesn't have.
+pub fn has_all_of(typed: &CourseCalendar, found: &CourseCalendar) -> bool {
+    let mut typed = typed.clone();
+    for (own, half) in typed.segments.iter_mut().zip(&found.segments) {
+        own.last_class = own.last_class.filter(|_| half.last_class.is_some());
+    }
+    typed.exam_period = match (typed.exam_period, found.exam_period) {
+        // (The dates form doesn't know their first day.)
+        (Some(own), Some(exams)) if own.end == exams.end => Some(exams),
+        (own, exams) => own.filter(|_| exams.is_some()),
+    };
+    found.same_dates(&typed)
 }
 
 /// The words that give each day.
