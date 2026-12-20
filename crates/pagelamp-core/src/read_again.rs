@@ -13,8 +13,8 @@
 //!   one that the student starts or is there for (`SyncScope::Everything`).
 //! - Until a course's files and pages are read, the scan after a sync leaves it alone
 //!   (`course_waits`): the old text would give a weaker calendar, and the student two questions.
-//!   What two such syncs couldn't read (a locked page, an LMS that doesn't answer) leaves the
-//!   list, so no course waits for long.
+//!   What two such syncs couldn't read (a locked page, an LMS that doesn't answer or no longer
+//!   lists the course) leaves the list, so no course waits for long.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -93,21 +93,28 @@ impl Store {
         Ok(())
     }
 
-    /// A sync has read the content of these courses. What is still listed is tried once more.
+    /// A sync has read the content of these courses, or tried to. What is still listed of them is
+    /// tried once more; what is gone leaves the list.
     pub fn settle_text_to_read_again(&self, course_ids: &BTreeSet<String>) -> Result<()> {
         if self.read_again()?.materials.is_empty() {
             return Ok(());
         }
         self.in_transaction(|store| {
-            let mut list = store.read_again()?;
-            for course_id in course_ids {
-                for material in store.list_materials(course_id)? {
-                    if let Some(tries) = list.materials.get_mut(&material.id) {
-                        *tries += 1;
-                    }
+            let ReadAgain { version, materials } = store.read_again()?;
+            let mut left = BTreeMap::new();
+            for (id, tries) in materials {
+                let Some(material) = store.get_material(&id)? else {
+                    continue;
+                };
+                let tries = tries + u32::from(course_ids.contains(&material.course_id));
+                if tries < TRIES {
+                    left.insert(id, tries);
                 }
             }
-            list.materials.retain(|_, tries| *tries < TRIES);
+            let list = ReadAgain {
+                version,
+                materials: left,
+            };
             store.set_setting(READ_AGAIN_KEY, &list)
         })
     }
@@ -263,5 +270,19 @@ mod tests {
         assert!(settle("another course"));
         assert!(settle(COURSE));
         assert!(!settle(COURSE));
+    }
+
+    #[test]
+    fn what_is_gone_leaves_the_list() {
+        let store = demo_store(&[
+            ("outline", MaterialKind::Page, "Course outline"),
+            ("syllabus", MaterialKind::Syllabus, "Syllabus"),
+        ]);
+        store.list_text_to_read_again(AsOf::now_local()).unwrap();
+        let keep = ["syllabus".to_string()];
+        store.prune_materials(COURSE, &keep).unwrap();
+        assert_eq!(listed(&store), ["outline", "syllabus"]);
+        store.settle_text_to_read_again(&BTreeSet::new()).unwrap();
+        assert_eq!(listed(&store), keep);
     }
 }

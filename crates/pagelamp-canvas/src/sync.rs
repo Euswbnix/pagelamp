@@ -1334,7 +1334,7 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                     .as_ref()
                     .is_none_or(|page_id| *id == ids.page(page_id))
             });
-            let guarded = cover.guarded.contains(slug);
+            let guarded = cover.is_guarded_page(Some(slug), entry.page_id.as_ref());
             let locked = entry.locked_for_user == Some(true);
             let listed_id = entry.page_id.as_ref().map(|id| ids.page(id));
             let is_to_be_read = listed_id
@@ -2136,6 +2136,10 @@ impl<T: CanvasTransport> Syncer<'_, T> {
         );
         let mut downloads: Vec<DownloadJob> = Vec::new();
         let mut reindex: Vec<ReindexJob> = Vec::new();
+        // An earlier sync may have downloaded a file whose text is still unread: it was stopped,
+        // or the file changed, while it was read. Or a better reader is to read it.
+        let is_unread =
+            |m: &&Material| m.text_status == TextStatus::Pending || read_again.contains(&m.id);
         let mut not_downloaded: Vec<String> = Vec::new();
         // Said after the downloads: it is the same at every one, and a changed copy that got
         // another name is news (the app shows only the first few notes of a download).
@@ -2147,25 +2151,19 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                 continue;
             };
             let old = existing.get(id);
-            // An earlier sync downloaded this file and the copy is still there. Its text may be
-            // still unread: the sync was stopped, or the file changed, while it was read.
+            // An earlier sync downloaded this file and the copy is still there.
             let copy = old.filter(|m| {
                 m.text_status != TextStatus::NotDownloaded
                     && m.local_path
                         .as_deref()
                         .is_some_and(|p| Path::new(p).is_file())
             });
-            let unread = copy.filter(|m| m.text_status == TextStatus::Pending);
+            let unread = copy.filter(is_unread);
             let same_version = copy.is_some_and(|m| m.published_at == material.published_at);
             if same_version {
                 material.local_path = copy.and_then(|m| m.local_path.clone());
-                let is_to_be_read =
-                    |m: &&Material| ingest::needs_retry(m) || read_again.contains(&m.id);
-                reindex.extend(
-                    unread
-                        .or(copy.filter(is_to_be_read))
-                        .and_then(ReindexJob::of),
-                );
+                let retry = unread.or(copy.filter(|m| ingest::needs_retry(m)));
+                reindex.extend(retry.and_then(ReindexJob::of));
                 continue;
             }
             let asked = self.options.download_files
@@ -2282,9 +2280,7 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             let kept: BTreeSet<&String> = keep.iter().collect();
             let unread = kept.into_iter().filter_map(|id| {
                 existing.get(id).filter(|m| {
-                    m.kind == MaterialKind::File
-                        && (m.text_status == TextStatus::Pending || read_again.contains(id))
-                        && !file_objects.contains_key(id)
+                    m.kind == MaterialKind::File && is_unread(m) && !file_objects.contains_key(id)
                 })
             });
             reindex.extend(unread.filter_map(ReindexJob::of));
@@ -2549,6 +2545,8 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                         })
                         .await?;
                     }
+                    let copy = existing.get(&job.material.id).filter(is_unread);
+                    reindex.extend(copy.and_then(ReindexJob::of));
                     let note = if job.copy.is_some() {
                         " (kept the earlier copy)"
                     } else {
@@ -2619,7 +2617,8 @@ fn is_read_from(row: &Material, sha256: &str) -> bool {
 }
 
 /// Read a copy's text. One that can't be read now stays unread, and the next sync tries again.
-/// A file whose text can't be extracted isn't read (or downloaded) again and again.
+/// A file whose text can't be extracted isn't read (or downloaded) again and again. Nor is a copy
+/// that the student has changed since its text was read: the changes aren't the course's material.
 fn index_copy(
     store: &Store,
     material_id: &str,
@@ -2627,7 +2626,17 @@ fn index_copy(
     mime: Option<&str>,
     extractor: &ingest::Extractor,
 ) -> Result<IndexOutcome, pagelamp_core::Error> {
-    match ingest::index_file_using(store, material_id, path, mime, extractor) {
+    let index = || {
+        let row = store.get_material(material_id)?;
+        if let Some(row) = row.filter(|row| row.text_status == TextStatus::Ok)
+            && !is_read_from(&row, &ingest::sha256_file(path)?)
+        {
+            store.was_read_again(material_id)?;
+            return Ok(IndexOutcome::Unchanged);
+        }
+        ingest::index_file_using(store, material_id, path, mime, extractor)
+    };
+    match index() {
         Err(pagelamp_core::Error::Io(err)) => Ok(IndexOutcome::Failed(err.to_string())),
         other => other,
     }
