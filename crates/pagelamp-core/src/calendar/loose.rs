@@ -173,24 +173,19 @@ impl<'a> Loose<'a> {
     }
 }
 
-/// Tells what several of the `rows` say in the same column: "TA session" every week, "Screening:
-/// Maps" and "Screening: Roads", or most of them with the same word first or last ("TA session with
-/// Ann").
-fn say_the_same(rows: &[&LooseRow]) -> impl Fn(&(usize, String)) -> bool {
-    let words = |(column, said): &(usize, String)| {
-        let column = *column;
+/// Tells what several of the `rows` say: "TA session" every week, "Screening: Maps" and "Screening:
+/// Roads", or most of them with the same word first or last ("TA session with Ann").
+fn say_the_same(rows: &[&LooseRow]) -> impl Fn(&String) -> bool {
+    let words = |said: &str| {
         let words: Vec<String> = said.split(' ').map(Into::into).collect();
         let [first, last] = [words.first(), words.last()].map(|word| word.cloned());
         let is_own = |word: &String| !wording::only_names_class(word);
-        [(0, Some(said.clone())), (1, first), (2, last)]
+        [(0, Some(said.to_string())), (1, first), (2, last)]
             .into_iter()
-            .filter_map(move |(at, word)| {
-                let word = word.filter(|word| at == 0 || is_own(word))?;
-                Some((column, at, word))
-            })
+            .filter_map(move |(at, word)| Some((at, word.filter(|word| at == 0 || is_own(word))?)))
     };
     let days: BTreeSet<NaiveDate> = rows.iter().map(|loose| loose.on).collect();
-    let mut on: BTreeMap<(usize, i32, String), BTreeSet<NaiveDate>> = BTreeMap::new();
+    let mut on: BTreeMap<(i32, String), BTreeSet<NaiveDate>> = BTreeMap::new();
     for loose in rows {
         for word in loose.says.iter().flat_map(|said| words(said)) {
             on.entry(word).or_default().insert(loose.on);
@@ -199,7 +194,7 @@ fn say_the_same(rows: &[&LooseRow]) -> impl Fn(&(usize, String)) -> bool {
     move |said| {
         words(said).any(|word| {
             let same = on.get(&word).map_or(0, BTreeSet::len);
-            same >= SAME_ROWS && (word.1 == 0 || same * 2 > days.len())
+            same >= SAME_ROWS && (word.0 == 0 || same * 2 > days.len())
         })
     }
 }
@@ -560,8 +555,10 @@ mod tests {
             format!("DEMO101 Clay\n\n{EXAMS}\n\n{heading}\n{rows}")
         };
         for date in ["{on}", "{on}, 2026"] {
-            let text = table("Week\tDate", |_| Some(CLASS), date);
-            assert_eq!(ends(&text), ["09-08", "11-26"], "{text}");
+            for heading in ["Week\tDate", "Week\tStarts on"] {
+                let text = table(heading, |_| Some(CLASS), date);
+                assert_eq!(ends(&text), ["09-08", "11-26"], "{text}");
+            }
             let text = table("Week\tDate", |_| Some("TA session"), date);
             assert_eq!(ends(&text), ["09-08", "11-26 or 11-24"], "{text}");
             // With an empty column before the date.
@@ -601,12 +598,14 @@ mod tests {
             ("Screening: {topic}", both),
             ("Screening \u{2013} {topic}", both),
             ("{topic} screening", both),
+            ("Screening of {topic}", both),
             ("Check-in (week {week})", both),
             ("习题课", both),
             ("第{week}次习题课", both),
             ("讨论课：{topic}", both),
             ("{topic}", ["09-08", "11-26"]),
             ("{topic} II", ["09-08", "11-26"]),
+            ("{topic}: a case study", ["09-08", "11-26"]),
             ("{topic}, continued", ["09-08", "11-26"]),
             ("{topic} (cont.)", ["09-08", "11-26"]),
             ("{topic} lecture", ["09-08", "11-26"]),
@@ -638,6 +637,12 @@ mod tests {
         };
         assert_ends("two", &last(2, "Presentations"), ["09-08", "11-26"]);
         assert_ends("three", &last(3, "Presentations"), both);
+        // A word that a few of them begin with says little.
+        let few = of(&|week| match TOPICS[week] {
+            topic if week >= 9 => format!("Introducing {topic}"),
+            topic => topic.into(),
+        });
+        assert_ends("three with one word", &few, ["09-08", "11-26"]);
         let mut same = last(3, "Presentations");
         for week in 9..12 {
             same[2 * week][2] = "Presentations".into();
@@ -646,6 +651,57 @@ mod tests {
         // Where only one week has something else than that, it isn't what the others have.
         let but_last = of(&|week| ["TA session", "Soils II"][usize::from(week == 11)].into());
         assert_ends("another row", &but_last, both);
+    }
+
+    /// The words can stand in any column. But a room, a teacher or a reading that only the second
+    /// classes have is no sign, nor is the work beside a class.
+    #[test]
+    fn the_same_words_in_any_column_count() {
+        let ends_of = |headings: [&str; 2], second: fn(&str) -> [String; 2]| {
+            let mut rows = rows(|_| Some(CLASS));
+            for (week, row) in rows.iter_mut().skip(1).step_by(2).enumerate() {
+                let [left, right] = second(TOPICS[week]);
+                (row[2], row[3]) = (left, right);
+            }
+            for row in rows.iter_mut().step_by(2) {
+                row[3].clear();
+            }
+            let [one, two] = tables(&["Week", "Date", headings[0], headings[1]], &rows);
+            assert_eq!(ends(&one), ends(&two), "{headings:?}");
+            ends(&one)
+        };
+        let both = ["09-08", "11-26 or 11-24"];
+        let last = ["09-08", "11-26"];
+        type Second = fn(&str) -> [String; 2];
+        let cases: [([&str; 2], Second, [&str; 2]); 8] = [
+            (["Topic", "Type"], |t| [t.into(), "TA session".into()], both),
+            (["Type", "Topic"], |t| ["TA session".into(), t.into()], both),
+            (
+                ["Topic", "Notes"],
+                |_| ["".into(), "TA session".into()],
+                both,
+            ),
+            (["Topic", "Room"], |t| [t.into(), "North Hall".into()], last),
+            (
+                ["Class", "Instructor"],
+                |t| [t.into(), "Ann Demo".into()],
+                last,
+            ),
+            (["Topic", "Readings"], |t| [t.into(), "Sample".into()], last),
+            (
+                ["Topic", "Assignments"],
+                |t| [t.into(), "Reading response".into()],
+                last,
+            ),
+            (
+                ["Topic", "Assignments"],
+                |_| ["".into(), "Reading response".into()],
+                both,
+            ),
+        ];
+        for (headings, second, expected) in cases {
+            assert_eq!(ends_of(headings, second), expected, "{headings:?}");
+        }
     }
 
     /// The other days of the week are classes.

@@ -261,7 +261,7 @@ fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
                 let dated = columns.filter(|(at, h)| DATE_HEADING.is_match(h) && is_date(at + by));
                 dated.count()
             };
-            if dated(1) >= dated(0) && !week.is_some_and(|at| is_date(at + 1)) {
+            if dated(1) >= dated(0) {
                 cells.remove(0);
             }
         }
@@ -419,15 +419,14 @@ pub(super) fn is_dated_without_number(
     !found.dates.is_empty() && (found.own || is_first() && is_date_cell(row, order))
 }
 
-/// What a schedule's row says in its columns, to find rows that say the same: the words of each cell
-/// up to a colon, a comma, a dash or a bracket, without dates and numbers. Nothing for a cell that
+/// What the cells of a schedule's row say, to find rows that say the same: the words of each one up to a colon, a comma, a dash or a bracket, without dates and numbers. Nothing for a cell that
 /// only names the class ("Lecture 5", "Seminar: Maps", "continued") or is about its readings, its
 /// place or its teacher. A cell about work counts where the others are empty.
 pub(super) fn says(
     row: &str,
     headings: Option<&[String]>,
     order: Option<NumericOrder>,
-) -> Vec<(usize, String)> {
+) -> Vec<String> {
     static PART: LazyLock<Regex> = LazyLock::new(|| regex(r"[:：,，;；(（\[–—]|\s-\s"));
     static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
@@ -461,8 +460,9 @@ pub(super) fn says(
     let (work, others): (Vec<_>, Vec<_>) = said.partition(|(at, _)| is_about(*at, heads_work));
     let said = if others.is_empty() { work } else { others };
     said.into_iter()
-        .filter(|(_, said)| !said.iter().all(|word| only_names_class(word)))
-        .map(|(at, said)| (at, said.join(" ")))
+        .map(|(_, said)| said)
+        .filter(|said| !said.iter().all(|word| only_names_class(word)))
+        .map(|said| said.join(" "))
         .collect()
 }
 
