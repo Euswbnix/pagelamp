@@ -34,8 +34,10 @@ function mustChoose(kind: DateKind, segment: number, own: Days, other: Days, inF
   expect(questions).toHaveLength(1);
   // The proposal's own date is the first one still.
   expect(questions[0]?.options[0]?.date).toBe(own[0]);
-  // Who must choose sees which of them is in force.
-  if (questions[0]?.required) expect(questions[0].now).toBe(optionKey(kind, option(other)));
+  // Who must choose sees which of them is in force. (The day of the final exam is always asked.)
+  if (questions[0]?.required && kind !== "final_exam") {
+    expect(questions[0].now).toBe(optionKey(kind, option(other)));
+  }
   return questions[0]?.required;
 }
 
@@ -131,6 +133,15 @@ describe("the answer that the dates in force have", () => {
         ["2027-04-12", "2027-04-28"],
       ]),
     ).toBe("2027-04-30");
+    const exam = (day: string | null) =>
+      now("final_exam", [["2026-12-14"], ["2026-12-16"]], {
+        ...CALENDAR,
+        final_exam_on: day,
+      } as CourseCalendar);
+    expect(exam("2026-12-14")).toBe("2026-12-14");
+    expect(exam("2026-12-16")).toBe("2026-12-16");
+    expect(exam("2026-12-18")).toBeNull();
+    expect(exam(null)).toBeNull();
   });
 
   it("is none of them for another day, and before there are dates", () => {
