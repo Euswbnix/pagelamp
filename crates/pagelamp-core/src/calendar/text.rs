@@ -464,6 +464,12 @@ mod tests {
         );
         assert_eq!(words(&table, "Reading week |").unwrap().1, "Reading week |");
         assert_eq!(words(&table, "Writing week"), None);
+        // Quoted from a Word file that was stored with a paragraph for each cell.
+        let word = [part("7\tOct 20\tFish\n8\tOct 27\tBirds\tChapter 8")];
+        assert_eq!(
+            words(&word, "8\n\nOct 27\n\nBirds").unwrap().1,
+            "8\tOct 27\tBirds"
+        );
         let broken = [part("The last class is on Decem-\nber 8. Bye")];
         assert_eq!(
             words(&broken, "last class is on December 8").unwrap().1,

@@ -243,6 +243,10 @@ impl<'a> List<'a> {
         self.place().is_some_and(RowPlace::is_side_form)
     }
 
+    fn may_be_work(&self) -> bool {
+        self.place().is_some_and(RowPlace::may_be_work)
+    }
+
     /// Whether its days are the class's days of the week, but for a few, or the text names none.
     fn is_on(&self, weekdays: &[Weekday]) -> bool {
         let others = |day: &NaiveDate| !weekdays.contains(&day.weekday());
@@ -647,12 +651,26 @@ pub(super) fn beside(rows: &[&ValidWeek], said: &Said<'_>) -> (Vec<bool>, Unclea
     let lists = lists(rows, weekdays);
     let (mut dated, undated): (Vec<&List<'_>>, Vec<&List<'_>>) =
         lists.iter().partition(|list| list.first_day().is_some());
-    // Points with a number and a day, but too few of them.
+    // Points with a number and a day, but too few of them. And the tutorials of some weeks, where
+    // the schedule itself has no days.
+    let has_more_weeks = |list: &List<'_>| {
+        let mut others = undated.iter().filter(|other| !other.may_be_work());
+        others.any(|other| other.weeks() >= list.weeks().max(MIN_WEEKS))
+    };
+    let is_short = |list: &List<'_>| list.is_side_form() && list.weeks() < MIN_WEEKS;
+    let steps_back = |list: &List<'_>| list.may_be_work() && has_more_weeks(list);
+    // Not the only table that gives any day: then the student is asked about its ends.
+    let stays =
+        |list: &&List<'_>| !is_short(list) && !steps_back(list) && list.weeks() >= MIN_WEEKS;
+    let has_days = |list: &List<'_>| list.rows.iter().any(|row| row.starts_on.is_some());
+    let has_others = said.stated.iter().all(Option::is_some)
+        || dated.iter().any(stays)
+        || undated.iter().any(|list| has_days(list));
     let mut aside: Vec<&List<'_>> = Vec::new();
     dated.retain(|list| {
-        let is_small = list.is_side_form() && list.weeks() < MIN_WEEKS;
-        aside.extend(is_small.then_some(*list));
-        !is_small
+        let is_aside = is_short(list) || has_others && steps_back(list);
+        aside.extend(is_aside.then_some(*list));
+        !is_aside
     });
     // What a list is called goes before its length, where another one may be the schedule; and
     // what the text says of the classes before both.
@@ -712,7 +730,7 @@ pub(super) fn beside(rows: &[&ValidWeek], said: &Said<'_>) -> (Vec<bool>, Unclea
     let is_named = !main.is_something_else();
     let mut schedule: Vec<&List<'_>> = vec![main];
     let mut unclear = Unclear::default();
-    if main.place().is_some_and(RowPlace::may_be_work) {
+    if main.may_be_work() {
         unclear = BOTH;
     }
     // Lists that may be the schedule as well, or one group's.
@@ -832,8 +850,13 @@ fn look_outside(
     let marks = said.marks.iter().filter(|mark| {
         let words = mark.evidence.words();
         let is_row = |row: &&ValidWeek| row.week == mark.week && own_day(row) == Some(mark.on);
+        // (Such a table may still have a class: "Final lecture | 13 | Dec 8".)
+        let is_work = match mark.of_work {
+            true => !wording::names_class(&words),
+            false => wording::is_about_work(&words),
+        };
         !rows.iter().any(is_row)
-            && (!wording::is_about_work(&words) || forms::prepares_for_exam(&words))
+            && (!is_work || forms::prepares_for_exam(&words))
             && !wording::says_no_classes(&words, None)
     });
     let marks: Vec<&WeekMark> = marks.collect();
