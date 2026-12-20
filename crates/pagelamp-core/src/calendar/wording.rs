@@ -1898,16 +1898,18 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
     static NO_CLASS: LazyLock<Regex> = LazyLock::new(|| {
         regex(&format!(
             concat!(
-                r"(?i)(?:(?-u:\b)(?:no[-\s]+{class}|(?:not|never)\s+have\s+(?:any\s+|a\s+)?{class}|without\s+(?:class(?:es)?|lectures?))",
+                r"(?i)(?:(?-u:\b)(?:no[-\s]+(?:{other}(?:\s*,\s*{other})*\s*(?:,?\s*n?or\s+|/\s*)(?:no\s+)?)?{class}",
+                r"|(?:not|never)\s+have\s+(?:any\s+|a\s+)?{class}|without\s+(?:class(?:es)?|lectures?))",
                 r"|n['’]t\s+(?:have\s+(?:any\s+|a\s+)?|any\s+){class})(?-u:\b)",
             ),
             class = CLASS,
+            other = "(?:tutorials?|labs?|office\\s+hours?)",
         ))
     });
     // "课程取消", and not "实验课取消" (the lab) or "习题课取消" (the exercises), but "课程和实验课取消".
     static CHINESE_OFF: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?P<other>实验|實驗|辅导|輔導|习题|習題|答疑|讨论|討論|上机|上機)?[课課]程?(?:已经?|已經)?(?:取消|暂停|暫停)",
+            r"(?P<other>实验|實驗|辅导|輔導|习题|習題|答疑|讨论|討論|上机|上機)?[课課]程?(?:已经?|已經)?[都均]?(?:取消|暂停|暫停)",
         )
     });
     static CLASS_AND: LazyLock<Regex> = LazyLock::new(|| {
@@ -1930,8 +1932,11 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
                 r"(?i)(?-u:\b)(?:(?:teaching|lecture|class)[-\s]free|non[-\s](?:teaching|contact|instructional)\s+weeks?",
                 r"|(?:consolidation|activity|enrichment|flex(?:ible)?|catch[-\s]?up|independent\s+(?:work|study)|self[-\s]study|well(?:ness|[-\s]?being))\s+weeks?",
                 r"|(?:pas\s+de|aucune?)\s+(?:cours|s[ée]ances?|s[ée]minaires?)",
-                r"|keine?\s+{german}|{german}\s+(?:f[äa]llt|fallen|entf[äa]ll(?:t|en)|find(?:et|en)\s+nicht)|(?:vorlesungs|unterrichts)frei\w*|lesewochen?)(?-u:\b)",
-                r"|(?-u:\b)(?:cours|s[ée]ances?)(?:(?:\s*,\s*{french})*\s*(?:/|&|et|ou)\s*{french})?\s+(?:est\s+|sont\s+)?annul[ée]",
+                r"|keine?\s+{german}|{german}(?:\s*(?:/|&|und)\s*(?:[üu]bung(?:en)?|tutori(?:um|en)))?\s+(?:f[äa]llt|fallen|entf[äa]ll(?:t|en)|find(?:et|en)\s+nicht)",
+                r"|(?:vorlesungs|unterrichts)frei\w*|lesewochen?)(?-u:\b)",
+                r"|(?-u:\b)(?:cours|s[ée]ances?)(?:(?:\s*,\s*{french})*\s*(?:/|&|et|ou)\s*{french})?\s+(?:(?:est\s+|sont\s+)?annul[ée]|n['’](?:a|ont|aura|auront)\s+pas\s+lieu(?:\s*(?:$|[^\s\p{{L}}])|\s+(?:cette|ce|le|pendant|pour)(?-u:\b)))",
+                // (Not "sin clase de laboratorio".)
+                r"|(?-u:\b)(?:clases?\s+(?:cancelad|suspendid)as?(?-u:\b)|(?:sin|no\s+hay)\s+clases?(?:\s*(?:$|[^\s\p{{L}}])|\s+(?:esta|por)(?-u:\b)))",
                 r"|停[课課]|放假|期中假|[不没沒]上[课課]|[无無][课課]|[没沒]有?[课課]",
             ),
             german = german,
@@ -1948,7 +1953,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
             ),
             class = CLASS,
             part = format!(
-                r"(?:the\s+)?(?:(?:{OTHER}\s+)?{CLASS}|tutorials?|labs?|laborator(?:y|ies)|recitations?|workshops?|sections?)"
+                r"(?:the\s+)?(?:(?:{OTHER}\s+)?{CLASS}|tutorials?|labs?|laborator(?:y|ies)|recitations?|workshops?|sections?|office\s+hours?)"
             ),
         ))
     });
@@ -1997,11 +2002,23 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
             r"(?i)^(?:\s*{part}\s*[,，]?)*\s*(?:or|nor|ou|oder)\s+(?:no\s+|the\s+)?{part}\s+(?:(?:on|this|le|am)\s+)?$"
         ))
     });
-    // "(Cancelled: )lab session and (lecture)"
+    const A_DAYS: &str = r"(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri)(?:day)?(?:['’]s)?\s+)?";
+    // "(Cancelled: )lab session and (lecture)", "tutorials and Tuesday (lecture)"
     static TOGETHER_WITH: LazyLock<Regex> = LazyLock::new(|| {
         let part = format!(r"(?:the\s+)?(?:{CLASS}|{BESIDE}|{PART})(?:\s+\d+)?");
         regex(&format!(
-            r"(?i)^\s*(?:(?:both|all|this\s+week['’]s)\s+)?(?:{part}\s*[,，]?\s*)+(?:(?:and|&|et|\+)\s+(?:the\s+)?|/\s*)$"
+            r"(?i)^\s*(?:(?:both|all|this\s+week['’]s)\s+)?(?:{part}\s*[,，]?\s*)+(?:(?:and|&|et|\+)\s+(?:the\s+)?|/\s*){A_DAYS}$"
+        ))
+    });
+    // "(Cancelled: )tutorial, (lecture)": the list ends with it, or goes on.
+    static LISTED_WITH: LazyLock<Regex> = LazyLock::new(|| {
+        let part = format!(r"(?:{BESIDE}|{PART})(?:\s+\d+)?");
+        regex(&format!(r"(?i)^\s*(?:{part}\s*[,，]\s*)+{A_DAYS}$"))
+    });
+    static LIST_GOES_ON: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*(?:$|[,，])"));
+    static JOINED: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            r"(?i)(?-u:\b){CLASS}\s*(?:and|&|/)\s*(?:the\s+)?{BESIDE}"
         ))
     });
     static TO_DAY: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^\s*(?:(?:on|this|next)\s+)?$"));
@@ -2011,6 +2028,12 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
             r"(?i)(?-u:\b)(?:next|last|previous)\s+(?:weeks?|time|class|lecture)(?-u:\b)|semaine\s+(?:prochaine|derni[èe]re)|n[äa]chste[nr]?\s+woche|[上下][个個]?(?:[周週]|星期)",
         )
     });
+    // "(本周不上课，下周)补课"
+    static GOES_ON: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:make[-\s]?up|resumes?)(?-u:\b)|[补補][课課]|照常|正常|恢[复復]|[继繼][续續]",
+        )
+    });
     static REASON: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?-u:\b)(?:due\s+to|because|owing\s+to|en\s+raison|wegen)(?-u:\b)[^:：;()（）–—]*",
@@ -2018,13 +2041,25 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
     });
     // "Cancelled: quiz 2"
     static CALLED_OFF: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)cancel|postpone|annul|取消"));
-    static AS_USUAL: LazyLock<Regex> = LazyLock::new(|| {
+    // What is said of something else: "(Cancelled - )tutorials run as usual", "quiz 2 moved to …".
+    static REMARK: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)(?-u:\b)(?:(?:as\s+(?:usual|scheduled|planned|normal)|still|comme\s+d['’]habitude|wie\s+gewohnt)(?-u:\b)|go(?:es)?\s+(?:on|ahead)(?-u:\b))|照常",
+            r"(?i)(?-u:\b)(?:(?:moved|due|postponed|rescheduled|as\s+(?:usual|scheduled|planned|normal)|still|comme\s+d['’]habitude|wie\s+gewohnt)(?-u:\b)|go(?:es)?\s+(?:on|ahead)(?-u:\b))|照常",
         )
+    });
+    // "Both Tue and Thu (sessions cancelled)": all classes of the week.
+    static BOTH_DAYS: LazyLock<Regex> = LazyLock::new(|| {
+        let day = r"(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri)(?:day)?";
+        regex(&format!(
+            r"(?i)(?-u:\b)both\s+{day}\s*(?:and|&|/)\s*{day}\s+(?P<class>{CLASS}(?-u:\b))"
+        ))
     });
     let blank = |found: &regex::Captures<'_>| " ".repeat(found[0].len());
     let own = without_references(&without_other_breaks(statement));
+    let own = BOTH_DAYS.replace_all(&own, |found: &regex::Captures<'_>| {
+        let class = &found["class"];
+        " ".repeat(found[0].len() - class.len()) + class
+    });
     let own = without_dates(REASON.replace_all(&own, blank).into_owned(), order);
     // Whether the word for the class that starts there is another meeting's.
     let is_others = |at: usize| {
@@ -2055,7 +2090,10 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
         at + name.len()
     });
     const COMMAS: [char; 2] = [',', '，'];
-    let marks = own.match_indices(&[':', '：', '(', ')', '（', '）', '–', '—', ',', '，'][..]);
+    const MARKS: [char; 14] = [
+        ':', '：', '(', ')', '（', '）', '[', ']', '【', '】', '–', '—', ',', '，',
+    ];
+    let marks = own.match_indices(&MARKS[..]);
     let dashes = own.match_indices(" - ");
     let mut ends: Vec<(usize, usize)> = marks
         .chain(dashes)
@@ -2079,6 +2117,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
                 let words = words.next().unwrap_or_default();
                 let is_of_another = ANY_CLASS.is_match(day.as_str())
                     || ANY_CLASS.is_match(words)
+                    || GOES_ON.is_match(words)
                     || names_other(words);
                 (TO_DAY.is_match(until) || OTHERS_TOO.is_match(until)) && !is_of_another
             })
@@ -2136,12 +2175,13 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
         {
             return true;
         }
-        if names_other(before) {
+        // ("Lecture and tutorial will not be held")
+        if names_other(&JOINED.replace_all(before, " ")) {
             continue;
         }
         // Behind a colon stands what is off: what is named first ("Cancelled: lab 3, class as usual"),
         // and what it is joined to. Behind a dash it can be a remark ("CANCELLED - watch the lecture
-        // recording", "Cancelled - tutorials run as usual").
+        // recording", "Cancelled - tutorials run as usual", "Cancelled - quiz 2 moved to November 3").
         let is_of_other = || {
             let what = rest
                 .split(&['(', '（', '–', '—'][..])
@@ -2152,7 +2192,10 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
                 !IN.is_match(first)
                     && !OTHER_MEETING.is_match(first)
                     && !OF_CLASS.is_match(&what[class.end()..])
-                    && (!names_other(first) || TOGETHER_WITH.is_match(first))
+                    && (!names_other(first)
+                        || TOGETHER_WITH.is_match(first)
+                        || LISTED_WITH.is_match(first)
+                            && LIST_GOES_ON.is_match(&what[class.end()..]))
             };
             let names_class = ANY_CLASS.is_match(what);
             CALLED_OFF.is_match(part)
@@ -2161,7 +2204,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
                         (names_other(what) || names_class)
                             && !ANY_CLASS.find_iter(what).any(is_the_class)
                     }
-                    false => names_other(what) && !names_class && !AS_USUAL.is_match(what),
+                    false => names_other(what) && !names_class && !REMARK.is_match(what),
                 }
         };
         // ("Cancelled, instructor away", and not "Holidays, feasts and glazes")
@@ -2761,8 +2804,56 @@ mod tests {
             "Evening and day: class cancelled",
             "Flex week activities",
             "Aucun cours",
+            // The class stands behind other parts of the course.
+            "Cancelled: tutorial, lecture",
+            "Cancelled: tutorial, lecture, lab",
+            "Cancelled: lab 3, lecture",
+            "Cancelled: tutorials and Tuesday lecture",
+            "Cancelled: tutorials and Tuesday's lecture",
+            "Cancelled: labs, Tuesday lecture",
+            "No tutorials or lectures",
+            "No labs, tutorials, or classes",
+            "Class and office hours are cancelled",
+            "Lecture and tutorial will not be held",
+            "Lecture and lab: cancelled",
+            "Class and tutorials - cancelled",
+            "Vorlesung und Übung fallen aus",
+            "Le cours et le TD n'auront pas lieu",
+            "理论课和实验课都取消",
+            "理论课和实验课均取消",
+            // What is said of something else.
+            "Cancelled - quiz 2 moved to November 3",
+            "Cancelled — quiz 2 moved to November 3",
+            "Cancelled (quiz 2 moved to November 3)",
+            "Cancelled, quiz 2 moved to November 3",
+            "Cancelled - essay 1 due November 3",
+            "本周不上课，下周补课",
+            "本周停课，下周继续",
+            "Class cancelled, next week we resume",
+            // In brackets, beside the topic.
+            "[CANCELLED] Lexical Analysis",
+            "Glaze [CANCELLED]",
+            "【取消】釉料",
+            "[Fällt aus] Glasuren",
+            "[Lecture cancelled] Lab as usual",
+            // Both days of the week.
+            "Both Tue and Thu sessions cancelled - no class this week",
+            "Both Tuesday and Thursday lectures are cancelled",
+            // Other languages.
+            "Gastvortrag und Seminar fallen aus (kein Unterricht)",
+            "Le cours n'aura pas lieu",
+            "Le cours n'aura pas lieu en raison d'un congrès",
+            "Clase cancelada por congreso",
+            "Clases suspendidas",
+            "(sin clase - congreso)",
+            "No hay clase esta semana",
         ] {
-            for row in [format!("Week 8 (October 27): {off}"), format!("8\t{off}")] {
+            for row in [
+                format!("Week 8 (October 27): {off}"),
+                format!("8\t{off}"),
+                format!("8\tOct 27\t{off}\tch. 5"),
+                format!("8 | Oct 27 | {off} | ch. 5"),
+            ] {
                 assert!(says_no_classes(&row, None), "{row}");
             }
         }
@@ -2785,6 +2876,38 @@ mod tests {
             "Glaze; tutorial and lab cancelled",
             "Lecture as usual, tutorial cancelled",
             "Cancelled: quiz 2",
+            "Cancelled - quiz 2",
+            "Cancelled: quiz 2, lab 3",
+            "Cancelled: tutorials",
+            "Cancelled: tutorial, lab",
+            "Cancelled: tutorial, lecture as usual",
+            "Cancelled: tutorials, Tuesday lecture as usual",
+            "Cancelled: tutorial, lecture moved to Wednesday",
+            "Cancelled: tutorials, quiz in lecture",
+            "Cancelled: tutorial, lecture quiz",
+            "Cancelled: lab, lecture hall B",
+            "Quiz 2 cancelled - moved to November 3",
+            "Lab 3 cancelled - report moved to November 3",
+            "Lab 3 - cancelled, report due November 3",
+            "[Lab cancelled] Glaze",
+            "Glaze [quiz 2 cancelled]",
+            "Glaze [lab: cancelled]",
+            "No tutorials or office hours",
+            "No labs, lecture as usual",
+            "No tutorial or lecture notes",
+            "Both Tue and Thu labs cancelled",
+            "Both Tue and Thu review sessions cancelled",
+            "Both Tue and Thu classes meet",
+            "Tue lecture meets as usual; Thu session cancelled",
+            "Review session and lab will not be held",
+            "Review session and lab: cancelled",
+            "Lecture and lab as usual (quiz cancelled)",
+            "Lecture and lab (break at noon)",
+            "Übung fällt aus, Vorlesung wie gewohnt",
+            "Le TD n'aura pas lieu",
+            "实验课和习题课都取消",
+            "Sin clase de laboratorio",
+            "No hay clases de laboratorio",
             "Glaze. Cancelled: lab session",
             "Cancelled: review session",
             "Cancelled: lab 3, class as usual",
@@ -2805,6 +2928,8 @@ mod tests {
             "Holidays, feasts and glazes",
             "Reading week is next week",
             "Reading week, next week",
+            "下周不上课，本周照常",
+            "哺乳动物，下周停课",
             "Next week: reading week",
             "No class next week",
             "No class, Monday",

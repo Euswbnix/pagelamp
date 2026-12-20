@@ -1393,6 +1393,43 @@ mod tests {
         }
     }
 
+    /// The class can stand behind other parts of the course, and a remark on a quiz behind the word.
+    #[test]
+    fn a_cell_calls_off_the_class_among_other_things() {
+        for border in ["\t", " | "] {
+            let table = |topic: &str| {
+                [
+                    ["Week", "Date", "Topic", "Reading"],
+                    ["7", "Oct 20", "Birds", "ch. 7"],
+                    ["8", "Oct 27", topic, "ch. 8"],
+                    ["9", "Nov 3", "Fish", "ch. 9"],
+                ]
+                .map(|row| row.join(border) + "\n")
+                .concat()
+            };
+            let (day, words) = (day("2026-10-27"), words("8 October 27", false));
+            let read = schedule(&table("Mammals"))
+                .off_when_read(8, day, &words)
+                .unwrap();
+            for (topic, is_off) in [
+                ("Cancelled: tutorial, lecture", true),
+                ("Cancelled: tutorials and Tuesday lecture", true),
+                ("Cancelled - quiz 2 moved to November 3", true),
+                ("[CANCELLED] Mammals", true),
+                ("Clase cancelada por congreso", true),
+                ("Cancelled: quiz 2", false),
+                ("Cancelled: tutorial, lecture as usual", false),
+                ("[Quiz 2 cancelled] Mammals", false),
+            ] {
+                let now = schedule(&table(topic));
+                for quoted in [true, false] {
+                    let is_news = now.calls_off_since(&read, &words, quoted);
+                    assert_eq!(is_news, is_off, "{border:?} {topic:?} {quoted}");
+                }
+            }
+        }
+    }
+
     /// The same where the table has a row with a line too many, and is read line by line: only a
     /// day next to the number is the week's, whichever comes first.
     #[test]
