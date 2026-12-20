@@ -1578,6 +1578,29 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_dates_something_else_by_the_last_class() {
+        let only = |text: &str| {
+            let at = text.find("last class").unwrap();
+            only_dates_a_cell(text, &(at..at + "last class".len()))
+        };
+        for text in [
+            "Final paper\tone week after the last class\tDec 8",
+            "Final paper | one week after the last class (5 pm) | Dec 8",
+        ] {
+            assert!(only(text), "{text}");
+        }
+        for text in [
+            // The day in the cell is the class's.
+            "Final paper\tbefore the last class (December 1)\t30%",
+            // No cell, or one that names the class itself.
+            "The final paper is due one week after the last class.",
+            "Week 12\tlast class\tDec 1",
+        ] {
+            assert!(!only(text), "{text}");
+        }
+    }
+
+    #[test]
     fn a_simple_statement_calls_a_day_the_first_or_the_last_class() {
         let (first, last) = (("first", 9, 8, ""), ("last", 12, 8, ""));
         for (text, expected) in [

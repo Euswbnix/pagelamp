@@ -462,6 +462,31 @@ fn work_after_the_last_week_is_no_class() {
     }
 }
 
+/// The unit stands in the first row of its weeks, and the columns after it stay where they are.
+#[test]
+fn a_column_that_is_merged_downwards_moves_no_day() {
+    let due = [
+        "Sept 4", "Sept 11", "Sept 18", "Sept 25", "Oct 2", "Oct 9", "Oct 16", "Oct 30", "Nov 6",
+        "Nov 13", "Nov 20", "Nov 27",
+    ];
+    let row = |number: usize, day: &str, topic: &str| {
+        let unit = match number % 3 {
+            1 => format!("Unit {}", number / 3 + 1),
+            _ => String::new(),
+        };
+        format!("{unit}\t{number}\t{}\t{day}\t{topic}", due[number - 1])
+    };
+    let rows = schedule(row).replace("\tOct 27\t", "\t\t\tOct 27\t");
+    let table = format!("Unit\tWeek\tDue\tDate\tTopic\n{rows}");
+    assert_whole(&table);
+    assert_whole(&table.replace('\t', " | "));
+    // The day of the last class is the one in its column.
+    let table = table.replace("Review", "Last class");
+    for text in [table.replace('\t', " | "), table] {
+        assert_eq!(read(&text), "09-08..12-01", "{text}");
+    }
+}
+
 /// Lines below the schedule that begin with numbers: the schedule is over where another text
 /// begins.
 #[test]

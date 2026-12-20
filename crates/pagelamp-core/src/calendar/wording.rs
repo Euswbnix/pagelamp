@@ -2354,6 +2354,53 @@ mod tests {
         assert_eq!(weeks("Week 5\tOct 6"), [5]);
     }
 
+    /// A row that leaves out its first or its last cells has those that it has in their columns.
+    #[test]
+    fn the_cells_of_a_row_that_leaves_some_out() {
+        let found = |row: &str, names: &[&str]| -> Vec<String> {
+            let cells = row_cells(row, Some(&heading(names))).into_iter();
+            cells.map(|cell| row[cell].trim().to_string()).collect()
+        };
+        let units = &["Unit", "Week", "Date", "Topic"][..];
+        let weeks = &["Week", "Date", "Topic", "Room"][..];
+        for (names, row, cells) in [
+            // The unit's cell goes on from the row above. Its bar looks like one before the row.
+            (
+                units,
+                "| 2 | Sept 15 | Kilns",
+                &["", "2", "Sept 15", "Kilns"][..],
+            ),
+            (&units[..3], "| 2 | Sept 15 |", &["", "2", "Sept 15"]),
+            (
+                weeks,
+                "| Oct 27 | Reading week | DH 1",
+                &["", "Oct 27", "Reading week", "DH 1"],
+            ),
+            // Closed by a bar and without its number, the row may lack any cell.
+            (
+                weeks,
+                "| Oct 27 | Reading week |",
+                &["Oct 27", "Reading week"],
+            ),
+            (
+                weeks,
+                "| 2 | Sept 15 | Kilns | DH 1 |",
+                &["2", "Sept 15", "Kilns", "DH 1"],
+            ),
+            // With tabs, the last ones are left out, and the first ones are there.
+            (
+                weeks,
+                "\tOct 27\tReading week",
+                &["", "Oct 27", "Reading week", ""],
+            ),
+            (weeks, "2\tSept 15", &["2", "Sept 15", "", ""]),
+            (weeks, "Oct 27\tReading week", &["Oct 27", "Reading week"]),
+            (&weeks[..2], "\t2\tSept 15", &["2", "Sept 15"]),
+        ] {
+            assert_eq!(found(row, names), cells, "{row}");
+        }
+    }
+
     fn days(mentions: &[DateMention]) -> Vec<(u32, u32)> {
         mentions
             .iter()
