@@ -271,8 +271,8 @@ struct DownloadJob {
 
 /// A copy on this computer to read (again): the text reader could not read it last time for a
 /// reason that may have gone away (`ingest::needs_retry`), reading it was interrupted, or a newer
-/// version makes a better text of it (`pagelamp_core::read_again`). Not
-/// downloaded again: every download counts as a view.
+/// version makes a better text of it (`pagelamp_core::read_again`). Not downloaded again: every
+/// download counts as a view.
 struct ReindexJob {
     material_id: String,
     title: String,
