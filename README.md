@@ -272,9 +272,10 @@ allow AI and still not allow its slides to be uploaded. If you don't know, ask y
 
 ### Course dates from the syllabus (alpha.3)
 
-On a course's *Timeline* tab, PageLamp proposes the first and last day of classes, the breaks and
-the exam period it finds in the syllabus and schedule, each with the words it comes from. Nothing
-changes until you accept a proposal, so compare the dates with your outline first.
+On a course's *Timeline* tab, PageLamp proposes the first and last day of classes, the breaks, the
+exam period and the day of the final exam it finds in the syllabus, schedule and announcements, each
+with the words it comes from. Nothing changes until you accept a proposal, so compare the dates with
+your outline first.
 
 - **Without AI:** PageLamp looks after each sync by itself, or when you press *Find dates without
   AI*. It happens on your computer, is free and sends nothing. It reads fewer ways of writing dates.
@@ -283,8 +284,8 @@ changes until you accept a proposal, so compare the dates with your outline firs
   the cost before you start, and asks before a reading goes over your monthly budget (5 US dollars
   unless you change it); it can do neither for a model it has no price for. AI can be wrong.
   [PRIVACY.md](PRIVACY.md) says what is sent, and to whom.
-- **By hand:** *Course dates* on the same tab has the breaks, the end of exams and a second part for
-  full-year courses.
+- **By hand:** *Course dates* on the same tab has the breaks, the end of exams, the day of the final
+  exam and a second part for full-year courses.
 
 ## Troubleshooting and reporting problems
 
@@ -411,10 +412,10 @@ Linux 请用 `.deb`/`.rpm`（会同时安装 `/usr/bin/pagelamp`）；`.AppImage
 
 **课程 AI 政策**：很多大学规定，除非任课老师允许，课程里不能使用生成式 AI——请先看 syllabus。在课程的「AI 使用规定」页记录每门课的政策（命令行：`pagelamp course policy`）；标为「禁止使用 AI」的课，PageLamp 不会把课件正文交给 AI（标题、截止日期和学习计划仍可用于规划）。任何课程都可以在同一页关掉「允许 AI 应用读取这门课的资料」。（alpha.3）PageLamp 自己用 AI 读取课程大纲时也遵守这两项设置；如果用的是云端模型，它还会就每门课分别问你：这门课的资料可不可以分享给 AI 服务？在你回答「可以」之前，什么都不会发送。这是另一个问题：一门课可以允许使用 AI，却不允许把课件上传给 AI 服务。不清楚时请问任课老师。
 
-**从课程大纲读取日期**（alpha.3）：在课程的「教学进度」页，PageLamp 会列出它从教学大纲和课程安排里找到的开课日期、最后一天上课、假期和考试期，每个日期都附上原文。在你接受之前什么都不会改变，所以请先和课程大纲核对。有三种办法：
+**从课程大纲读取日期**（alpha.3）：在课程的「教学进度」页，PageLamp 会列出它从教学大纲、课程安排和公告里找到的开课日期、最后一天上课、假期、考试期和期末考试日期，每个日期都附上原文。在你接受之前什么都不会改变，所以请先和课程大纲核对。有三种办法：
 - **不用 AI**：每次同步之后 PageLamp 会自己查找，你也可以点「不用 AI，直接查找日期」。查找在你的电脑上进行，免费，不发送任何内容；但它能认出的日期写法较少。
 - **用 AI**：点「用 AI 读取课程大纲」；想一次读几门课，用「课程」页上的「用 AI 读取课程大纲」卡片。请先在「设置 → AI 模型」里设置一个模型。开始之前会显示预估费用，超出每月预算（默认 5 美元，可以改）之前会先问你；如果 PageLamp 没有这个模型的价格，这两点都做不到。AI 可能出错。会发送什么、发给谁，见 [PRIVACY.md](PRIVACY.md)。
-- **自己填写**：同一页的「课程日期」里可以填写假期、考试结束日期，以及全年课程的第二部分。
+- **自己填写**：同一页的「课程日期」里可以填写假期、考试结束日期、期末考试日期，以及全年课程的第二部分。
 
 **遇到问题**：在「设置 → 帮助与反馈 → 复制诊断报告…」先查看再复制报告（课程名已替换为 Course 1、Course 2，令牌和日历链接已去除；运行过 `pagelamp sync -v` 之后，报告里还可能有文件名、页面名和 Canvas 课程编号，不想公开的请先删掉），贴到 [GitHub issue](https://github.com/Euswbnix/pagelamp/issues/new/choose)。不要贴令牌、日历订阅链接或课件。
 
