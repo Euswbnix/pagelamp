@@ -326,7 +326,9 @@ pub fn validate(
                 continue;
             }
         }
-        rows_total += 1;
+        // (The number above a row that has none is no reading of it: where it doesn't fit, nothing
+        // was read wrong.)
+        rows_total += usize::from(!row.carried);
         // A dropped row's number is still taken.
         let run = tables.list(row, checked.as_ref().ok());
         match checked {
@@ -336,11 +338,13 @@ pub fn validate(
             }
             Ok(mut checked) => match checked.found.take() {
                 Some(found) => unnumbered.push((checked, run, found)),
+                None if row.carried => {}
                 None => {
                     drop(DropReason::DateNotInQuote);
                     rows_dropped += 1;
                 }
             },
+            Err(_) if row.carried => {}
             Err(reason) => {
                 drop(reason);
                 rows_dropped += 1;
@@ -641,6 +645,7 @@ pub fn validate(
             Placement::Date(date) if in_frame(date) && tables.has_week_of(&row, run, date) => {
                 placed_rows.push(row.dated(run, date, &found));
             }
+            _ if row.row.carried => {}
             _ => {
                 drop(DropReason::DateNotInQuote);
                 rows_dropped += 1;
@@ -2217,6 +2222,7 @@ mod tests {
             quote: quote.into(),
             header_quote: header.map(Into::into),
             source: "m2".into(),
+            carried: false,
         }
     }
 

@@ -146,6 +146,16 @@ pub struct Unclear {
     pub last: bool,
 }
 
+impl Unclear {
+    pub(super) fn or(self, other: Unclear) -> Unclear {
+        let [first, second] = self.first;
+        Unclear {
+            first: [first || other.first[0], second || other.first[1]],
+            last: self.last || other.last,
+        }
+    }
+}
+
 /// What the text says of the classes beside their rows.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Said<'a> {

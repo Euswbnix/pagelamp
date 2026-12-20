@@ -508,6 +508,7 @@ pub(super) mod tests {
             quote: quote.into(),
             header_quote: None,
             source: "outline".into(),
+            carried: false,
         }
     }
 

@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use super::forms::{TermWords, Work};
 use super::lists::{self, RowPlace, Unclear};
+use super::loose::Loose;
 use super::numbering::{Numbering, Table};
 use super::validate::{
     DateEvidence, SourceMaterial, ValidWeek, evidence, rows_monday, stated_term_start,
@@ -37,7 +38,7 @@ use super::{forms, scan, wording};
 use crate::calendar::extraction::WeekKind;
 use crate::dates::parse::{
     DateMention, NumericOrder, PartialDate, Placement, dates_in, normalise, numeric_order,
-    place_after, place_end,
+    place_after, place_end, place_first,
 };
 use crate::dates::{add_days, days_between, monday_of};
 use crate::term::DateSpan;
@@ -242,6 +243,18 @@ pub struct StatedClass {
     pub evidence: DateEvidence,
 }
 
+/// A row of the schedule that has a date and no number of a week: the week's second class, or
+/// something else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LooseRow {
+    pub on: NaiveDate,
+    /// Its date is a stretch of days.
+    pub is_long: bool,
+    /// The day of the numbered row above it; of the first one, where it stands above that.
+    pub beside: NaiveDate,
+    pub evidence: DateEvidence,
+}
+
 /// What the text says by itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
@@ -254,6 +267,7 @@ pub struct Facts {
     /// Classes dated without a week number: the rows of a schedule of class days, and
     /// statements about one.
     pub dated_classes: Vec<DatedClass>,
+    pub loose: Vec<LooseRow>,
     pub days_off: Vec<DaysOff>,
     /// The days of rows that say only that there is nothing ("Oct 12: OFF").
     pub off: Vec<NaiveDate>,
@@ -325,6 +339,7 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         facts.classes.append(&mut own.classes);
         facts.marks.append(&mut own.marks);
         facts.dated_classes.append(&mut own.dated_classes);
+        facts.loose.append(&mut own.loose);
         facts.days_off.append(&mut own.days_off);
         facts.off.append(&mut own.off);
         facts.unread.append(&mut own.unread);
@@ -337,6 +352,27 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         place.simple &= !forms::is_only_no_seminar(&place.evidence.words());
     }
     facts
+}
+
+/// The date of a row without a number, and its words.
+struct Unnumbered(DateMention, DateEvidence);
+
+impl Unnumbered {
+    /// Its date is near the `day` of the numbered row beside it.
+    fn beside(self, day: NaiveDate) -> Option<LooseRow> {
+        let Unnumbered(date, evidence) = self;
+        let Placement::Date(on) = place_first(date.start, day) else {
+            return None;
+        };
+        Some(LooseRow {
+            on,
+            is_long: date
+                .end
+                .is_some_and(|end| place_end(end, on) != Placement::Date(on)),
+            beside: day,
+            evidence,
+        })
+    }
 }
 
 /// Where a statement is, and how its dates are read.
@@ -355,6 +391,9 @@ impl Place<'_> {
         let mut schedule: Vec<DatedClass> = Vec::new();
         let mut headings: Option<Vec<String>> = None;
         let mut title: Option<&str> = None;
+        // The day of the table's last row with a number, and the rows without one above the first.
+        let mut numbered: Option<NaiveDate> = None;
+        let mut above: Vec<Unnumbered> = Vec::new();
         let mut at = 0;
         while at < lines.len() {
             let row = wording::row_of(lines[at]);
@@ -362,6 +401,9 @@ impl Place<'_> {
             // A blank line ends the table.
             if line.is_empty() {
                 headings = None;
+            }
+            if headings.is_none() {
+                (numbered, above) = (None, Vec::new());
             }
             facts.other_years.extend(self.another_year(line));
             // A table with one cell a line.
@@ -380,6 +422,7 @@ impl Place<'_> {
             }
             if let Some(found) = wording::headings(row) {
                 headings = Some(found);
+                (numbered, above) = (None, Vec::new());
                 title = wording::title_at(&lines, at);
                 at += 1;
                 continue;
@@ -388,12 +431,28 @@ impl Place<'_> {
             if wording::row_number(row, columns).is_some() {
                 let title = title.or_else(|| wording::title_at(&lines, at));
                 days.extend(self.read_row(row, columns, title, facts));
+                let own = wording::week_dates(row, columns, self.order).dates;
+                let own = own.first().and_then(|own| self.span(own));
+                if let Some(day) = own.filter(|_| columns.is_some()) {
+                    let rows = above.drain(..);
+                    facts
+                        .loose
+                        .extend(rows.filter_map(|row| row.beside(day.start)));
+                    numbered = Some(day.start);
+                }
                 at += 1;
                 continue;
             }
             let count = wording::wrapped(&lines[at..], |line| {
                 wording::row_number(line, columns).is_some()
             });
+            for line in &lines[at..at + count] {
+                let row = self.loose_row(wording::row_below(line), columns);
+                match numbered {
+                    Some(day) => facts.loose.extend(row.and_then(|row| row.beside(day))),
+                    None => above.extend(row),
+                }
+            }
             let text: Vec<&str> = lines[at..at + count].iter().map(|l| l.trim()).collect();
             let text = match columns {
                 Some(columns) if count == 1 => wording::without_its_part(row, columns).to_string(),
@@ -446,6 +505,15 @@ impl Place<'_> {
             }
         }
         days
+    }
+
+    /// A row of the schedule with a date and without a week's number.
+    fn loose_row(&self, row: &str, columns: Option<&[String]>) -> Option<Unnumbered> {
+        if !wording::is_dated_without_number(row, columns, self.order) {
+            return None;
+        }
+        let dates = wording::week_dates(row, columns, self.order).dates;
+        Some(Unnumbered(dates.into_iter().next()?, self.quote(row)))
     }
 
     /// The day of a line that opens with a date, the line, and its other words, which may stand
@@ -1500,17 +1568,21 @@ pub(super) fn last_before_exams(
     let days = days.filter_map(|row| Some((row.starts_on?, row.week_of, *row)));
     let (last, stands_for_week, row) = days.max_by_key(|(day, week_of, _)| (*day, *week_of))?;
     let gap = days_between(last, exams.start);
+    // Of rows without a week's number the student is asked, with their days (`loose`): also when the
+    // last one may be a lab.
+    let loose = Loose::of(rows, facts);
     // A later row that names only work may be a class too.
     let may_go_on = rows.iter().any(|work| {
         let on = work
             .starts_on
-            .filter(|_| work.own_date && work.work == Work::Only);
+            .filter(|on| work.own_date && work.work == Work::Only && !loose.has(*on));
         on.is_some_and(|on| last < on && on < exams.start)
             && !work.beside
             && (is_on_day_of_class(work, rows, &perhaps, last)
                 || are_together(work, row, rows, weekdays))
     });
-    let may_be_work = may_be_beside(row, last, rows, weekdays);
+    let may_be_else =
+        !loose.is_doubtful(last) && (stands_for_week || may_be_beside(row, last, rows, weekdays));
     // "Lectures: Wednesdays and Fridays", and a schedule that gives only the Wednesdays.
     let has_another_day = perhaps.iter().any(|day| {
         let on = add_days(monday_of(last), day.num_days_from_monday().into());
@@ -1521,8 +1593,7 @@ pub(super) fn last_before_exams(
     (says(words, forms::names_final_exams)
         && !may_go_on
         && !has_another_day
-        && !may_be_work
-        && !stands_for_week
+        && !may_be_else
         && !row.two_days
         && (1..=TO_EXAMS_DAYS).contains(&gap))
     .then_some(last)

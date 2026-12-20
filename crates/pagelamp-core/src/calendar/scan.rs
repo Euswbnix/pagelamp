@@ -344,6 +344,8 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
             let mut header: Option<String> = None;
             // Within a list of weeks, each with its date: a break's item has no number.
             let mut listed = false;
+            // The number of the last row of the table that `header` heads.
+            let mut above: Option<u32> = None;
             let starts = block_starts(&lines);
             let [tabs, bars] = ['\t', '|'].map(|border| goes_on_with(&lines, border));
             // The last block with a label, and whether its dates come first.
@@ -372,7 +374,7 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                     dates.first().is_some_and(|date| opens_with(line, date))
                 };
                 if line.is_empty() {
-                    header = None;
+                    (header, above) = (None, None);
                     listed = false;
                 } else if TABLE_RULE.is_match(line) {
                     // Still the same table.
@@ -380,15 +382,15 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                     || heads_rows(&lines, index, order)
                     || heads_table(&lines, index)
                 {
-                    header = Some(row.to_string());
+                    (header, above) = (Some(row.to_string()), None);
                 } else if is_week_row(line, listed, order) {
-                    rows.push(row, None);
+                    above = rows.push(row, None).or(above);
                     listed = true;
                 } else if header
                     .as_deref()
                     .is_some_and(|header| row_number(row, header).is_some())
                 {
-                    rows.push(row, header.as_deref());
+                    above = rows.push(row, header.as_deref()).or(above);
                 } else if (header.is_some() || listed && opens_with_date()) && names_break() {
                     rows.push_break(row, header.as_deref());
                 } else {
@@ -424,6 +426,11 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                                 || ROW_WEEK_TOKEN.is_match(line))
                     };
                     let count = wording::wrapped(&lines[index..], starts_row);
+                    if let Some((header, week)) = header.as_deref().zip(above) {
+                        for line in &lines[index..index + count] {
+                            rows.push_second(wording::row_below(line), week, header);
+                        }
+                    }
                     let text: Vec<&str> = lines[index..index + count]
                         .iter()
                         .map(|l| l.trim())
@@ -981,31 +988,31 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
-    /// One schedule row (and any keyword claims on it); a table's cells may be one a line.
-    fn push(&mut self, cells: &str, header: Option<&str>) {
+    /// One schedule row (and any keyword claims on it); a table's cells may be one a line. The
+    /// number of its week, if it is a row of one.
+    fn push(&mut self, cells: &str, header: Option<&str>) -> Option<u32> {
         let row = cells.trim().replace('\n', " ");
         let headings = header.and_then(wording::headings);
         if headings.as_deref().is_some_and(wording::lists_work) {
             self.claims
                 .extend(line_claims(&row, self.order, self.source));
-            return;
+            return None;
         }
         let own = header.and_then(|header| row_number(cells, header));
         // "3 | Sept 22 | Quiz 1 (week 1)": a week named later in the row isn't its own.
         let opening = wording::row_number(&row, None);
         let token = opening.or_else(|| week_number(&row).filter(|_| own.is_none()));
         let Some(week) = token.or(own) else {
-            return self.push_break(cells, header);
+            self.push_break(cells, header);
+            return None;
         };
         let mut claims = line_claims(&row, self.order, self.source);
-        let exam =
-            |c: &ExtractedClaim| matches!(c.kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam);
         let own = wording::week_dates(cells, headings.as_deref(), self.order);
         let names_break = wording::names_break(cells) == Some(true)
             && !wording::calls_off_a_part(cells, headings.as_deref(), self.order);
         let kind = if names_break || wording::names_week_off(cells, self.order) {
             WeekKind::Break
-        } else if claims.iter().any(exam) {
+        } else if claims.iter().any(is_exam) {
             WeekKind::Exam
         } else {
             WeekKind::Teaching
@@ -1019,8 +1026,31 @@ impl Rows<'_> {
         claims.retain(|claim| {
             kind == WeekKind::Break || claim.kind != ClaimKind::Break || !own.contains(&claim.date)
         });
-        if week <= MAX_ROW_WEEK && self.add(cells, week, kind, header.filter(|_| token.is_none())) {
+        let header = header.filter(|_| token.is_none());
+        let is_added = week <= MAX_ROW_WEEK && self.add(cells, week, kind, header);
+        if is_added {
             self.claims.extend(claims);
+        }
+        is_added.then_some(week)
+    }
+
+    /// A dated row below one of `week` that has no number: the week's second class, perhaps
+    /// (`validate` looks whether it is in that week).
+    fn push_second(&mut self, cells: &str, week: u32, header: &str) {
+        let headings = wording::headings(header);
+        if !wording::is_dated_without_number(cells, headings.as_deref(), self.order) {
+            return;
+        }
+        let row = cells.trim().replace('\n', " ");
+        let claims = line_claims(&row, self.order, self.source);
+        let kind = match claims.iter().any(is_exam) {
+            true => WeekKind::Exam,
+            false => WeekKind::Teaching,
+        };
+        if self.add(cells, week, kind, Some(header))
+            && let Some(row) = self.weeks.last_mut()
+        {
+            row.carried = true;
         }
     }
 
@@ -1048,9 +1078,14 @@ impl Rows<'_> {
             quote,
             header_quote: header.map(|header| header.replace('\n', " ")),
             source: self.source.to_string(),
+            carried: false,
         });
         true
     }
+}
+
+fn is_exam(claim: &ExtractedClaim) -> bool {
+    matches!(claim.kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam)
 }
 
 /// A row as it is quoted: whole, or as many of its first words as a quote may have.

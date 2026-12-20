@@ -212,6 +212,14 @@ pub(super) fn row_of(line: &str) -> &str {
     }
 }
 
+/// A line below the heading of a table: one date behind empty cells is a row of it, too.
+pub(super) fn row_below(line: &str) -> &str {
+    match row_of(line) {
+        row if line.starts_with('\t') && !row.is_empty() && !row.contains('\t') => line.trim_end(),
+        row => row,
+    }
+}
+
 /// The cells of a row of the table with these `headings`: also one a line.
 fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
     let one_a_line = headings.is_some_and(|headings| headings.len() == row.lines().count());
@@ -376,6 +384,28 @@ pub(super) fn comes_before_weeks(row: &str, headings: &[String]) -> bool {
     let is_filled = |cell: &&Range<usize>| row[(*cell).clone()].contains(char::is_alphanumeric);
     let week = week_column(headings).and_then(|at| cells.get(at));
     cells.iter().filter(is_filled).count() == 1 || week.is_some_and(|week| !is_filled(&week))
+}
+
+/// Whether a row of the schedule with these `headings` has a date of its own and no number of a
+/// week: the week's second class ("", "Sept 10", "Ash"), or a row that lost its first cell. Not one
+/// that says there is no class.
+pub(super) fn is_dated_without_number(
+    row: &str,
+    headings: Option<&[String]>,
+    order: Option<NumericOrder>,
+) -> bool {
+    let is_schedule = |columns: &[String]| week_column(columns).is_some() && !lists_work(columns);
+    if !headings.is_some_and(is_schedule)
+        || row_number(row, headings).is_some()
+        || says_no_classes(row, order)
+        || names_days_off(row).is_some_and(|named| named.own)
+    {
+        return false;
+    }
+    // (Of a row whose other cells are empty the file has the date alone, in the first column.)
+    let is_first = || headings.is_some_and(|columns| DATE_HEADING.is_match(&columns[0]));
+    let found = week_dates(row, headings, order);
+    !found.dates.is_empty() && (found.own || is_first() && is_date_cell(row, order))
 }
 
 /// The column of the weeks' numbers.

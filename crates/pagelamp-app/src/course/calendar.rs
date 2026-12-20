@@ -5866,6 +5866,7 @@ mod tests {
                 quote: quote.into(),
                 header_quote: None,
                 source: source.clone(),
+                carried: false,
             };
             let answer = CalendarExtraction {
                 stated_term: StatedTerm::default(),

@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::extraction::{ClaimKind, WeekKind};
 use super::forms::{self, Work};
 use super::lists::Unclear;
+use super::loose::{self, Loose};
 use super::numbering::{Numbering, Row, Said, Stated, Table};
 use super::proof::{
     Claimed, DatedClass, Facts, NotShown, NotShownCode, TO_EXAMS_DAYS, WeekMark, has_class,
@@ -652,10 +653,14 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     let exam_field = Field::from_dates(of_kind(ClaimKind::ExamPeriod));
     let final_field = Field::from_dates(of_kind(ClaimKind::FinalExam));
     let all_rows: Vec<&ValidWeek> = validated.weeks.iter().chain(&input.checks.rows).collect();
+    let loose = Loose::of(&all_rows, &input.checks.facts);
+    let exams_from = exam_field.as_ref().or(final_field.as_ref());
+    let exams_from = exams_from.map(|exams| exams.date);
+    let unclear = input.checks.unclear.or(loose.leaves_open(exams_from));
     // No words for the last class: the last row of a schedule that runs to the exams.
     if let Some(last @ None) = last_fields.last_mut()
         && let Some(exams) = &exam_field
-        && !input.checks.unclear.last
+        && !unclear.last
         && let Some(on) = last_before_exams(
             &all_rows,
             &input.checks.facts,
@@ -922,6 +927,12 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         (&first_fields, &last_fields, &break_fields),
         &mut conflicts,
     );
+    ask_about_loose_rows(
+        &loose,
+        &input.checks.facts,
+        (&first_fields, &last_fields, exams_from),
+        &mut conflicts,
+    );
     // A first or last class the materials state in plain words, on another day than the
     // reader's. And the day for every course, where the schedule's first row goes before it.
     let stated = input.checks.stated.iter();
@@ -968,7 +979,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             .map(|field| (field.span(), field.evidence.as_slice())),
         final_exam: final_field.as_ref().map(Field::shown),
         rows: all_rows,
-        unclear: input.checks.unclear,
+        unclear,
         facts: &input.checks.facts,
     };
     not_shown.extend(claimed.not_shown());
@@ -1563,6 +1574,56 @@ fn ask_about_rows(
             let options = vec![last.as_option(), option(stated.on, row)];
             conflicts.push(conflict(DateKind::LastClass, half, options));
         }
+    }
+}
+
+/// A dated row of the schedule without a week's number may have the first or the last class, or
+/// be something else: the days to choose from, where no words say which it is.
+fn ask_about_loose_rows(
+    loose: &Loose<'_>,
+    facts: &Facts,
+    (firsts, lasts, exams): (&[Field], &[Option<Field>], Option<NaiveDate>),
+    conflicts: &mut Vec<CalendarConflict>,
+) {
+    let mut ask = |kind: DateKind, half: usize, own: &Field, days: Vec<loose::Day<'_>>| {
+        let is_stated = facts.stated_class(kind == DateKind::LastClass) == Some(own.date);
+        if days.is_empty() || is_stated {
+            return;
+        }
+        let mut options: BTreeMap<NaiveDate, AlternativeDate> = BTreeMap::new();
+        for (date, evidence) in days.into_iter().filter(|(date, _)| *date != own.date) {
+            let option = AlternativeDate {
+                date,
+                end: None,
+                label: String::new(),
+                evidence: vec![evidence.clone()],
+                numbered: None,
+                first_week_number: None,
+            };
+            options.entry(date).or_insert(option);
+        }
+        // One question for each end.
+        let same = |asked: &&mut CalendarConflict| {
+            asked.kind == kind && usize::try_from(asked.segment) == Ok(half)
+        };
+        match conflicts.iter_mut().find(same) {
+            Some(asked) => {
+                options.retain(|date, _| !asked.options.iter().any(|there| there.date == *date));
+                asked.options.extend(options.into_values());
+            }
+            None => {
+                let options = std::iter::once(own.as_option()).chain(options.into_values());
+                conflicts.push(conflict(kind, half, options.collect()));
+            }
+        }
+    };
+    for (half, first) in firsts.iter().enumerate() {
+        let days = loose.instead_of_first(first.date);
+        ask(DateKind::FirstClass, half, first, days);
+    }
+    if let Some(Some(last)) = lasts.last() {
+        let days = loose.instead_of_last(last.date, exams);
+        ask(DateKind::LastClass, lasts.len() - 1, last, days);
     }
 }
 
