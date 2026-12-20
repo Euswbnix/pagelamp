@@ -3372,6 +3372,7 @@ mod tests {
             "SA 14.10. Sentences\nSA 14.11. Words\nSA 14.12. Signs",
             three,
             &format!("{three} {three}"),
+            &format!("{three}, Do 01.10., Do 3.4., Do 3.5. and Do 3.6."),
             "do 10.09., do 17.09., do 24.09. and do 01.10.",
         ] {
             assert_eq!(numeric_order(text), None, "{text}");

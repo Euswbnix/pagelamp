@@ -255,8 +255,6 @@ pub struct LooseRow {
     pub beside: NaiveDate,
     /// It repeats the number above it ("5 | Sep 8 | Maps", "5 | Sep 10 | TA session").
     pub numbered: bool,
-    /// Its weekday isn't that of its date, or it may have no date ("Do 10.9.").
-    pub unsure: bool,
     /// What it says and the numbered row doesn't (`RowWords::says_beside`).
     pub says: Vec<String>,
     pub evidence: DateEvidence,
@@ -406,6 +404,7 @@ impl Unplaced {
             weekday: None,
             ..date.start
         };
+        // Its weekday may be that of another language, or wrong.
         let sure = place(date.start).filter(|_| !unsure);
         let near = || place(of_date).filter(|on| days_between(day, *on).abs() < 7);
         let on = sure.or_else(near)?;
@@ -416,7 +415,6 @@ impl Unplaced {
                 .is_some_and(|end| place_end(end, on) != Placement::Date(on)),
             beside: day,
             numbered: is_numbered,
-            unsure: sure.is_none(),
             says: words.says_beside(on.weekday(), &numbered.words, day.weekday()),
             evidence,
         })

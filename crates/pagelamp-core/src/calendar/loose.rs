@@ -99,8 +99,7 @@ impl<'a> Loose<'a> {
         let is_usual = until.len() <= self.usual;
         let mut rows = self.rows.iter().filter(|loose| loose.on == on);
         self.same.contains(&on)
-            || rows
-                .any(|loose| !is_usual || loose.unsure || may_be_no_class(&loose.evidence.words()))
+            || rows.any(|loose| !is_usual || may_be_no_class(&loose.evidence.words()))
     }
 
     /// `days` from one end of the schedule on, up to the first that is a class for sure.
@@ -789,6 +788,19 @@ mod tests {
             exercises.insert(week, ["".into(), exercise, "at home".into(), "".into()]);
         }
         assert_ends("exercises", &exercises, ["09-08", "11-24"]);
+        // Nor is it the day of another week, or of a week in a list of work.
+        exercises[4][1] = "Do 2.12.".into();
+        assert_ends("an exercise in December", &exercises, ["09-08", "11-24"]);
+        let homework: Vec<String> = (1..=12)
+            .map(|week| format!("Week {week}: Do {week}.12."))
+            .collect();
+        for text in tables(&HEADING, &rows(|_| None)) {
+            let text = format!("{text}\nHomework\n{}", homework.join("\n"));
+            assert_eq!(ends(&text), ["09-08", "11-24"], "{text}");
+            let text = format!("DEMO101 Demo, Fall 2026\n{EXAMS}\n\n{text}");
+            let found = inputs(&[("outline", &text)], FALL).scan(None).unwrap();
+            assert_eq!(found.not_shown, [], "{text}");
+        }
         // The last week's own day isn't read.
         let mut last = rows(|_| None);
         last[11][1] = "Do 26.11.".into();
