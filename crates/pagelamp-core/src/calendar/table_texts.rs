@@ -2,7 +2,7 @@
 //! a schedule, and the tables beside it, whose cells say nothing about the classes.
 
 use super::close_texts::read;
-use super::extraction::{CalendarExtraction, ExtractedWeek, WeekKind};
+use super::extraction::{CalendarExtraction, ClaimKind, ExtractedWeek, WeekKind};
 use super::reading::tests::{FALL, inputs};
 use super::scan;
 
@@ -114,6 +114,56 @@ fn a_schedule_in_a_word_table_is_read_whole() {
         rows.collect::<String>()
     };
     assert_whole(&bars(&format!("Week\tDate\tTopic\n{}", schedule(two_days))));
+}
+
+/// What stands between the heading and the first week hides no table, wherever its columns are.
+#[test]
+fn rows_before_the_first_week_belong_to_the_table() {
+    let orders: [(&str, fn(&str, &str, &str) -> String); 3] = [
+        ("Date\tWeek\tTopic", |week, day, topic| {
+            format!("{day}\t{week}\t{topic}")
+        }),
+        ("Topic\tWeek\tDate", |week, day, topic| {
+            format!("{topic}\t{week}\t{day}")
+        }),
+        ("Week\tDate\tTopic", |week, day, topic| {
+            format!("{week}\t{day}\t{topic}")
+        }),
+    ];
+    let bars = |text: &str| {
+        let rows = text.lines();
+        let rows = rows.map(|line| format!("| {} |\n", line.replace('\t', " | ")));
+        rows.collect::<String>()
+    };
+    for (heading, row) in orders {
+        let weeks = TUESDAYS.iter().zip(TOPICS).enumerate();
+        let weeks = weeks.map(|(at, (day, topic))| {
+            let off = match at {
+                7 => row("", "Oct 27", "Reading week \u{2013} no class") + "\n",
+                _ => String::new(),
+            };
+            format!("{off}{}\n", row(&(at + 1).to_string(), day, topic))
+        });
+        let weeks: String = weeks.collect();
+        for before in [
+            "Part I: Earth",
+            "Part I: Earth\t\t",
+            "Part I: Earth\nFrom the pit",
+            &row("", "Sept 1", "Orientation"),
+            &row("\u{2013}", "Sept 1", "Orientation"),
+        ] {
+            let table = format!("{heading}\n{before}\n{weeks}");
+            assert_whole(&table);
+            assert_whole(&bars(&table));
+        }
+    }
+    // Rows that say something else: no schedule of weeks.
+    for table in [
+        "Component\tWeek\tWeight\nParticipation\t\t10%\nQuiz 1\t4\t10%\nEssay\t8\t30%",
+        "Work\tWeek\tDay\nLab kit\tany\tSept 4\nQuiz 1\t4\tSept 30\nEssay\t8\tOct 30",
+    ] {
+        assert!(scanned(table).weeks.is_empty(), "{table}");
+    }
 }
 
 /// A long list of readings in a row: the quote has its first words.
@@ -285,6 +335,29 @@ fn the_cells_of_another_table_date_no_class() {
             found,
             "above: {table}"
         );
+    }
+}
+
+/// "Before the first class" in a cell of its own dates the work in that row. In a sentence, the day
+/// behind it is the class's.
+#[test]
+fn a_cell_that_names_a_class_gives_it_no_day() {
+    let firsts = |text: &str| {
+        let claims = scanned(text).claims;
+        let firsts = claims.iter().filter(|c| c.kind == ClaimKind::FirstClass);
+        firsts.count()
+    };
+    for text in [
+        "Buy an apron before the first class, September 8, 2026.",
+        "Buy an apron before the first class (September 8, 2026).",
+    ] {
+        assert_eq!(firsts(text), 1, "{text}");
+    }
+    for row in [
+        "Apron\tbefore the first class\tSept 8, 2026",
+        "| Apron | before the first class | Sept 8, 2026 |",
+    ] {
+        assert_eq!(firsts(row), 0, "{row}");
     }
 }
 

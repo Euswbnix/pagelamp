@@ -736,17 +736,18 @@ pub(super) fn cell_table<'a>(
 }
 
 /// Whether the line at `index` heads a table whose week column isn't the first, or whose cells
-/// stand between bars: the next line that isn't a rule has a number in that column.
+/// stand between bars: the next row has a number in that column. Rows that come before the first
+/// week ("Part I: Earth") may stand between the two.
 fn heads_table(lines: &[&str], index: usize) -> bool {
     let line = lines[index];
     let Some(headings) = wording::table_heading(line) else {
         return false;
     };
-    let mut after = lines[index + 1..]
+    let mut rows = lines[index + 1..]
         .iter()
-        .filter(|l| !TABLE_RULE.is_match(l));
-    after
-        .next()
+        .filter(|l| !TABLE_RULE.is_match(l))
+        .skip_while(|row| wording::comes_before_weeks(row, &headings));
+    rows.next()
         .is_some_and(|row| wording::week_cell(row, Some(&headings)).is_some())
 }
 

@@ -314,6 +314,19 @@ pub(super) fn week_cell(row: &str, headings: Option<&[String]>) -> Option<u32> {
     number["n"].parse().ok()
 }
 
+/// Whether a row of the table with these `headings` is none of its weeks, as it may stand right
+/// below them: a unit's name with nothing beside it, or a row with an empty cell for the week's
+/// number ("Sept 1", "", "Orientation").
+pub(super) fn comes_before_weeks(row: &str, headings: &[String]) -> bool {
+    if week_cell(row, Some(headings)).is_some() {
+        return false;
+    }
+    let cells = row_cells(row, Some(headings));
+    let is_filled = |cell: &&Range<usize>| row[(*cell).clone()].contains(char::is_alphanumeric);
+    let week = week_column(headings).and_then(|at| cells.get(at));
+    cells.iter().filter(is_filled).count() == 1 || week.is_some_and(|week| !is_filled(&week))
+}
+
 /// The column of the weeks' numbers.
 pub(super) fn week_column(headings: &[String]) -> Option<usize> {
     headings.iter().position(|h| WEEK_COLUMN.is_match(h))
@@ -2409,6 +2422,24 @@ mod tests {
             for row in [format!("Week 8 (October 27): {on}"), format!("8\t{on}")] {
                 assert!(!says_no_classes(&row, None), "{row}");
             }
+        }
+    }
+
+    #[test]
+    fn a_row_with_a_weeks_number_is_one_of_the_weeks() {
+        let headings = ["Date", "Week", "Topic"].map(String::from);
+        for (row, expected) in [
+            ("Part I: Earth", true),
+            ("| Part I: Earth | | |", true),
+            ("Sept 1\t\tOrientation", true),
+            ("| Sept 1 | – | Orientation |", true),
+            ("Sept 8\t1\tClay", false),
+            ("\t1\t", false),
+            ("| | 1 | |", false),
+            ("Sept 8\tall\tClay", false),
+            ("", false),
+        ] {
+            assert_eq!(comes_before_weeks(row, &headings), expected, "{row}");
         }
     }
 
