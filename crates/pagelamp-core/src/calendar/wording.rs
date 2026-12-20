@@ -388,14 +388,13 @@ pub(super) fn comes_before_weeks(row: &str, headings: &[String]) -> bool {
 
 /// Whether a row of the schedule with these `headings` has a date of its own and no number of a
 /// week: the week's second class ("", "Sept 10", "Ash"), or a row that lost its first cell. Not one
-/// that says there is no class.
+/// that says there is no class. In a table without headings only an empty first cell shows a row.
 pub(super) fn is_dated_without_number(
     row: &str,
     headings: Option<&[String]>,
     order: Option<NumericOrder>,
 ) -> bool {
-    let is_schedule = |columns: &[String]| week_column(columns).is_some() && !lists_work(columns);
-    if !headings.is_some_and(is_schedule)
+    if !headings.map_or(row.starts_with('\t'), |columns| !lists_work(columns))
         || row_number(row, headings).is_some()
         || says_no_classes(row, order)
         || names_days_off(row).is_some_and(|named| named.own)
@@ -2905,6 +2904,39 @@ mod tests {
             ("", false),
         ] {
             assert_eq!(comes_before_weeks(row, &headings), expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn a_dated_row_without_a_number_may_be_the_weeks_second_class() {
+        let weeks = Some("Week | Date | Topic");
+        for (heading, row, expected) in [
+            (weeks, "| | Sept 10 | Kilns |", true),
+            (weeks, "\tSept 10\tKilns", true),
+            (weeks, "\tSept 10", true),
+            (weeks, "1 | Sept 10 | Kilns", false),
+            (weeks, "| | Sept 10 | No class |", false),
+            (weeks, "| | Sept 10 | Thanksgiving |", false),
+            // (The date of something else.)
+            (weeks, "| | Essay 1 due Sept 10 | Kilns |", false),
+            (Some("Week | Topic"), "| | Kilns (Sept 10) |", false),
+            (Some("Week | Topic"), "Sept 10", false),
+            (weeks, "| | | Kilns |", false),
+            (Some("Date | Week | Topic"), "Sept 10", true),
+            // A list of what is due has no classes, whatever its weeks.
+            (
+                Some("Assignment | Week | Date"),
+                "Essay 1 | | Sept 10",
+                false,
+            ),
+            (Some("Class | Date | Topic"), "| | Sept 10 | Kilns |", true),
+            (None, "\tSept 10\tKilns", true),
+            (None, "Sept 10\tKilns", false),
+            (None, "Sept 10: Kilns", false),
+        ] {
+            let headings = heading.map(|heading| headings(heading).unwrap());
+            let found = is_dated_without_number(row, headings.as_deref(), None);
+            assert_eq!(found, expected, "{heading:?} {row:?}");
         }
     }
 

@@ -344,7 +344,7 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
             let mut header: Option<String> = None;
             // Within a list of weeks, each with its date: a break's item has no number.
             let mut listed = false;
-            // The number of the last row of the table that `header` heads.
+            // The number of the last row below `header`.
             let mut above: Option<u32> = None;
             let starts = block_starts(&lines);
             let [tabs, bars] = ['\t', '|'].map(|border| goes_on_with(&lines, border));
@@ -374,7 +374,7 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                     dates.first().is_some_and(|date| opens_with(line, date))
                 };
                 if line.is_empty() {
-                    (header, above) = (None, None);
+                    header = None;
                     listed = false;
                 } else if TABLE_RULE.is_match(line) {
                     // Still the same table.
@@ -1501,6 +1501,43 @@ mod tests {
                 text: text.into(),
             };
             assert_eq!(finds_dates(&[part]), expected, "{text}");
+        }
+    }
+
+    /// A dated row without a number has the one above it, in its own table.
+    #[test]
+    fn a_second_row_has_the_number_above_it() {
+        for border in ["\t", " | "] {
+            let text = [
+                ["Week", "Date", "Topic"],
+                ["", "Sep 3", "Orientation"],
+                ["1", "Sep 8", "Clay"],
+                ["", "Sep 10", "Kilns"],
+                ["2", "Sep 15", "Glaze"],
+                ["", "Sep 17", "No class"],
+                ["", "Dec 14", "Final exam"],
+                ["Week", "Date", "Guest"],
+                ["", "Sep 17", "A. Demo"],
+                ["1", "Sep 8", "B. Demo"],
+                ["", "Sep 10", "C. Demo"],
+                // (Below an empty line the table is over.)
+                ["\n", "Sep 24", "D. Demo"],
+            ]
+            .map(|row| row.join(border) + "\n")
+            .concat();
+            let locator = None;
+            let found = scan_text(&[TextPart { locator, text }]);
+            let rows: Vec<_> = found.weeks.iter().filter(|row| row.carried).collect();
+            let rows: Vec<_> = rows
+                .iter()
+                .map(|row| (row.week, row.starts_on.as_deref().unwrap_or("-"), row.kind))
+                .collect();
+            let expected = [
+                (1, "09-10", WeekKind::Teaching),
+                (2, "12-14", WeekKind::Exam),
+                (1, "09-10", WeekKind::Teaching),
+            ];
+            assert_eq!(rows, expected, "{border:?}");
         }
     }
 

@@ -457,6 +457,28 @@ mod tests {
         }
     }
 
+    /// The week's name may stand in its cell and not in the heading.
+    #[test]
+    fn the_weeks_can_be_named_in_their_cells() {
+        for (last, sure) in [("Kilns", "11-26"), ("Review", "11-26 or 11-24")] {
+            let mut rows = rows(|week| Some(if week == 12 { last } else { "Kilns" }));
+            for row in rows.iter_mut().filter(|row| !row[0].is_empty()) {
+                row[0] = format!("Week {}", row[0]);
+            }
+            assert_ends("weeks", &rows, ["09-08", sure]);
+            // Without a heading for them, it asks. (With bars it reads no such table.)
+            for heading in [
+                "Class\tDate\tTopic\tReading\n",
+                "\tDate\tTopic\tReading\n",
+                "",
+            ] {
+                let [text, _] = tables(&[], &rows);
+                let text = format!("{heading}{}", text.trim_start());
+                assert_eq!(ends(&text), ["09-08", "11-24 or 11-26"], "{text}");
+            }
+        }
+    }
+
     /// Only a row with a class is one to choose. Its day may follow from the other rows.
     #[test]
     fn a_numbered_row_without_a_class_is_no_choice() {

@@ -400,10 +400,7 @@ impl Place<'_> {
             let line = row.trim_start();
             // A blank line ends the table.
             if line.is_empty() {
-                headings = None;
-            }
-            if headings.is_none() {
-                (numbered, above) = (None, Vec::new());
+                (headings, numbered, above) = (None, None, Vec::new());
             }
             facts.other_years.extend(self.another_year(line));
             // A table with one cell a line.
@@ -433,7 +430,7 @@ impl Place<'_> {
                 days.extend(self.read_row(row, columns, title, facts));
                 let own = wording::week_dates(row, columns, self.order).dates;
                 let own = own.first().and_then(|own| self.span(own));
-                if let Some(day) = own.filter(|_| columns.is_some()) {
+                if let Some(day) = own {
                     let rows = above.drain(..);
                     facts
                         .loose

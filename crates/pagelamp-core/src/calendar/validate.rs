@@ -2279,11 +2279,51 @@ mod tests {
             row(3, None, "3 Methods", None),
             row(4, Some("09-29"), "Week 4: Review (Sept 29)", None),
         ];
-        let result = validate(&extraction(good_claims(), weeks), &sources, &context());
+        let result = validate(
+            &extraction(good_claims(), weeks.clone()),
+            &sources,
+            &context(),
+        );
         assert!(result.table_dropped);
         assert!(result.weeks.is_empty());
         assert_eq!(dropped(&result, DropReason::TableDropped), 1);
         assert!(!result.bad_output, "the claims still give the first class");
+
+        // Rows that the scan gave the number above them don't outweigh the lost ones.
+        let mut more = weeks;
+        more.extend((0..4).map(|_| ExtractedWeek {
+            carried: true,
+            ..row(4, Some("09-29"), "Week 4: Review (Sept 29)", None)
+        }));
+        let result = validate(&extraction(good_claims(), more), &sources, &context());
+        assert!(result.table_dropped);
+    }
+
+    /// The scan gave a row the number above it: where that doesn't fit, nothing was read wrong.
+    #[test]
+    fn a_number_from_above_that_does_not_fit_loses_nothing() {
+        let header = Some("Week | Topic | Date");
+        let mut sources = sources();
+        let text = &mut sources.get_mut("m2").unwrap().parts[0].text;
+        text.push_str("\n| Guest talk | Oct 29\n| Open studio |\n");
+        for (day, quote) in [
+            (Some("10-29"), "| Guest talk | Oct 29"),
+            (None, "| Open studio |"),
+            (Some("09-29"), "| In no text | Sept 29"),
+        ] {
+            let mut weeks = vec![
+                row(1, Some("09-08"), "1 Demo basics Sept 8", header),
+                row(2, Some("09-15"), "2 Sampling Sept 15", header),
+            ];
+            weeks.extend((0..5).map(|_| ExtractedWeek {
+                carried: true,
+                ..row(2, day, quote, header)
+            }));
+            let result = validate(&extraction(good_claims(), weeks), &sources, &context());
+            assert!(!result.table_dropped, "{quote}");
+            assert_eq!(result.weeks.len(), 2, "{quote}");
+            assert!(result.dropped.is_empty(), "{quote} {:?}", result.dropped);
+        }
     }
 
     #[test]
