@@ -14,12 +14,13 @@ use chrono::NaiveDate;
 
 use super::CourseCalendar;
 use super::assemble::{
-    AssembleInput, Assembled, BadOutput, CrossChecks, DateKind, ProposedDate, assemble,
+    AssembleInput, Assembled, BadOutput, CrossChecks, DateKind, KeptDate, ProposedDate, assemble,
 };
 use super::candidates::{
     CandidateSignals, OwnName, ScoredCandidate, candidates_in, teaching_start,
 };
 use super::extraction::{CalendarExtraction, ClaimKind, StatedTerm};
+use super::proof::NotShown;
 use super::scan::{plain_statements, scan, without_earlier_years};
 use super::schedule::{OffWhenRead, Schedule};
 use super::text::rebuild_parts;
@@ -49,6 +50,12 @@ pub struct ReadingInputs {
     /// The texts of all the course's materials (without chunks), and whether the student took
     /// the material out of the readings.
     pub texts: Vec<(ManifestEntry, bool)>,
+    /// The breaks and the exams of the calendar in force whose words the course still has, and
+    /// that aren't read now: the announcement that gave one has no place any more (§7.1). A card
+    /// keeps them (`scan_for_card`).
+    pub kept: Vec<KeptDate>,
+    /// What the materials with those words leave open: a doubt stays with the date.
+    pub(super) open_in_kept: Vec<NotShown>,
     pub validation: ValidationContext,
     pub checks: CrossChecks,
     /// Today's week and phase as the course shows them now (for "what accepting changes").
@@ -116,12 +123,14 @@ pub fn reading_inputs(
         .filter_map(|event| event.starts_at.or(event.due_at))
         .map(|instant| class_day(instant, &resolved, at))
         .min();
-    Ok(ReadingInputs {
+    let mut inputs = ReadingInputs {
         course_id: course.id.clone(),
         candidates,
         sources,
         manifest,
         texts,
+        kept: Vec::new(),
+        open_in_kept: Vec::new(),
         validation: ValidationContext {
             today: Some(at.today),
             first_class: None,
@@ -152,7 +161,13 @@ pub fn reading_inputs(
         current_phase: timeline.phase,
         today: at.today,
         full_year: resolved.full_year,
-    })
+    };
+    if let Some(in_force) = store.accepted_calendar(&course.id)? {
+        let answered = store.answered_calendars(&course.id)?;
+        inputs.kept = inputs.not_read_of(store, &in_force, &answered)?;
+        inputs.open_in_kept = inputs.doubts_of_kept(store)?;
+    }
+    Ok(inputs)
 }
 
 /// The day of a class event. One with a time is on the school's clock, like the first class of a
@@ -375,6 +390,12 @@ impl ReadingInputs {
         self.scan_of(&self.sources, current)
     }
 
+    /// `scan`, with what of the dates in force only isn't read: accepting a card replaces them all.
+    /// (What is news is told by `scan`.)
+    pub fn scan_for_card(&self, current: Option<&CourseCalendar>) -> Option<Assembled> {
+        self.scan_with(&self.sources, (&self.kept, &self.open_in_kept), current)
+    }
+
     /// `scan`, of these materials only. An outline of an earlier year among them is left out as
     /// long as the others give a proposal.
     pub(super) fn scan_of(
@@ -382,9 +403,22 @@ impl ReadingInputs {
         sources: &HashMap<String, SourceMaterial>,
         current: Option<&CourseCalendar>,
     ) -> Option<Assembled> {
+        self.scan_with(sources, (&[], &[]), current)
+    }
+
+    fn scan_with(
+        &self,
+        sources: &HashMap<String, SourceMaterial>,
+        (kept, open): (&[KeptDate], &[NotShown]),
+        current: Option<&CourseCalendar>,
+    ) -> Option<Assembled> {
         let of = |sources: &HashMap<String, SourceMaterial>| {
             let validated = validate(&scan(sources), sources, &self.validation);
-            let checks = self.second_look(&validated, sources.clone());
+            let checks = CrossChecks {
+                kept: kept.to_vec(),
+                open_in_kept: open.to_vec(),
+                ..self.second_look(&validated, sources.clone())
+            };
             self.assemble(&validated, checks, current).ok()
         };
         of(&without_earlier_years(sources, &self.validation)).or_else(|| of(sources))
@@ -460,6 +494,8 @@ pub(super) mod tests {
                 .collect(),
             manifest: Vec::new(),
             texts: Vec::new(),
+            kept: Vec::new(),
+            open_in_kept: Vec::new(),
             validation: ValidationContext {
                 today: Some(day(today)),
                 ..ValidationContext::default()
@@ -2637,12 +2673,38 @@ pub(super) mod tests {
             ("Reading\nWeek 1", false),
             ("Reading Week 3: chapters 4 and 5", false),
             ("Reading week 26–30 October", true),
+            // The day is in a cell of its own.
+            ("Reading week\t11/4", true),
+            ("Reading week | 11/4", true),
             ("Reading week", true),
             ("The week after reading week is busy.", false),
             ("Autumn Week 5", false),
             ("Mid-semester break", true),
         ] {
             assert_eq!(wording::break_week(text).is_some(), named, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_line_without_cells_has_no_headings_from_a_table() {
+        let count = |row: &str, before: &str| wording::headings_of(row, before).map(|h| h.len());
+        let table = "Week\tLab\tDate\n1\tCones\tSept 11\n";
+        assert_eq!(count("Week 1: Clay (Sept 8)", table), None);
+        assert_eq!(count("Week 1: Clay (Sept 8)", &format!("{table}\n")), None);
+        // A blank line may stand between any two rows.
+        assert_eq!(count("2\tAsh\tSept 18", &format!("{table}\n")), Some(3));
+        assert_eq!(count("2\nAsh\nSept 18", &format!("{table}\n")), Some(3));
+        let plain = "Week   Lab   Date\n\n";
+        assert_eq!(count("1   Cones   Sept 11", plain), Some(3));
+    }
+
+    /// The blanked words keep their place, and the cells theirs.
+    #[test]
+    fn work_named_after_a_break_is_none() {
+        for border in ['\t', '|'] {
+            let row = format!("Reading week quiz{border}Oct 28");
+            let blank = format!("{}{border}Oct 28", " ".repeat("Reading week quiz".len()));
+            assert_eq!(wording::without_references(&row), blank);
         }
     }
 

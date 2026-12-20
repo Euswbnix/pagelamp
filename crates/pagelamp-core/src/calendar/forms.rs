@@ -12,7 +12,7 @@ use chrono::{Datelike, NaiveDate, Weekday};
 use regex::{Captures, Regex};
 
 use super::wording::{self, NamedDaysOff};
-use crate::dates::parse::{DateMention, NumericOrder, PartialDate, dates_in};
+use crate::dates::parse::{DateMention, NumericOrder, PartialDate, dates_in, with_bars};
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("valid form regex")
@@ -98,6 +98,15 @@ static BESIDE_CLASS: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)(?-u:\b)(?:after|before|by|until|since|following|apr[eè]s|avant)\s+(?:(?:the|our|your|this|la|le|les)\s+)?$",
     )
 });
+
+/// Whether the words for a class only date something else in a table's cell: "one week after the
+/// last class (5 pm)", "December 8".
+pub(super) fn only_dates_a_cell(text: &str, name: &Range<usize>) -> bool {
+    let cell = text[name.end..].split(['\t', '|', '\n', ':', ';']).next();
+    let rest = &text[name.end + cell.unwrap_or_default().len()..];
+    let is_undated = cell.is_some_and(|cell| dates_in(cell, None).is_empty());
+    is_undated && rest.starts_with(['\t', '|']) && BESIDE_CLASS.is_match(&text[..name.start])
+}
 
 /// Of a part of the course.
 static PART: LazyLock<Regex> = LazyLock::new(|| {
@@ -444,12 +453,13 @@ fn stands_alone(text: &str, name: &Range<usize>, date: &Range<usize>) -> bool {
 /// What a date says about the exam that `name` names. Only the words right beside the two count:
 /// "Final exam: February 9 (registration by January 15)" gives both days their own.
 pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) -> ExamDate {
+    let text = &*with_bars(text);
     // "Deferred exams", "no exams", "register for the final exam", "Einsicht in die …".
     static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
             r"(?i)(?:\b(?:deferred|make-?\s?up|supplement(?:al|ary)|special|alternat(?:e|ive)|lab(?:oratory)?|placement|language|unit|no|two|three|four|five|both|second|mock|practice|past|mid-?\s?terms?|mid-?semester",
             r"|aucune?|sans|deuxi[èe]me|seconde|partiels?|keine?|ohne|zweite[nrs]?)(?:\s+and\s+(?:deferred|make-?\s?up|supplement(?:al|ary)|special|alternat(?:e|ive)|practical|placement|other))?[\s*_]+",
-            r"|\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|appl(?:y|ications?)|reviews?|revision|prepar(?:e|ing|ation)|viewing|look\s+at|conflicts?|questions?|resits?|retakes?|rewrites?|make-?\s?up|(?:deferred|alternat(?:e|ive)|supplementary)\s+sitting|instead|in\s+(?:lieu|place)|replac(?:es?|ing)|marks?|grades?|results?",
+            r"|\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|appl(?:y|ications?)|reviews?|revision|prepar(?:e|ing|ation)|viewing|look\s+at|conflicts?|questions?|resits?|retakes?|rewrites?|make-?\s?up|(?:deferred|alternat(?:e|ive)|supplementary)\s+sitting|instead|in\s+(?:lieu|place)|replac(?:es?|ing)|marks?|grades?|results?|(?:sheets?|guides?|notes|outlines?|topics)\s+(?:for|of|on|about)",
             r"|inscriptions?|consultation|r[ée]visions?|reprise|rattrapage|pr[ée]paration|documents?|questions?|r[ée]sultats|au\s+lieu|[àa]\s+la\s+place|remplace|pas",
             r"|anmeldung|abmeldung|einsicht(?:nahme)?|wiederholung|(?:nachhol|nachschreib|ersatz|wiederholungs|zweit)(?:termin|klausur|pr[üu]fung)|nach(?:klausur|pr[üu]fung)|vorbereitung|probeklausur|fragen|ergebnisse|(?:an)?statt|anstelle)\b",
             r"(?:[\s*_]+(?:for|of|to|about|the|an?|your|our|this|session|class|deadline|form|pour|de|du|la|le|les|[àa]|un|zur|zum|für|auf|in|die|der|das|den|eine[rs]?|von)\b|[\s*_]+[dl]['’](?:une?\b)?)*[\s*_]*",
@@ -472,6 +482,24 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
         regex(concat!(
             r"(?i)^(?:[\s*_-]*(?:regist(?:er|ration)|sign[\s-]?up|reviews?|revision|prep(?:aration)?|practice|conflicts?|(?:for\s+)?deferr(?:ed|al)|make-?\s?up|resits?|retakes?|rewrites?|viewing|marks?|grades?|results?|questions",
             r"|diff[ée]r[ée]s?|de\s+reprise|reprise|rattrapage|blanc)\b|\s*\(\s*(?:deferred|make-?\s?up|resit|diff[ée]r[ée]|reprise)\b)",
+        ))
+    });
+    // The same in a cell beside the name: "Final exam | Deferred sitting", "Review session | Final
+    // exam". ("Review" alone before it is a topic, and "Registration in October" says no more of
+    // the exam's day.)
+    const OTHER_CELL: &str = concat!(
+        r"(?:(?:deferred|conflict|make-?\s?up|supplement(?:al|ary)|alternat(?:e|ive)|practice|mock|resit)(?:\s+(?:exams?|sittings?|dates?|period))?|resits?|retakes?|viewing",
+        r"|(?:regist(?:er|ration)|sign[\s-]?up)(?:\s+(?:deadline|opens|closes|ends|period))?|(?:review|revision)\s+(?:sessions?|class(?:es)?|lectures?)",
+        r"|inscriptions?|reprise|rattrapage|consultation|(?:session|examen)\s+diff[ée]r[ée]e?|anmeldung|wiederholung|nachklausur|einsicht(?:nahme)?|[补補缓緩]考|重修|[复複][习習][课課])",
+    );
+    static CELL_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            r"(?i)(?:^|[|\n])[\s*_]*{OTHER_CELL}[\s*_]*\|[\s*_]*$"
+        ))
+    });
+    static CELL_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            r"(?i)^[\s*_]*\|[\s*_]*(?:{OTHER_CELL}|reviews?|revision)[\s*_]*(?:[|(\n]|$)"
         ))
     });
     // "Registration by", "wird … bekannt gegeben am".
@@ -516,6 +544,8 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
     if BEFORE.is_match(before)
         || ORAL.is_match(before) && !is_one
         || AFTER.is_match(&text[name.end..])
+        || CELL_BEFORE.is_match(before)
+        || CELL_AFTER.is_match(&text[name.end..])
         || is_about_an_exam(&text[name.end..])
         || TO_DATE.is_match(between)
         || TO_DATE_ZH.is_match(between)
@@ -706,7 +736,7 @@ pub(super) fn says_no_final_exam(text: &str) -> bool {
             r"|(?:^|[^\p{Han}]|[课課]程?|[学學]期)(?:没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行)期末考[试試]\s*(?:$|[^\p{Han}\s]))",
         ))
     });
-    NONE.is_match(text)
+    NONE.is_match(&with_bars(text))
 }
 
 /// Whether words name the exams after the classes, and not those in the middle or later ones.
@@ -901,7 +931,7 @@ pub(super) fn names_class(row: &str) -> Option<bool> {
     let row = &row.replace(" - ", " | ").replace(" / ", " | ");
     let parts = || {
         row.split([
-            '|', '\n', '·', ':', '：', '–', '—', ',', ';', '(', '（', '.', '!',
+            '|', '\t', '\n', '·', ':', '：', '–', '—', ',', ';', '(', '（', '.', '!',
         ])
     };
     let is = |pattern: &Regex| {
@@ -1093,8 +1123,8 @@ pub(super) fn days_off(
     // A class that isn't, in words that no list of names has.
     static DENIED: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
-            r"(?i)(?-u:\b)(?:except|excluding|sauf|(?:not?|never|aucune?|nicht|keine?)(?-u:\b)[^.!?;|]{0,30}(?-u:\b)(?:class(?:es)?|lectures?|seminar|meet|cours|s[ée]ances?|sitzung|vorlesung)",
-            r"|(?:class(?:es)?|lectures?|seminar|cours|s[ée]ance)(?-u:\b)[^.!?;|]{0,30}(?-u:\b)(?:not|pas|nicht))(?-u:\b)|n['’]t(?-u:\b)[^.!?;|]{0,30}(?-u:\b)(?:class(?:es)?|lectures?|meet)(?-u:\b)",
+            r"(?i)(?-u:\b)(?:except|excluding|sauf|(?:not?|never|aucune?|nicht|keine?)(?-u:\b)[^.!?;|\t]{0,30}(?-u:\b)(?:class(?:es)?|lectures?|seminar|meet|cours|s[ée]ances?|sitzung|vorlesung)",
+            r"|(?:class(?:es)?|lectures?|seminar|cours|s[ée]ance)(?-u:\b)[^.!?;|\t]{0,30}(?-u:\b)(?:not|pas|nicht))(?-u:\b)|n['’]t(?-u:\b)[^.!?;|\t]{0,30}(?-u:\b)(?:class(?:es)?|lectures?|meet)(?-u:\b)",
         ))
     });
     static CLOCK: LazyLock<Regex> = LazyLock::new(|| regex(r"(?-u:\b)\d{1,2}:\d{2}(?-u:\b)"));
@@ -1342,7 +1372,7 @@ pub(super) fn has_lectures(text: &str) -> bool {
     // "Vorlesung (Di 10–12)" as a line of its own. (Not "Voraussetzung: Besuch der Vorlesung".)
     static HEADING: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?im)(?:^|\|)[\s#*_•·>+-]*(?:lectures?|vorlesung(?:en)?|cours\s+magistra(?:l|ux))[\s*_]*(?:\(|$)",
+            r"(?im)(?:^|[|\t])[\s#*_•·>+-]*(?:lectures?|vorlesung(?:en)?|cours\s+magistra(?:l|ux))[\s*_]*(?:\(|$)",
         )
     });
     let mut found = LECTURES.captures_iter(text);
@@ -1548,6 +1578,29 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_dates_something_else_by_the_last_class() {
+        let only = |text: &str| {
+            let at = text.find("last class").unwrap();
+            only_dates_a_cell(text, &(at..at + "last class".len()))
+        };
+        for text in [
+            "Final paper\tone week after the last class\tDec 8",
+            "Final paper | one week after the last class (5 pm) | Dec 8",
+        ] {
+            assert!(only(text), "{text}");
+        }
+        for text in [
+            // The day in the cell is the class's.
+            "Final paper\tbefore the last class (December 1)\t30%",
+            // No cell, or one that names the class itself.
+            "The final paper is due one week after the last class.",
+            "Week 12\tlast class\tDec 1",
+        ] {
+            assert!(!only(text), "{text}");
+        }
+    }
+
+    #[test]
     fn a_simple_statement_calls_a_day_the_first_or_the_last_class() {
         let (first, last) = (("first", 9, 8, ""), ("last", 12, 8, ""));
         for (text, expected) in [
@@ -1661,6 +1714,8 @@ mod tests {
             ("Review for the last class test", None),
             ("Last class of section 2", None),
             ("No last class", None),
+            ("13\tDec 1\tLast class\tDH 2060", Some(true)),
+            ("13\tDec 1\tLast class\tmoved to Dec 8", None),
             ("13 | Dec 1 | Last class | moved to Dec 8", None),
             ("First and last class", None),
         ] {
@@ -1857,6 +1912,9 @@ mod tests {
         for text in [
             "We meet on October 13.",
             "Essay 1 is not due on October 13.",
+            // "No" and "in class" are two cells.
+            "Quiz 1\tno\tin class\tOctober 13",
+            "Quiz 1 | no | in class | October 13",
         ] {
             assert_eq!(off(text), None, "{text}");
         }
@@ -1969,6 +2027,9 @@ mod tests {
             "Il n'y a pas d'examen final.",
             "Aucun examen final, mais un travail final.",
             "Es findet keine Abschlussklausur statt.",
+            // A cell of its own.
+            "Final exam\t0%\tNo final exam in this course",
+            "Exams\tno final exam\ttwo essays",
         ] {
             assert!(says_no_final_exam(text), "{text}");
         }

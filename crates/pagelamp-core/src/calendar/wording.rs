@@ -19,7 +19,7 @@ use super::scan::break_phrase;
 use crate::dates::add_days;
 use crate::dates::parse::{
     DateMention, NumericOrder, Placement, dates_in, normalise, numeric_order, place_after,
-    place_end, week_number,
+    place_end, week_number, with_bars,
 };
 
 /// A heading line longer than this is no table's.
@@ -84,6 +84,14 @@ static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?:weeks?|breaks?|recess|vacations?|holidays?|half[-\s]term|thanksgiving|easter|christmas|semaines?\s+de\s+(?:lecture|cong[ée]s?|rel[âa]che)|vacances|rel[âa]che)(?-u:\b)",
         r"|(?:阅读周|閱讀週|假期|放假)\s*(?:之?[前后後])",
     ))
+});
+
+/// A cell that names a piece of work after a break: "Reading week reflection", "5%". ("Reading
+/// week" and "Essay 1" may be two cells, with a tab or a line's end between them.)
+static WORK_IN_A_BREAK: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:(?:fall|autumn|winter|spring|mid-?\s?term|reading|study) +)*(?:weeks?|breaks?|recess|holidays?) +(?:reflections?|journals?|quiz(?:zes)?|tests?|papers?|essays?|reports?|posts?|responses?|exercises?|surveys?|assignments?|homework) *[\t|]",
+    )
 });
 
 /// Any word for days without class. Wider than the scan's keywords: what it finds may also be
@@ -193,14 +201,52 @@ fn is_any_date_cell(cell: &str) -> bool {
     ORDERS.iter().any(|order| is_date_cell(cell, *order))
 }
 
+/// A line without the spaces around it. The tabs before its first words stay where it has others:
+/// they are the empty cells at the start of a table's row ("", "2", "Sept 15" below "Unit 1").
+pub(super) fn row_of(line: &str) -> &str {
+    let line = line.trim_end();
+    let words = line.trim_start();
+    match line.find('\t') {
+        Some(tab) if words.contains('\t') => &line[tab.min(line.len() - words.len())..],
+        _ => words,
+    }
+}
+
 /// The cells of a row of the table with these `headings`: also one a line.
 fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
     let one_a_line = headings.is_some_and(|headings| headings.len() == row.lines().count());
     if one_a_line {
-        cells_by(row, true)
-    } else {
-        cells(row)
+        return cells_by(row, true);
     }
+    let mut cells = cells(row);
+    let Some(headings) = headings.filter(|headings| headings.len() != cells.len()) else {
+        return cells;
+    };
+    let week = week_column(headings);
+    let number_at = |cells: &[Range<usize>], at: usize| {
+        let cell = cells.get(at).map(|cell| &row[cell.clone()]);
+        cell.and_then(cell_number).is_some()
+    };
+    let has_its_number = |cells: &[Range<usize>]| week.is_some_and(|at| number_at(cells, at));
+    if row.contains('|') {
+        // The bar after an empty first cell looks like one that opens the row.
+        let opens = row.trim_start().starts_with('|') && cells.len() < headings.len();
+        let empty = 0..0;
+        let with_first = [&[empty], &cells[..]].concat();
+        if opens && (has_its_number(&with_first) || !row.trim_end().ends_with('|')) {
+            return with_first;
+        }
+    } else if row.contains('\t') {
+        // The empty cells at a row's end are left out, those at its start aren't. (A row that has
+        // its number in its place has none there.)
+        if cells.len() < headings.len() && (row.starts_with('\t') || has_its_number(&cells)) {
+            cells.resize(headings.len(), row.len()..row.len());
+        } else if row.starts_with('\t') && cells.len() > headings.len() {
+            // A table that is indented below its heading.
+            cells.remove(0);
+        }
+    }
+    cells
 }
 
 /// Whether a row calls off only a part of the course beside its classes: it says "No meeting" below
@@ -270,7 +316,7 @@ pub(super) fn heading_of<'h>(
 
 /// The cells of a table's heading as the material writes it.
 pub(super) fn heading_cells(heading: &str) -> Option<Vec<String>> {
-    let heading = heading.trim();
+    let heading = row_of(heading);
     let cells = cells_by(heading, true);
     (cells.len() > 1).then(|| {
         cells
@@ -299,6 +345,37 @@ pub(super) fn week_cell(row: &str, headings: Option<&[String]>) -> Option<u32> {
     }
     let number = AFTER_DATES.captures(&row[first.range.end..])?;
     number["n"].parse().ok()
+}
+
+/// Whether a line below a table's `header` is the heading of another table ("Lab | Held on |
+/// Topic"): several cells with words, also where the week's number would stand, and none with a
+/// number or a day. (A unit's name has the row for itself, or a number: "Part II | Fire". The
+/// week's second class has no words there.)
+pub(super) fn heads_another_table(row: &str, header: &str) -> bool {
+    static ROMAN: LazyLock<Regex> = LazyLock::new(|| regex(r"(?-u:\b)[IVX]+(?-u:\b)"));
+    let Some(headings) = headings(header) else {
+        return false;
+    };
+    let cells = row_cells(row, Some(&headings));
+    let has_words = |cell: &Range<usize>| row[cell.clone()].contains(char::is_alphabetic);
+    let week = week_column(&headings).and_then(|at| cells.get(at));
+    cells.iter().filter(|cell| has_words(cell)).count() > 1
+        && week.is_some_and(has_words)
+        && !row.contains(char::is_numeric)
+        && !ROMAN.is_match(row)
+}
+
+/// Whether a row of the table with these `headings` is none of its weeks, as it may stand right
+/// below them: a unit's name with nothing beside it, or a row with an empty cell for the week's
+/// number ("Sept 1", "", "Orientation").
+pub(super) fn comes_before_weeks(row: &str, headings: &[String]) -> bool {
+    if week_cell(row, Some(headings)).is_some() {
+        return false;
+    }
+    let cells = row_cells(row, Some(headings));
+    let is_filled = |cell: &&Range<usize>| row[(*cell).clone()].contains(char::is_alphanumeric);
+    let week = week_column(headings).and_then(|at| cells.get(at));
+    cells.iter().filter(is_filled).count() == 1 || week.is_some_and(|week| !is_filled(&week))
 }
 
 /// The column of the weeks' numbers.
@@ -481,6 +558,31 @@ pub(super) fn headings(before: &str) -> Option<Vec<String>> {
         .find_map(|at| headings_at(&lines, at))
 }
 
+/// `headings` for this `row`: a line without cells ("Week 1: Clay (Sept 8)") has none from a
+/// table, nor has one that names its week ("Week 1", "Clay", "Sept 8") from a table that has ended.
+pub(super) fn headings_of(row: &str, before: &str) -> Option<Vec<String>> {
+    let lines: Vec<&str> = before.lines().collect();
+    let found = |at: usize| headings_at(&lines, at).map(|headings| (at, headings));
+    let (at, headings) = (0..lines.len()).rev().find_map(found)?;
+    let has_cells = |text: &str| text.contains(['|', '\t']);
+    let is_line = !has_cells(row) && !row.trim().contains('\n');
+    let goes_on = || !is_line && !(has_ended(&lines[at + 1..]) && names_its_week(row));
+    (!has_cells(lines[at]) || goes_on()).then_some(headings)
+}
+
+/// Whether the table whose heading stands above these lines has ended: a blank line comes after its
+/// rows. (One right below the heading says nothing.)
+pub(super) fn has_ended(below: &[&str]) -> bool {
+    let mut are_blank = below.iter().map(|line| line.trim().is_empty());
+    let has_rows = are_blank.by_ref().any(|is_blank| !is_blank);
+    has_rows && are_blank.any(|is_blank| is_blank)
+}
+
+/// Whether a row says itself which week it is of: "Week 3", not only "3".
+pub(super) fn names_its_week(row: &str) -> bool {
+    BEFORE_OWN_DATE_START.is_match(row)
+}
+
 /// The line above a schedule in the text before one of its rows ("Lab schedule"): above its
 /// heading, or above its first row.
 pub(super) fn title(before: &str) -> Option<&str> {
@@ -579,6 +681,8 @@ pub(super) struct WeekDates {
     /// themselves. Else they only occur in its words ("Week 1: Introduction, tutorials start
     /// Sept 17").
     pub own: bool,
+    /// By when something is due, where that stands right after the number: "Week | Due | Topic".
+    pub due: Option<DateMention>,
 }
 
 /// The dates of a schedule row that may be the start of its week: those of its own date column,
@@ -591,21 +695,45 @@ pub(super) fn week_dates(
     let mentions = dates_in(row, order);
     let cells = row_cells(row, headings);
     let columns = headings.filter(|headings| headings.len() == cells.len());
+    let in_deadline_column = |mention: &DateMention| {
+        let cell = cells.iter().position(|cell| holds(cell, mention));
+        columns
+            .zip(cell)
+            .is_some_and(|(columns, at)| heads_work(&columns[at]))
+    };
+    // ("Week | Due | Date": the day something is due may stand first.)
+    let is_due =
+        |mention: &&DateMention| is_after_number(row, mention) && in_deadline_column(mention);
+    let due = mentions.iter().find(is_due).cloned();
+    let is_after_number =
+        |mention: &DateMention| is_after_number(row, mention) && !in_deadline_column(mention);
     if let Some(columns) = columns {
         let dated = |at: usize| DATE_HEADING.is_match(&columns[at]) && !heads_work(&columns[at]);
         if (0..columns.len()).any(dated) {
+            // ("Final paper due Dec 8" may stand there, too.)
+            let is_weeks = |at: usize, mention: &DateMention| {
+                let start = cells[at].start;
+                let words = &row[start..mention.range.end];
+                let range = mention.range.start - start..words.len();
+                let within = DateMention {
+                    range,
+                    ..mention.clone()
+                };
+                dated(at) && !is_deadline(words, &within, &CLASS)
+            };
             let in_column = mentions.into_iter().filter(|mention| {
                 let cell = cells.iter().position(|cell| holds(cell, mention));
-                cell.is_some_and(dated) || is_after_number(row, mention)
+                cell.is_some_and(|at| is_weeks(at, mention)) || is_after_number(mention)
             });
             return WeekDates {
                 dates: in_column.collect(),
                 own: true,
+                due,
             };
         }
     }
     let own = |mention: &DateMention| {
-        is_after_number(row, mention)
+        is_after_number(mention)
             || is_before_number(row, mention)
             || is_whole_cell(row, &cells, mention, columns)
             || ends_row_under_date(row, mention, headings)
@@ -615,20 +743,16 @@ pub(super) fn week_dates(
         return WeekDates {
             dates: own,
             own: true,
+            due,
         };
     }
-    let in_deadline_column = |mention: &DateMention| {
-        let cell = cells.iter().position(|cell| holds(cell, mention));
-        columns
-            .zip(cell)
-            .is_some_and(|(columns, at)| heads_work(&columns[at]))
-    };
     let others = others
         .into_iter()
         .filter(|mention| !in_deadline_column(mention) && !is_deadline(row, mention, &CLASS));
     WeekDates {
         dates: others.collect(),
         own: false,
+        due,
     }
 }
 
@@ -669,16 +793,31 @@ pub(super) fn names_class(words: &str) -> bool {
 }
 
 /// Whether a table may list something else than classes: a column before the one of the weeks'
-/// numbers has a heading that isn't known ("Component | Week | Date"), and none says that the rows
-/// are classes or what they are about.
+/// numbers has a heading that isn't known ("Component | Week | Date"), or the one right after it
+/// names work or a part of the course and is dated ("Week | Tutorial | Date"; the date of "Week |
+/// Date | Lab" is the week's). And none says that the rows are classes or what they are about.
 pub(super) fn may_list_work(headings: &[String]) -> bool {
     static CLASS: LazyLock<Regex> = LazyLock::new(|| regex(&format!("(?i){CLASS_NAMES}")));
-    let Some(week @ 1..) = week_column(headings) else {
+    let Some(week) = week_column(headings) else {
         return false;
     };
     let says = |h: &String| TOPIC.is_match(h) || CLASS.is_match(h);
     let is_open = |h: &String| h.contains(char::is_alphabetic) && !is_date_heading(h);
-    headings[..week].iter().any(is_open) && !headings.iter().any(says)
+    let dated = headings.iter().position(|h| is_date_heading(h));
+    let names_work =
+        dated > Some(week + 1) && headings.get(week + 1).is_some_and(|h| names_item(h));
+    (names_work || headings[..week].iter().any(is_open)) && !headings.iter().any(says)
+}
+
+/// Whether a column's heading says that its cells are pieces of work or a part of the course:
+/// "Assessment", "Tutorial", "Quiz".
+fn names_item(heading: &str) -> bool {
+    static ITEM: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            r"(?i)^[\s*_]*(?:(?:assessments?|assignments?|components?|items?|activit(?:y|ies)|requirements?|tasks?|deliverables?|coursework|homework|labs?|tutorials?|leistung(?:en)?|aufgaben?|übung(?:en)?|[ée]valuations?|travaux)(?-u:\b)|作业|作業|考核|(?:{GERMAN_WORK}|praktikum|[习習][题題]|[练練][习習]|[报報]告|[测測][验驗]|[实實][验驗])[\s*_]*$)"
+        ))
+    });
+    ITEM.is_match(heading) || super::forms::is_name_of_work(heading)
 }
 
 /// Whether a table with a column of week numbers lists work or groups, not the course's weeks:
@@ -686,11 +825,6 @@ pub(super) fn may_list_work(headings: &[String]) -> bool {
 ///
 /// (One under a heading that isn't known: `may_list_work`.)
 pub(super) fn lists_work(headings: &[String]) -> bool {
-    static ITEM: LazyLock<Regex> = LazyLock::new(|| {
-        regex(&format!(
-            r"(?i)^[\s*_]*(?:(?:assessments?|assignments?|tasks?|deliverables?|coursework|homework|labs?|tutorials?|leistung(?:en)?|aufgaben?|übung(?:en)?|[ée]valuations?|travaux)(?-u:\b)|作业|作業|考核|(?:{GERMAN_WORK}|praktikum|[习習][题題]|[练練][习習]|[报報]告|[测測][验驗]|[实實][验驗])[\s*_]*$)"
-        ))
-    });
     let Some(week @ 1..) = week_column(headings) else {
         return false;
     };
@@ -698,8 +832,7 @@ pub(super) fn lists_work(headings: &[String]) -> bool {
         && !headings
             .iter()
             .any(|h| is_date_heading(h) || TOPIC.is_match(h));
-    let is_item = |h: &String| ITEM.is_match(h) || super::forms::is_name_of_work(h);
-    headings[..week].iter().any(is_item) || only_due
+    headings[..week].iter().any(|h| names_item(h)) || only_due
 }
 
 fn holds(cell: &Range<usize>, mention: &DateMention) -> bool {
@@ -1079,13 +1212,16 @@ pub(super) fn says_restarts(text: &str) -> bool {
     RESTARTS.is_match(&joined)
 }
 
-/// `text` with the break names that only date something else blanked (positions stay).
+/// `text` with the break names that only date something else, or name a piece of work, blanked
+/// (positions stay).
 pub(super) fn without_references(text: &str) -> String {
-    REFERENCE
-        .replace_all(text, |found: &regex::Captures<'_>| {
-            " ".repeat(found[0].len())
-        })
-        .into_owned()
+    let blank = |found: &regex::Captures<'_>| {
+        // (Not the border of the cell.)
+        let words = found[0].trim_end_matches(['\t', '|']);
+        format!("{}{}", " ".repeat(words.len()), &found[0][words.len()..])
+    };
+    let text = REFERENCE.replace_all(text, blank);
+    WORK_IN_A_BREAK.replace_all(&text, blank).into_owned()
 }
 
 /// Where a break that takes a whole week is named.
@@ -1095,8 +1231,9 @@ fn week_names(text: &str) -> Vec<Range<usize>> {
     if names.is_empty() {
         return names;
     }
-    // "Reading Week 3" is the third of them; "Reading week 26–30 October" isn't.
-    static COUNTED: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s+\d{1,2}(?-u:\b)"));
+    // "Reading Week 3" is the third of them; "Reading week 26–30 October" and a number in the next
+    // cell aren't.
+    static COUNTED: LazyLock<Regex> = LazyLock::new(|| regex(r"^[^\S\t]+\d{1,2}(?-u:\b)"));
     let dates = dates_in(text, None);
     let counted = |name: &Range<usize>| {
         COUNTED.find(&text[name.end..]).is_some_and(|number| {
@@ -1301,6 +1438,8 @@ pub(super) fn week_tokens(text: &str, dates: &[DateMention]) -> Vec<(u32, Range<
         regex(r"(?i)^\s*(?:[-–—/&,、]|to|and|et|à|至|到)\s*(?P<n>\d{1,2})(?:\D|$)")
     });
     let in_date = |at: usize| dates.iter().any(|date| date.range.contains(&at));
+    // ("One post every week" and "10%" are two cells.)
+    let text = &*with_bars(text);
     let tokens = WEEK_TOKEN.captures_iter(text).filter_map(|found| {
         let whole = found.get(0)?.range();
         if let Some(word) = found.name("word") {
@@ -1369,8 +1508,23 @@ pub(super) fn row_number(line: &str, headings: Option<&[String]>) -> Option<u32>
     })
 }
 
+/// A row without its first cell where that only says which part of the course the row belongs to:
+/// "Unit 3 | Oct 26–30 | Reading week" under "Unit | Date | Topic".
+pub(super) fn without_its_part<'a>(row: &'a str, headings: &[String]) -> &'a str {
+    static PART: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^[\s*_]*(?:units?|modules?|parts?|themes?|blocks?|months?|unit[ée]s?|parties?|th[èe]mes?|blocs?|mois|einheit(?:en)?|module?n?|teile?|themen?|bl[öo]cke?|monate?|单元|單元|模块|模塊|部分|主题|主題|月份)[\s*_]*$",
+        )
+    });
+    let opening = row.trim_start_matches([' ', '|']);
+    let rest = opening.split_once(['\t', '|']).map(|(_, rest)| rest);
+    let named = headings.first().is_some_and(|first| PART.is_match(first));
+    rest.filter(|_| named).unwrap_or(row).trim()
+}
+
 /// Whether a row has something that looks like a date and isn't among the `dates` read in it.
 pub(super) fn has_unread_date(row: &str, dates: &[DateMention]) -> bool {
+    let row = &*with_bars(row);
     static NAMED: LazyLock<Regex> = LazyLock::new(|| {
         let month = "jan(?:uary|vier|uar)?|feb(?:ruary|ruar)?|f[ée]v(?:r(?:ier)?)?|mar(?:ch|s)?|m[äa]rz|apr(?:il)?|avr(?:il)?|ma[iy]|jun[ei]?|juin|jul[yi]?|juil(?:let)?|aug(?:ust)?|ao[ûu]t|sep(?:t(?:ember|embre)?)?|o[ck]t(?:ober|obre)?|nov(?:ember|embre)?|de[cz](?:ember)?|d[ée]c(?:embre)?";
         regex(&format!(
@@ -1864,6 +2018,11 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
     });
     // "Cancelled: quiz 2"
     static CALLED_OFF: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)cancel|postpone|annul|取消"));
+    static AS_USUAL: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:(?:as\s+(?:usual|scheduled|planned|normal)|still|comme\s+d['’]habitude|wie\s+gewohnt)(?-u:\b)|go(?:es)?\s+(?:on|ahead)(?-u:\b))|照常",
+        )
+    });
     let blank = |found: &regex::Captures<'_>| " ".repeat(found[0].len());
     let own = without_references(&without_other_breaks(statement));
     let own = without_dates(REASON.replace_all(&own, blank).into_owned(), order);
@@ -1982,7 +2141,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
         }
         // Behind a colon stands what is off: what is named first ("Cancelled: lab 3, class as usual"),
         // and what it is joined to. Behind a dash it can be a remark ("CANCELLED - watch the lecture
-        // recording").
+        // recording", "Cancelled - tutorials run as usual").
         let is_of_other = || {
             let what = rest
                 .split(&['(', '（', '–', '—'][..])
@@ -2002,9 +2161,11 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
                         (names_other(what) || names_class)
                             && !ANY_CLASS.find_iter(what).any(is_the_class)
                     }
-                    false => names_other(what) && !names_class,
+                    false => names_other(what) && !names_class && !AS_USUAL.is_match(what),
                 }
         };
+        // ("Cancelled, instructor away", and not "Holidays, feasts and glazes")
+        let is_whole = !is_comma || CALLED_OFF.is_match(part);
         // (The colon of "2:15" ends a part too.)
         let later = LATER_THAT_DAY.find(&own[start..]);
         if later.is_some_and(|later| later.start() < part.len()) {
@@ -2012,7 +2173,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
         }
         if NOT_HELD.find_iter(part).any(is_not_held)
             || NOT_IN_CLASS.find_iter(part).any(is_not_in_class)
-            || !is_comma && is_name(part) && !is_other(start) && !is_of_other()
+            || is_whole && is_name(part) && !is_other(start) && !is_of_other()
         {
             return true;
         }
@@ -2082,7 +2243,7 @@ pub(super) fn days_off_in(
     let dates = dates_in(row, order);
     let mut out = Vec::new();
     let ends = |(at, c): (usize, char)| {
-        (matches!(c, '|' | '\n') || ends_statement(row, at, c)).then(|| at + c.len_utf8())
+        (matches!(c, '|' | '\t' | '\n') || ends_statement(row, at, c)).then(|| at + c.len_utf8())
     };
     let mut from = 0;
     for end in row.char_indices().filter_map(ends).chain([row.len()]) {
@@ -2190,6 +2351,64 @@ mod tests {
 
     fn heading(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn a_week_and_its_number_stand_in_one_cell() {
+        let weeks = |text: &str| -> Vec<u32> {
+            let tokens = week_tokens(text, &dates_in(text, None));
+            tokens.into_iter().map(|(number, _)| number).collect()
+        };
+        assert!(weeks("One post every week\t10%\tfrom Sept 14").is_empty());
+        assert!(weeks("Draft, before reading week\t5%\tOct 23").is_empty());
+        assert_eq!(weeks("Week 5\tOct 6"), [5]);
+    }
+
+    /// A row that leaves out its first or its last cells has those that it has in their columns.
+    #[test]
+    fn the_cells_of_a_row_that_leaves_some_out() {
+        let found = |row: &str, names: &[&str]| -> Vec<String> {
+            let cells = row_cells(row, Some(&heading(names))).into_iter();
+            cells.map(|cell| row[cell].trim().to_string()).collect()
+        };
+        let units = &["Unit", "Week", "Date", "Topic"][..];
+        let weeks = &["Week", "Date", "Topic", "Room"][..];
+        for (names, row, cells) in [
+            // The unit's cell goes on from the row above. Its bar looks like one before the row.
+            (
+                units,
+                "| 2 | Sept 15 | Kilns",
+                &["", "2", "Sept 15", "Kilns"][..],
+            ),
+            (&units[..3], "| 2 | Sept 15 |", &["", "2", "Sept 15"]),
+            (
+                weeks,
+                "| Oct 27 | Reading week | DH 1",
+                &["", "Oct 27", "Reading week", "DH 1"],
+            ),
+            // Closed by a bar and without its number, the row may lack any cell.
+            (
+                weeks,
+                "| Oct 27 | Reading week |",
+                &["Oct 27", "Reading week"],
+            ),
+            (
+                weeks,
+                "| 2 | Sept 15 | Kilns | DH 1 |",
+                &["2", "Sept 15", "Kilns", "DH 1"],
+            ),
+            // With tabs, the last ones are left out, and the first ones are there.
+            (
+                weeks,
+                "\tOct 27\tReading week",
+                &["", "Oct 27", "Reading week", ""],
+            ),
+            (weeks, "2\tSept 15", &["2", "Sept 15", "", ""]),
+            (weeks, "Oct 27\tReading week", &["Oct 27", "Reading week"]),
+            (&weeks[..2], "\t2\tSept 15", &["2", "Sept 15"]),
+        ] {
+            assert_eq!(found(row, names), cells, "{row}");
+        }
     }
 
     fn days(mentions: &[DateMention]) -> Vec<(u32, u32)> {
@@ -2484,6 +2703,10 @@ mod tests {
             "CANCELLED - watch the lecture recording",
             "We do not meet (I am in my office until 3 pm)",
             "Cancelled (lecture slides on Canvas)",
+            "Cancelled, instructor away",
+            "CANCELLED, I am at a conference",
+            "Cancelled - tutorials run as usual",
+            "Cancelled (the lab still meets)",
             "Cancelled: both lab and lecture",
             "Cancelled: lab + lecture",
             "No class this week, on Thursday office hours as usual",
@@ -2625,12 +2848,33 @@ mod tests {
             "辅导课和实验课取消",
             "辅导课程和实验课取消",
             "Cancelled (quiz 2)",
+            "Cancelled, quiz 2",
+            "Quiz 2: cancelled, see the forum",
+            "Glaze; lab session cancelled, class as usual",
             "课程照常，实验课取消",
             "No class, Monday, labs as usual",
         ] {
             for row in [format!("Week 8 (October 27): {on}"), format!("8\t{on}")] {
                 assert!(!says_no_classes(&row, None), "{row}");
             }
+        }
+    }
+
+    #[test]
+    fn a_row_with_a_weeks_number_is_one_of_the_weeks() {
+        let headings = ["Date", "Week", "Topic"].map(String::from);
+        for (row, expected) in [
+            ("Part I: Earth", true),
+            ("| Part I: Earth | | |", true),
+            ("Sept 1\t\tOrientation", true),
+            ("| Sept 1 | – | Orientation |", true),
+            ("Sept 8\t1\tClay", false),
+            ("\t1\t", false),
+            ("| | 1 | |", false),
+            ("Sept 8\tall\tClay", false),
+            ("", false),
+        ] {
+            assert_eq!(comes_before_weeks(row, &headings), expected, "{row}");
         }
     }
 

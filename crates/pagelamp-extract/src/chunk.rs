@@ -6,8 +6,9 @@
 //! How one long text is cut (`chunk_spans`):
 //! 1. A chunk starts at `start` and may end anywhere up to `start + max_chars`.
 //! 2. We look for the *latest* good cut in the second half of that window, trying in order:
-//!    a paragraph break (blank line), the end of a sentence, any whitespace. If none exists
-//!    (e.g. one very long word, or CJK text without spaces) we cut hard at the window end.
+//!    a paragraph break (blank line), the end of a table's row, the end of a sentence, any
+//!    whitespace. If none exists (e.g. one very long word, or CJK text without spaces) we cut
+//!    hard at the window end.
 //!    Only looking in the second half keeps chunks reasonably long.
 //! 3. The next chunk starts about `max_chars / 10` characters before the cut (moved forward
 //!    to a word start when possible), so neighbouring chunks overlap a little and a sentence
@@ -26,7 +27,8 @@ pub(crate) fn chunk_segments(segments: &[Segment], max_chars: usize) -> Vec<Chun
         let chars: Vec<char> = text.chars().collect();
         for (start, end) in chunk_spans(&chars, max_chars) {
             let piece: String = chars[start..end].iter().collect();
-            let piece = piece.trim();
+            // (A row's first cell may be empty.)
+            let piece = piece.trim_end();
             if !piece.is_empty() {
                 chunks.push(ChunkText {
                     locator: segment.locator.clone(),
@@ -43,7 +45,7 @@ pub(crate) fn chunk_segments(segments: &[Segment], max_chars: usize) -> Vec<Chun
 fn chunk_spans(chars: &[char], max_chars: usize) -> Vec<(usize, usize)> {
     let overlap = max_chars / 10;
     let mut spans = Vec::new();
-    let mut start = skip_whitespace(chars, 0);
+    let mut start = first_row_or_word(chars);
     while start < chars.len() {
         if chars.len() - start <= max_chars {
             spans.push((start, chars.len()));
@@ -67,6 +69,7 @@ fn best_cut(chars: &[char], start: usize, max_chars: usize) -> usize {
             .find(|&end| is_cut(chars, end))
     };
     latest_cut(is_paragraph_break)
+        .or_else(|| latest_cut(is_row_end))
         .or_else(|| latest_cut(is_sentence_end))
         .or_else(|| latest_cut(is_whitespace_at))
         .unwrap_or(window_end)
@@ -91,9 +94,32 @@ fn skip_whitespace(chars: &[char], mut index: usize) -> usize {
     index
 }
 
+/// Where a text begins: behind its blank lines and spaces, but at the tabs before a row's first
+/// words, which are its empty cells.
+fn first_row_or_word(chars: &[char]) -> usize {
+    let word = skip_whitespace(chars, 0);
+    let line = chars[word..].split(|c| *c == '\n').next();
+    let has_cells = line.is_some_and(|line| line.contains(&'\t'));
+    let is_in_line = |c: &&char| **c != '\n';
+    let before = chars[..word].iter().rev().take_while(is_in_line);
+    match has_cells {
+        true => word - before.take_while(|c| **c == '\t').count(),
+        false => word,
+    }
+}
+
 /// A chunk ending at `end` stops right before a blank line (`"\n\n"`).
 fn is_paragraph_break(chars: &[char], end: usize) -> bool {
     chars.get(end) == Some(&'\n') && chars.get(end + 1) == Some(&'\n')
+}
+
+/// A chunk ending at `end` stops right before a line break beside a table's row: a line with tabs
+/// between its cells. (A row's date says little without its topic, and the other way round.)
+fn is_row_end(chars: &[char], end: usize) -> bool {
+    let is_in_line = |c: &&char| **c != '\n';
+    let mut before = chars[..end].iter().rev().take_while(is_in_line);
+    let mut after = chars.iter().skip(end + 1).take_while(is_in_line);
+    chars.get(end) == Some(&'\n') && (before.any(|&c| c == '\t') || after.any(|&c| c == '\t'))
 }
 
 /// A chunk ending at `end` ends with sentence punctuation (optionally followed by a closing
@@ -182,6 +208,51 @@ mod tests {
         let text = "Alpha beta gamma delta. Epsilon zeta eta theta iota kappa lambda mu nu xi.";
         let chunks = chunk_segments(&[segment(None, text)], 40);
         assert_eq!(chunks[0].text, "Alpha beta gamma delta.");
+    }
+
+    /// A row of up to half a chunk is whole in one of the chunks, also with full stops in it.
+    #[test]
+    fn a_table_is_cut_between_its_rows() {
+        let max_chars = 400;
+        for words in 1..22 {
+            let row = |week: usize| {
+                let topic = "Ch. 4 by N. Nobody ".repeat(words - week % 2 * (words / 2));
+                format!("{week}\tOct. {week}\t{}", topic.trim())
+            };
+            let rows: Vec<String> = (1..30).map(row).collect();
+            let text = format!("Week\tDate\tTopic\n{}", rows.join("\n"));
+            let chunks = chunk_segments(&[segment(None, &text)], max_chars);
+            for row in rows
+                .iter()
+                .filter(|row| row.chars().count() <= max_chars / 2)
+            {
+                let is_whole = |c: &ChunkText| c.text.lines().any(|line| line == row);
+                assert!(chunks.iter().any(is_whole), "{words} {row}");
+            }
+        }
+        for (text, first) in [
+            // Before the first row and after the last one too.
+            (
+                "The weeks of the course. All of them are here\n1\tOct. 5\tKiln",
+                "The weeks of the course. All of them are here",
+            ),
+            (
+                "1\tOct. 5\tKiln and glass and sand, as listed\nThe weeks are here. All of them",
+                "1\tOct. 5\tKiln and glass and sand, as listed",
+            ),
+            // A blank line comes first, and other lines are no rows.
+            (
+                "All of the weeks of the course\n\n1\tOct. 5\tKiln\n2\tOct. 12\tSand",
+                "All of the weeks of the course",
+            ),
+            (
+                "1\tKiln\nAll of the weeks are here. Each has\na topic\nand a day, and a room",
+                "1\tKiln\nAll of the weeks are here.",
+            ),
+        ] {
+            let chunks = chunk_segments(&[segment(None, text)], 56);
+            assert_eq!(chunks[0].text, first);
+        }
     }
 
     #[test]
@@ -276,6 +347,23 @@ mod tests {
         }
     }
 
+    /// A timetable's heading begins with an empty cell.
+    #[test]
+    fn a_table_keeps_its_first_empty_cell() {
+        let chunks = |text: &str| -> Vec<String> {
+            let chunks = chunk_segments(&[segment(None, text)], 100);
+            chunks.into_iter().map(|chunk| chunk.text).collect()
+        };
+        let table = "\tMonday\tTuesday\n9:00\t\tLecture";
+        assert_eq!(chunks(table), [table]);
+        assert_eq!(chunks(&format!("\n \n{table}\n")), [table]);
+        // An indented line is no row.
+        assert_eq!(
+            chunks("\tWelcome to the course.\n1\tClay"),
+            ["Welcome to the course.\n1\tClay"]
+        );
+    }
+
     #[test]
     fn stress_invariants_hold_for_random_text() {
         const ALPHABET: &[char] = &[
@@ -302,7 +390,9 @@ mod tests {
 
             for chunk in &chunks {
                 assert!(!chunk.text.is_empty());
-                assert_eq!(chunk.text, chunk.text.trim(), "untrimmed chunk");
+                // (The empty cells before a row's first words stay.)
+                let words = chunk.text.trim_start_matches('\t');
+                assert_eq!(words, chunk.text.trim(), "untrimmed chunk");
                 assert!(
                     chunk.text.chars().count() <= max,
                     "chunk longer than {max}: {:?}",

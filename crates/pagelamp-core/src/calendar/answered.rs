@@ -12,14 +12,16 @@ use std::iter;
 use chrono::{Datelike, NaiveDate, Weekday};
 
 use super::CourseCalendar;
-use super::assemble::{Assembled, CalendarConflict, DateKind, ProposedDate};
+use super::assemble::{
+    AlternativeDate, Assembled, CalendarConflict, DateKind, KeptDate, ProposedDate,
+};
 use super::proof::{NotShown, NotShownCode};
 use super::reading::ReadingInputs;
 use super::text::{find_quote, rebuild_parts};
 use super::validate::{DateEvidence, SourceMaterial};
 use crate::Result;
 use crate::ai_gate::ManifestEntry;
-use crate::model::CalendarOrigin;
+use crate::model::{CalendarOrigin, Material};
 use crate::store::{CalendarRow, Store};
 use crate::term::DateSpan;
 use crate::term::phase::makes_some_break_week;
@@ -109,6 +111,17 @@ impl<'a> Told<'a> {
         dates.chain(options)
     }
 
+    /// Its days with their labels, the ones to choose from too.
+    fn with_labels(&self) -> impl Iterator<Item = (Day, &'a str, &'a [DateEvidence])> + use<'a> {
+        let dates = self.dates.iter();
+        let dates = dates.flat_map(|d| {
+            let own = ((d.kind, d.date, d.end), &d.label[..], &d.evidence[..]);
+            iter::once(own).chain(d.alternatives.iter().map(|o| of_option(d.kind, o)))
+        });
+        let conflicts = self.conflicts.iter().filter(|c| c.is_choice());
+        dates.chain(conflicts.flat_map(|c| c.options.iter().map(|o| of_option(c.kind, o))))
+    }
+
     /// Its days with the words that give them: none for PageLamp's other evidence.
     fn evidence(&self) -> BTreeMap<Day, Vec<&'a DateEvidence>> {
         by_day(self.each())
@@ -196,6 +209,11 @@ impl<'a> Told<'a> {
     }
 }
 
+fn of_option(kind: DateKind, option: &AlternativeDate) -> (Day, &str, &[DateEvidence]) {
+    let day = (kind, option.date, option.end);
+    (day, &option.label, &option.evidence)
+}
+
 /// Whether the weeks of a break have a number, if it takes a week.
 fn numbered(start: NaiveDate, end: Option<NaiveDate>, numbered: Option<bool>) -> Option<bool> {
     let end = end.unwrap_or(start);
@@ -252,7 +270,7 @@ impl ReadingInputs {
         let mut sources = self.sources.clone();
         sources.retain(|id, _| {
             let mut entries = self.manifest.iter().filter(|e| e.material_id == *id);
-            entries.any(|entry| row.manifest.iter().any(|then| is_same_text(then, entry)))
+            entries.any(|entry| row.read_for_it().any(|then| is_same_text(then, entry)))
         });
         let without = self.scan_of(&sources, None);
         let (without, now) = (Told::by_scan(without.as_ref()), Told::by_scan(found));
@@ -274,7 +292,7 @@ impl ReadingInputs {
         not_read.retain(|day| !then.days().contains(day));
         let with_them = match missing.is_empty() && not_read.is_empty() {
             true => None,
-            false => self.scan_with_materials_of(store, row, |_| true)?,
+            false => self.scan_with_unread(store, |text| is_made_from(row, text))?,
         };
         let is_read = with_them.is_none();
         let with_them = Told::by_scan(with_them.as_ref()).days();
@@ -423,13 +441,18 @@ impl ReadingInputs {
         said.any(|(_, words)| words.iter().any(|words| has_changed(words)))
     }
 
-    /// Whether what is read now is what was read for `row`.
+    /// Whether what is read now is what was read for `row`, and the course still has the texts of
+    /// the dates that it only kept.
     pub fn reads_the_same_as(&self, row: &CalendarRow) -> bool {
-        let has = |entries: &[ManifestEntry], entry| {
-            entries.iter().any(|other| is_same_text(other, entry))
-        };
-        let (now, then) = (&self.manifest, &row.manifest);
-        now.iter().all(|entry| has(then, entry)) && then.iter().all(|entry| has(now, entry))
+        let was_read = |then: &ManifestEntry| row.read_for_it().any(|read| read == then);
+        let is_read = |then| self.manifest.iter().any(|now| is_same_text(now, then));
+        let mut now = self.manifest.iter();
+        let mut then = row.manifest.iter();
+        now.all(|now| row.read_for_it().any(|then| is_same_text(then, now)))
+            && then.all(|then| match was_read(then) {
+                true => is_read(then),
+                false => self.has_text(then),
+            })
     }
 
     /// Whether `row` was made from materials (the student's own dates and a copy weren't), and
@@ -458,21 +481,20 @@ impl ReadingInputs {
         texts.any(|(text, _)| is_same_text(text, entry))
     }
 
-    /// (By its id: it may be gone.)
     fn is_announcement(&self, material_id: &str) -> bool {
-        let source = self.course_id.split_once("/course/").map(|(id, _)| id);
-        let in_source = source.and_then(|source| material_id.strip_prefix(source));
-        in_source.is_some_and(|rest| rest.starts_with("/announcement/"))
+        is_announcement(&self.course_id, material_id)
     }
 
-    /// The announcements that have a text and no place (`CalendarChecks::passed_over`). Not the
-    /// ones that the student has taken out.
-    pub fn passed_over(&self) -> Vec<ManifestEntry> {
+    /// The announcements that have a text and no place (`CalendarChecks::passed_over`), and any
+    /// other material that isn't read and gave a date that this `card` keeps. Not the ones that
+    /// the student has taken out.
+    pub fn passed_over(&self, card: &Assembled) -> Vec<ManifestEntry> {
+        let quoted = quoted_materials(&card.dates, &card.conflicts);
         let texts = self.texts.iter().filter(|(text, taken_out)| {
             let id = &text.material_id;
             !taken_out
                 && text.content_hash.is_some()
-                && self.is_announcement(id)
+                && (self.is_announcement(id) || quoted.contains(&**id))
                 && !self.manifest.iter().any(|entry| entry.material_id == *id)
         });
         texts.map(|(text, _)| text.clone()).collect()
@@ -487,24 +509,45 @@ impl ReadingInputs {
     /// Whether an announcement that `row` was made from raises a doubt, and only isn't read now:
     /// the course still has it, so the doubt stays.
     pub fn leaves_out_a_doubt(&self, store: &Store, row: &CalendarRow) -> Result<bool> {
-        let is_one = |id: &str| self.is_announcement(id);
-        let with_them = self.scan_with_materials_of(store, row, is_one)?;
+        let is_one = |text: &ManifestEntry| {
+            self.is_announcement(&text.material_id) && is_made_from(row, text)
+        };
+        let with_them = self.scan_with_unread(store, is_one)?;
         Ok(with_them.is_some_and(|found| !found.passing))
     }
 
-    /// What the scan finds in what it reads now and the materials of `row` that aren't read and
-    /// that the course still has, if they `count`. Nothing, if there are none.
-    fn scan_with_materials_of(
+    /// What else the materials with the words of `kept` say of weeks and days off that the dates
+    /// don't have, as if they were read. (The rest shows on the dates themselves.)
+    pub(super) fn doubts_of_kept(&self, store: &Store) -> Result<Vec<NotShown>> {
+        let has_words = |words: &DateEvidence| {
+            let mut own = self.kept.iter().flat_map(|kept| &kept.date.evidence);
+            own.any(|own| own.material_id == words.material_id)
+        };
+        let is_one = |text: &ManifestEntry| {
+            let mut own = self.kept.iter().flat_map(|kept| &kept.date.evidence);
+            own.any(|own| own.material_id == text.material_id)
+        };
+        let with_them = self.scan_with_unread(store, is_one)?;
+        let mut open = with_them.map(|found| found.not_shown).unwrap_or_default();
+        open.retain(|what| {
+            use NotShownCode::{DaysOff, UnreadDate, WeekDoesNotFit};
+            matches!(what.code, DaysOff | UnreadDate | WeekDoesNotFit)
+                && what.evidence.iter().any(has_words)
+        });
+        Ok(open)
+    }
+
+    /// What the scan finds in what it reads now and the materials that aren't read and that the
+    /// course still has, if they `count`. Nothing, if there are none.
+    fn scan_with_unread(
         &self,
         store: &Store,
-        row: &CalendarRow,
-        count: impl Fn(&str) -> bool,
+        count: impl Fn(&ManifestEntry) -> bool,
     ) -> Result<Option<Assembled>> {
         let mut sources = self.sources.clone();
         for (text, _) in self.texts.iter().filter(|(_, taken_out)| !taken_out) {
             let id = &text.material_id;
-            let is_it = |then: &ManifestEntry| then.material_id == *id || is_same_text(text, then);
-            if sources.contains_key(id) || !count(id) || !row.manifest.iter().any(is_it) {
+            if sources.contains_key(id) || !count(text) {
                 continue;
             }
             if let Some(material) = store.get_material(id)? {
@@ -520,6 +563,112 @@ impl ReadingInputs {
         }
         let is_more = sources.len() > self.sources.len();
         Ok(is_more.then(|| self.scan_of(&sources, None)).flatten())
+    }
+
+    /// `kept` of the calendar in force. Its own row has the words of its days, or one that the
+    /// student has `answered`: they can have made the dates their own since. (A day that they
+    /// have changed or taken out is none of its days.)
+    pub(super) fn not_read_of(
+        &self,
+        store: &Store,
+        in_force: &CalendarRow,
+        answered: &[CalendarRow],
+    ) -> Result<Vec<KeptDate>> {
+        let mut kept: Vec<(Day, KeptDate)> = Vec::new();
+        // (The first day of the exams isn't the student's to choose: theirs can have another one
+        // than the words that gave it. But a day that they were told beside their own isn't theirs.)
+        let exams = in_force.calendar.exam_period;
+        let is_theirs = |day: &Day| {
+            let (kind, start, end) = *day;
+            let end = end.unwrap_or(start);
+            kind == DateKind::ExamPeriod && exams == Some(DateSpan { start, end })
+        };
+        let rows = || iter::once(in_force).chain(answered);
+        let is_told = rows().any(|row| Told::by_row(row).days().iter().any(is_theirs));
+        for row in rows() {
+            for (day, label, evidence) in Told::by_row(row).with_labels() {
+                let is_one = match day.0 {
+                    DateKind::BreakSpan | DateKind::FinalExam => true,
+                    DateKind::ExamPeriod => !is_told || is_theirs(&day),
+                    _ => false,
+                };
+                let is_there = kept.iter().any(|(other, _)| *other == day);
+                if !is_one || is_there || !has_day(&in_force.calendar, &day) {
+                    continue;
+                }
+                let mut words = Vec::new();
+                let mut posted = None;
+                for own in evidence.iter().filter(|own| own.quote.is_some()) {
+                    let is_read = self.sources.contains_key(&own.material_id);
+                    if !is_read
+                        && self.still_has(store, row, own)?
+                        && let Some(material) = self.holder_of(store, row, own)?
+                    {
+                        posted = posted.max(material.published_at);
+                        words.push(DateEvidence {
+                            material_id: material.id,
+                            title: material.title,
+                            url: material.url,
+                            ..own.clone()
+                        });
+                    }
+                }
+                if !words.is_empty() {
+                    let newer = self.sources.values().filter(|source| {
+                        posted.is_some()
+                            && source.published_at > posted
+                            && self.is_announcement(&source.material_id)
+                    });
+                    let date = KeptDate {
+                        kind: day.0,
+                        date: AlternativeDate {
+                            date: day.1,
+                            end: day.2,
+                            label: label.into(),
+                            evidence: words,
+                            numbered: None,
+                            first_week_number: None,
+                        },
+                        newer: newer.map(|source| source.material_id.clone()).collect(),
+                    };
+                    kept.push((day, date));
+                }
+            }
+        }
+        Ok(kept.into_iter().map(|(_, date)| date).collect())
+    }
+
+    /// The material that has the words which gave `row` a date, or another one with the same text:
+    /// an announcement that was posted again.
+    fn holder_of(
+        &self,
+        store: &Store,
+        row: &CalendarRow,
+        words: &DateEvidence,
+    ) -> Result<Option<Material>> {
+        let there = || {
+            let texts = self.texts.iter().filter(|(_, taken_out)| !taken_out);
+            texts.map(|(text, _)| text)
+        };
+        let mut then = row.manifest.iter();
+        let then = then.find(|entry| entry.material_id == words.material_id);
+        let same = there().find(|text| text.material_id == words.material_id);
+        let same =
+            same.or_else(|| there().find(|text| then.is_some_and(|t| is_same_text(text, t))));
+        same.map_or(Ok(None), |text| store.get_material(&text.material_id))
+    }
+
+    /// What a scan's proposal is made from: what is read, and the materials of the dates in force
+    /// that this `card` keeps without them being read.
+    pub fn made_from(&self, card: &Assembled) -> Vec<ManifestEntry> {
+        let quoted = quoted_materials(&card.dates, &card.conflicts);
+        let is_kept = |text: &&ManifestEntry| {
+            let mut read = self.manifest.iter();
+            quoted.contains(&*text.material_id)
+                && !read.any(|entry| entry.material_id == text.material_id)
+        };
+        let kept = self.texts.iter().map(|(text, _)| text).filter(is_kept);
+        self.manifest.iter().chain(kept).cloned().collect()
     }
 
     /// Whether the material still has the words that gave `row` a date, which isn't found now.
@@ -625,6 +774,13 @@ fn has_day(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
 /// Whether the calendar has a break with the same weekdays: "October 26-30" is the week from
 /// October 24 to November 1.
 fn has_week(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
+    let end = end.unwrap_or(*date);
+    let week = DateSpan { start: *date, end };
+    let mut breaks = calendar.breaks.iter();
+    *kind == DateKind::BreakSpan && breaks.any(|b| has_the_same_weekdays(b.span, week))
+}
+
+fn has_the_same_weekdays(one: DateSpan, other: DateSpan) -> bool {
     let weekdays = |span: DateSpan| {
         let is_weekday = |day: &NaiveDate| !matches!(day.weekday(), Weekday::Sat | Weekday::Sun);
         let days = span
@@ -635,10 +791,50 @@ fn has_week(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
         let first = days.next();
         first.map(|first| (first, days.last().unwrap_or(first)))
     };
-    let end = end.unwrap_or(*date);
-    let week = weekdays(DateSpan { start: *date, end });
-    let mut breaks = calendar.breaks.iter();
-    *kind == DateKind::BreakSpan && week.is_some() && breaks.any(|b| weekdays(b.span) == week)
+    let week = weekdays(one);
+    week.is_some() && week == weekdays(other)
+}
+
+/// The dates that the student `typed`, with a break as the materials (`found`) write it where the
+/// weekdays are the same: the week from October 24 to November 1 is their October 26-30.
+pub fn as_the_materials_write(typed: &CourseCalendar, found: &CourseCalendar) -> CourseCalendar {
+    let mut typed = typed.clone();
+    for own in &mut typed.breaks {
+        let mut breaks = found.breaks.iter();
+        if let Some(same) = breaks.find(|b| has_the_same_weekdays(b.span, own.span)) {
+            own.span = same.span;
+        }
+    }
+    typed
+}
+
+/// Whether the dates that the student `typed` have all that the materials give: the same classes
+/// and breaks, and at most a last class or exams that `found` doesn't have. A class of the schedule
+/// (`Assembled::class_days`) after the typed last one is something to tell.
+pub fn has_all_of(
+    typed: &CourseCalendar,
+    found: &CourseCalendar,
+    class_days: &[NaiveDate],
+) -> bool {
+    let goes_on = |day: &NaiveDate| {
+        let mut halves = typed.segments.iter().rev();
+        let half = halves.find(|half| half.first_class <= *day);
+        half.and_then(|half| half.last_class)
+            .is_some_and(|last| last < *day)
+    };
+    if class_days.iter().any(goes_on) {
+        return false;
+    }
+    let mut typed = typed.clone();
+    for (own, half) in typed.segments.iter_mut().zip(&found.segments) {
+        own.last_class = own.last_class.filter(|_| half.last_class.is_some());
+    }
+    typed.exam_period = match (typed.exam_period, found.exam_period) {
+        // (The dates form doesn't know their first day.)
+        (Some(own), Some(exams)) if own.end == exams.end => Some(exams),
+        (own, exams) => own.filter(|_| exams.is_some()),
+    };
+    found.same_dates(&typed)
 }
 
 /// The words that give each day.
@@ -655,10 +851,11 @@ fn by_day<'a>(
 
 /// Whether a reading says a day again that the student was told next to another one for the same
 /// date, and has decided about (`answered`): "December 8 after all", or the draft they turned down
-/// is confirmed. It counts if a material says it that didn't when they decided: one that none of
-/// these rows was made from, or that has another text since. The day in force is none, nor is a
-/// final exam while none is in force: it is so after two days were told, and each reminder would
-/// ask. An announcement that only got its place after the answer says nothing after it.
+/// is confirmed. It counts if a material says it that didn't when they decided (`had_said`): one
+/// that none of these rows was made from, or that has another text since. The day in force is
+/// none, nor is a final exam while none is in force: it is so after two days were told, and each
+/// reminder would ask. An announcement that only got its place after the answer says nothing
+/// after it.
 pub fn says_a_day_again(
     dates: &[ProposedDate],
     conflicts: &[CalendarConflict],
@@ -689,7 +886,7 @@ pub fn says_a_day_again(
         let is_new = |words: &&DateEvidence| {
             let id = &words.material_id;
             let now = manifest.iter().find(|entry| entry.material_id == *id);
-            now.is_some_and(|now| !answered.iter().any(|row| had_said(row, &day, now)))
+            now.is_some_and(|now| !had_said(answered, &day, now))
         };
         words.iter().any(is_new)
     })
@@ -726,20 +923,61 @@ pub fn said_before(
     SaidBefore(said.map(|(day, _)| day).collect())
 }
 
-/// Whether the material had said this day when `row` was made: with the same text, or an earlier
-/// one that the row quotes for it. Or the row told this day, and passed the announcement over.
-fn had_said(row: &CalendarRow, day: &Day, now: &ManifestEntry) -> bool {
+/// Whether the material had said this day when the student last decided with it in what was read
+/// (`answered`, newest first): with the same text, or an earlier one that the row quotes for the
+/// day. Or a row told the day, and passed the announcement over. One that was changed to another
+/// day and back says it again, and so does a new announcement in the words of an older one. (A
+/// file with the same text is the same file, uploaded again.)
+fn had_said(answered: &[CalendarRow], day: &Day, now: &ManifestEntry) -> bool {
+    // An AI's proposal can be newer than the scan's that waits beside it, and the scan's gets the
+    // texts of each sync: what the AI read says nothing against it.
+    let mut an_ai_read_another_day = false;
+    for row in answered {
+        let is_by_scan = row.origin == CalendarOrigin::Scan;
+        match said_it(row, day, now) {
+            Some(true) if is_by_scan || !an_ai_read_another_day => return true,
+            Some(false) if is_by_scan => return false,
+            Some(_) => an_ai_read_another_day = true,
+            None => {}
+        }
+    }
+    false
+}
+
+/// `had_said` for one row. Nothing, if the material wasn't read for it.
+fn said_it(row: &CalendarRow, day: &Day, now: &ManifestEntry) -> Option<bool> {
     let days = Told::by_row(row).said();
     let mut words = days.get(day).into_iter().flatten();
-    row.manifest.iter().any(|then| is_same_text(then, now))
+    let is_note = is_announcement(&row.course_id, &now.material_id);
+    let is_it = |then: &ManifestEntry| then.material_id == now.material_id;
+    let mut read = row.read_for_it();
+    if read.any(|then| is_same_text(then, now) && (is_it(then) || !is_note))
         || words.any(|words| words.material_id == now.material_id)
         || days.contains_key(day) && is_passed_over(row, now)
+    {
+        return Some(true);
+    }
+    row.read_for_it().any(is_it).then_some(false)
+}
+
+/// (By its id: it may be gone.)
+fn is_announcement(course_id: &str, material_id: &str) -> bool {
+    let source = course_id.split_once("/course/").map(|(id, _)| id);
+    let in_source = source.and_then(|source| material_id.strip_prefix(source));
+    in_source.is_some_and(|rest| rest.starts_with("/announcement/"))
 }
 
 /// Whether `row` was made from this very material, with the text it has `now`. (Not from another
 /// announcement in the same words: that says it again.)
 fn has_read(row: &CalendarRow, now: &ManifestEntry) -> bool {
     has_entry(&row.manifest, now)
+}
+
+/// Whether `row` was made from this material, or from one with the same text.
+fn is_made_from(row: &CalendarRow, text: &ManifestEntry) -> bool {
+    let is_it =
+        |then: &ManifestEntry| then.material_id == text.material_id || is_same_text(text, then);
+    row.manifest.iter().any(is_it)
 }
 
 /// Whether the announcement was there with this text when `row` was made, and had no place.
@@ -762,7 +1000,7 @@ pub fn counts_other_weeks(
 ) -> bool {
     let is_new = |words: &DateEvidence| {
         let now = manifest.iter().find(|e| e.material_id == words.material_id);
-        let mut read = answered.iter().flat_map(|row| &row.manifest);
+        let mut read = answered.iter().flat_map(CalendarRow::read_for_it);
         now.is_some_and(|now| !read.any(|then| is_same_text(then, now)))
     };
     let said = |now: &NotShown| {
@@ -813,10 +1051,124 @@ pub fn is_the_same_proposal(row: &CalendarRow, found: &Assembled) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::reading::tests::inputs;
+    use super::super::reading::tests::{inputs, scanned};
     use super::*;
+    use crate::calendar::{CalendarBreak, legacy_calendar};
     use crate::model::Timestamp;
     use crate::store::CalendarState;
+    use crate::term::BreakKind;
+
+    fn day(text: &str) -> NaiveDate {
+        text.parse().unwrap()
+    }
+
+    fn span(start: &str, end: &str) -> DateSpan {
+        DateSpan {
+            start: day(start),
+            end: day(end),
+        }
+    }
+
+    fn with_break(week: DateSpan) -> CourseCalendar {
+        let mut calendar = legacy_calendar(day("2026-09-08"), None);
+        calendar.breaks.push(CalendarBreak {
+            kind: BreakKind::ReadingWeek,
+            span: week,
+            numbered: false,
+            label: String::new(),
+        });
+        calendar
+    }
+
+    #[test]
+    fn two_weekends_are_not_the_same_week() {
+        let weekend = span("2026-10-10", "2026-10-11");
+        assert!(!has_the_same_weekdays(
+            weekend,
+            span("2026-10-17", "2026-10-18")
+        ));
+        let week = span("2026-10-10", "2026-10-18");
+        assert!(has_the_same_weekdays(
+            week,
+            span("2026-10-12", "2026-10-16")
+        ));
+    }
+
+    /// The same weekdays off are the same week; another one stays as it was typed.
+    #[test]
+    fn a_typed_week_is_written_as_the_materials_write_it() {
+        let found = with_break(span("2026-10-26", "2026-10-30"));
+        let written = |start: &str, end: &str| {
+            let typed = with_break(span(start, end));
+            as_the_materials_write(&typed, &found).breaks[0].span
+        };
+        let week = found.breaks[0].span;
+        assert_eq!(written("2026-10-24", "2026-11-01"), week);
+        assert_eq!(written("2026-10-26", "2026-11-01"), week);
+        for (start, end) in [
+            ("2026-10-26", "2026-10-29"),
+            ("2026-10-24", "2026-11-02"),
+            ("2026-11-02", "2026-11-06"),
+            // A weekend has no weekday at all.
+            ("2026-10-31", "2026-11-01"),
+        ] {
+            assert_eq!(written(start, end), span(start, end));
+        }
+    }
+
+    /// Typed dates may have a last class and an end of the exams more than the materials, and
+    /// nothing less.
+    #[test]
+    fn typed_dates_have_all_that_is_found() {
+        let found = with_break(span("2026-10-26", "2026-10-30"));
+        type Edit = fn(&mut CourseCalendar);
+        let last: Edit = |c| c.segments[0].last_class = Some(day("2026-12-08"));
+        let exams: Edit = |c| c.exam_period = Some(span("2026-12-10", "2026-12-22"));
+        // As the dates form writes it: from the day after the last class on.
+        let typed_exams: Edit = |c| c.exam_period = Some(span("2026-12-09", "2026-12-22"));
+        let other_exams: Edit = |c| c.exam_period = Some(span("2026-12-10", "2026-12-21"));
+        let other_last: Edit = |c| c.segments[0].last_class = Some(day("2026-12-03"));
+        let first: Edit = |c| c.segments[0].first_class = day("2026-09-10");
+        let number: Edit = |c| c.segments[0].first_week_number = 0;
+        let no_break: Edit = |c| c.breaks.clear();
+        let with = |edits: &[Edit]| {
+            let mut calendar = found.clone();
+            edits.iter().for_each(|edit| edit(&mut calendar));
+            calendar
+        };
+        let cases: &[(&[Edit], &[Edit], bool)] = &[
+            (&[], &[], true),
+            (&[last], &[], true),
+            (&[last, typed_exams], &[], true),
+            (&[last, typed_exams], &[last], true),
+            (&[last, typed_exams], &[exams], true),
+            (&[last, typed_exams], &[last, exams], true),
+            (&[last, other_exams], &[exams], false),
+            (&[last], &[exams], false),
+            (&[], &[last], false),
+            (&[other_last], &[last], false),
+            (&[first], &[], false),
+            (&[number], &[], false),
+            // Classes in the typed week, and a week off that wasn't typed.
+            (&[], &[no_break], false),
+            (&[no_break], &[], false),
+        ];
+        for (at, (typed, materials, expected)) in cases.iter().enumerate() {
+            assert_eq!(
+                has_all_of(&with(typed), &with(materials), &[]),
+                *expected,
+                "{at}"
+            );
+        }
+        // A class after the typed last one is something new. (None in the second half's winter.)
+        let has_all = |days: &[&str]| {
+            let days: Vec<NaiveDate> = days.iter().map(|on| day(on)).collect();
+            has_all_of(&with(&[last]), &with(&[]), &days)
+        };
+        assert!(has_all(&["2026-09-08", "2026-12-08"]));
+        assert!(!has_all(&["2026-12-08", "2026-12-15"]));
+        assert!(has_all_of(&with(&[]), &with(&[]), &[day("2026-12-15")]));
+    }
 
     /// The last day of classes on the `d`th of December, as these materials say it.
     fn last_class(d: u32, said_by: &[&str]) -> ProposedDate {
@@ -898,7 +1250,22 @@ mod tests {
             (of(&ids[3], Some("c")), true),
             (of("canvas:demo.edu/file/1", Some("d")), false),
         ];
-        assert_eq!(inputs.passed_over(), [of(&ids[1], Some("b"))]);
+        let mut card = scanned("Classes begin Tuesday, September 8, 2026.");
+        card.dates = vec![last_class(8, &[&ids[0]])];
+        assert_eq!(inputs.passed_over(&card), [of(&ids[1], Some("b"))]);
+        assert_eq!(inputs.made_from(&card), inputs.manifest);
+        // One that gives a date of the card and isn't read is one of those it is made from, but
+        // it wasn't read for it.
+        let file = of("canvas:demo.edu/file/1", Some("d"));
+        card.dates[0].evidence = last_class(8, &[&ids[1], &file.material_id]).evidence;
+        let (note, read) = (of(&ids[1], Some("b")), inputs.manifest[0].clone());
+        assert_eq!(inputs.passed_over(&card), [note.clone(), file.clone()]);
+        assert_eq!(inputs.made_from(&card), [read.clone(), note, file]);
+        let mut row = answered(card.dates[0].clone(), &[]);
+        row.manifest = inputs.made_from(&card);
+        row.checks.passed_over = inputs.passed_over(&card);
+        assert_eq!(row.read_for_it().collect::<Vec<_>>(), [&read]);
+        assert!(inputs.reads_the_same_as(&row));
     }
 
     /// What an answered card knew of each announcement: read, or there without a place.
@@ -945,17 +1312,79 @@ mod tests {
     /// the card told, while it has the same text.
     #[test]
     fn an_announcement_without_a_place_had_said_what_the_card_told() {
-        let row = card(1, 8, &["outline", "note"], &["old"]);
+        let rows = [card(1, 8, &["outline", "note"], &["old"])];
         let day = |d| (DateKind::LastClass, last_class(d, &[]).date, None);
         let entry = |id| read(&[id]).remove(0);
-        assert!(had_said(&row, &day(8), &entry("note")));
-        assert!(had_said(&row, &day(8), &entry("old")));
-        assert!(!had_said(&row, &day(8), &entry("new")));
-        assert!(!had_said(&row, &day(4), &entry("old")));
+        assert!(had_said(&rows, &day(8), &entry("note")));
+        assert!(had_said(&rows, &day(8), &entry("old")));
+        assert!(!had_said(&rows, &day(8), &entry("new")));
+        assert!(!had_said(&rows, &day(4), &entry("old")));
         let edited = ManifestEntry {
             content_hash: Some("another text".into()),
             ..entry("old")
         };
-        assert!(!had_said(&row, &day(8), &edited));
+        assert!(!had_said(&rows, &day(8), &edited));
+    }
+
+    /// What counts is the last answer that the material was read for. A new announcement with the
+    /// text of an older one says the day itself; a file is the same one, uploaded again.
+    #[test]
+    fn a_material_said_a_day_when_it_was_last_read() {
+        let note = |n: &str| format!("canvas:demo.edu/announcement/{n}");
+        let (one, new) = (note("1"), note("2"));
+        let text = |id: &str, text: &str| ManifestEntry {
+            content_hash: Some(text.into()),
+            ..read(&[id]).remove(0)
+        };
+        let told = |id: i64, day: u32, with: ManifestEntry| {
+            let words = [with.material_id.as_str()];
+            let mut row = answered(last_class(day, &words), &words);
+            (row.id, row.course_id) = (id, "canvas:demo.edu/course/101".into());
+            row.manifest = vec![with];
+            row
+        };
+        let day = |d| (DateKind::LastClass, last_class(d, &[]).date, None);
+        let first = told(1, 10, text(&one, "a"));
+        let second = told(2, 4, text(&one, "b"));
+        assert!(had_said(
+            std::slice::from_ref(&first),
+            &day(10),
+            &text(&one, "a")
+        ));
+        // Other words for the same day.
+        assert!(had_said(
+            std::slice::from_ref(&first),
+            &day(10),
+            &text(&one, "c")
+        ));
+        // It went to another day, and goes back.
+        let rows = [second, first.clone()];
+        assert!(!had_said(&rows, &day(10), &text(&one, "a")));
+        assert!(!had_said(&rows, &day(10), &text(&one, "c")));
+        assert!(had_said(&rows, &day(4), &text(&one, "c")));
+        // An answer that it wasn't read for doesn't count.
+        let other = told(3, 4, text(&note("3"), "d"));
+        assert!(had_said(
+            &[other, first.clone()],
+            &day(10),
+            &text(&one, "c")
+        ));
+        // An AI read an earlier text, and its proposal waited beside the scan's. Nothing but an
+        // AI's own is older than it.
+        let by = |origin, row: &CalendarRow| CalendarRow {
+            origin,
+            ..row.clone()
+        };
+        let (scan, ai) = (CalendarOrigin::Scan, CalendarOrigin::Ai);
+        for (then, last, said) in [(scan, ai, true), (ai, ai, false), (ai, scan, false)] {
+            let rows = [by(last, &rows[0]), by(then, &first)];
+            let has = had_said(&rows, &day(10), &text(&one, "a"));
+            assert_eq!(has, said, "{then:?} {last:?}");
+        }
+        // The same text under another id.
+        assert!(!had_said(&[first], &day(10), &text(&new, "a")));
+        let file = told(1, 10, text("canvas:demo.edu/file/1", "a"));
+        let again = text("canvas:demo.edu/file/2", "a");
+        assert!(had_said(&[file], &day(10), &again));
     }
 }

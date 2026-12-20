@@ -1363,6 +1363,9 @@
 "proposals.card.change.break_removed" = "%1$@ removed: %2$@ – %3$@";
 "proposals.card.change.exams_end_moved" = "End of exams: %1$@ → %2$@";
 "proposals.card.change.exams_end_moved_no_from" = "End of exams: %1$@";
+"proposals.card.change.exams_removed" = "Exam period removed: %1$@ – %2$@";
+"proposals.card.change.final_exam_moved" = "Final exam: %1$@ → %2$@";
+"proposals.card.change.final_exam_removed" = "Final exam removed: %1$@";
 "proposals.card.change.first_class_moved" = "First day of classes: %1$@ → %2$@";
 "proposals.card.change.last_class_moved" = "Last day of classes: %1$@ → %2$@";
 "proposals.card.change.last_class_moved_no_from" = "Last day of classes: %1$@";
