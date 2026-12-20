@@ -2323,7 +2323,7 @@ async fn a_sync_scans_changed_outlines_into_proposals_once() {
 }
 
 /// An AI quotes a row only up to its topic, and its week was off already: no news when another
-/// topic changes. It is when another week is called off.
+/// topic changes, or the folder's name. It is when another week is called off.
 #[tokio::test]
 async fn a_week_that_was_off_when_an_ai_read_it_brings_no_proposal() {
     let temp = tempfile::tempdir().unwrap();
@@ -2331,18 +2331,19 @@ async fn a_week_that_was_off_when_an_ai_read_it_brings_no_proposal() {
         .unwrap();
     let server = with_local_model(&app).await;
     let root = temp.path().join("Courses");
-    let outline = root.join("DEMO707 Field Methods/Course outline.md");
-    std::fs::create_dir_all(outline.parent().unwrap()).unwrap();
+    let [folder, renamed] = ["DEMO707 Field Methods", "DEMO707 Fall"].map(|name| root.join(name));
+    std::fs::create_dir_all(&folder).unwrap();
     let tuesday = |week: i64| week_one_monday(day(-13)) + TimeDelta::days(7 * (week - 1) + 1);
     let start_of_row = |week: i64| format!("Week {week} ({})", spoken(tuesday(week)));
-    let write = |topics: [&str; 3]| {
+    let write = |folder: &std::path::Path, topics: [&str; 3]| {
         let rows = (2..).zip(topics);
         let rows = rows.map(|(week, topic)| format!("{}: {topic}\n", start_of_row(week)));
         let (first, last) = (first_class_words(), last_class_words());
         let rows: String = rows.collect();
-        std::fs::write(&outline, format!("# Outline\n\n{first}\n{last}\n\n{rows}")).unwrap()
+        let text = format!("# Outline\n\n{first}\n{last}\n\n{rows}");
+        std::fs::write(folder.join("Course outline.md"), text).unwrap()
     };
-    write(["Maps", "Soils - class cancelled", "Rivers"]);
+    write(&folder, ["Maps", "Soils - class cancelled", "Rivers"]);
     let source = app.add_folder_source(&root, None, None).unwrap();
     let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
     sync().await.unwrap();
@@ -2373,7 +2374,20 @@ async fn a_week_that_was_off_when_an_ai_read_it_brings_no_proposal() {
             true,
         ),
     ] {
-        write(topics);
+        if folder.exists() {
+            write(&folder, topics);
+            sync().await.unwrap();
+            assert!(
+                !app.course_calendar("DEMO707")
+                    .unwrap()
+                    .accepted
+                    .unwrap()
+                    .stale
+            );
+            std::fs::rename(&folder, &renamed).unwrap();
+            sync().await.unwrap();
+        }
+        write(&renamed, topics);
         sync().await.unwrap();
         let view = app.course_calendar("DEMO707").unwrap();
         let in_force = view.accepted.unwrap();

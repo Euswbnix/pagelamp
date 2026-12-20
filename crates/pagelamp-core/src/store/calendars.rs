@@ -31,7 +31,7 @@ use crate::calendar::answered::{counts_other_weeks, names_another_day, says_a_da
 use crate::calendar::assemble::{CalendarChange, CalendarConflict, DateKind, ProposedDate};
 use crate::calendar::candidates::{CandidateSignals, content_key, is_content_key};
 use crate::calendar::proof::NotShown;
-use crate::calendar::schedule::Schedule;
+use crate::calendar::schedule::{OffWhenRead, Schedule};
 use crate::calendar::text::{find_quote, rebuild_parts};
 use crate::calendar::validate::{DateEvidence, DropCount};
 use crate::calendar::{CalendarInForce, CourseCalendar};
@@ -128,10 +128,9 @@ pub struct CalendarChecks {
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: Option<CoursePhase>,
     pub changes: Vec<CalendarChange>,
-    /// The weeks (their material, number and day) that were called off already when they were read,
-    /// behind the words an AI quoted: "Week 8 (October 27)" of "Week 8 (October 27): Mammals -
-    /// class cancelled". That is no news when the material changes.
-    pub off_when_read: Vec<(String, u32, NaiveDate)>,
+    /// What the rows of the weeks said of days off when an AI read them: no news when the material
+    /// changes.
+    pub off_when_read: Vec<OffWhenRead>,
 }
 
 /// Where an AI-read calendar came from (the "AI-generated · backend · model · date" label).
@@ -448,14 +447,21 @@ impl Store {
                 else {
                     return (is_quoted, is_quoted);
                 };
-                let mut off_when_read = row.checks.off_when_read.iter();
-                let is_this = |(material, number, date): &(String, u32, NaiveDate)| {
-                    (material, *number, *date) == (&entry.material_id, week, day)
+                let was_off = is_off(day);
+                // Where it is known what the row said when it was read, that tells what is new, and
+                // not the quote.
+                let is_this = |read: &&OffWhenRead| {
+                    (&read.material_id, read.week, read.day) == (&entry.material_id, week, day)
                 };
-                let was_off = is_off(day) || off_when_read.any(is_this);
+                let read = row.checks.off_when_read.iter().find(is_this);
+                let is_off_since = |read| schedule.calls_off_since(read, words, is_quoted);
+                if !was_off && read.is_some_and(is_off_since) {
+                    return (false, is_quoted);
+                }
+                let is_known = was_off || read.is_some();
                 let counts = match is_quoted {
-                    true => !schedule.calls_off(week, day, words, was_off),
-                    false => schedule.gives_week(week, day, words, was_off),
+                    true => !schedule.calls_off(week, day, words, is_known),
+                    false => schedule.gives_week(week, day, words, is_known),
                 };
                 (counts, is_quoted)
             };
@@ -2047,7 +2053,13 @@ mod tests {
             .into();
             let known = known.into_iter();
             row.checks.off_when_read = known
-                .map(|(id, week, day)| (id.to_string(), week, date(day)))
+                .map(|(id, week, day)| OffWhenRead {
+                    material_id: id.into(),
+                    week,
+                    day: date(day),
+                    words: vec![format!("week 2 (september 15): kiln{off}")],
+                    plainly: false,
+                })
                 .collect();
             let id = store
                 .insert_calendar_proposal(&row, at("2026-09-20"))
@@ -2055,10 +2067,25 @@ mod tests {
             let accepted = store
                 .accept_calendar_proposal(id, None, at("2026-09-21"))
                 .unwrap();
-            add_material(&store, "m1", "h2", &rows(off, ""));
-            assert_eq!(store.calendar_staleness(&accepted).unwrap().stale, stale);
-            add_material(&store, "m1", "h3", &rows(off, off));
-            assert!(store.calendar_staleness(&accepted).unwrap().stale);
+            let is_stale = |hash: &str, text: &str| {
+                add_material(&store, "m1", hash, text);
+                store.calendar_staleness(&accepted).unwrap().stale
+            };
+            assert_eq!(is_stale("h2", &rows(off, "")), stale);
+            assert!(is_stale("h3", &rows(" - no class", "")));
+            assert!(is_stale("h4", &rows(off, off)));
+            // (Nor is a week that these dates have off.)
+            let mut accepted = accepted;
+            accepted.calendar.breaks = vec![CalendarBreak {
+                kind: BreakKind::ReadingWeek,
+                span: DateSpan {
+                    start: date("2026-09-14"),
+                    end: date("2026-09-25"),
+                },
+                numbered: false,
+                label: String::new(),
+            }];
+            assert!(!store.calendar_staleness(&accepted).unwrap().stale);
         }
     }
 

@@ -18,8 +18,8 @@ use super::extraction::{ClaimKind, WeekKind};
 use super::scan::break_phrase;
 use crate::dates::add_days;
 use crate::dates::parse::{
-    DateMention, NumericOrder, Placement, dates_in, find_dates, normalise, numeric_order,
-    place_after, place_end, week_number,
+    DateMention, NumericOrder, Placement, dates_in, normalise, numeric_order, place_after,
+    place_end, week_number,
 };
 
 /// A heading line longer than this is no table's.
@@ -1460,22 +1460,6 @@ fn without_dates(mut text: String, order: Option<NumericOrder>) -> String {
     text
 }
 
-/// With a weekday for each day but the row's own (`day`). "Week 8 (October 27): Mammals, no class on
-/// October 29" has its class then, as with "no class on Thursday".
-pub(super) fn with_weekdays(row: &str, day: NaiveDate, order: Option<NumericOrder>) -> String {
-    let mut row = row.to_string();
-    let own = (day.month(), day.day());
-    // (From the end, as "Fri" has another length.)
-    for date in find_dates(&row, order).into_iter().rev() {
-        let [start, end] =
-            [date.start, date.end.unwrap_or(date.start)].map(|date| (date.month, date.day));
-        if !(start..=end).contains(&own) {
-            row.replace_range(date.range, "Fri");
-        }
-    }
-    row
-}
-
 /// Whether a row with a day names only what isn't the class: "8 | Oct 30 | Essay 1 due", "Lab 5
 /// (October 29): Titration", and not "8 | Oct 29 | Mammals (essay 1 due)".
 pub(super) fn is_beside_classes(row: &str, order: Option<NumericOrder>) -> bool {
@@ -1490,6 +1474,117 @@ pub(super) fn is_beside_classes(row: &str, order: Option<NumericOrder>) -> bool 
     let is_lab = |first: &str| BESIDE_CLASSES.is_match(first);
     let first = named.next();
     first.is_some_and(|first| is_lab(first) || names_other(first) && named.all(names_other))
+}
+
+/// "Class off campus", "class will not meet on campus", "… at the usual time"
+static ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:off|on|at)[-\s]+(?:campus|site|line|zoom|teams|(?:(?:the|our|its)\s+)?(?:usual|regular|normal))(?-u:\b)",
+    )
+});
+
+static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|lundi|mardi|mercredi|jeudi|vendredi|montag|dienstag|mittwoch|donnerstag|freitag)s?(?-u:\b)|(?:星期|[周週])[一二三四五]",
+    )
+});
+
+/// The statements of a row that call its week off, or look like it, as they are compared with those
+/// of a later version; and whether one leaves no doubt.
+pub(super) fn statements_off(
+    row: &str,
+    headings: Option<&[String]>,
+    day: NaiveDate,
+    order: Option<NumericOrder>,
+) -> (Vec<String>, bool) {
+    let cells = row_cells(row, headings);
+    let columns = headings.filter(|headings| headings.len() == cells.len());
+    let (mut off, mut plainly) = (Vec::new(), false);
+    for (at, cell) in cells.into_iter().enumerate() {
+        // ("Cancelled" below "Lab" isn't the lecture's "Cancelled".)
+        let heading = columns.map(|columns| columns[at].as_str());
+        let beside = heading.filter(|heading| names_other(heading));
+        let parts = row[cell].split(['\n', '\t', '|']);
+        for statement in parts.flat_map(sentences) {
+            if calls_off_the_week(statement, order) {
+                plainly |= beside.is_none() && is_plainly_off(statement, day, order);
+                off.push(format!("{}{statement}", beside.unwrap_or_default()).to_lowercase());
+            }
+        }
+    }
+    (off, plainly)
+}
+
+/// Whether a statement that calls off a week leaves no doubt about it. One part of it has only the
+/// words for that, and stands first ("No class - faculty retreat") or calls off what is named
+/// before it ("Mammals (class cancelled)"). Not "Guest speaker (no lecture)", "Midterm (no class)",
+/// "No class (online)", "Fall break on Monday", "Reading week - class meets" or "Session cancelled".
+fn is_plainly_off(statement: &str, day: NaiveDate, order: Option<NumericOrder>) -> bool {
+    static MARK: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)[()（）\[\]【】:：–—]|\s(?:-|due\s+to|because(?:\s+of)?|wegen|en\s+raison)\s")
+    });
+    static CLASS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:class(?:es)?|lectures?|teaching|cours|vorlesung(?:en)?|unterricht|do|does|will)(?-u:\b)|[课課]程?",
+        )
+    });
+    // Words that don't tell what is off.
+    static CALLED_OFF: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)cancel|called\s+off|postpone|suspend|annul|entf[äa]ll|f[äa]llt|fallen|取消|[暂暫]停|停[课課]|session|meeting|seminar|workshop|s[ée]ance|s[ée]minaire|sitzung|veranstaltung",
+        )
+    });
+    // Only a part of the week, another way to meet, or a class that isn't cancelled.
+    static NOT_ALL: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)[?？]|(?-u:\b)(?:begins?|starts?|ends?|until|hours?|half|(?:not|isn['’]t|nicht|pas)\s+(?:been\s+)?(?:cancel\w*|annul\w*|aus|entf[äa]ll\w*))(?-u:\b)|[不未没沒][会會被有]?(?:取消|停[课課])|online|zoom|teams|virtual|remote|record|asynchron|video|instead|distanc|ligne|[线線]上|[网網]",
+        )
+    });
+    let names = names_of_days_off(statement);
+    let dates = dates_in(statement, order);
+    let is_own =
+        |date: &DateMention| (date.start.month, date.start.day) == (day.month(), day.day());
+    let mut rest = without_dates(statement.to_string(), order);
+    let doubts = [&WEEKDAY, &ELSEWHERE, &NOT_ALL];
+    if !dates.iter().all(is_own) || doubts.iter().any(|words| words.is_match(&rest)) {
+        return false;
+    }
+    for name in &names {
+        rest.replace_range(name.clone(), &" ".repeat(name.len()));
+    }
+    let is_empty = |words: &str| {
+        let words = CLASS.replace_all(words, " ");
+        !FILLER
+            .replace_all(&words, " ")
+            .contains(char::is_alphabetic)
+    };
+    let marks = MARK.find_iter(statement).map(|mark| mark.range());
+    let mut from = 0;
+    let end = std::iter::once(statement.len()..statement.len());
+    let parts = marks.chain(end).map(|mark| {
+        let part = from..mark.start;
+        from = mark.end;
+        part
+    });
+    let of_part = |part: &Range<usize>| {
+        let part = part.clone();
+        names.iter().filter(move |name| part.contains(&name.start))
+    };
+    let (off, others): (Vec<_>, Vec<_>) = parts.partition(|part| of_part(part).next().is_some());
+    let says_only_that = |part: &Range<usize>| {
+        let words = &statement[part.clone()];
+        let is_the_class = !dates.is_empty()
+            || CLASS.is_match(words)
+            || of_part(part).any(|name| !CALLED_OFF.is_match(&statement[name.clone()]));
+        // ("Lecture 1 cancelled")
+        is_the_class
+            && is_empty(&rest[part.clone()])
+            && !rest[part.clone()].contains(char::is_numeric)
+            && (is_empty(&rest[..part.start]) || CALLED_OFF.is_match(words))
+    };
+    !names_other(&MARK.replace_all(&rest, " "))
+        && !others.into_iter().any(|part| CLASS.is_match(&rest[part]))
+        && off.iter().any(says_only_that)
 }
 
 fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
@@ -1576,12 +1671,6 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
     // "Online review session, we do not meet"
     static WE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?-u:\b)we(?:['’]\w+|\s+\w+)?\s*$"));
     static NOT: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?:(?-u:\b)not|n['’]t)(?-u:\b)"));
-    // "Class off campus", "class will not meet on campus", "… at the usual time"
-    static ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)(?-u:\b)(?:off|on|at)[-\s]+(?:campus|site|line|zoom|teams|(?:(?:the|our|its)\s+)?(?:usual|regular|normal))(?-u:\b)",
-        )
-    });
     static ANY_CLASS: LazyLock<Regex> =
         LazyLock::new(|| regex(&format!(r"(?i)(?-u:\b){CLASS}(?-u:\b)")));
     // "Lab session", "review session", "evening class", "section L0201 class"
@@ -1616,11 +1705,6 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
     static OTHER_WEEK: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?-u:\b)(?:next|last|previous)\s+(?:weeks?|time|class|lecture)(?-u:\b)|semaine\s+(?:prochaine|derni[èe]re)|n[äa]chste[nr]?\s+woche|[上下][个個]?(?:[周週]|星期)",
-        )
-    });
-    static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)(?-u:\b)(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|lundi|mardi|mercredi|jeudi|vendredi|montag|dienstag|mittwoch|donnerstag|freitag)s?(?-u:\b)|(?:星期|[周週])[一二三四五]",
         )
     });
     static REASON: LazyLock<Regex> = LazyLock::new(|| {
