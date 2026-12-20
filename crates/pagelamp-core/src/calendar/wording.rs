@@ -419,53 +419,174 @@ pub(super) fn is_dated_without_number(
     !found.dates.is_empty() && (found.own || is_first() && is_date_cell(row, order))
 }
 
-/// What the cells of a schedule's row say, to find rows that say the same: the words of each one up
-/// to a colon, a comma, a dash or a bracket, without dates, weekdays and numbers. Nothing for a cell
-/// that only names the class ("Lecture 5", "Seminar: Maps", "continued") or is about its readings, its
-/// place or its teacher. A cell about work counts where the others are empty.
-pub(super) fn says(
-    row: &str,
-    headings: Option<&[String]>,
-    order: Option<NumericOrder>,
-) -> Vec<String> {
-    static PART: LazyLock<Regex> = LazyLock::new(|| regex(r"[:：,，;；(（\[–—]|\s-\s"));
-    static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-        regex(concat!(
-            r"(?i)^(?:\d+[a-z]{0,2}|[ivx]+|[a-z]|am|pm|uhr|weeks?|wk|woche|semaine",
-            r"|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?s?|(?:lun|mar|mercre|jeu|vendre|same)di|dimanche",
-            r"|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch",
-            r"|mo|tu|we|th|fr|sa|su|lun?|mar?|mer?|jeu?|ven?|sam|dim?|mi|do|so)$|第|[周週星]期?[一二三四五六日天]|[\d一二三四五六七八九十]+[次回]?",
-        ))
-    });
-    static DETAILS: LazyLock<Regex> = LazyLock::new(|| {
-        regex(concat!(
-            r"(?i)(?-u:\b)(?:rooms?|locations?|places?|where|buildings?|times?|instructors?|lecturers?|teachers?|prof(?:essor)?s?|speakers?|staff|who",
-            r"|salles?|local|lieu|heures?|enseignante?s?|raum|ort|uhrzeit|zeit|dozent(?:in)?)(?-u:\b)|教室|地[点點]|[时時][间間]|教[师師]|老[师師]|主[讲講]",
-        ))
-    });
-    let cells = row_cells(row, headings);
-    let columns = headings.filter(|headings| headings.len() == cells.len());
-    let is_about = |at: usize, what: fn(&str) -> bool| columns.is_some_and(|all| what(&all[at]));
-    let said = cells.into_iter().enumerate().filter_map(|(at, cell)| {
-        let text = without_dates(row[cell].to_lowercase(), order);
-        let words = |part: &str| -> Vec<String> {
-            part.split(|c: char| !c.is_alphanumeric())
-                .map(|word| NUMBER.replace_all(word, "").into_owned())
-                .filter(|word| !word.is_empty())
-                .collect()
-        };
-        let said = PART.split(&text).map(words).find(|part| !part.is_empty())?;
-        Some((at, said))
-    });
-    let is_detail = |heading: &str| names_readings(heading) || DETAILS.is_match(heading);
-    let said = said.filter(|(at, _)| !is_about(*at, is_detail));
-    let (work, others): (Vec<_>, Vec<_>) = said.partition(|(at, _)| is_about(*at, heads_work));
-    let said = if others.is_empty() { work } else { others };
-    said.into_iter()
-        .map(|(_, said)| said)
-        .filter(|said| !said.iter().all(|word| only_names_class(word)))
-        .map(|said| said.join(" "))
-        .collect()
+type DayNames = [&'static str; 7];
+
+/// The weekdays from Monday on, in the languages whose short names are known ("Th", "jeu.", "Do").
+const WEEKDAYS: [DayNames; 3] = [
+    [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ],
+    [
+        "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche",
+    ],
+    [
+        "montag",
+        "dienstag",
+        "mittwoch",
+        "donnerstag",
+        "freitag",
+        "samstag",
+        "sonntag",
+    ],
+];
+
+/// The words of a row of the schedule, in lower case and without its dates.
+pub(super) struct RowWords {
+    cells: Vec<CellWords>,
+}
+
+struct CellWords {
+    /// Its place in the row, where only cells at the end are missing.
+    at: usize,
+    /// Under a heading for work ("Homework").
+    of_work: bool,
+    /// The weekday of a date in it.
+    weekday: Option<Weekday>,
+    /// Up to a colon, a comma, a dash or a bracket each.
+    parts: Vec<Vec<String>>,
+}
+
+impl RowWords {
+    /// Without the cells about the readings, the place or the teacher of the class.
+    pub(super) fn of(
+        row: &str,
+        headings: Option<&[String]>,
+        order: Option<NumericOrder>,
+    ) -> RowWords {
+        static PART: LazyLock<Regex> = LazyLock::new(|| regex(r"[:：,，;；(（\[–—]|\s-\s"));
+        static DETAILS: LazyLock<Regex> = LazyLock::new(|| {
+            regex(concat!(
+                r"(?i)(?-u:\b)(?:rooms?|locations?|places?|where|buildings?|times?|instructors?|lecturers?|teachers?|prof(?:essor)?s?|speakers?|staff|who",
+                r"|salles?|local|lieu|heures?|enseignante?s?|raum|ort|uhrzeit|zeit|dozent(?:in)?)(?-u:\b)|教室|地[点點]|[時时][间間]|教[师師]|老[师師]|主[讲講]",
+            ))
+        });
+        let cells = row_cells(row, headings);
+        let columns = headings.filter(|headings| headings.len() == cells.len());
+        let is_about =
+            |at: usize, what: fn(&str) -> bool| columns.is_some_and(|all| what(&all[at]));
+        let is_detail = |heading: &str| names_readings(heading) || DETAILS.is_match(heading);
+        let cells = cells.into_iter().enumerate();
+        let cells = cells.filter(|(at, _)| !is_about(*at, is_detail));
+        let cells = cells.map(|(at, cell)| {
+            let text = row[cell].to_lowercase();
+            let mut dates = dates_in(&text, order).into_iter();
+            let weekday = dates.find_map(|date| date.start.weekday);
+            let text = without_dates(text, order);
+            let words = |part: &str| -> Vec<String> {
+                let words = part.split(|c: char| !c.is_alphanumeric());
+                let words = words.filter(|word| !word.is_empty());
+                words.map(str::to_string).collect()
+            };
+            CellWords {
+                at,
+                of_work: is_about(at, heads_work),
+                weekday,
+                parts: PART.split(&text).map(words).collect(),
+            }
+        });
+        RowWords {
+            cells: cells.collect(),
+        }
+    }
+
+    /// What the cells of the week's second row say, and its `numbered` row doesn't, to find rows that
+    /// say the same: the words of each one up to a colon, a comma, a dash or a bracket, without
+    /// numbers and weekdays. Nothing for a cell that only names the class ("Lecture 5", "Seminar:
+    /// Maps", "continued"). A cell about work counts where the others are empty.
+    ///
+    /// `on`, `its_day`: the weekdays that the two rows are on. "Th" is a weekday where both rows name
+    /// theirs in that column: "TU" below "LE" is a tutorial, also on a Tuesday.
+    pub(super) fn says_beside(
+        &self,
+        on: Weekday,
+        numbered: &RowWords,
+        its_day: Weekday,
+    ) -> Vec<String> {
+        let mut said = self.says(on, numbered, its_day);
+        if !said.is_empty() {
+            let known = numbered.says(its_day, self, on);
+            said.retain(|said| !known.contains(said));
+        }
+        said
+    }
+
+    fn says(&self, on: Weekday, other: &RowWords, its_day: Weekday) -> Vec<String> {
+        let said = self.cells.iter().filter_map(|cell| {
+            let beside = other.cells.iter().find(|beside| beside.at == cell.at);
+            let names_its_day = |names: &DayNames| {
+                beside.is_some_and(|beside| {
+                    beside.weekday == Some(its_day) || beside.names(its_day, names)
+                })
+            };
+            // ("TU" behind "Tue, Sep 8" isn't the day again.)
+            let names = WEEKDAYS.iter().filter(|_| cell.weekday.is_none());
+            let names = names.filter(|names| cell.names(on, names) && names_its_day(names));
+            let names: Vec<&DayNames> = names.collect();
+            let is_day = |word: &str| names.iter().any(|names| is_name_of(word, on, names));
+            cell.says(is_day).map(|said| (cell.of_work, said))
+        });
+        let (work, others): (Vec<_>, Vec<_>) = said.partition(|(of_work, _)| *of_work);
+        let said = if others.is_empty() { work } else { others };
+        said.into_iter()
+            .map(|(_, said)| said)
+            .filter(|said| !said.iter().all(|word| only_names_class(word)))
+            .map(|said| said.join(" "))
+            .collect()
+    }
+}
+
+impl CellWords {
+    /// Whether a word of the cell names this day, with one of these `names`.
+    fn names(&self, on: Weekday, names: &DayNames) -> bool {
+        let mut words = self.parts.iter().flatten();
+        words.any(|word| is_name_of(word, on, names))
+    }
+
+    /// The words of its first part that has any. A letter counts where it is the name of the class
+    /// ("T", "T session"), not in "Lab A".
+    fn says(&self, is_day: impl Fn(&str) -> bool) -> Option<Vec<String>> {
+        static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+            regex(concat!(
+                r"(?i)^(?:\d+[a-z]{0,2}|[ivx]+|am|pm|uhr|weeks?|wk|woche|semaine",
+                r"|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?s?|(?:lun|mar|mercre|jeu|vendre|same)di|dimanche",
+                r"|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch)$|第|[周週星]期?[一二三四五六日天]|[\d一二三四五六七八九十]+[次回]?",
+            ))
+        });
+        let said = self.parts.iter().map(|part| {
+            let words = part.iter().filter(|word| !is_day(word));
+            let words = words.map(|word| NUMBER.replace_all(word, "").into_owned());
+            let mut words: Vec<String> = words.filter(|word| !word.is_empty()).collect();
+            let is_named = |rest: &[String]| rest.iter().all(|word| only_names_class(word));
+            if !words.get(1..).is_some_and(is_named) {
+                words.retain(|word| !matches!(word.as_bytes(), [b'a'..=b'z']));
+            }
+            words
+        });
+        let mut said = said.filter(|part| !part.is_empty());
+        said.next()
+    }
+}
+
+/// Whether a word is the name of this weekday or its beginning, or a letter for it ("T" and "R").
+fn is_name_of(word: &str, on: Weekday, names: &DayNames) -> bool {
+    names[on.num_days_from_monday() as usize].starts_with(word)
+        || names == &WEEKDAYS[0] && matches!((word, on), ("r", Weekday::Thu) | ("u", Weekday::Sun))
 }
 
 /// Whether a word says no more than that there is a class, or that it goes on: "lecture", "part",
@@ -786,6 +907,12 @@ pub(super) struct WeekDates {
     pub own: bool,
     /// By when something is due, where that stands right after the number: "Week | Due | Topic".
     pub due: Option<DateMention>,
+}
+
+/// Whether one of these headings is that of the weeks' dates.
+pub(super) fn heads_dates(headings: &[String]) -> bool {
+    let is_one = |heading: &String| DATE_HEADING.is_match(heading) && !heads_work(heading);
+    headings.iter().any(is_one)
 }
 
 /// The dates of a schedule row that may be the start of its week: those of its own date column,

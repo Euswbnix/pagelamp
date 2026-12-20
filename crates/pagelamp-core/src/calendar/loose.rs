@@ -99,7 +99,8 @@ impl<'a> Loose<'a> {
         let is_usual = until.len() <= self.usual;
         let mut rows = self.rows.iter().filter(|loose| loose.on == on);
         self.same.contains(&on)
-            || rows.any(|loose| !is_usual || may_be_no_class(&loose.evidence.words()))
+            || rows
+                .any(|loose| !is_usual || loose.unsure || may_be_no_class(&loose.evidence.words()))
     }
 
     /// `days` from one end of the schedule on, up to the first that is a class for sure.
@@ -218,7 +219,7 @@ fn may_be_no_class(words: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::assemble::{CalendarConflict, DateKind};
-    use super::super::proof::NotShownCode;
+    use super::super::proof::{NotShown, NotShownCode};
     use super::super::reading::tests::{FALL, day, inputs};
     use super::*;
     use crate::dates::add_days;
@@ -741,6 +742,121 @@ mod tests {
                 assert_eq!(ends(&text), ["09-08", "11-26 or 11-24"], "{text}");
             }
         }
+    }
+
+    /// The second class may be on a Sunday, "Di" in French and "Do" in Spanish, or have the name of
+    /// the wrong day. The rows with a number have no doubt about theirs.
+    #[test]
+    fn a_weekday_that_does_not_fit_its_date_is_asked_about() {
+        let schedule = |name: &str, until: usize| {
+            let mut rows = rows(|_| Some(CLASS));
+            for (at, row) in rows.iter_mut().enumerate() {
+                let on = format!("{}, 2026", row[1]);
+                let on = NaiveDate::parse_from_str(&on, "%B %d, %Y").unwrap();
+                let own = ["Di", "Do"][at % 2];
+                let name = if at % 2 == 1 && at / 2 >= until {
+                    name
+                } else {
+                    own
+                };
+                row[1] = format!("{name} {}", on.format("%d.%m."));
+            }
+            rows
+        };
+        assert_ends("as it is", &schedule("Do", 0), ["09-08", "11-26"]);
+        for name in ["Fr", "So"] {
+            let asked = ["09-08", "11-24 or 11-26"];
+            assert_ends("the last one", &schedule(name, 11), asked);
+        }
+        // Wednesdays and Sundays in Spanish, and Saturdays and Sundays in French.
+        for (names, days) in [(["Mi", "Do"], [1, 5]), (["Sa", "Di"], [4, 5])] {
+            let mut rows = rows(|_| Some(CLASS));
+            for (at, row) in rows.iter_mut().enumerate() {
+                let on = format!("{}, 2026", row[1]);
+                let on = NaiveDate::parse_from_str(&on, "%B %d, %Y").unwrap();
+                let on = add_days(on, days[at % 2] - 2 * (at as i64 % 2));
+                row[1] = format!("{} {}", names[at % 2], on.format("%d.%m."));
+            }
+            for text in tables(&HEADING, &rows) {
+                assert!(ends(&text)[1].contains("11-29"), "{:?} {text}", ends(&text));
+            }
+        }
+        // "Do 3.4." is an exercise of another chapter than the week's date.
+        let mut exercises = rows(|_| None);
+        for week in (1..=12).rev() {
+            let exercise = format!("Do {}.{}.", week % 5 + 2, week % 7 + 1);
+            exercises.insert(week, ["".into(), exercise, "at home".into(), "".into()]);
+        }
+        assert_ends("exercises", &exercises, ["09-08", "11-24"]);
+        // The last week's own day isn't read.
+        let mut last = rows(|_| None);
+        last[11][1] = "Do 26.11.".into();
+        for text in tables(&HEADING, &last) {
+            let text = format!("DEMO101 Demo, Fall 2026\n{EXAMS}\n\n{text}");
+            let found = inputs(&[("outline", &text)], FALL).scan(None).unwrap();
+            let unread = |what: &NotShown| what.code == NotShownCode::UnreadDate;
+            assert!(found.not_shown.iter().any(unread), "{text}");
+        }
+    }
+
+    /// "TU" is a tutorial, and "T" one beside "L", where the numbered rows don't name their days.
+    #[test]
+    fn a_short_name_may_be_something_else_than_a_weekday() {
+        let asked = ["09-08", "11-26 or 11-24"];
+        let type_column = ["Week", "Date", "Topic", "Type"];
+        for (class, other) in [
+            ("LE", "TU"),
+            ("L", "T"),
+            ("L", "F"),
+            ("VL", "SA"),
+            ("VO", "MI"),
+            ("Lecture", "Do"),
+            // (Thursday, as the rows below are.)
+            ("LE", "TH"),
+            ("L", "R"),
+            // A Tuesday in French and a Thursday in German.
+            ("MA", "DO"),
+            ("", "Th"),
+        ] {
+            let mut rows = rows(|_| Some(CLASS));
+            for (at, row) in rows.iter_mut().enumerate() {
+                row[3] = [class, other][at % 2].into();
+            }
+            for text in tables(&type_column, &rows) {
+                assert_eq!(ends(&text), asked, "{text}");
+            }
+            for words in ["", ": Roads", " 5", " session"] {
+                let mut topics = rows.clone();
+                for (at, row) in topics.iter_mut().enumerate() {
+                    if at % 2 == 1 {
+                        row[2] = format!("{other}{}", words.replace("Roads", &row[2]));
+                    }
+                    row[3].clear();
+                }
+                assert_ends(&format!("{other}{words}"), &topics, asked);
+            }
+        }
+        // Where the date has its weekday, a short name is no other one.
+        let mut named = rows(|_| Some(CLASS));
+        for (at, row) in named.iter_mut().enumerate() {
+            row[1] = format!("{}, {}", ["Tue", "Thu"][at % 2], row[1]);
+            row[3] = ["LE", "TH"][at % 2].into();
+        }
+        for text in tables(&type_column, &named) {
+            assert_eq!(ends(&text), asked, "{text}");
+        }
+        // A letter beside other words counts for none.
+        let letters = rows(|week| Some(["Clay A", "Glazes A", "Kilns A"][week as usize % 3]));
+        assert_ends("a letter", &letters, asked);
+        let mut letters = rows(|_| Some(CLASS));
+        for row in letters.iter_mut().skip(1).step_by(2) {
+            row[2] += " A";
+        }
+        assert_ends("topics with a letter", &letters, ["09-08", "11-26"]);
+        for row in letters.iter_mut().skip(1).step_by(2) {
+            row[2] = "Lecture B".into();
+        }
+        assert_ends("the second lecture", &letters, ["09-08", "11-26"]);
     }
 
     /// The other days of the week are classes.

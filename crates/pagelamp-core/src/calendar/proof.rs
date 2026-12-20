@@ -34,6 +34,7 @@ use super::numbering::{Numbering, Table};
 use super::validate::{
     DateEvidence, SourceMaterial, ValidWeek, evidence, rows_monday, stated_term_start,
 };
+use super::wording::RowWords;
 use super::{forms, scan, wording};
 use crate::calendar::extraction::WeekKind;
 use crate::dates::parse::{
@@ -254,7 +255,9 @@ pub struct LooseRow {
     pub beside: NaiveDate,
     /// It repeats the number above it ("5 | Sep 8 | Maps", "5 | Sep 10 | TA session").
     pub numbered: bool,
-    /// What it says (`wording::says`) and the numbered row doesn't.
+    /// Its weekday isn't that of its date, or it may have no date ("Do 10.9.").
+    pub unsure: bool,
+    /// What it says and the numbered row doesn't (`RowWords::says_beside`).
     pub says: Vec<String>,
     pub evidence: DateEvidence,
 }
@@ -372,15 +375,17 @@ fn heads_schedule(headings: &[String]) -> bool {
 /// The date of a row beside a numbered one, and its words.
 struct Unplaced {
     date: DateMention,
-    says: Vec<String>,
+    /// It may be something else than a date ("Do 3.4.", "Di 13.09.").
+    unsure: bool,
+    words: RowWords,
     evidence: DateEvidence,
 }
 
-/// A row with a number: the number, its day, and what its cells say.
+/// A row with a number: the number, its day and its words.
 struct Numbered {
     week: u32,
     day: NaiveDate,
-    says: Vec<String>,
+    words: RowWords,
 }
 
 impl Unplaced {
@@ -388,14 +393,22 @@ impl Unplaced {
     fn beside(self, numbered: &Numbered, is_numbered: bool) -> Option<LooseRow> {
         let Unplaced {
             date,
-            mut says,
+            unsure,
+            words,
             evidence,
         } = self;
         let day = numbered.day;
-        let Placement::Date(on) = place_first(date.start, day) else {
-            return None;
+        let place = |date| match place_first(date, day) {
+            Placement::Date(on) => Some(on),
+            _ => None,
         };
-        says.retain(|said| !numbered.says.contains(said));
+        let of_date = PartialDate {
+            weekday: None,
+            ..date.start
+        };
+        let sure = place(date.start).filter(|_| !unsure);
+        let near = || place(of_date).filter(|on| days_between(day, *on).abs() < 7);
+        let on = sure.or_else(near)?;
         Some(LooseRow {
             on,
             is_long: date
@@ -403,7 +416,8 @@ impl Unplaced {
                 .is_some_and(|end| place_end(end, on) != Placement::Date(on)),
             beside: day,
             numbered: is_numbered,
-            says,
+            unsure: sure.is_none(),
+            says: words.says_beside(on.weekday(), &numbered.words, day.weekday()),
             evidence,
         })
     }
@@ -466,17 +480,17 @@ impl Place<'_> {
                 days.extend(self.read_row(row, columns, title, facts));
                 let again = numbered.as_ref().filter(|above| above.week == week);
                 if let Some(above) = again {
-                    let row = self.unplaced(row, columns);
+                    let row = self.unplaced(row, columns, |_| true);
                     facts
                         .loose
                         .extend(row.and_then(|row| row.beside(above, true)));
-                } else if let Some(own) = self.unplaced(row, columns)
+                } else if let Some(own) = self.unplaced(row, columns, |order| order == self.order)
                     && let Some(day) = self.span(&own.date)
                 {
                     let row = Numbered {
                         week,
                         day: day.start,
-                        says: own.says,
+                        words: own.words,
                     };
                     let rows = above.drain(..);
                     facts
@@ -556,21 +570,32 @@ impl Place<'_> {
     /// A row of the schedule with a date and without a week's number. (Beside a schedule with a
     /// column for its weeks, a table without one lists something else: "Week 8: Peer review".)
     fn loose_row(&self, row: &str, columns: Option<&[String]>) -> Option<Unplaced> {
-        if self.heads_weeks && !columns.is_some_and(heads_schedule)
-            || !wording::is_dated_without_number(row, columns, self.order)
-        {
+        if self.heads_weeks && !columns.is_some_and(heads_schedule) {
             return None;
         }
-        self.unplaced(row, columns)
+        self.unplaced(row, columns, |order| {
+            wording::is_dated_without_number(row, columns, order)
+        })
     }
 
-    /// The date and the words of a row, where it has a date.
-    fn unplaced(&self, row: &str, columns: Option<&[String]>) -> Option<Unplaced> {
-        let dates = wording::week_dates(row, columns, self.order).dates;
-        Some(Unplaced {
-            date: dates.into_iter().next()?,
-            says: wording::says(row, columns, self.order),
-            evidence: self.quote(row),
+    /// The date and the words of a row, where it has a date and `is_one` of those looked for. What
+    /// has the name of a German weekday and isn't read as a day may still be one.
+    fn unplaced(
+        &self,
+        row: &str,
+        columns: Option<&[String]>,
+        is_one: impl Fn(Option<NumericOrder>) -> bool,
+    ) -> Option<Unplaced> {
+        let with_german_days = Some(NumericOrder::with_german_days(self.order));
+        let orders = [self.order, with_german_days].into_iter();
+        orders.filter(|order| is_one(*order)).find_map(|order| {
+            let dates = wording::week_dates(row, columns, order).dates;
+            Some(Unplaced {
+                date: dates.into_iter().next()?,
+                unsure: order != self.order,
+                words: RowWords::of(row, columns, order),
+                evidence: self.quote(row),
+            })
         })
     }
 
@@ -659,7 +684,12 @@ impl Place<'_> {
                 .marks
                 .extend(mark.map(|mark| WeekMark { of_work, ..mark }));
         }
-        if wording::has_unread_date(row, &dates) {
+        let may_have_one = || {
+            let order = Some(NumericOrder::with_german_days(self.order));
+            let found = || wording::week_dates(row, columns, order);
+            columns.is_some_and(wording::heads_dates) && !found().dates.is_empty()
+        };
+        if wording::has_unread_date(row, &dates) || dates.is_empty() && may_have_one() {
             facts.unread.push(self.quote(row));
         }
         let day = own.filter(|_| found.own).and_then(|own| self.span(own));
