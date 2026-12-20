@@ -47,6 +47,8 @@ describe("course dates form v2", () => {
       first_week_number: 1,
       last_class: "2026-12-08",
       exams_end: "2026-12-22",
+      final_exam_on: null,
+      no_final_exam: true,
       breaks: [
         {
           kind: "reading_week",
@@ -157,6 +159,8 @@ const CALENDAR: CourseDatesInput = {
   first_week_number: 0,
   last_class: "2026-12-04",
   exams_end: "2026-12-22",
+  final_exam_on: null,
+  no_final_exam: true,
   breaks: [
     {
       kind: "reading_week",
@@ -828,6 +832,33 @@ describe("course dates form v2 — Week 0", () => {
         expect.objectContaining({ first_week_number: 1 }),
       ),
     );
+  });
+
+  it("keeps the final exam in force, and takes it out when its field is cleared", async () => {
+    const api = fallTerm();
+    const exam = { final_exam_on: "2026-12-15", no_final_exam: false };
+    await api.setCourseDates(FITTED, { ...CALENDAR, ...exam });
+    const { user, form } = await openOver(api, FITTED);
+    const setDates = vi.spyOn(api, "setCourseDates");
+    const field = within(form).getByLabelText("Final exam (optional)");
+    expect(field).toHaveValue("2026-12-15");
+    await user.clear(within(form).getByLabelText("End of exams (optional)"));
+    await user.click(saveButton());
+    await screen.findByText(/^Saved, and used in/);
+    const dates = { ...CALENDAR, exams_end: null };
+    expect(setDates).toHaveBeenLastCalledWith(FITTED, { ...dates, ...exam });
+    const inForce = async () =>
+      (await api.courseCalendar(FITTED)).accepted?.calendar.final_exam_on ?? null;
+    expect(await inForce()).toBe("2026-12-15");
+    // Dates that say nothing about it keep it too.
+    await api.setCourseDates(FITTED, { ...dates, final_exam_on: null, no_final_exam: false });
+    expect(await inForce()).toBe("2026-12-15");
+
+    await user.clear(field);
+    await user.click(saveButton());
+    await waitFor(() => expect(setDates).toHaveBeenLastCalledWith(FITTED, dates));
+    expect(await inForce()).toBeNull();
+    expect(field).toHaveValue("");
   });
 
   it("passes on another first week number it was given", async () => {

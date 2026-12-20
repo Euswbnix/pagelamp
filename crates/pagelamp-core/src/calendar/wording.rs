@@ -520,7 +520,7 @@ pub(super) fn runs_on(line: &str) -> bool {
 }
 
 /// Whether a line starts something of its own: a list item, a heading or a table row.
-fn starts_anew(line: &str) -> bool {
+pub(super) fn starts_anew(line: &str) -> bool {
     static MARK: LazyLock<Regex> =
         LazyLock::new(|| regex(r"^\s*(?:[-–—*+•·#>|]|\d{1,2}[.)]\s|\*\*)"));
     line.trim().is_empty() || MARK.is_match(line) || cells(line).len() > 1

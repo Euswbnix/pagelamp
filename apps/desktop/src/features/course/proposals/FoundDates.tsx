@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { CalendarProposal, DateSpan } from "@/api/types";
 import { formatIsoDay } from "@/lib/format";
+import { isExamQuestion } from "./questions";
 import { useWeekAfter } from "./weekAfter";
 
 /**
@@ -17,7 +18,9 @@ export function FoundDates({ id, proposal }: { id: string; proposal: CalendarPro
     span.start === span.end
       ? day(span.start)
       : t("card.span", { start: day(span.start), end: day(span.end) });
-  const { segments, breaks, exam_period, final_exam_on } = proposal.calendar;
+  const { segments, breaks, exam_period } = proposal.calendar;
+  // (Not while it is asked which day that is.)
+  const finalExam = proposal.dates.some(isExamQuestion) ? null : proposal.calendar.final_exam_on;
   const part = (kind: string, index: number) => (index > 0 ? t("card.secondPart", { kind }) : kind);
   const lines = segments.flatMap((segment, index) => [
     { name: part(t("batch.dates.first"), index), text: day(segment.first_class) },
@@ -61,7 +64,7 @@ export function FoundDates({ id, proposal }: { id: string; proposal: CalendarPro
       <Line name={t("batch.dates.exams")}>
         {exam_period ? days(exam_period) : t("batch.dates.unknown")}
       </Line>
-      {final_exam_on ? <Line name={t("batch.dates.finalExam")}>{day(final_exam_on)}</Line> : null}
+      {finalExam ? <Line name={t("batch.dates.finalExam")}>{day(finalExam)}</Line> : null}
       <Line name={t("batch.dates.today")}>{week}</Line>
     </dl>
   );

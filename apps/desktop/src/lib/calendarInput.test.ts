@@ -23,6 +23,25 @@ const option = (date: string, end: string | null = null): AlternativeDate => ({
 describe("the student's choice between dates", () => {
   const ask = { kind: "break_span" as const, segment: 0 };
 
+  it("saves the day chosen for the final exam, and keeps the calendar's own else", () => {
+    const options = [option("2026-12-14"), option("2026-12-16")];
+    const exam = { kind: "final_exam" as const, segment: 0, options };
+    expect(applyChoice(input, exam, options[1] ?? null)).toEqual({
+      ...input,
+      final_exam_on: "2026-12-16",
+      no_final_exam: false,
+    });
+    const segments = [
+      { first_class: "2026-09-08", last_class: "2026-12-01", first_week_number: 1 },
+    ];
+    const calendar = { segments, breaks: [], weeks: [], exam_period: null };
+    for (const final_exam_on of ["2026-12-14", null])
+      expect(calendarToInput({ ...calendar, final_exam_on })).toMatchObject({
+        final_exam_on,
+        no_final_exam: final_exam_on === null,
+      });
+  });
+
   it("replaces the break that the question is about", () => {
     const options = [option("2026-10-26", "2026-10-30"), option("2026-11-02", "2026-11-06")];
     expect(applyChoice(input, { ...ask, options }, options[1] ?? null).breaks).toEqual([

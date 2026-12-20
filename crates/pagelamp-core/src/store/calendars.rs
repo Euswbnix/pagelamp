@@ -18,6 +18,7 @@
 
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 
 use chrono::{Duration, NaiveDate};
 use rusqlite::{Row, params};
@@ -136,6 +137,8 @@ pub struct CalendarChecks {
     /// What the rows of the weeks said of days off when an AI read them: no news when the material
     /// changes.
     pub off_when_read: Vec<OffWhenRead>,
+    /// The announcements by which the course has no final exam, where it had a day for one.
+    pub no_final_exam: Vec<DateEvidence>,
 }
 
 /// Where an AI-read calendar came from (the "AI-generated · backend · model · date" label).
@@ -390,6 +393,13 @@ pub struct Staleness {
     pub lost_words_of: Vec<String>,
 }
 
+/// What the student has said with the dates that they put in force.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Said {
+    AllDates,
+    AllButTheExam,
+}
+
 impl Store {
     /// §7.8 for `row`: a quoted material whose content hash changed is searched again for each
     /// of its quotes, and for a week's row by its number and its day. A calendar without quotes
@@ -419,10 +429,25 @@ impl Store {
                 continue;
             }
             staleness.changed_materials.push(entry.material_id.clone());
+            // (Of two days for the final exam the words of the one that the student chose.)
+            let chosen = row.calendar.final_exam_on.filter(|_| {
+                !matches!(
+                    row.state,
+                    CalendarState::Proposed | CalendarState::Dismissed
+                )
+            });
             let of_dates = row.dates.iter().flat_map(|date| {
-                let others = date.alternatives.iter().flat_map(|alt| &alt.evidence);
-                let evidence = date.evidence.iter().chain(others);
-                evidence.map(move |words| (Some(date), words))
+                let others = date
+                    .alternatives
+                    .iter()
+                    .map(|alt| (alt.date, &alt.evidence));
+                let options = iter::once((date.date, &date.evidence)).chain(others);
+                let is_its = move |on| {
+                    date.kind != DateKind::FinalExam || chosen.is_none_or(|chosen| chosen == on)
+                };
+                let options = options.filter(move |(on, _)| is_its(*on));
+                options
+                    .flat_map(move |(_, words)| words.iter().map(move |words| (Some(date), words)))
             });
             // Who dismissed a question has answered it as it was: with all its options. (One that is
             // the row of a week is looked for as that week. Not where the question was about a
@@ -735,12 +760,18 @@ impl Store {
     /// counts the weeks in another way, or has the first day of a final exam goes on waiting.
     /// Returns how many.
     pub fn settle_calendar_proposals(&self, course_id: &str, now: Timestamp) -> Result<usize> {
-        self.settle_proposals(course_id, false, now)
+        self.settle_proposals(course_id, None, now)
     }
 
-    /// `settle_calendar_proposals`, also when the student has just put a calendar in force
-    /// (`by_student`): that answers what the proposals of the same dates asked.
-    fn settle_proposals(&self, course_id: &str, by_student: bool, now: Timestamp) -> Result<usize> {
+    /// `settle_calendar_proposals`, also when the student has just put a calendar in force: that
+    /// answers what the proposals of the same dates asked. Not what one says about the final exam,
+    /// if they haven't said anything about it.
+    fn settle_proposals(
+        &self,
+        course_id: &str,
+        by_student: Option<Said>,
+        now: Timestamp,
+    ) -> Result<usize> {
         self.atomic(|| {
             let Some(in_force) = self.accepted_calendar(course_id)? else {
                 return Ok(0);
@@ -748,23 +779,32 @@ impl Store {
             let staleness = self.calendar_staleness(&in_force)?;
             // (The student's dates are saved also where an older row can't be read.)
             let answered = match by_student {
-                true => Vec::new(),
-                false => self.answered_calendars(course_id)?,
+                Some(_) => Vec::new(),
+                None => self.answered_calendars(course_id)?,
+            };
+            let asks_exam = |row: &CalendarRow| {
+                in_force.has_no_exam_of(&row.dates)
+                    || in_force.calendar.final_exam_on.is_some()
+                        && !row.checks.no_final_exam.is_empty()
             };
             let asks = |row: &CalendarRow| {
                 let (dates, conflicts) = (&row.dates, &row.checks.conflicts);
                 let (manifest, not_shown) = (&row.manifest, &row.checks.not_shown);
                 let own = &in_force.calendar;
-                in_force.has_no_exam_of(dates)
-                    || names_another_day(dates, conflicts, own, [&in_force], &answered)
+                names_another_day(dates, conflicts, own, [&in_force], &answered)
                     || says_a_day_again(dates, conflicts, manifest, Some(own), &answered)
                     || counts_other_weeks(not_shown, manifest, &answered)
+            };
+            let goes_on = |row: &CalendarRow| match by_student {
+                Some(Said::AllDates) => false,
+                Some(Said::AllButTheExam) => asks_exam(row),
+                None => asks_exam(row) || asks(row),
             };
             let mut settled = 0;
             for row in self.calendar_proposals(course_id)? {
                 let (calendar, passing) = (&row.calendar, row.checks.passing);
                 if in_force.leaves_nothing_to_ask(&staleness, calendar, &row.dates, passing)
-                    && (by_student || !asks(&row))
+                    && !goes_on(&row)
                 {
                     self.settle_calendar_proposal(row.id, now)?;
                     settled += 1;
@@ -952,7 +992,7 @@ impl Store {
                 .ok_or_else(|| crate::Error::NotFound(format!("calendar proposal '{id}'")))?;
             self.mirror_calendar(&accepted.course_id, Some(&accepted.calendar))?;
             self.prune_superseded(&accepted.course_id)?;
-            self.settle_proposals(&accepted.course_id, true, now)?;
+            self.settle_proposals(&accepted.course_id, Some(Said::AllDates), now)?;
             Ok(accepted)
         })
     }
@@ -963,6 +1003,27 @@ impl Store {
         &self,
         course_id: &str,
         calendar: Option<&CourseCalendar>,
+        now: Timestamp,
+    ) -> Result<Option<CalendarRow>> {
+        self.put_student_calendar(course_id, calendar, Said::AllDates, now)
+    }
+
+    /// `set_student_calendar` with dates about whose final exam the student hasn't said anything: a
+    /// proposal that adds one, or takes it away, goes on waiting.
+    pub fn confirm_student_calendar(
+        &self,
+        course_id: &str,
+        calendar: &CourseCalendar,
+        now: Timestamp,
+    ) -> Result<Option<CalendarRow>> {
+        self.put_student_calendar(course_id, Some(calendar), Said::AllButTheExam, now)
+    }
+
+    fn put_student_calendar(
+        &self,
+        course_id: &str,
+        calendar: Option<&CourseCalendar>,
+        said: Said,
         now: Timestamp,
     ) -> Result<Option<CalendarRow>> {
         self.atomic(|| {
@@ -990,7 +1051,7 @@ impl Store {
                 Some(now),
             )?;
             self.prune_superseded(course_id)?;
-            self.settle_proposals(course_id, true, now)?;
+            self.settle_proposals(course_id, Some(said), now)?;
             self.calendar_row(id)
         })
     }

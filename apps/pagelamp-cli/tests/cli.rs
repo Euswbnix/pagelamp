@@ -1573,6 +1573,7 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
             first_week_number: 1,
             last_class: Some(day(12, 5)),
             exams_end: Some(day(12, 20)),
+            final_exam_on: None,
             breaks: vec![pagelamp_core::model::CalendarBreak {
                 kind: pagelamp_core::model::BreakKind::ReadingWeek,
                 span: pagelamp_core::model::DateSpan {
@@ -1864,6 +1865,8 @@ fn a_proposal_is_compared_with_the_outline_before_it_is_accepted() {
         )
     };
     let rows = (1..=13).map(|week| format!("Week {week} ({}): topic\n", words(on(week - 1))));
+    let exam = on(13);
+    let rows = rows.chain([format!("\nFinal exam: {}\n", words(exam))]);
     let file = |course: &str| format!("{course}/Course outline.md");
     write(
         &courses,
@@ -1942,4 +1945,40 @@ fn a_proposal_is_compared_with_the_outline_before_it_is_accepted() {
     // An outline that shows all of it.
     let accepted = ok(&calendar("DEMO202", &["--accept", &all]));
     assert!(!accepted.contains("--confirm"), "{accepted}");
+    let in_force = |day: NaiveDate| format!("\n  Final exam {}\n", day.format("%Y-%m-%d (%a)"));
+    assert!(accepted.contains(&in_force(exam)), "{accepted}");
+
+    // The final exam on two days: nothing is accepted without the student's answer.
+    let other = exam + Days::new(1);
+    let syllabus = format!("# Syllabus\n\nFinal exam: {}\n", words(other));
+    for course in ["DEMO303 Demo Methods", "DEMO404 Demo Theory"] {
+        write(&courses, &file(course), &whole);
+        write(&courses, &format!("{course}/Syllabus.md"), &syllabus);
+    }
+    ok(&pagelamp(&home, &["sync"]));
+    let (dated, without) = (proposal("DEMO303"), proposal("DEMO404"));
+    let refused = calendar("DEMO303", &["--accept", &dated, "--yes"]);
+    assert!(!refused.status.success());
+    let err = String::from_utf8(refused.stderr).unwrap();
+    let command = format!(
+        "pagelamp course calendar DEMO303 --accept {dated} --yes --final-exam <YYYY-MM-DD or none>"
+    );
+    assert!(err.contains(&command), "{err}");
+    let out = String::from_utf8(refused.stdout).unwrap();
+    assert!(
+        out.contains(&format!("final exam: {exam}, or {other}")),
+        "{out}"
+    );
+    assert!(ok(&calendar("DEMO303", &[])).contains("No calendar in force."));
+    let answer = |course: &str, id: &str, day: &str| {
+        calendar(course, &["--accept", id, "--yes", "--final-exam", day])
+    };
+    assert!(!answer("DEMO303", &dated, "tomorrow").status.success());
+    let accepted = ok(&answer("DEMO303", &dated, &other.to_string()));
+    assert!(accepted.contains(&in_force(other)), "{accepted}");
+    let accepted = ok(&answer("DEMO404", &without, "none"));
+    assert!(
+        accepted.contains("In force:") && !accepted.contains("\n  Final exam "),
+        "{accepted}"
+    );
 }

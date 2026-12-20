@@ -33,6 +33,7 @@ import {
   isoOf,
   mondayFrom,
   mondayOf,
+  orFinalExam,
   withCourseDates,
 } from "./calendar";
 import {
@@ -166,12 +167,12 @@ function calendarOf(input: CourseDatesInput, from?: CourseCalendar): CourseCalen
         : exams === from?.exam_period?.end
           ? from.exam_period
           : { start: last ? addDays(last, 1) : exams, end: exams },
-    final_exam_on: null,
+    final_exam_on: input.final_exam_on ?? null,
     weeks: [],
   };
 }
 
-/** The core's same_dates, as far as the mock's proposals differ. */
+/** The core's same_dates, as far as the mock's proposals differ (one final exam is no other day). */
 function sameDates(a: CourseCalendar, b: CourseCalendar): boolean {
   const key = (c: CourseCalendar) =>
     JSON.stringify([
@@ -179,7 +180,8 @@ function sameDates(a: CourseCalendar, b: CourseCalendar): boolean {
       c.breaks.map((x) => [x.span.start, x.span.end, x.numbered]).sort(),
       c.exam_period?.end ?? null,
     ]);
-  return key(a) === key(b);
+  const exams = [a.final_exam_on, b.final_exam_on];
+  return key(a) === key(b) && (exams.includes(null) || exams[0] === exams[1]);
 }
 
 /** The core's changes(): `from` in force (null: none), then `to`, with today's week and phase. */
@@ -212,7 +214,7 @@ function changesOf(
     if (now.final_exam_on) {
       if (then.final_exam_on) moved("final_exam_moved", now.final_exam_on, then.final_exam_on);
       else add("final_exam_removed", { from: now.final_exam_on });
-    }
+    } else if (then.final_exam_on) add("final_exam_added", { to: then.final_exam_on });
     const onlyIn = (a: CourseCalendar, b: CourseCalendar) =>
       a.breaks.filter(
         (x) => !b.breaks.some((y) => y.span.start === x.span.start && y.span.end === x.span.end),
@@ -412,6 +414,7 @@ export function createProposalsMock(deps: {
    */
   function accept(id: number, edits: CourseDatesInput | null, own = false): CourseCalendarView {
     const { c, state, proposal } = findProposal(id);
+    edits &&= orFinalExam(edits, proposal.calendar.final_exam_on);
     // Dates without a first day are taken all the same: tests need a calendar that has none.
     const problem = edits?.first_class ? datesProblem(edits) : null;
     if (problem) throw new ApiError("invalid", problem);
@@ -479,6 +482,7 @@ export function createProposalsMock(deps: {
   /** What accepting it with these answers would put in force; nothing is stored. */
   function preview(id: number, edits: CourseDatesInput | null): ProposalPreview {
     const { c, state, proposal } = findProposal(id);
+    edits &&= orFinalExam(edits, proposal.calendar.final_exam_on);
     const problem = edits && datesProblem(edits);
     if (problem) throw new ApiError("invalid", problem);
     const calendar = edits ? calendarOf(edits, proposal.calendar) : proposal.calendar;

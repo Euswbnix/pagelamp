@@ -759,20 +759,12 @@ fn another_day_about_the_exam_never_passes_as_the_exams() {
             GERMAN,
             "Der Termin der Abschlussklausur wird am 15.12.2026 bekannt gegeben.",
         ),
-        (
-            GERMAN,
-            "Lernphase vor dem Prüfungszeitraum: 01.02.2027 bis 05.02.2027",
-        ),
         (GERMAN, "2. Prüfungszeitraum: 22.03.2027 bis 03.04.2027"),
         (
             GERMAN,
             "Nachklausuren im 2. Prüfungszeitraum (22.03.2027 bis 03.04.2027)",
         ),
         (FRENCH, "Examen final (rattrapage) : 25 janvier 2027"),
-        (
-            FRENCH,
-            "Séance de questions avant l'examen final : 9 décembre 2026",
-        ),
         (FRENCH, "Examen final de rattrapage : 25 janvier 2027"),
         (
             FRENCH,
@@ -837,7 +829,22 @@ fn another_day_about_the_exam_never_passes_as_the_exams() {
             ENGLISH,
             "Deferred sitting of the final exam: January 12, 2027",
         ),
+        (
+            GERMAN,
+            "Lernphase vor dem Prüfungszeitraum: 01.02.2027 bis 05.02.2027",
+        ),
+        (
+            FRENCH,
+            "Séance de questions avant l'examen final : 9 décembre 2026",
+        ),
         (ENGLISH, "Register for the final exam by October 30."),
+        (ENGLISH, "Office hours before the final exam: December 7"),
+        (
+            ENGLISH,
+            "The final exam covers everything up to December 2, 2026.",
+        ),
+        (ENGLISH, "Final exam topics were discussed on December 1."),
+        (ENGLISH, "The final exam is not on December 14."),
         (ENGLISH, "Review session for the final exam: December 7"),
         (ENGLISH, "Deferred final exam: January 12, 2027."),
         (ENGLISH, "Mock final exam: November 30"),

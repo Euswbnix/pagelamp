@@ -21,8 +21,8 @@
 //!   (under 50% agreement, ≥ 3 samples). They are shown, never dropped; once accepted the
 //!   calendar is at most Medium (`disagrees_with_notes`).
 
-use std::collections::BTreeMap;
-use std::iter;
+use std::collections::{BTreeMap, BTreeSet};
+use std::{iter, mem};
 
 use chrono::{Datelike, NaiveDate, Weekday};
 use schemars::JsonSchema;
@@ -44,7 +44,7 @@ use super::validate::{
 use super::wording;
 use super::{CalendarWeek, CourseCalendar, within_classes};
 use crate::dates::{add_days, days_between, monday_of, week_one_monday};
-use crate::model::Confidence;
+use crate::model::{Confidence, Timestamp};
 use crate::term::evidence::EvidenceParam;
 use crate::term::fit::{Observation, week_one_in_term};
 use crate::term::phase::{makes_break_week, phase_on, teaching_week_on};
@@ -203,6 +203,8 @@ pub enum ChangeCode {
     FinalExamMoved,
     /// `from`.
     FinalExamRemoved,
+    /// `to`.
+    FinalExamAdded,
     /// `from?`, `to?` (weeks).
     WeekTodayChanges,
     /// `from_phase`, `to_phase`.
@@ -221,6 +223,7 @@ impl ChangeCode {
             ChangeCode::ExamsRemoved => "exams_removed",
             ChangeCode::FinalExamMoved => "final_exam_moved",
             ChangeCode::FinalExamRemoved => "final_exam_removed",
+            ChangeCode::FinalExamAdded => "final_exam_added",
             ChangeCode::WeekTodayChanges => "week_today_changes",
             ChangeCode::PhaseChanges => "phase_changes",
         }
@@ -291,6 +294,48 @@ pub struct CrossChecks {
     pub kept: Vec<KeptDate>,
     /// What the materials with those words leave open.
     pub open_in_kept: Vec<NotShown>,
+    /// The announcements that are read, and when they were posted.
+    pub posted: BTreeMap<String, Timestamp>,
+    /// Those that aren't read and say that there is no final exam (`ReadingInputs::no_exam_kept`).
+    pub no_exam_kept: Vec<(DateEvidence, Timestamp)>,
+    /// Those that the student turned down (`ReadingInputs::leave_out_refused`).
+    pub no_exam_refused: BTreeSet<String>,
+}
+
+impl CrossChecks {
+    /// Which of these days the newest announcement gives, if only announcements give the others: it
+    /// is the proposal's own, next to the ones to choose from. (A week worked out from one date is
+    /// none next to one that is written out.)
+    fn newest(&self, options: &[AlternativeDate]) -> Option<usize> {
+        let times = |day: &AlternativeDate| -> Vec<Option<Timestamp>> {
+            let words = day.evidence.iter();
+            let times = words.map(|words| self.posted.get(&words.material_id).copied());
+            times.collect()
+        };
+        let times: Vec<_> = options.iter().map(times).collect();
+        let last = |times: &Vec<Option<Timestamp>>| times.iter().flatten().max().copied();
+        let latest = times.iter().filter_map(last).max()?;
+        let mut newest = (0..options.len()).filter(|at| last(&times[*at]) == Some(latest));
+        let (newest, None) = (newest.next()?, newest.next()) else {
+            return None;
+        };
+        let mut others = times.iter().enumerate().filter(|(at, _)| *at != newest);
+        let is_posted =
+            |times: &[Option<Timestamp>]| !times.is_empty() && times.iter().all(Option::is_some);
+        let is_written = |day: &AlternativeDate| !Field::from_kept(day).worked_out();
+        let is_one = others.all(|(_, times)| is_posted(times))
+            && (is_written(&options[newest]) || !options.iter().any(is_written));
+        is_one.then_some(newest)
+    }
+
+    /// Puts the `newest` first. Whether there is such a one.
+    fn newest_first(&self, options: &mut [AlternativeDate]) -> bool {
+        let Some(newest) = self.newest(options) else {
+            return false;
+        };
+        options[..=newest].rotate_right(1);
+        true
+    }
 }
 
 /// A break or an exam of the calendar in force, with its words, which aren't read now.
@@ -347,6 +392,9 @@ pub struct Assembled {
     pub changes: Vec<CalendarChange>,
     /// See `CalendarChecks::off_when_read`.
     pub off_when_read: Vec<OffWhenRead>,
+    /// The announcements that say there is no final exam, where the course had a day for one: they
+    /// are newer than what gives it, so the calendar has none.
+    pub no_final_exam: Vec<DateEvidence>,
     /// The days of the schedule's rows that have a class.
     pub class_days: Vec<NaiveDate>,
     /// What the calendar's numbers of the weeks come from.
@@ -405,12 +453,54 @@ impl Field {
         }
     }
 
+    /// Its readings with the proposal's own day first, and whether it has one: the only day, of two
+    /// announcements the newer one's, and else the one `in_force`.
+    fn with_own_day(
+        self,
+        checks: &CrossChecks,
+        in_force: Option<NaiveDate>,
+    ) -> (Field, Option<NaiveDate>) {
+        let mut options = self.options();
+        let mut has_one = options.len() == 1 || checks.newest_first(&mut options);
+        let is_in_force = |option: &AlternativeDate| Some(option.date) == in_force;
+        if let Some(at) = options.iter().position(is_in_force).filter(|_| !has_one) {
+            options[..=at].rotate_right(1);
+            has_one = true;
+        }
+        let field = Field::from_options(options).unwrap_or(self);
+        let own = has_one.then_some(field.date);
+        (field, own)
+    }
+
+    /// Its readings with the one at `to` first.
+    fn with_first(self, to: usize) -> Field {
+        let mut options = self.options();
+        options[..=to].rotate_right(1);
+        match Field::from_options(options).filter(|_| to > 0) {
+            Some(first) => Field {
+                named: self.named,
+                from_institution: self.from_institution,
+                ..first
+            },
+            None => self,
+        }
+    }
+
+    /// The first of these, with the others to choose from.
+    fn from_options(mut options: Vec<AlternativeDate>) -> Option<Field> {
+        let others = options.split_off(1.min(options.len()));
+        Some(Field {
+            alternatives: others,
+            ..Field::from_kept(options.first()?)
+        })
+    }
+
     /// The date in force next to the ones that are read: it is the default, as the student has it.
     fn beside(mut self, read: Vec<AlternativeDate>) -> Field {
         for other in read {
             match self.has_days_of(&other) {
-                // (It is read too: in these words.)
-                true => self.evidence = other.evidence,
+                // (It is read too, in other words.)
+                true => self.evidence.extend(other.evidence),
                 false => self.alternatives.push(other),
             }
         }
@@ -419,7 +509,11 @@ impl Field {
 
     /// A break in force next to the ones that are read about it, and the options where it is a
     /// question by itself: one of them is another week.
-    fn beside_breaks(mut self, read: Vec<Field>) -> (Field, Option<Vec<AlternativeDate>>) {
+    fn beside_breaks(
+        mut self,
+        read: Vec<Field>,
+        checks: &CrossChecks,
+    ) -> (Field, Option<Vec<AlternativeDate>>) {
         let span = self.span();
         // (One of its days is no other break, nor is a week worked out from one of them.)
         let is_part = |read: &Field| {
@@ -430,9 +524,11 @@ impl Field {
         let words = parts.into_iter().flat_map(|part| part.evidence);
         self.evidence.extend(words);
         let is_apart = others.iter().any(|other| !other.overlaps(span));
-        let mut own = self.beside(others.iter().flat_map(Field::options).collect());
+        let own = self.beside(others.iter().flat_map(Field::options).collect());
+        let mut options = own.options();
+        checks.newest_first(&mut options);
+        let mut own = Field::from_options(options.clone()).unwrap_or(own);
         let options = is_apart.then(|| {
-            let options = own.options();
             own.alternatives.clear();
             options
         });
@@ -781,20 +877,47 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         Field::from_dates(of_kind(claims)),
         kept,
     ) {
-        (Some(read), Some(kept)) => Some(Field::from_kept(kept).beside(read.options())),
+        (Some(read), Some(kept)) => {
+            let mut options = Field::from_kept(kept).beside(read.options()).options();
+            input.checks.newest_first(&mut options);
+            Field::from_options(options)
+        }
         (read, kept) => read.or_else(|| kept.map(Field::from_kept)),
     };
     let kept_exams = still_kept(ClaimKind::ExamPeriod, DateKind::ExamPeriod);
     let exam_field = with_kept(ClaimKind::ExamPeriod, kept_exams.map(|kept| &kept.date));
-    let is_over = |kept: &&KeptDate| {
-        let mut none = input.checks.facts.no_final_exam.iter();
-        none.any(|id| kept.is_older_than(id))
+    // "There is no final exam in this course": so it is, if nothing gave a day for it later. (What
+    // has no time counts as older.)
+    let is_last_word = |(none, posted): &(&DateEvidence, Timestamp)| {
+        let is_older = |read: &&ValidDate| read.published_at.is_none_or(|read| read < *posted);
+        of_kind(ClaimKind::FinalExam).iter().all(is_older)
+            && kept_of(DateKind::FinalExam).all(|kept| kept.is_older_than(&none.material_id))
     };
-    let kept_final = still_kept(ClaimKind::FinalExam, DateKind::FinalExam);
-    let kept_final = kept_final
-        .filter(|kept| !is_over(kept))
-        .map(|kept| &kept.date);
+    let final_in_force = input.current.and_then(|current| current.final_exam_on);
+    let kept_final = still_kept(ClaimKind::FinalExam, DateKind::FinalExam).map(|kept| &kept.date);
     let final_field = with_kept(ClaimKind::FinalExam, kept_final);
+    let had_one = final_field.is_some() || final_in_force.is_some();
+    let no_final_exam = input.checks.facts.no_final_exam.iter().filter_map(|none| {
+        let posted = input.checks.posted.get(&none.material_id);
+        posted.map(|posted| (none, *posted))
+    });
+    let kept = input.checks.no_exam_kept.iter();
+    // (What the student has answered doesn't take the exam away on a card about another date.)
+    let is_refused = |none: &DateEvidence| {
+        let refused = &input.checks.no_exam_refused;
+        final_field.is_some() && final_in_force.is_some() && refused.contains(&none.material_id)
+    };
+    let no_final_exam: Vec<DateEvidence> = no_final_exam
+        .chain(kept.map(|(none, posted)| (none, *posted)))
+        .filter(|(none, _)| had_one && !is_refused(none))
+        .filter(is_last_word)
+        .map(|(none, _)| none.clone())
+        .collect();
+    let final_field = final_field
+        .filter(|_| no_final_exam.is_empty())
+        .map(|field| field.with_own_day(&input.checks, final_in_force));
+    // (The student chooses one of two days, whichever is the proposal's.)
+    let (final_field, final_exam_on) = final_field.unzip();
     let all_rows: Vec<&ValidWeek> = validated.weeks.iter().chain(&input.checks.rows).collect();
     let loose = Loose::of(&all_rows, &input.checks.facts);
     let exams_from = exam_field.as_ref().or(final_field.as_ref());
@@ -873,15 +996,11 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         segment_of(read.date) == segment_of(own.date)
             && (read.overlaps(own.span()) || same_break(read, own))
     };
-    let is_in_force = |read: &Field| {
+    let is_a_break_in_force = |day: &AlternativeDate| {
         let mut breaks = input.current.iter().flat_map(|now| &now.breaks);
-        let read: Vec<DateSpan> = read
-            .options()
-            .iter()
-            .map(|day| Field::from_kept(day).span())
-            .collect();
-        breaks.any(|off| read.contains(&off.span))
+        breaks.any(|off| off.span == Field::from_kept(day).span())
     };
+    let is_in_force = |read: &Field| read.options().iter().any(is_a_break_in_force);
     let stays = |words: &KeptDate, own: &Field| {
         let read = of_kind(ClaimKind::Break).into_iter();
         let mut newer = read
@@ -940,35 +1059,51 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     }
 
     // One break read twice: the days a claim writes out stay, and the student chooses.
-    let mut kept: Vec<Field> = Vec::new();
+    let rank = |field: &Field| {
+        let row = |b: &ValidDate| field.evidence.contains(&b.evidence);
+        (field.worked_out(), validated.row_breaks.iter().any(row))
+    };
+    let mut read_twice: Vec<Vec<Field>> = Vec::new();
     for field in break_fields {
-        let same = kept.iter_mut().find(|other| {
+        let same = read_twice.iter_mut().find(|fields| {
+            let other = &fields[0];
             segment_of(other.date) == segment_of(field.date) && same_break(other, &field)
         });
-        let Some(other) = same else {
-            kept.push(field);
-            continue;
-        };
-        let from_row = |field: &Field| {
-            let row = |b: &ValidDate| field.evidence.contains(&b.evidence);
-            validated.row_breaks.iter().any(row)
-        };
-        let rank = |field: &Field| (field.worked_out(), from_row(field));
-        let (first, second) = if rank(&field) < rank(other) {
-            (field, other.clone())
-        } else {
-            (other.clone(), field)
-        };
-        conflicts.push(conflict(
-            DateKind::BreakSpan,
-            segment_of(first.date),
-            vec![first.as_option(), second.as_option()],
-        ));
-        *other = first;
+        match same {
+            Some(fields) if rank(&field) < rank(&fields[0]) => fields.insert(0, field),
+            Some(fields) => fields.push(field),
+            None => read_twice.push(vec![field]),
+        }
+    }
+    let mut kept: Vec<Field> = Vec::new();
+    for mut fields in read_twice {
+        // Of those that are written out, the newest announcement's is the proposal's own, else the
+        // one in force.
+        let best = rank(&fields[0]);
+        fields.sort_by_key(|field| rank(field) != best);
+        let equal = fields.iter().filter(|field| rank(field) == best);
+        let equal = equal.enumerate().flat_map(|(at, field)| {
+            let options = field.options().into_iter().enumerate();
+            options.map(move |(to, option)| ((at, to), option))
+        });
+        let (places, equal): (Vec<(usize, usize)>, Vec<AlternativeDate>) = equal.unzip();
+        let own = input.checks.newest(&equal);
+        let own = own.or_else(|| equal.iter().position(is_a_break_in_force));
+        let (at, to) = own.map_or((0, 0), |own| places[own]);
+        let mut own = fields.remove(at);
+        if !fields.is_empty() {
+            own = own.with_first(to);
+            let others = mem::take(&mut own.alternatives).into_iter();
+            let others = others.chain(fields.iter().flat_map(Field::options));
+            let options = iter::once(own.as_option()).chain(others).collect();
+            let half = segment_of(own.date);
+            conflicts.push(conflict(DateKind::BreakSpan, half, options));
+        }
+        kept.push(own);
     }
     for (own, read) in in_force {
         let half = segment_of(own.date);
-        let (own, options) = own.beside_breaks(read);
+        let (own, options) = own.beside_breaks(read, &input.checks);
         conflicts.extend(options.map(|options| conflict(DateKind::BreakSpan, half, options)));
         kept.push(own);
     }
@@ -1315,12 +1450,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             start: e.date,
             end: e.end.unwrap_or(e.date),
         }),
-        // Not while the materials disagree: no form has a place to choose its day in. But the day
-        // in force stays.
-        final_exam_on: kept_final.map(|kept| kept.date).or_else(|| {
-            let field = final_field.as_ref();
-            Some(field.filter(|f| f.alternatives.is_empty())?.date)
-        }),
+        final_exam_on: final_exam_on.flatten(),
         weeks: weeks
             .iter()
             .filter_map(|w| {
@@ -1536,7 +1666,9 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         passing: conflicts.is_empty()
             && not_shown.is_empty()
             && !low_quality
-            && dates_out.iter().all(|d| d.alternatives.is_empty()),
+            && dates_out.iter().all(|d| d.alternatives.is_empty())
+            // (Where nothing is in force, the outline may give a day that this leaves out.)
+            && (no_final_exam.is_empty() || input.current.is_some()),
         calendar,
         dates: dates_out,
         conflicts,
@@ -1544,6 +1676,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         low_quality,
         school_weeks_known: !input.checks.school_reading_weeks.is_empty(),
         off_when_read: Vec::new(),
+        no_final_exam,
         not_shown,
         disagrees_with_notes: disagrees,
         resulting_week_today,
@@ -2377,6 +2510,9 @@ fn changes(
                 (Some(from), None) => {
                     out.push(CalendarChange::new(ChangeCode::FinalExamRemoved).with("from", from))
                 }
+                (None, Some(to)) => {
+                    out.push(CalendarChange::new(ChangeCode::FinalExamAdded).with("to", to))
+                }
                 _ => {}
             }
             for added in calendar
@@ -2424,6 +2560,7 @@ fn changes(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::iter;
 
     use super::*;
@@ -2672,7 +2809,7 @@ mod tests {
     }
 
     /// The final exam in force comes first, and every day that is read can be chosen next to it.
-    /// One that is read anyway is there once, in the words that are read.
+    /// One that is read anyway is there once, with the words of both.
     #[test]
     fn a_final_exam_in_force_stands_next_to_those_that_are_read() {
         let day = |on| date(2026, 12, on);
@@ -2701,8 +2838,8 @@ mod tests {
             (&[16, 17][..], None, &[16, 17][..], "note 16"),
             (&[16, 17], Some(15), &[15, 16, 17], "unread"),
             (&[], Some(15), &[15], "unread"),
-            (&[15], Some(15), &[15], "note 15"),
-            (&[16, 17], Some(17), &[17, 16], "note 17"),
+            (&[15], Some(15), &[15], "unread note 15"),
+            (&[16, 17], Some(17), &[17, 16], "unread note 17"),
         ] {
             let said = (then.to_vec(), words.to_string());
             assert_eq!(days(read, kept), said, "{read:?} {kept:?}");
@@ -2846,8 +2983,8 @@ mod tests {
         }
     }
 
-    /// It has its own words and those of its days that are read. While the materials that are read
-    /// have it too, it has only theirs.
+    /// It has its own words, those of its days that are read, and those of the same week. (A day
+    /// off that is read is there in those words only.)
     #[test]
     fn a_break_in_force_is_shown_with_its_words() {
         let (week, day) = ((10, 26, 30), (10, 26, 26));
@@ -2855,20 +2992,24 @@ mod tests {
         for (read, (month, from, to), words, questions) in [
             (&[("a", 10, 28, 28)][..], week, "unread a", 0),
             (&[("a", 10, 26, 28)], week, "unread", 0),
-            (&[("a", 10, 26, 30)], week, "a", 0),
-            (&[("a", 10, 26, 30), ("b", 10, 19, 23)], week, "a", 1),
-            (&[("a", 10, 19, 23), ("b", 10, 26, 30)], week, "b", 1),
+            (&[("a", 10, 26, 30)], week, "unread a", 0),
+            (&[("a", 10, 26, 30), ("b", 10, 19, 23)], week, "unread a", 1),
+            (&[("a", 10, 19, 23), ("b", 10, 26, 30)], week, "unread b", 1),
             (&[("a", 10, 26, 26)], day, "a", 0),
         ] {
-            let v = validated(fall_with(read), Vec::new());
-            let mut i = input(&v, date(2026, 9, 10));
-            i.checks.kept = vec![break_in_force(month, from, to, &[])];
-            let a = assemble(&i).unwrap();
-            let mut dates = a.dates.iter();
-            let week = dates.find(|d| d.date == date(2026, 10, 26)).unwrap();
-            let said: Vec<_> = week.evidence.iter().map(|e| &*e.material_id).collect();
-            assert_eq!(said.join(" "), words, "{read:?}");
-            assert_eq!(a.conflicts.len(), questions, "{read:?}");
+            // (A newer announcement that only reminds of the week takes none of its words.)
+            let reminds = read == [("a", month, from, to)];
+            for newer in [&[][..], &["a"]].into_iter().take(1 + usize::from(reminds)) {
+                let v = validated(fall_with(read), Vec::new());
+                let mut i = input(&v, date(2026, 9, 10));
+                i.checks.kept = vec![break_in_force(month, from, to, newer)];
+                let a = assemble(&i).unwrap();
+                let mut dates = a.dates.iter();
+                let week = dates.find(|d| d.date == date(2026, 10, 26)).unwrap();
+                let said: Vec<_> = week.evidence.iter().map(|e| &*e.material_id).collect();
+                assert_eq!(said.join(" "), words, "{read:?} {newer:?}");
+                assert_eq!(a.conflicts.len(), questions, "{read:?} {newer:?}");
+            }
         }
     }
 
@@ -3040,6 +3181,188 @@ mod tests {
         assert_eq!(breaks, [[(10, 26, 30), (11, 2, 6)]]);
     }
 
+    /// The newest of three says the day again that another one gave, and isn't read: the older ones
+    /// that are don't put their day in its place.
+    #[test]
+    fn a_day_in_force_isnt_the_older_one_that_says_it_too() {
+        let posted = [("first", 1), ("second", 2)];
+        let posted = posted.map(|(id, day)| (id.to_string(), at(2026, 9, day).unwrap()));
+        let said = |kind, id: &str, days: (NaiveDate, Option<NaiveDate>)| {
+            let mut said = claim(kind, days.0, days.1, "Reading week");
+            said.evidence = evidence(id);
+            said
+        };
+        let day = |on| (date(2026, 12, on), None);
+        let week = |on| (date(2026, 10, on), Some(date(2026, 10, on + 4)));
+        for (claims, kind, own, other) in [
+            (ClaimKind::FinalExam, DateKind::FinalExam, day(16), day(18)),
+            (ClaimKind::Break, DateKind::BreakSpan, week(19), week(26)),
+        ] {
+            let mut dates = no_break();
+            dates.push(said(claims, "first", own));
+            dates.push(said(claims, "second", other));
+            let v = validated(dates, Vec::new());
+            let mut i = input(&v, date(2026, 9, 28));
+            i.checks.posted = posted.clone().into();
+            let mut kept = in_force(kind, own.0, own.1, &[]);
+            kept.date.label = "Reading week".into();
+            i.checks.kept = vec![kept];
+            let a = assemble(&i).unwrap();
+            let shown = a.dates.iter().find(|d| d.kind == kind).unwrap();
+            assert_eq!((shown.date, shown.end), own);
+        }
+    }
+
+    /// All that is read about one reading week is one question, the proposal's own week first: the
+    /// newest announcement's. Also a week that only an older reading of it has stays there.
+    #[test]
+    fn three_weeks_are_one_question() {
+        let ids = ["first", "second", "third"];
+        let posted = ids.into_iter().zip([1, 2, 3]);
+        let posted: BTreeMap<String, Timestamp> = posted
+            .map(|(id, day)| (id.to_string(), at(2026, 9, day).unwrap()))
+            .collect();
+        for (read, own, others) in [
+            (
+                [("first", 12, 16), ("second", 19, 23), ("third", 26, 30)],
+                26,
+                [(12, 16), (19, 23)],
+            ),
+            (
+                [("first", 12, 16), ("third", 19, 23), ("second", 26, 30)],
+                19,
+                [(12, 16), (26, 30)],
+            ),
+            // (Two of them are about one week: all days are there to choose from.)
+            (
+                [("first", 12, 16), ("second", 12, 15), ("third", 26, 30)],
+                26,
+                [(12, 15), (12, 16)],
+            ),
+            // (Not the newest one's if the outline gives a week too: it has no time.)
+            (
+                [("outline", 12, 16), ("first", 12, 15), ("third", 26, 30)],
+                12,
+                [(12, 15), (26, 30)],
+            ),
+            // (Nor one that is worked out, which comes last.)
+            (
+                [("second", 5, 9), ("first", 12, 16), ("third", 19, 23)],
+                19,
+                [(12, 16), (5, 9)],
+            ),
+            (
+                [("first", 12, 16), ("second", 19, 23), ("third", 5, 9)],
+                19,
+                [(12, 16), (5, 9)],
+            ),
+        ] {
+            let read = read.map(|(id, from, to)| (id, 10, from, to));
+            let mut dates = fall_with(&read);
+            for said in &mut dates {
+                let posted = posted.get(&said.evidence.material_id);
+                said.published_at = posted.copied();
+                said.evidence.derived = said.date == date(2026, 10, 5);
+            }
+            let v = validated(dates, Vec::new());
+            let mut now = assemble(&input(&v, date(2026, 9, 28))).unwrap().calendar;
+            now.breaks[0].span = DateSpan {
+                start: date(2026, 10, 12),
+                end: date(2026, 10, 16),
+            };
+            let mut i = input(&v, date(2026, 9, 28));
+            i.checks.posted = posted.clone();
+            i.current = Some(&now);
+            let a = assemble(&i).unwrap();
+            let starts = a.calendar.breaks.iter().map(|off| off.span.start.day());
+            assert_eq!(starts.collect::<Vec<_>>(), [own], "{read:?}");
+            let [question] = &a.conflicts[..] else {
+                panic!("{:#?}", a.conflicts);
+            };
+            let options = question.options.iter();
+            let options = options.map(|o| (o.date.day(), o.end.unwrap().day()));
+            let all: Vec<_> = iter::once((own, own + 4)).chain(others).collect();
+            assert_eq!(options.collect::<Vec<_>>(), all, "{read:?}");
+        }
+    }
+
+    /// The outline has a day off in the week that the newer announcement gives: it says nothing
+    /// about which week that is.
+    #[test]
+    fn a_day_off_in_the_newer_week_is_no_reason_against_it() {
+        let posted = [("first", 1), ("second", 2)];
+        let posted = posted.map(|(id, day)| (id.to_string(), at(2026, 9, day).unwrap()));
+        let read = [
+            ("first", 10, 19, 23),
+            ("second", 10, 26, 30),
+            ("outline", 10, 28, 28),
+        ];
+        let v = validated(fall_with(&read), Vec::new());
+        let mut i = input(&v, date(2026, 9, 28));
+        i.checks.posted = posted.into();
+        let a = assemble(&i).unwrap();
+        assert_eq!(a.calendar.breaks[0].span.start, date(2026, 10, 26));
+        assert_eq!(a.conflicts.len(), 1);
+    }
+
+    /// "Fall break: October 12" of the newer announcement stands for its week. That isn't the
+    /// proposal's own next to one that is written out, whichever of the two is in force.
+    #[test]
+    fn a_week_worked_out_is_the_proposals_only_next_to_another_one() {
+        let (early, late) = ((10, 19, 23), (10, 26, 30));
+        let ids = ["first", "second"];
+        let posted = ids.into_iter().zip([1, 2]);
+        let posted: BTreeMap<String, Timestamp> = posted
+            .map(|(id, day)| (id.to_string(), at(2026, 9, day).unwrap()))
+            .collect();
+        for (worked_out, in_force, is_read, own) in [
+            ([false, true], None, true, 0),
+            ([false, true], Some(0), true, 0),
+            ([false, true], Some(1), true, 0),
+            ([false, true], Some(0), false, 0),
+            ([true, false], Some(0), true, 1),
+            ([true, true], None, true, 1),
+            ([true, true], Some(0), true, 1),
+        ] {
+            for days in [[early, late], [late, early]] {
+                let read = [0, 1].map(|n| (ids[n], days[n].0, days[n].1, days[n].2));
+                let mut dates = fall_with(&read);
+                let of_breaks = dates.iter_mut().filter(|d| d.kind == ClaimKind::Break);
+                for (said, worked_out) in of_breaks.zip(worked_out) {
+                    said.evidence.derived = worked_out;
+                }
+                let v = validated(dates, Vec::new());
+                let span = |n: usize| DateSpan {
+                    start: date(2026, 10, days[n].1),
+                    end: date(2026, 10, days[n].2),
+                };
+                let mut now = assemble(&input(&v, date(2026, 9, 28))).unwrap().calendar;
+                let of_force = |n: usize| crate::calendar::CalendarBreak {
+                    span: span(n),
+                    kind: BreakKind::ReadingWeek,
+                    label: "Reading week".into(),
+                    numbered: false,
+                };
+                now.breaks = in_force.map(of_force).into_iter().collect();
+                let mut i = input(&v, date(2026, 9, 28));
+                i.checks.posted = posted.clone();
+                // (Its own announcement isn't read, and another one says the week again.)
+                let kept = in_force.filter(|_| !is_read);
+                let kept = kept.map(|n| break_in_force(10, days[n].1, days[n].2, &[]));
+                i.checks.kept = kept.into_iter().collect();
+                i.current = Some(&now);
+                let a = assemble(&i).unwrap();
+                let case = format!("{worked_out:?} {in_force:?} {is_read} {days:?}");
+                let breaks = a.calendar.breaks.iter().map(|off| off.span);
+                assert_eq!(breaks.collect::<Vec<_>>(), [span(own)], "{case}");
+                let question = &a.conflicts[0];
+                let options = question.options.iter().map(|option| option.date);
+                let options: Vec<NaiveDate> = options.collect();
+                assert_eq!(options, [span(own).start, span(1 - own).start], "{case}");
+            }
+        }
+    }
+
     /// Two weeks by one name are in force, and one of them is read: it is no other week for the one
     /// that isn't, and a newer announcement doesn't say which of the two it moves.
     #[test]
@@ -3172,12 +3495,13 @@ mod tests {
     }
 
     /// Only a newer announcement says that the final exam in force is off: the outline said so
-    /// when the note came that gave it.
+    /// when the note came that gave it. Its words are told with the proposal.
     #[test]
     fn only_a_newer_announcement_ends_a_final_exam_in_force() {
         let v = validated(fall(), Vec::new());
         let mut i = input(&v, date(2026, 9, 10));
         let exam = date(2026, 12, 15);
+        i.checks.posted = [("note".to_string(), at(2026, 9, 9).unwrap())].into();
         for (says_so, newer, stays) in [
             (None, &["note"][..], true),
             (Some("outline"), &["note"], true),
@@ -3185,14 +3509,252 @@ mod tests {
             (Some("note"), &[], true),
         ] {
             i.checks.kept = vec![in_force(DateKind::FinalExam, exam, None, newer)];
-            i.checks.facts.no_final_exam = says_so.into_iter().map(Into::into).collect();
-            let found = assemble(&i).unwrap().calendar.final_exam_on;
-            assert_eq!(found, stays.then_some(exam), "{says_so:?} {newer:?}");
+            i.checks.facts.no_final_exam = says_so.into_iter().map(evidence).collect();
+            let found = assemble(&i).unwrap();
+            let day = found.calendar.final_exam_on;
+            assert_eq!(day, stays.then_some(exam), "{says_so:?} {newer:?}");
+            assert_eq!(found.no_final_exam.is_empty(), stays);
         }
     }
 
-    /// Two materials give the final exam another day: no form asks which, so neither is kept as
-    /// the day of the exam. The proposal shows both.
+    /// "There is no final exam": so it is if every day that is read was given before, or nobody
+    /// knows when, and it is told where a day is read or in force. Without dates in force, where
+    /// nothing shows that the exam went, a person looks at it.
+    #[test]
+    fn the_last_word_about_the_final_exam_counts() {
+        let day = date(2026, 12, 15);
+        let said = |published_at| {
+            let mut said = claim(ClaimKind::FinalExam, day, None, "Final exam");
+            said.published_at = published_at;
+            said
+        };
+        for (read, has_calendar, in_force, ends) in [
+            (Some(at(2026, 9, 8)), true, true, true),
+            (Some(None), true, true, true),
+            (Some(at(2026, 9, 9)), true, true, false),
+            (Some(at(2026, 9, 10)), true, true, false),
+            (None, true, true, true),
+            (Some(at(2026, 9, 8)), true, false, true),
+            (Some(at(2026, 9, 8)), false, false, true),
+            (None, true, false, false),
+            (None, false, false, false),
+        ] {
+            let mut dates = no_break();
+            dates.extend(read.map(said));
+            let rows = [(1, date(2026, 9, 8)), (13, date(2026, 12, 1))];
+            let rows = rows.map(|(week, on)| row(week, on, WeekKind::Teaching));
+            let v = validated(dates, rows.into());
+            let mut now = assemble(&input(&v, date(2026, 9, 10))).unwrap().calendar;
+            now.final_exam_on = in_force.then_some(day);
+            let mut i = input(&v, date(2026, 9, 10));
+            i.checks.posted = [("note".to_string(), at(2026, 9, 9).unwrap())].into();
+            i.checks.facts.no_final_exam = vec![evidence("note")];
+            i.current = has_calendar.then_some(&now);
+            let found = assemble(&i).unwrap();
+            let case = format!("{read:?} {has_calendar} {in_force}");
+            assert_eq!(!found.no_final_exam.is_empty(), ends, "{case}");
+            let left = read.filter(|_| !ends).map(|_| day);
+            assert_eq!(found.calendar.final_exam_on, left, "{case}");
+            assert!(!ends || found.passing == has_calendar, "{case}");
+        }
+    }
+
+    /// The two days of a final exam are both there to choose from. The proposal's own is the one
+    /// that the newer of two announcements gives; else the one in force, if any.
+    #[test]
+    fn the_newer_announcement_gives_the_final_exam_its_own_day() {
+        let exam = |(id, day): &(&str, u32)| {
+            let day = date(2026, 12, *day);
+            let mut said = claim(ClaimKind::FinalExam, day, None, "Final exam");
+            said.evidence = evidence(id);
+            said
+        };
+        let posted = [
+            ("first", at(2026, 9, 1)),
+            ("second", at(2026, 9, 2)),
+            ("as old", at(2026, 9, 2)),
+        ];
+        let posted = posted.map(|(id, at)| (id.to_string(), at.unwrap()));
+        for (read, in_force, own) in [
+            (&[("outline", 14)][..], None, Some(14)),
+            (&[("outline", 14)], Some(16), Some(14)),
+            (&[("first", 14), ("second", 16)], None, Some(16)),
+            (&[("second", 14), ("first", 16)], Some(16), Some(14)),
+            (&[("first", 14), ("second", 14), ("second", 16)], None, None),
+            (&[("as old", 14), ("second", 16)], None, None),
+            (&[("as old", 14), ("second", 16)], Some(16), Some(16)),
+            (&[("outline", 14), ("second", 16)], None, None),
+            (
+                &[("outline", 14), ("first", 14), ("second", 16)],
+                None,
+                None,
+            ),
+            (
+                &[("outline", 16), ("first", 14), ("second", 16)],
+                None,
+                Some(16),
+            ),
+            (&[("outline", 14), ("second", 16)], Some(14), Some(14)),
+            (&[("outline", 14), ("second", 16)], Some(16), Some(16)),
+            (&[("outline", 14), ("second", 16)], Some(18), None),
+        ] {
+            let mut dates = fall();
+            dates.extend(read.iter().map(exam));
+            let v = validated(dates, Vec::new());
+            let mut current = assemble(&input(&v, date(2026, 9, 28))).unwrap().calendar;
+            current.final_exam_on = in_force.map(|day| date(2026, 12, day));
+            let mut i = input(&v, date(2026, 9, 28));
+            i.checks.posted = posted.clone().into();
+            i.current = Some(&current);
+            let a = assemble(&i).unwrap();
+            let case = format!("{read:?} {in_force:?}");
+            let own = own.map(|day| date(2026, 12, day));
+            assert_eq!(a.calendar.final_exam_on, own, "{case}");
+            let shown = a.dates.iter().find(|d| d.kind == DateKind::FinalExam);
+            let shown = shown.unwrap();
+            assert!(own.is_none_or(|own| shown.date == own), "{case}");
+            let others = shown.alternatives.iter().map(|other| other.date);
+            let all: BTreeSet<NaiveDate> = others.chain([shown.date]).collect();
+            let given = read.iter().map(|(_, day)| date(2026, 12, *day));
+            assert_eq!(all, given.collect(), "{case}");
+            assert!(all.len() == 1 || !a.passing, "{case}");
+        }
+    }
+
+    /// A day that nothing says is the student's own: no announcement's day comes before it.
+    #[test]
+    fn a_day_without_words_is_no_announcements() {
+        let on = |day, words: &[&str]| AlternativeDate {
+            date: date(2026, 12, day),
+            end: None,
+            label: String::new(),
+            evidence: words.iter().map(|id| evidence(id)).collect(),
+            numbered: None,
+            first_week_number: None,
+        };
+        let posted = ("note".to_string(), at(2026, 9, 2).unwrap());
+        let checks = CrossChecks {
+            posted: [posted].into(),
+            ..CrossChecks::default()
+        };
+        let (own, read) = (on(14, &[]), on(16, &["note"]));
+        assert_eq!(checks.newest(&[own.clone(), read.clone()]), None);
+        assert_eq!(checks.newest(&[own]), None);
+        assert_eq!(checks.newest(&[read]), Some(0));
+        assert_eq!(checks.newest(&[]), None);
+    }
+
+    /// A week worked out from one of its days doesn't come before one that is written out, however
+    /// new it is.
+    #[test]
+    fn a_week_worked_out_is_not_the_newest() {
+        let week = |from, id: &str, derived| AlternativeDate {
+            date: date(2026, 10, from),
+            end: Some(date(2026, 10, from + 4)),
+            evidence: vec![DateEvidence {
+                derived,
+                ..evidence(id)
+            }],
+            ..own_option(date(2026, 10, from))
+        };
+        let posted = [("first", 1), ("second", 2)];
+        let posted = posted.map(|(id, day)| (id.to_string(), at(2026, 9, day).unwrap()));
+        let checks = CrossChecks {
+            posted: posted.into(),
+            ..CrossChecks::default()
+        };
+        for (older, newer, first) in [
+            (false, false, Some(1)),
+            (false, true, None),
+            (true, false, Some(1)),
+            (true, true, Some(1)),
+        ] {
+            let options = [week(19, "first", older), week(26, "second", newer)];
+            assert_eq!(checks.newest(&options), first, "{older} {newer}");
+        }
+    }
+
+    /// Two announcements give the reading week, or the exams, on other days: the newer one's are
+    /// the proposal's, whichever come first in the year and whichever are in force.
+    #[test]
+    fn the_newer_announcement_gives_the_proposals_days() {
+        let (early, late) = ((10, 19, 23), (10, 26, 30));
+        let week = |id: &str, (month, from, to): (u32, u32, u32)| {
+            let (from, to) = (date(2026, month, from), date(2026, month, to));
+            let mut said = claim(ClaimKind::Break, from, Some(to), "Reading week");
+            said.evidence = evidence(id);
+            said
+        };
+        let posted = [("first", 1), ("second", 2)].map(|(id, day)| (id, at(2026, 9, day)));
+        let posted: BTreeMap<String, Timestamp> =
+            posted.map(|(id, at)| (id.to_string(), at.unwrap())).into();
+        // Who says the early week, who the late one, and which is the proposal's.
+        for (one, other, own) in [
+            ("first", "second", late),
+            ("second", "first", early),
+            ("outline", "second", early),
+            ("second", "second", early),
+        ] {
+            for kept in [None, Some(one), Some(other)] {
+                let case = format!("{one} {other} {kept:?}");
+                let mut dates = fall();
+                dates.retain(|said| said.kind != ClaimKind::Break);
+                let weeks = [week(one, early), week(other, late)];
+                let mut i_kept = Vec::new();
+                for (id, said) in [one, other].into_iter().zip(weeks) {
+                    if kept != Some(id) || one == other {
+                        dates.push(said);
+                        continue;
+                    }
+                    // (Nothing says that the one in force is the older one, so it stays.)
+                    let mut own = in_force(DateKind::BreakSpan, said.date, said.end, &[]);
+                    own.date.label = "Reading week".into();
+                    own.date.evidence = vec![evidence(id)];
+                    i_kept.push(own);
+                }
+                let v = validated(dates, Vec::new());
+                let mut i = input(&v, date(2026, 9, 28));
+                i.checks.posted = posted.clone();
+                // (Next to the outline the one in force is the proposal's.)
+                let own = match i_kept.first() {
+                    Some(kept) if one == "outline" => kept.date.date,
+                    _ => date(2026, own.0, own.1),
+                };
+                i.checks.kept = i_kept;
+                let a = assemble(&i).unwrap();
+                let starts = a.calendar.breaks.iter().map(|off| off.span.start);
+                assert_eq!(starts.collect::<Vec<_>>(), [own], "{case}");
+                let question = a.conflicts.iter().find(|c| c.kind == DateKind::BreakSpan);
+                let days = question.unwrap().options.iter().map(|option| option.date);
+                let days: Vec<NaiveDate> = days.collect();
+                assert_eq!((days.len(), days[0]), (2, own), "{case}");
+            }
+        }
+        let exams = |id: &str, from: u32| {
+            let (from, to) = (date(2026, 12, from), date(2026, 12, 22));
+            let mut said = claim(ClaimKind::ExamPeriod, from, Some(to), "Exams");
+            said.evidence = evidence(id);
+            said
+        };
+        for (read, kept, own) in [("second", "first", 9), ("first", "second", 10)] {
+            let mut dates = fall();
+            dates.retain(|said| said.kind != ClaimKind::ExamPeriod);
+            dates.push(exams(read, 9));
+            let v = validated(dates, Vec::new());
+            let mut i = input(&v, date(2026, 9, 28));
+            i.checks.posted = posted.clone();
+            let days = exams(kept, 10);
+            let mut in_force = in_force(DateKind::ExamPeriod, days.date, days.end, &[]);
+            in_force.date.evidence = vec![evidence(kept)];
+            i.checks.kept = vec![in_force];
+            let calendar = assemble(&i).unwrap().calendar;
+            let start = calendar.exam_period.unwrap().start;
+            assert_eq!(start, date(2026, 12, own), "{read}");
+        }
+    }
+
+    /// The outline and another material give the final exam another day: neither is kept as the
+    /// day of the exam. The proposal shows both.
     #[test]
     fn a_final_exam_the_materials_disagree_about_has_no_day() {
         let exam = |day, material: &str| {
@@ -4098,6 +4660,7 @@ mod tests {
                 first_week_number: 1,
                 last_class: halves[0].last_class,
                 exams_end: None,
+                final_exam_on: None,
                 breaks: a.calendar.breaks.clone(),
                 second_segment: Some(crate::calendar::SecondSegment {
                     first_class: halves[1].first_class,
@@ -4313,10 +4876,10 @@ mod tests {
         assert_eq!(holiday.kind, BreakKind::Holiday);
     }
 
-    /// A final exam that moves or goes, and an exam period that goes, have a line of their own. A
-    /// first one has none: the card shows its day.
+    /// A final exam that comes, moves or goes, and an exam period that goes, have a line of their
+    /// own.
     #[test]
-    fn changes_name_an_exam_that_moves_or_goes() {
+    fn changes_name_an_exam_that_comes_moves_or_goes() {
         let exams = DateSpan {
             start: date(2026, 12, 10),
             end: date(2026, 12, 22),
@@ -4347,7 +4910,11 @@ mod tests {
         let [day, other] = [15, 17].map(|day| Some(date(2026, 12, day)));
         for (now, then, lines) in [
             ((None, day), (None, day), &[][..]),
-            ((None, None), (None, day), &[]),
+            (
+                (None, None),
+                (None, day),
+                &["final_exam_added to=2026-12-15"],
+            ),
             (
                 (None, day),
                 (None, other),

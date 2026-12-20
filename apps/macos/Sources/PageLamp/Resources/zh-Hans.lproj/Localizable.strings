@@ -539,17 +539,21 @@
 "calendar.form2.description" = "设置上课的时间、假期和考试结束日期。你设置的日期优先于其他一切来源。";
 "calendar.form2.exams" = "考试结束（可不填）";
 "calendar.form2.examsHint" = "不填的话，最后一天上课之后的三周算作考试期。";
+"calendar.form2.finalExam" = "期末考试（可不填）";
+"calendar.form2.finalExamAsked" = "期末考试";
+"calendar.form2.finalExamHint" = "课程资料给出的日期有：%1$@。请填写正确的那一天。";
 "calendar.form2.firstPartEnd" = "最后一天上课";
 "calendar.form2.invalid" = "这些日期顺序不对。每个日期都要在前一个之后，假期的结束日期不能早于开始日期。";
 "calendar.form2.moreOptions" = "更多选项";
 "calendar.form2.needsBreakDates" = "请填写这个假期的第一天和最后一天（只放一天的，两个日期相同），或者删除这个假期。";
+"calendar.form2.needsFinalExam" = "请填写期末考试的日期：课程资料给出的不止一天。";
 "calendar.form2.needsFirst" = "请填写第一天上课的日期。";
 "calendar.form2.needsFirstLast" = "请填写第一部分最后一天上课的日期，第二部分在它之后开始。";
 "calendar.form2.needsLast" = "请同时填写最后一天上课的日期，考试结束在它之后。";
 "calendar.form2.needsSecondFirst" = "请填写第二部分第一天上课的日期，或者取消勾选第二部分。";
 "calendar.form2.noBreaks" = "还没有添加假期。";
 "calendar.form2.numbering" = "第二部分的周数";
-"calendar.form2.refused" = "这些日期无法保存。课程最长 36 周。每个假期都要在课程期间内，最长 5 周；含 3 个或更多工作日的假期最多 4 个。考试结束日期与最后一天上课相隔不超过 12 周。";
+"calendar.form2.refused" = "这些日期无法保存。课程最长 36 周。每个假期都要在课程期间内，最长 5 周；含 3 个或更多工作日的假期最多 4 个。考试结束日期和期末考试与最后一天上课相隔都不超过 12 周。";
 "calendar.form2.removeBreak" = "删除假期 %1$@";
 "calendar.form2.restart" = "从第 1 周重新开始";
 "calendar.form2.restartZero" = "从第 0 周重新开始";
@@ -1375,6 +1379,7 @@
 "proposals.card.change.exams_end_moved" = "考试结束：%1$@ → %2$@";
 "proposals.card.change.exams_end_moved_no_from" = "考试结束：%1$@";
 "proposals.card.change.exams_removed" = "移除考试期：%1$@ – %2$@";
+"proposals.card.change.final_exam_added" = "新增期末考试：%1$@";
 "proposals.card.change.final_exam_moved" = "期末考试：%1$@ → %2$@";
 "proposals.card.change.final_exam_removed" = "移除期末考试：%1$@";
 "proposals.card.change.first_class_moved" = "第一天上课：%1$@ → %2$@";
@@ -1409,7 +1414,6 @@
 "proposals.card.editTitle" = "修改提议的日期";
 "proposals.card.examStartDiffers" = "不同资料给出的第一天不一样，PageLamp 会保存 %1$@。请和课程大纲核对。";
 "proposals.card.fileUnavailable" = "%1$@ 不在这台电脑上，或者不是 PageLamp 能打开的文档。";
-"proposals.card.finalExamDiffers" = "不同资料给出的日期不一样，所以 PageLamp 不会保存其中任何一个。请和课程大纲核对。";
 "proposals.card.found" = "找到了日期，请和课程大纲核对。";
 "proposals.card.from.differs_from_institution_calendar" = "学校校历";
 "proposals.card.from.disagrees_with_class_event" = "你日历里的上课时间";
@@ -1423,6 +1427,7 @@
 "proposals.card.kind.last_class" = "最后一天上课";
 "proposals.card.kind.week_start" = "第 %1$@ 周开始";
 "proposals.card.lowQuality" = "能核对上的日期很少。接受之前请仔细检查。";
+"proposals.card.noFinalExam" = "有公告说明这门课没有期末考试。";
 "proposals.card.onDevice" = "由这台电脑上的模型读取，接受前请核对日期。";
 "proposals.card.open" = "打开 %1$@";
 "proposals.card.openFile" = "打开文件";

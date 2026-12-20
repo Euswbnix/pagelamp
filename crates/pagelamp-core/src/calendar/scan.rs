@@ -29,6 +29,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::MAX_BREAK_DAYS;
+use super::exam_days;
 use super::extraction::{
     CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, NotFound, StatedTerm, WeekKind,
 };
@@ -672,6 +673,7 @@ pub(super) enum FoundDate {
     LastClass,
     WeekOff,
     ExamPeriod,
+    /// Or that there is none.
     FinalExam,
     /// Less than a week without class.
     DayOff,
@@ -700,7 +702,11 @@ pub(super) fn found_dates(parts: &[TextPart]) -> BTreeSet<FoundDate> {
     };
     let rows = found.weeks.iter().filter(|row| says_when(row));
     let rows = rows.map(|_| FoundDate::Other);
-    found.claims.iter().map(kind).chain(rows).collect()
+    // (It takes the place of the one that gave its day.)
+    let no_exam = forms::says_no_final_exam(&normalise(&all_text(&text_alone(parts))));
+    let no_exam = no_exam.then_some(FoundDate::FinalExam);
+    let dates = found.claims.iter().map(kind).chain(rows);
+    dates.chain(no_exam).collect()
 }
 
 /// How many weeks of a schedule with dates of their own a text has.
@@ -765,7 +771,7 @@ static SCHOOL: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-fn all_text(source: &SourceMaterial) -> String {
+pub(super) fn all_text(source: &SourceMaterial) -> String {
     let parts: Vec<&str> = source.parts.iter().map(|p| p.text.as_str()).collect();
     parts.join("\n")
 }
@@ -1331,9 +1337,17 @@ fn claims_after(
         };
         let rest = mentions[index..].windows(2).take_while(listed).count();
         let first = mentions[..=index].windows(2).rev().take_while(listed);
-        let days = index - first.count()..=index + rest;
+        let days = match kind {
+            // "The oral part is on December 14 and the written part on December 16": the student
+            // chooses, as between the days of two materials.
+            ClaimKind::FinalExam => exam_days::days_of_parts(line, &mentions, index),
+            _ => index - first.count()..index + rest + 1,
+        };
         for (at, mention) in mentions.iter().enumerate() {
-            if !days.contains(&at) {
+            let is_anothers = kind == ClaimKind::FinalExam
+                && at != index
+                && exam_days::is_anothers(&line[mention.range.end..]);
+            if !days.contains(&at) || is_anothers {
                 continue;
             }
             let Some(quote) = quote_around(
@@ -1552,6 +1566,8 @@ mod tests {
             ("There is no class on November 26 and 27.", vec![DayOff]),
             ("The final exam period is December 10-22.", vec![ExamPeriod]),
             ("The final exam is on December 16.", vec![FinalExam]),
+            ("There is no final exam in this course.", vec![FinalExam]),
+            ("There is no final exam review session.", vec![]),
             ("Week 8: no class", vec![Other]),
             ("Week 5 (October 5): Rivers of the north", vec![Other]),
             (
@@ -1614,7 +1630,46 @@ mod tests {
                 vec!["10-13", "10-15", "10-20"],
             ),
             ("First class: September 8 and 10", vec!["09-08"]),
-            ("Final exam: December 10 and 12", vec!["12-10"]),
+            // (Of these the student chooses one.)
+            ("Final exam: December 10 and 12", vec!["12-10", "12-12"]),
+            ("December 10 and 12: final exam", vec!["12-10", "12-12"]),
+            (
+                "Final exam: section 1 on December 10, section 2 on December 12",
+                vec!["12-10", "12-12"],
+            ),
+            ("Final exam: December 10, December 20 grades", vec!["12-10"]),
+            (
+                "Final exam: December 10 and December 12 (make-up)",
+                vec!["12-10"],
+            ),
+            ("Quiz: December 4, December 10: final exam", vec!["12-10"]),
+            (
+                "Final exam: December 10, and December 12 is when grades are posted",
+                vec!["12-10"],
+            ),
+            (
+                "Quiz on December 4 and December 10: final exam",
+                vec!["12-10"],
+            ),
+        ] {
+            let claims = line_claims(line, None, "outline");
+            let dates: Vec<_> = claims.into_iter().map(|claim| claim.date).collect();
+            assert_eq!(dates, expected, "{line}");
+        }
+    }
+
+    /// A day that the final exam isn't on, or that something beside it has, is none of it.
+    #[test]
+    fn a_day_beside_the_final_exam_is_none_of_it() {
+        for (line, expected) in [
+            (
+                "The final exam is not on December 14, but on December 16",
+                &["12-16"][..],
+            ),
+            ("The final exam is no longer on December 14", &[]),
+            ("Office hours before the final exam: December 11", &[]),
+            ("Review session for the final exam: December 11", &[]),
+            ("Reminder for the final exam: December 11", &["12-11"]),
         ] {
             let claims = line_claims(line, None, "outline");
             let dates: Vec<_> = claims.into_iter().map(|claim| claim.date).collect();

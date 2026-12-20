@@ -287,6 +287,14 @@ export function withoutStudentDates(
   };
 }
 
+/** The dates with `day` for the final exam if they say nothing about it (the facade's or_final_exam). */
+export function orFinalExam(
+  input: CourseDatesInput,
+  day: string | null | undefined,
+): CourseDatesInput {
+  return input.final_exam_on || input.no_final_exam ? input : { ...input, final_exam_on: day };
+}
+
 /**
  * The timeline and lifecycle after the student saves the dates form v2: the first part as
  * `withStudentDates`, plus the end of exams, breaks and a second part (full-year courses). Only
@@ -336,6 +344,7 @@ export function withCourseDates(
       teaching,
       breaks,
       exams_end: input.exams_end ?? null,
+      final_exam_on: input.final_exam_on ?? null,
       anchor_origin: "user",
       // The span the facade mirrors in the term dates: it ends with the exams when they're set.
       student_end: input.exams_end ?? lastDay,
@@ -394,6 +403,9 @@ export function datesProblem(input: CourseDatesInput): string | null {
       last &&
       daysBetween(last, input.exams_end) > 87 &&
       "exams end more than 12 weeks after the last class",
+    input.final_exam_on &&
+      (input.final_exam_on < first || (last && daysBetween(last, input.final_exam_on) > 87)) &&
+      "the final exam is before the first class or long after the last one",
     input.breaks.some((b) => b.end < b.start) && "a break ends before it starts",
     input.breaks.some((b) => b.start < first || (end && b.end > end)) &&
       "a break lies outside the course's dates",

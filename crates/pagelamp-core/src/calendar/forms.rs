@@ -505,7 +505,7 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
     // "Registration by", "wird … bekannt gegeben am".
     static TO_DATE: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
-            r"(?i)\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|viewing|review(?:\s+session)?|revision|resits?|retakes?|make-?\s?up|deferr(?:ed|al)|posted|released|published|announced",
+            r"(?i)\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|viewing|review(?:\s+session)?|revision|resits?|retakes?|make-?\s?up|deferr(?:ed|al)|posted|released|published|announced|uploaded|discussed|explained|reviewed|returned|graded|marked|handed\s+(?:out|back)",
             r"|inscriptions?|consultation|r[ée]vision|reprise|anmeldung|abmeldung|melden\s+sie\s+sich|einsicht(?:nahme)?|wiederholung)",
             r"(?:[\s:]+(?:by|until|before|no\s+later\s+than|from|on|opens|closes|ends|deadline|bis|zum|am|ab|vom|avant|jusqu['’]au|le|du)\b)*[\s:]*$",
         ))
@@ -513,6 +513,20 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
     static TO_DATE_ZH: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"申[请請]|[报報]名|[补補緩缓重]考|重修|[补補]救|答疑|查[卷分]|成[绩績]|[复複][习習]|模[拟擬]",
+        )
+    });
+    // "isn't on December 14, but on …", "covers everything up to December 4".
+    static NOT_ON: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?:(?-u:\b)(?:not|no\s+longer|never|nicht(?:\s+mehr)?)|n['’]t|n['’](?:est|aura|a)\s+(?:pas|plus)|不是|不在|不再)",
+            r"(?:\s*(?-u:\b)(?:be|held|taking|take|place|scheduled|on|for|am|le|lieu|du)(?-u:\b))*\s*$",
+            r"|(?-u:\b)(?:cover(?:s|ed|ing)?|includ(?:es?|ing)|everything|materials?|contents?|topics?|chapters?|lectures?|readings?)(?-u:\b)[^.;!?]*(?-u:\b)(?:up\s+to|until|till|through|since|before)(?:\s+and\s+including)?\s*$",
+        ))
+    });
+    // "Office hours before the final exam: December 11" (not "… before the final exam on …").
+    static BESIDE_IT: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:before|after|until|till|prior\s+to|ahead\s+of|avant|apr[èe]s|vor|nach)\s+(?:(?:the|our|your|de[mr]|unserer?|die)\s+|l['’])?$",
         )
     });
     static CLOSES: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*(?:截止|止)"));
@@ -549,6 +563,10 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
         || is_about_an_exam(&text[name.end..])
         || TO_DATE.is_match(between)
         || TO_DATE_ZH.is_match(between)
+        || NOT_ON.is_match(between)
+        || BESIDE_IT.is_match(before)
+            && date.start >= name.end
+            && ON.find(between).is_none_or(|on| on.end() < between.len())
         || CLOSES.is_match(&text[date.end..])
     {
         return ExamDate::Other;
@@ -658,7 +676,7 @@ pub(super) fn names_final_exam(text: &str, on: Option<NaiveDate>) -> bool {
         && dates_are(text, &FINAL_EXAM, on, |date| date == ExamDate::Own)
 }
 
-static FINAL_EXAM: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static FINAL_EXAM: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         r"(?i)(?-u:\b)(?:final\s+(?:exam(?:ination)?|assessment|test)|examen\s+final|abschluss(?:klausur|pr[üu]fung))(?-u:\b)|期末考[试試]",
     )
@@ -721,22 +739,82 @@ fn dates_are(
     })
 }
 
-/// Whether a text says that the course has no final exam, as a whole statement: not "no final
-/// exam will be moved", "no final exam review", "auditors write no final exam".
+/// Whether a text says that the course has no final exam (`no_final_exam`).
 pub(super) fn says_no_final_exam(text: &str) -> bool {
+    no_final_exam(text).is_some()
+}
+
+/// The sentence in which a text says that the course has no final exam, as a whole statement: not
+/// "no final exam will be moved", "no final exam review", "auditors write no final exam", "Evening
+/// section: no final exam".
+pub(super) fn no_final_exam(text: &str) -> Option<&str> {
     static NONE: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
             r"(?im)(?:(?:^[\s#>*_+•·-]*|[.,;:!?()|/–—]\s*|(?-u:\b)(?:and|but|so|that|with|because|et|mais|und|aber)\s+)[*_]*",
-            r"(?:(?:(?:there\s+(?:is|will\s+be)|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:has|will\s+have)|we\s+(?:have|will\s+have)",
-            r"|(?:il\s+)?n['’]y\s+a(?:ura)?|(?:ce|le)\s+(?:cours|s[ée]minaire)\s+n['’]a|ne\s+comporte|es\s+(?:gibt|findet)|(?:der|dieser)\s+kurs\s+hat|(?:das|dieses)\s+seminar\s+hat)[\s*_]+)?",
+            r"(?:(?:(?:there(?:\s+(?:is|will\s+be)|['’]s)|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:has|will\s+have)|we\s+(?:have|will\s+have)",
+            r"|(?:il\s+)?n['’]y\s+a(?:ura)?|(?:ce|le)\s+(?:cours|s[ée]minaire)\s+n['’]a|ne\s+comporte|es\s+(?:gibt|findet)|in\s+diese[mr]\s+(?:kurs|seminar|modul|veranstaltung|vorlesung)\s+(?:findet|gibt\s+es)|(?:der|dieser)\s+kurs\s+hat|(?:das|dieses)\s+seminar\s+hat)[\s*_]+)?",
             r"(?:no|without\s+a|pas\s+d(?:e\s+|['’])|aucun|sans|keine?|ohne)",
-            r"|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:does|will)\s+not\s+have\s+a|we\s+(?:do|will)\s+not\s+have\s+a)",
+            r"|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:(?:does|will)\s+not|doesn['’]t|won['’]t)\s+have\s+an?y?|we\s+(?:(?:do|will)\s+not|don['’]t|won['’]t)\s+have\s+an?y?",
+            r"|there\s+(?:(?:is|will)\s+not|isn['’]t|won['’]t)(?:\s+be)?\s+an?y?)",
             r"[\s*_]*(?:final\s+exam(?:ination)?|examen\s+final|abschluss(?:klausur|pr[üu]fung))[\s*_]*",
             r"(?:$|[.,;:!()|/–—]|(?:in|for|dans|in)\s+(?:this|the|our|ce|diese[mr]?)\s+(?:course|class|seminar|module|unit|cours|s[ée]minaire|kurs|veranstaltung)|(?:and|but|only|mais|et|und|sondern|statt)(?-u:\b))",
-            r"|(?:^|[^\p{Han}]|[课課]程?|[学學]期)(?:没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行)期末考[试試]\s*(?:$|[^\p{Han}\s]))",
+            r"|(?:^|[^\p{Han}]|[课課]程?|[学學]期)(?:没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行)期末考[试試]\s*(?:$|[^\p{Han}\s])",
+            // "The final exam (on December 14) has been cancelled", "期末考试取消"
+            r"|(?:(?:^[\s#>*_+•·-]*|[.,;:!?()|/–—]\s*|(?-u:\b)(?:and|but|so|that|et|und)\s+)[*_]*(?:(?:the|our|this)\s+)?final\s+exam(?:ination)?(?:\s+(?:on|of|scheduled\s+for|planned\s+for)\s+[^.;:!?\n]{3,40}?)?",
+            r"\s*(?::|(?-u:\b)(?:is|was|has\s+been)(?:\s+(?:now|hereby|therefore))?)?\s+cancell?ed|[课課]?期末考[试試](?:已|已[经經]|被)?取消了?)[\s*_]*(?:$|[.,;!)|。！，；]))",
         ))
     });
-    NONE.is_match(&with_bars(text))
+    let ends = ['.', '\n', '!', '?', '。', '！', '？'];
+    let bars = with_bars(text);
+    NONE.find_iter(&bars).find_map(|found| {
+        // (The match can begin and end with the marks around the statement.)
+        let words = found
+            .as_str()
+            .trim_matches(|c: char| ends.contains(&c) || c.is_whitespace());
+        let at = found.start() + found.as_str().find(words)?;
+        let start = text[..at].rfind(ends).map_or(0, |end| end + 1);
+        let start = (start..=at).find(|start| text.is_char_boundary(*start))?;
+        let end = text[at + words.len()..].find(ends);
+        let end = end.map_or(text.len(), |end| at + words.len() + end);
+        let sentence = text[start..end].trim();
+        let is_asked = text[end..].starts_with(['?', '？']);
+        (!is_asked && is_of_the_course(sentence)).then_some(sentence)
+    })
+}
+
+/// Whether "no final exam" in this statement is of the whole course, and for sure: not "If you take
+/// the project option, there is no final exam."
+pub(super) fn is_of_the_course(statement: &str) -> bool {
+    !is_of_a_part(statement) && !IF.is_match(statement)
+}
+
+static OF_A_PART: LazyLock<Regex> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)(?-u:\b)(?:(?:the|this|that|your|one|(?:mon|tues|wednes|thurs|fri|satur)day|morning|afternoon|evening|night|day|online|distance|part-time|honou?rs|exchange|visiting|international|transfer|repeat(?:ing)?|returning|(?:under-?)?graduate)",
+        r"[\s-]+(?:sections?|streams?|cohorts?|students?)|(?:morning|afternoon|evening|night|online)[\s-]+(?:class(?:es)?|groups?)|audit(?:ors?|ing))(?-u:\b)",
+        // "Lab: no final exam."
+        r"|^[\s#>*_+•·-]*(?:the\s+)?(?:labs?|laborator(?:y|ies)|tutorials?|practicals?|recitations?|t[dp]|tutorium|[üu]bung(?:en)?)(?:\s+(?:parts?|components?|sections?))?[\s*_]*[:：–—|-]|^[\s*_]*(?:[实實][验驗]|[辅輔][导導])[课課]?\s*[:：没沒无無不]",
+        // "In the lab, there is no final exam."
+        r"|(?-u:\b)(?:in|for|during|dans|pour|en|f[üu]r|bei[m]?|im)\s+(?:(?:the|our|your|le|la|les|der|die|das|den|dem)\s+)?(?:labs?|laborator(?:y|ies)|laboratoires?|tutorials?|tutorat|tutorium|practicals?|praktikum|recitations?|t[dp]|[üu]bung(?:en)?)(?-u:\b)",
+        r"|(?:[实實][验驗][课課]?|[辅輔][导導][课課]?|[研][讨討][课課])[^。；！？\n]{0,4}(?:没有|沒有|无|無|不)",
+    ))
+});
+
+/// What is so under a condition only or for some, isn't so, was so in another year, or has another
+/// day.
+static IF: LazyLock<Regex> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)(?-u:\b)(?:if|unless|whether|provided|in\s+case|not\s+(?:true|correct|the\s+case)|si|s['’]il|wenn|falls|sofern|ob",
+        r"|students?\s+(?:who|with|in|on|taking)|those\s+(?:who|with|in|on|taking)|options?|tracks?|pathway",
+        r"|(?:not|never|may|might|could|would)(?:\s+(?:yet|be|been|also))*\s+cancell?ed|n['’]t(?:\s+(?:yet|be|been))*\s+cancell?ed",
+        r"|last\s+(?:year|term|semester|fall|autumn|winter|spring|summer)|previous\s+(?:years?|terms?)|(?:will|['’]ll|to|been|is|was|and)\s+(?:be\s+|soon\s+)?re-?schedul\w*|moved\s+to|new\s+dates?|poll|vote|anyone|faq)(?-u:\b)",
+        r"|如果|若|假如|要是|是否|[并並][没沒]|[并並]非|上个?[学學]期|上個[学學]期|去年|往年|改[到期在]|改[为為]\s*\d",
+    ))
+});
+
+/// Whether a sentence is about one section, the labs, or some of the students.
+pub(super) fn is_of_a_part(sentence: &str) -> bool {
+    wording::names_section(sentence) || OF_A_PART.is_match(sentence)
 }
 
 /// Whether words name the exams after the classes, and not those in the middle or later ones.
@@ -2027,6 +2105,8 @@ mod tests {
             "Il n'y a pas d'examen final.",
             "Aucun examen final, mais un travail final.",
             "Es findet keine Abschlussklausur statt.",
+            "Two essays, a group project, no final exam.",
+            "Section B: no final exam. This course has no final exam at all; no final exam.",
             // A cell of its own.
             "Final exam\t0%\tNo final exam in this course",
             "Exams\tno final exam\ttwo essays",
@@ -2037,7 +2117,21 @@ mod tests {
             "No final exam will be given early.",
             "There is no final exam review session.",
             "There is no final exam for auditors.",
+            "There is no final exam for the evening section.",
+            "There is no final exam in Section B.",
+            "Section B has no final exam.",
+            "The evening section has no final exam, only a paper.",
+            "Evening section: no final exam.",
+            "Undergraduate students: no final exam.",
+            "Section B: There is no final exam.",
+            "For the evening class, there is no final exam.",
+            "Auditors: no final exam.",
+            "B 班：没有期末考试。",
             "There is no final exam in December.",
+            "There is no quiz this week.",
+            "There is no midterm exam in this course.",
+            "There is no final quiz. The final exam stays as it is.",
+            "There is no exam this week.",
             "If you do not have a final exam conflict, you write in Hall A.",
             "You will not have a final exam if your average is above 90%.",
             "Auditors write no final exam.",
@@ -2046,8 +2140,96 @@ mod tests {
             "Pas d'examen final différé sans motif valable.",
             "Aucun examen final ne sera reporté.",
             "Keine Abschlussklausur wird vorgezogen.",
+            "Is there no final exam in this course?",
+            "No final exam in this course? There is one.",
+            "Poll: no final exam in this course, or keep the one on December 16?",
+            "FAQ: No final exam in this course? Yes, there is one.",
+            "For anyone who does the capstone project, there is no final exam.",
+            "For exchange students, there is no final exam in this course.",
+            "The final exam is cancelled, and we will reschedule it soon.",
+            "Dans le laboratoire, il n'y a pas d'examen final.",
+            "In der Übung: keine Abschlussklausur.",
+            "在实验课中，没有期末考试。",
         ] {
             assert!(!says_no_final_exam(text), "{text}");
+        }
+    }
+
+    /// The card shows the whole sentence, and nothing of the ones around it.
+    #[test]
+    fn the_sentence_without_a_final_exam_is_quoted() {
+        for (text, expected) in [
+            (
+                "Last class: 8 December. No final exam. See you!",
+                "No final exam",
+            ),
+            (
+                "Hello all!\nAs you know, there is no final exam in this course, only a paper.\nBye",
+                "As you know, there is no final exam in this course, only a paper",
+            ),
+            (
+                "Two essays and no final exam",
+                "Two essays and no final exam",
+            ),
+            (
+                "大家好。本课程不安排期末考试，期末提交论文。谢谢！",
+                "本课程不安排期末考试，期末提交论文",
+            ),
+            (
+                "Merci ! Aucun examen final, mais un travail final.",
+                "Aucun examen final, mais un travail final",
+            ),
+        ] {
+            assert_eq!(no_final_exam(text), Some(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_final_exam_that_is_cancelled_is_none() {
+        for text in [
+            "The final exam is cancelled.",
+            "The final exam has been canceled.",
+            "The final exam on December 14 is cancelled.",
+            "FINAL EXAM CANCELLED",
+            "We won't have a final exam.",
+            "There will not be a final exam.",
+            "There isn't a final exam.",
+            "期末考试取消",
+            "本课程期末考试已取消。",
+            "There's no final exam in this class.",
+            "In diesem Kurs findet keine Abschlussklausur statt.",
+            "本课程不安排期末考试，改为提交期末论文。",
+        ] {
+            assert!(no_final_exam(text).is_some(), "{text}");
+        }
+        for text in [
+            "The final exam review is cancelled.",
+            "The office hours before the final exam are cancelled.",
+            "The final exam is cancelled if fewer than five students register.",
+            "The final exam for section 2 is cancelled.",
+            "The final exam is not cancelled.",
+            "The final exam on December 14 is cancelled for the evening section.",
+            "If you take the project option, there is no final exam.",
+            "There is no final exam unless the class votes for one.",
+            "It is not true that there is no final exam.",
+            "Si vous choisissez le projet, il n'y a pas d'examen final.",
+            "Wenn Sie das Projekt wählen, gibt es keine Abschlussprüfung.",
+            "如果选择做项目，就没有期末考试。",
+            "Lab: no final exam.",
+            "Tutorials: there is no final exam.",
+            "Lab section – no final exam",
+            "In the lab, there is no final exam.",
+            "实验课没有期末考试。",
+            "For students who choose the project, there is no final exam.",
+            "Project option: no final exam.",
+            "The final exam on December 14 is not cancelled.",
+            "The final exam scheduled for December 14 has not been cancelled.",
+            "The final exam on December 14 may be cancelled.",
+            "There was no final exam last year.",
+            "上学期没有期末考试。",
+            "原定12月14日的期末考试已取消，改为12月16日。",
+        ] {
+            assert_eq!(no_final_exam(text), None, "{text}");
         }
     }
 }

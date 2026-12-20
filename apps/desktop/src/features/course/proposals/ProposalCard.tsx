@@ -34,7 +34,7 @@ import { NotShownList, useDatesDiffer } from "./NotShownList";
 import { QuoteCard } from "./QuoteCard";
 import {
   answersTo,
-  isExamNotice,
+  isExamQuestion,
   NO_BREAK,
   noticesOf,
   type Option,
@@ -100,8 +100,9 @@ export function ProposalCard({
 
   const questions = questionsOf(proposal, inForce);
   const notices = noticesOf(proposal);
-  // A final exam with several dates is only in its notice: none of them is saved.
-  const shown = proposal.dates.filter((d) => !isExamNotice(d));
+  // A final exam with several dates is only in its question: which one it is isn't known.
+  const shown = proposal.dates.filter((d) => !isExamQuestion(d));
+  const noExam = proposal.no_final_exam ?? [];
   /**
    * The option chosen for a question; undefined: none yet, or one it doesn't offer any more. A
    * conflict that brings another date is a new question: the student hasn't chosen with that one
@@ -123,6 +124,9 @@ export function ProposalCard({
     return answer !== undefined && answer !== byDefault(q);
   });
 
+  /** Which day the final exam is on isn't known while its question waits for an answer. */
+  const openExam = questions.find((q) => q.kind === "final_exam" && answerTo(q) === undefined);
+
   /**
    * The proposal with the student's choices applied (null = exactly as proposed; choices that
    * change nothing are the same to the facade).
@@ -136,10 +140,11 @@ export function ProposalCard({
       const choice = q.options.find((o) => optionKey(q.kind, o) === answer);
       input = applyChoice(input, q, choice ?? null);
     }
-    return input;
+    return openExam ? { ...input, final_exam_on: null, no_final_exam: false } : input;
   }
 
   const chosen = edits();
+  const term = proposalAsTerm(proposal.calendar, chosen);
   const preview = useProposalPreview(proposal.id, chosen);
   const after = (chosen && preview.data) || proposal;
   // Dates that can't stand together: accepting them would be refused.
@@ -242,7 +247,8 @@ export function ProposalCard({
           course={course}
           timeline={timeline}
           edit={{
-            term: proposalAsTerm(proposal.calendar, chosen),
+            term: openExam ? { ...term, final_exam_on: null } : term,
+            examDays: openExam?.options.map((option) => option.date) ?? [],
             recountSecond:
               !!chosen?.second_segment && chosen.second_segment.first_week_number == null,
             title: t("card.editTitle"),
@@ -282,6 +288,18 @@ export function ProposalCard({
           </section>
 
           <NotShownList proposal={proposal} />
+
+          {noExam.length > 0 ? (
+            <Alert role="status">
+              <TriangleAlert aria-hidden />
+              <AlertDescription>
+                <p>{t("card.noFinalExam")}</p>
+                {noExam.map((e) => (
+                  <QuoteCard key={`${e.material_id}-${e.quote}`} evidence={e} />
+                ))}
+              </AlertDescription>
+            </Alert>
+          ) : null}
 
           {notices.map((n) => (
             <Alert key={n.key} role="status">

@@ -281,11 +281,17 @@ pub struct Facts {
     pub other_years: Vec<DateEvidence>,
     /// The weeks are counted from 1 again in the second half.
     pub restarts: bool,
-    /// The materials that say the course has no final exam.
-    pub no_final_exam: Vec<String>,
+    /// The words that say the course has no final exam.
+    pub no_final_exam: Vec<DateEvidence>,
 }
 
 impl Facts {
+    /// Whether the material says that the course has no final exam.
+    fn says_no_final_exam(&self, material_id: &str) -> bool {
+        let mut said = self.no_final_exam.iter();
+        said.any(|words| words.material_id == material_id)
+    }
+
     /// The weekdays on which a row may be a class.
     fn perhaps_weekdays(&self) -> Vec<Weekday> {
         [&self.weekdays[..], &self.bare_weekdays].concat()
@@ -318,9 +324,6 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         let text = parts.join("\n");
         let order = numeric_order(&text);
         let weekdays = forms::class_weekdays(&text);
-        if forms::says_no_final_exam(&text) {
-            facts.no_final_exam.push(source.material_id.clone());
-        }
         let heads_weeks = |line: &str| {
             let headings = wording::headings(line);
             headings.is_some_and(|headings| heads_schedule(&headings))
@@ -337,6 +340,8 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
                 first_class,
                 heads_weeks,
             };
+            let no_exam = forms::no_final_exam(text).map(|words| place.quote(words));
+            facts.no_final_exam.extend(no_exam);
             days.extend(place.read(text, &mut own));
         }
         // The rows' dates stand for their weeks: "Last class" in one gives no day.
@@ -915,7 +920,7 @@ impl Claimed<'_> {
             && (!says(evidence, |text| forms::names_final_exam(text, Some(date)))
                 || evidence
                     .iter()
-                    .any(|e| self.facts.no_final_exam.contains(&e.material_id)))
+                    .any(|e| self.facts.says_no_final_exam(&e.material_id)))
         {
             let what = NotShown::new(NotShownCode::FinalExam, 0);
             out.push(what.on(date).with(evidence.to_vec()));

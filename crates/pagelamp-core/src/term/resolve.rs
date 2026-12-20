@@ -948,6 +948,9 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             .as_ref()
             .and_then(|counted| counted.week_one_monday)
             .filter(|_| !calendar_late),
+        final_exam_on: input
+            .calendar
+            .and_then(|in_force| in_force.calendar.final_exam_on),
         own_calendar: input.calendar.is_some(),
         copied_calendar: input.calendar.is_some_and(|in_force| in_force.copied),
         ..counted.unwrap_or_default()

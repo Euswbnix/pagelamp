@@ -7,29 +7,32 @@
 //! hints the validator needs (V5, V6) and PageLamp's own evidence to cross-check with (V8).
 //! Everything after that is pure.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use chrono::NaiveDate;
 
 use super::CourseCalendar;
+use super::answered::is_announcement;
 use super::assemble::{
     AssembleInput, Assembled, BadOutput, CrossChecks, DateKind, KeptDate, ProposedDate, assemble,
 };
 use super::candidates::{
     CandidateSignals, OwnName, ScoredCandidate, candidates_in, teaching_start,
 };
+use super::exam_days;
 use super::extraction::{CalendarExtraction, ClaimKind, StatedTerm};
 use super::proof::NotShown;
-use super::scan::{plain_statements, scan, without_earlier_years};
+use super::scan::{all_text, plain_statements, scan, without_earlier_years};
 use super::schedule::{OffWhenRead, Schedule};
 use super::text::calendar_parts;
 use super::validate::{
-    SourceMaterial, ValidDate, ValidWeek, Validated, ValidationContext, validate,
+    DateEvidence, SourceMaterial, ValidDate, ValidWeek, Validated, ValidationContext, validate,
 };
-use super::{lists, proof};
+use super::{forms, lists, proof};
 use crate::ai_gate::{GatedContext, ManifestEntry};
 use crate::dates::course_date;
+use crate::dates::parse::normalise;
 use crate::diagnostics::expect_panics;
 use crate::ingest::sha256_hex;
 use crate::model::{Course, EventKind, Timestamp};
@@ -56,6 +59,14 @@ pub struct ReadingInputs {
     pub kept: Vec<KeptDate>,
     /// What the materials with those words leave open: a doubt stays with the date.
     pub(super) open_in_kept: Vec<NotShown>,
+    /// The announcements by which the calendar in force has no final exam, if they aren't read now,
+    /// and when they were posted: an older day for it stays away too.
+    pub(super) no_exam_kept: Vec<(DateEvidence, Timestamp)>,
+    /// `leave_out_refused`.
+    pub(super) no_exam_refused: BTreeSet<String>,
+    /// For a sync: the days for the final exam that the student was told, and by which material, if
+    /// it still has the words (`leave_out_unclear_exams`).
+    pub(super) exams_told: Option<BTreeSet<(NaiveDate, String)>>,
     pub validation: ValidationContext,
     pub checks: CrossChecks,
     /// Today's week and phase as the course shows them now (for "what accepting changes").
@@ -131,6 +142,9 @@ pub fn reading_inputs(
         texts,
         kept: Vec::new(),
         open_in_kept: Vec::new(),
+        no_exam_kept: Vec::new(),
+        no_exam_refused: BTreeSet::new(),
+        exams_told: None,
         validation: ValidationContext {
             today: Some(at.today),
             first_class: None,
@@ -166,6 +180,7 @@ pub fn reading_inputs(
         let answered = store.answered_calendars(&course.id)?;
         inputs.kept = inputs.not_read_of(store, &in_force, &answered)?;
         inputs.open_in_kept = inputs.doubts_of_kept(store)?;
+        inputs.no_exam_kept = inputs.no_exam_not_read(store, &in_force, &answered)?;
     }
     Ok(inputs)
 }
@@ -302,12 +317,30 @@ impl ReadingInputs {
         let mut this_year = read;
         this_year.retain(|id, _| !reading.elsewhere.contains(id));
         let near = first_class.or(self.validation.today).unwrap_or(self.today);
+        let mut facts = proof::facts(&this_year, near);
+        let is_own = |code: &str| self.validation.own_name.has_code(code);
+        facts.no_final_exam.retain(|none| {
+            let source = this_year.get(&none.material_id);
+            let text = source.map(|source| normalise(&all_text(source)));
+            let said = exam_days::statement_with(&text.unwrap_or_default(), &none.words());
+            forms::is_of_the_course(&said) && !exam_days::names_another_course(&said, &is_own)
+        });
         CrossChecks {
             stated: looked.dates,
             rows: looked.weeks,
-            facts: proof::facts(&this_year, near),
+            facts,
+            posted: self.posted(&this_year),
             ..self.checks.clone()
         }
+    }
+
+    /// When each announcement among these was posted.
+    fn posted(&self, sources: &HashMap<String, SourceMaterial>) -> BTreeMap<String, Timestamp> {
+        let posted = sources.iter().filter_map(|(id, source)| {
+            let is_one = is_announcement(&self.course_id, id);
+            Some((id.clone(), source.published_at.filter(|_| is_one)?))
+        });
+        posted.collect()
     }
 
     fn assemble(
@@ -394,7 +427,12 @@ impl ReadingInputs {
     /// `scan`, with what of the dates in force only isn't read: accepting a card replaces them all.
     /// (What is news is told by `scan`.)
     pub fn scan_for_card(&self, current: Option<&CourseCalendar>) -> Option<Assembled> {
-        self.scan_with(&self.sources, (&self.kept, &self.open_in_kept), current)
+        self.scan_with(&self.sources, true, current)
+    }
+
+    /// Whether `scan_for_card` can give something else than `scan`.
+    pub fn keeps_something(&self) -> bool {
+        !self.kept.is_empty() || !self.no_exam_kept.is_empty()
     }
 
     /// `scan`, of these materials only. An outline of an earlier year among them is left out as
@@ -404,22 +442,26 @@ impl ReadingInputs {
         sources: &HashMap<String, SourceMaterial>,
         current: Option<&CourseCalendar>,
     ) -> Option<Assembled> {
-        self.scan_with(sources, (&[], &[]), current)
+        self.scan_with(sources, false, current)
     }
 
     fn scan_with(
         &self,
         sources: &HashMap<String, SourceMaterial>,
-        (kept, open): (&[KeptDate], &[NotShown]),
+        for_card: bool,
         current: Option<&CourseCalendar>,
     ) -> Option<Assembled> {
         let of = |sources: &HashMap<String, SourceMaterial>| {
-            let validated = validate(&scan(sources), sources, &self.validation);
-            let checks = CrossChecks {
-                kept: kept.to_vec(),
-                open_in_kept: open.to_vec(),
-                ..self.second_look(&validated, sources.clone())
-            };
+            let mut validated = validate(&scan(sources), sources, &self.validation);
+            let is_told = |date: &ValidDate| self.is_plain_or_told(date);
+            validated.dates.retain(is_told);
+            let mut checks = self.second_look(&validated, sources.clone());
+            checks.no_exam_refused = self.no_exam_refused.clone();
+            if for_card {
+                checks.kept = self.kept.clone();
+                checks.open_in_kept = self.open_in_kept.clone();
+                checks.no_exam_kept = self.no_exam_kept.clone();
+            }
             self.assemble(&validated, checks, current).ok()
         };
         of(&without_earlier_years(sources, &self.validation)).or_else(|| of(sources))
@@ -497,6 +539,9 @@ pub(super) mod tests {
             texts: Vec::new(),
             kept: Vec::new(),
             open_in_kept: Vec::new(),
+            no_exam_kept: Vec::new(),
+            no_exam_refused: BTreeSet::new(),
+            exams_told: None,
             validation: ValidationContext {
                 today: Some(day(today)),
                 ..ValidationContext::default()
