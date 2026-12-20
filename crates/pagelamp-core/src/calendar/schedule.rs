@@ -1434,6 +1434,10 @@ mod tests {
                     let is_news = later.calls_off_since(&read, &words, quoted);
                     assert_eq!(is_news, is_off, "{border:?} {before:?} {now:?} {quoted}");
                 }
+                let says_so = later.calls_off(8, on, &words, false);
+                assert_eq!(says_so, is_off, "{border:?} {before:?} {now:?}");
+                let gives = later.gives_week(8, on, &words, false);
+                assert_eq!(gives, !is_off, "{border:?} {before:?} {now:?}");
             }
         }
     }
