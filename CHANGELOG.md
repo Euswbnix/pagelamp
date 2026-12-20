@@ -5,7 +5,128 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
-On the main branch for the next pre-release; in no release yet.
+On the branch for v0.3.0-alpha.3; in no release yet.
+
+### Added
+- `pagelamp course calendar <course>` takes a course's dates from its own materials; on the command
+  line only so far. `--scan` looks through the syllabus without a model. `--read` sends the
+  materials most likely to hold the dates to the model you chose for it (`pagelamp ai use
+  course-calendar …`; [PRIVACY.md](PRIVACY.md) says what goes with them), never those of a course
+  whose AI policy is "No AI" or whose AI access is off, and to a model in the cloud only those of a
+  course you answered `allowed` for with `pagelamp course sharing`. Without either option it lists
+  those materials and sends nothing. Either one makes a proposal: the dates, each with the words it
+  comes from in the materials. Nothing changes until you take it with `--accept`; `--dismiss` drops
+  it. Dates read by AI stay labelled as such.
+
+### Changed
+- `pagelamp course sharing`: a model in the cloud gets a course's materials only once you answer
+  `allowed` for the course.
+- The monthly budget set with `pagelamp ai budget` counts real runs: also those that failed, were
+  stopped or were cut off, for what the provider may bill (with OpenRouter, what it says it charged
+  if that is more than the listed price), with a margin for text that is longer than estimated. A run
+  counts from its first request on, so one that ends with the app or is still going isn't missed, and
+  a failed call is tried again only if the budget has room for it. Ctrl-C stops a run and counts what
+  it used. An answer cut off at its length limit says so, and an Anthropic key that covers a whole
+  organization says to create one for a single workspace instead.
+
+### Fixed
+- Quizzes, exams and work that is due in a calendar feed or in a Canvas course's calendar are told
+  from classes by their titles, now in French, German, Spanish and Chinese too ("Essay 2 deadline",
+  "Partiel 1", "Klausur", "期末考试"); an assignment in Canvas's own feed always counts, even one
+  called "Lab 3". What is about an exam stays a class ("Midterm review", "Exam week", "No quiz this
+  week"), and so does a lecture whose description mentions next week's homework. In v0.1.0 and
+  v0.3.0-alpha.1 feeds took these for deadlines and knew only English words, and an exam that was
+  only in a Canvas course's calendar was a class. Where a title can be read both ways, it counts as
+  the exam. The next sync corrects the entries you already have.
+- `pagelamp course term` says so and saves nothing for a course whose weeks are counted by a calendar
+  of its own, since dates set there would change nothing.
+- When you copy a course's dates to others of its session, dates that start later than the term,
+  because you joined the course late or it begins later, stay in that course.
+- Dates read from a syllabus by an AI model or your AI app: PageLamp no longer loses dates that
+  were read correctly. It now knows French and German dates, ranges that name the month once at the end
+  ("the 26th to the 30th of October"), dates broken at the end of a line, weeks in Markdown tables, in
+  tables whose week column isn't the first one and in tables with two lectures a week, and uses a
+  break that only the schedule table names. Two winter dates side by side ("Feb 11 and Mar 25") no
+  longer stop the scan of a sync.
+- The scan without AI (after every sync, or `--scan`) reads many more outlines: French, German and
+  Chinese ones, Markdown tables, weeks given as headings or lists, tables whose week column isn't
+  the first one, tables from web pages with empty cells or with their dates first, sentences such
+  as "we begin on … and finish on …" and sentences wrapped over several lines. Rows may start with a
+  day and a short month ("9 Sept. (Week 1)", "9.9. (Woche 1)"), and a full-year course is read when
+  the only date with a year is at its end ("Final exam: April 21, 2027"). It leaves out last
+  year's outline when this year's is there (its heading gives the old term, and nothing in it is of
+  this year), and the university's dates where the course gives its own. The day of a registration,
+  a resit or a revision class is no exam, and the end of a unit, a novel or the homework help isn't
+  the last class. The first and last class come from the schedule alone: a list of deadlines, labs or
+  quizzes beside it with weeks and dates of its own no longer moves them, whatever it names. Where
+  two lists may be the schedule, work is due on a day of class after the last topic, or a class on
+  two days a week has a date for only one of them, it asks. It also asks when a list that it left out,
+  or a row or a sentence beside the schedule ("In week 13 (December 2) we look back at the course"),
+  may have the first or the last class, also where the last class is on another day of the week
+  ("Final session: Week 13 (Dec 3)"). A schedule with a table for each month or each part is read as
+  one, and so are two tables for the class's two days. "Cells; no seminar" is no day off.
+  Where it can't be sure it proposes nothing, or lists what to compare. "Dec 14, 2 pm: Final exam"
+  gives the exam's day, not so "Dec 14: Final exam, study session", and an exam weeks before the last
+  class is listed.
+- Announcements posted after the first class are read for a course's dates too, with or without AI.
+  "The last class is on December 4", posted in the second week, was never read. An announcement that
+  your dates or a waiting proposal quote now stays among those that are read, so newer ones no
+  longer bring up dates again that you have answered. Up to four announcements are read (it was
+  two), beside the other materials and not in place of one. And of outlines whose titles name an
+  earlier year, at most the latest two are read before other materials: four old ones could take all
+  the places of this year's. Beside this year's outline, an old one is left out by its file's name
+  too ("Syllabus_F25.pdf"), not only by "Fall 2025" in its title or above its text. A number that
+  may be something else, such as "HIST 2025" or "Sections 24-25", doesn't count as a year.
+- More course outlines are found by their names: names with underscores or with their words joined,
+  "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
+  "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
+  course and hold its dates. Names that much else has too ("Learning guide", "Organisatorisches",
+  "Essay 1 outline"), and those of a series ("Module Guide 1" to "10", "DEMO101 Session 1" to "12"),
+  count only when the text has a dated schedule. Titles of graded work stay out, also beside such a name ("Assignment 2 - Teaching
+  plan", "Devoir 2 - Plan de cours"), and so do lists of a class's people or marks. A name with all
+  its words joined is found only for some of them ("unitoutline.pdf" isn't). As before, you see which
+  materials would be read, and can remove any of them.
+- Proposed dates are there to compare with your outline, and nothing is accepted unseen. PageLamp
+  reads the outline a second time itself and lists what it doesn't show in plain words: the first or
+  last class, which week number follows a break, the year, or days off it can't place ("The outline
+  doesn't show which week number follows the break"). On the command line dates have their weekday,
+  and `pagelamp course calendar <course> --accept` shows that list first and then asks for `--yes`.
+- A calendar accepted with such open points counts weeks as an estimate until you save its dates
+  yourself or say that they are right (`pagelamp course calendar <course> --confirm`). Saving the
+  dates you accepted no longer brings the same proposal back at the next sync, and it keeps the first
+  day of the exam period.
+- A break can be up to five weeks long, and the end of exams up to twelve weeks after the last class.
+- PageLamp checks the dated schedule rows it can read against the weeks it proposes, and lists those
+  that don't fit. Dates beside "due", "quiz" or "exam" aren't taken for the start of a week, a break
+  or a first or last class. Week numbers that are worked out skip a reading week the schedule
+  doesn't number, also in the second half of a full-year course.
+- When your outline names no reading week, accepting its dates no longer takes away the one of the
+  university's calendar, which made every later week one too high. It comes with the proposal,
+  marked as the university calendar's, and you can take it out with *Edit…*. If your outline has a
+  class or a test in that week, the week stays out and PageLamp shows you the place. If the
+  outline's week numbers leave out one week and don't show which, PageLamp asks you to compare. A
+  full-year outline that names only the fall's reading week is no longer asked about the winter's. A
+  course whose dates you accepted before, without any break, says that breaks aren't known; saving
+  its dates as they are ends that.
+- A list of only some weeks ("Week 4: Quiz 1", "Week 9: Quiz 2") no longer gives a reading week a
+  number, which made the weeks after it one too high. When the last row of a schedule names two
+  days, PageLamp asks you to compare the last day of classes instead of taking the first of them.
+- Dates from an outline no longer disagree with your professor's materials only because next week's
+  slides are posted on Thursdays or Fridays.
+- When an outline gives two dates for the same thing, the proposal asks you which one is right.
+  Choosing the dates of a break, or that there is none, now changes the calendar you accept.
+- More words are understood: days "cancelled" or "closed", breaks and recesses by their other names,
+  shortened dates ("8/9/26", "8-Sep"), times beside dates, and days listed together ("October 13 and
+  15"). A day off inside a week of classes ("no class on Monday") no longer takes the whole week off.
+- Dates beside other numbers are read more carefully: a row's number, a time, a page or a mark next to
+  a date no longer changes its day, its year or the order of day and month. Where nothing tells which
+  number is the day, the date isn't read and is listed with the proposal.
+- When a folder's `course.toml` has both `term_start` and `term_end`, they are used to tell whether
+  a date is far from the course's term, so a past course's syllabus can be read too.
+
+## [0.3.0-alpha.2] — 2026-12-20
+
+The second pre-release of v0.3.
 
 ### Added
 - Removing a course (*Remove from PageLamp…* on the course's *Settings* tab, or `pagelamp course
@@ -50,8 +171,7 @@ On the main branch for the next pre-release; in no release yet.
   a course with dates you set says they would be replaced. On the command line: `pagelamp course
   copy-dates <from> [<to>…]` (or `--same-session` for all of them, hidden ones too). It replaces
   dates you set in those courses without asking, and it has no undo. Without courses to copy to, it
-  only lists them, and says which have dates you set. Dates that start later than the term, because
-  you joined the course late or it begins later, stay in that course.
+  only lists them, and says which have dates you set.
 - The school calendar file has the 2026-27 Fall and Winter dates (first and last day of classes,
   reading week, exam period) of the school whose session codes PageLamp reads; its courses without
   usable dates of their own count their weeks from them. Dates of your own, of Canvas or of a folder
@@ -70,28 +190,10 @@ On the main branch for the next pre-release; in no release yet.
   whose first day you set later than the term's. Until enough of them agree, and where the same
   materials may just as well be a week early or late, the week shows at most medium confidence.
 - `pagelamp ai`: add model providers (with an API key, or a model server on this computer), list
-  their models, test one, choose the model a feature uses, and set a monthly budget.
-  The budget counts runs that failed, were stopped or were cut off too, for what the provider may
-  bill (with OpenRouter, what it says it charged if that is more than the listed price), and leaves
-  a margin for text that is longer than estimated. A run counts from its first request on, so one
-  that ends with the app or is still going isn't missed, and a failed call is tried again only if
-  the budget has room for it. Ctrl-C stops a run and counts what it used. An answer cut off at its
-  length limit says so,
-  and an Anthropic key that covers a whole organization says to create one for a single workspace
-  instead.
+  their models, test one, choose the model each AI feature would use, and set a monthly budget.
   `pagelamp course sharing` records whether a course's materials may be shared with AI
-  services: a model in the cloud gets their text only once you answer `allowed` for the course.
-  One feature uses a model so far: syllabus reading (the next item). The app's screens for it are
-  still turned off. Keys are kept in the system keychain (see [PRIVACY.md](PRIVACY.md)).
-- `pagelamp course calendar <course>` takes a course's dates from its own materials; on the command
-  line only so far. `--scan` looks through the syllabus without a model. `--read` sends the
-  materials most likely to hold the dates to the model you chose for it (`pagelamp ai use
-  course-calendar …`; [PRIVACY.md](PRIVACY.md) says what goes with them), never those of a course
-  whose AI policy is "No AI" or whose AI access is off, and to a model in the cloud only those of a
-  course you answered `allowed` for with `pagelamp course sharing`. Without either option it lists
-  those materials and sends nothing. Either one makes a proposal: the dates, each with the words it
-  comes from in the materials. Nothing changes until you take it with `--accept`; `--dismiss` drops
-  it. Dates read by AI stay labelled as such.
+  services. No feature uses a model yet, and the app's screens for it come later. Keys are kept
+  in the system keychain (see [PRIVACY.md](PRIVACY.md)).
 - `pagelamp doctor` and the diagnostic report also list the kinds of model provider you added,
   whether their keys are in the keychain (never the keys), and whether model servers on this
   computer answer; and, when there are any, how many courses have a Canvas term that looks like
@@ -218,11 +320,15 @@ On the main branch for the next pre-release; in no release yet.
   v0.3.0-alpha.1 a hidden course left its course list, search and deadlines, but not the study plan
   your AI app had saved: it went on getting the titles and descriptions of the course's tasks. They
   are left out now, also when the plan names the course by its code or name; the same goes for a
-  removed course. (PageLamp can't tell for a task that names no course.) The app still shows you a
+  removed course. (PageLamp can't tell for a task that names no course, or names it in a way
+  PageLamp doesn't recognise, such as only a part of a long name.) The app still shows you a
   hidden course's tasks, and when your AI app saves a new version of the plan, the tasks it can't
   see stay in it, from the new plan's first day on. When you remove a source, the tasks of its
   hidden and removed courses go too. A task that could be for a hidden or removed course or for one
-  you can see isn't given to your AI app either, but the app shows it and never deletes it.
+  you can see isn't given to your AI app either, but the app shows it and never deletes it. In rare
+  cases a task for a course you can see is taken for one of a removed course with nearly the same
+  code or name, and is hidden and deleted with it. Tasks that have PageLamp's own id for the course
+  aren't affected.
 - **Removing a source also clears its text out of the database file.** In v0.1.0 and
   v0.3.0-alpha.1 neither PageLamp nor your AI app could read it any more, but the text of its
   materials, the names of its courses and the name of your Canvas account could stay in
@@ -234,14 +340,6 @@ On the main branch for the next pre-release; in no release yet.
 - A list of coming deadlines goes to the end of its last day. In v0.1.0 and v0.3.0-alpha.1 it
   stopped at the current time on that day, so your AI app, asked in the morning what is due
   tomorrow, could miss work due tomorrow at 23:59.
-- Quizzes, exams and work that is due in a calendar feed or in a Canvas course's calendar are told
-  from classes by their titles, now in French, German, Spanish and Chinese too ("Essay 2 deadline",
-  "Partiel 1", "Klausur", "期末考试"); an assignment in Canvas's own feed always counts, even one
-  called "Lab 3". What is about an exam stays a class ("Midterm review", "Exam week", "No quiz this
-  week"), and so does a lecture whose description mentions next week's homework. In v0.1.0 and
-  v0.3.0-alpha.1 feeds took these for deadlines and knew only English words, and an exam that was
-  only in a Canvas course's calendar was a class. Where a title can be read both ways, it counts as
-  the exam. The next sync corrects the entries you already have.
 - If the computer goes offline while the app is open, the app no longer waits for the internet to
   save or show what is on this computer. In v0.1.0 and v0.3.0-alpha.1, what you changed for a
   course (its dates, its AI-use policy, whether it is hidden) and other settings were only saved
@@ -252,9 +350,7 @@ On the main branch for the next pre-release; in no release yet.
   encryption, unless the proxy was set to leave this computer out. Feeds and Canvas sites on the
   internet aren't affected. A model server on this computer (`pagelamp ai`) is reached directly too.
 - `pagelamp course term <course> --end <date>` keeps the start date you set before, and `--start`
-  the end date; it prints both, and asks you to check a date from 0.1 that it kept. For a course
-  whose weeks are counted by a calendar of its own it says so and saves nothing, since dates set
-  there would change nothing.
+  the end date; it prints both, and asks you to check a date from 0.1 that it kept.
   `pagelamp course policy <course> <policy>` without `--note` keeps the note; `--note ""` clears it.
   Both used to clear what you left out.
 - If you stop a sync while it reads a file it has just downloaded, the next full sync reads that
@@ -267,87 +363,6 @@ On the main branch for the next pre-release; in no release yet.
   itself, although *Settings → Updates* said so (*Check now* worked). If that happened to you, this
   version shows all of *What's new* once more. Someone new who quits during the first steps no
   longer gets *What's new* at the next start.
-- Dates read from a syllabus by an AI model or your AI app: PageLamp no longer loses dates that
-  were read correctly. It now knows French and German dates, ranges that name the month once at the end
-  ("the 26th to the 30th of October"), dates broken at the end of a line, weeks in Markdown tables, in
-  tables whose week column isn't the first one and in tables with two lectures a week, and uses a
-  break that only the schedule table names. Two winter dates side by side ("Feb 11 and Mar 25") no
-  longer stop the scan of a sync.
-- The scan without AI (after every sync, or `--scan`) reads many more outlines: French, German and
-  Chinese ones, Markdown tables, weeks given as headings or lists, tables whose week column isn't
-  the first one, tables from web pages with empty cells or with their dates first, sentences such
-  as "we begin on … and finish on …" and sentences wrapped over several lines. Rows may start with a
-  day and a short month ("9 Sept. (Week 1)", "9.9. (Woche 1)"), and a full-year course is read when
-  the only date with a year is at its end ("Final exam: April 21, 2027"). It leaves out last
-  year's outline when this year's is there (its heading gives the old term, and nothing in it is of
-  this year), and the university's dates where the course gives its own. The day of a registration,
-  a resit or a revision class is no exam, and the end of a unit, a novel or the homework help isn't
-  the last class. The first and last class come from the schedule alone: a list of deadlines, labs or
-  quizzes beside it with weeks and dates of its own no longer moves them, whatever it names. Where
-  two lists may be the schedule, work is due on a day of class after the last topic, or a class on
-  two days a week has a date for only one of them, it asks. It also asks when a list that it left out,
-  or a row or a sentence beside the schedule ("In week 13 (December 2) we look back at the course"),
-  may have the first or the last class, also where the last class is on another day of the week
-  ("Final session: Week 13 (Dec 3)"). A schedule with a table for each month or each part is read as
-  one, and so are two tables for the class's two days. "Cells; no seminar" is no day off.
-  Where it can't be sure it proposes nothing, or lists what to compare. "Dec 14, 2 pm: Final exam"
-  gives the exam's day, not so "Dec 14: Final exam, study session", and an exam weeks before the last
-  class is listed.
-- Announcements posted after the first class are read for a course's dates too, with or without AI.
-  "The last class is on December 4", posted in the second week, was never read. An announcement that
-  your dates or a waiting proposal quote now stays among those that are read, so newer ones no
-  longer bring up dates again that you have answered. Up to four announcements are read (it was
-  two), beside the other materials and not in place of one. And of outlines whose titles name an
-  earlier year, at most the latest two are read before other materials: four old ones could take all
-  the places of this year's. Beside this year's outline, an old one is left out by its file's name
-  too ("Syllabus_F25.pdf"), not only by "Fall 2025" in its title or above its text. A number that
-  may be something else, such as "HIST 2025" or "Sections 24-25", doesn't count as a year.
-- More course outlines are found by their names: names with underscores or with their words joined,
-  "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
-  "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
-  course and hold its dates. Names that much else has too ("Learning guide", "Organisatorisches",
-  "Essay 1 outline"), and those of a series ("Module Guide 1" to "10", "DEMO101 Session 1" to "12"),
-  count only when the text has a dated schedule. Titles of graded work stay out, also beside such a name ("Assignment 2 - Teaching
-  plan", "Devoir 2 - Plan de cours"), and so do lists of a class's people or marks. A name with all
-  its words joined is found only for some of them ("unitoutline.pdf" isn't). As before, you see which
-  materials would be read, and can remove any of them.
-- Proposed dates are there to compare with your outline, and nothing is accepted unseen. PageLamp
-  reads the outline a second time itself and lists what it doesn't show in plain words: the first or
-  last class, which week number follows a break, the year, or days off it can't place ("The outline
-  doesn't show which week number follows the break"). On the command line dates have their weekday,
-  and `pagelamp course calendar <course> --accept` shows that list first and then asks for `--yes`.
-- A calendar accepted with such open points counts weeks as an estimate until you save its dates
-  yourself or say that they are right (`pagelamp course calendar <course> --confirm`). Saving the
-  dates you accepted no longer brings the same proposal back at the next sync, and it keeps the first
-  day of the exam period.
-- A break can be up to five weeks long, and the end of exams up to twelve weeks after the last class.
-- PageLamp checks the dated schedule rows it can read against the weeks it proposes, and lists those
-  that don't fit. Dates beside "due", "quiz" or "exam" aren't taken for the start of a week, a break
-  or a first or last class. Week numbers that are worked out skip a reading week the schedule
-  doesn't number, also in the second half of a full-year course.
-- When your outline names no reading week, accepting its dates no longer takes away the one of the
-  university's calendar, which made every later week one too high. It comes with the proposal,
-  marked as the university calendar's, and you can take it out with *Edit…*. If your outline has a
-  class or a test in that week, the week stays out and PageLamp shows you the place. If the
-  outline's week numbers leave out one week and don't show which, PageLamp asks you to compare. A
-  full-year outline that names only the fall's reading week is no longer asked about the winter's. A
-  course whose dates you accepted before, without any break, says that breaks aren't known; saving
-  its dates as they are ends that.
-- A list of only some weeks ("Week 4: Quiz 1", "Week 9: Quiz 2") no longer gives a reading week a
-  number, which made the weeks after it one too high. When the last row of a schedule names two
-  days, PageLamp asks you to compare the last day of classes instead of taking the first of them.
-- Dates from an outline no longer disagree with your professor's materials only because next week's
-  slides are posted on Thursdays or Fridays.
-- When an outline gives two dates for the same thing, the proposal asks you which one is right.
-  Choosing the dates of a break, or that there is none, now changes the calendar you accept.
-- More words are understood: days "cancelled" or "closed", breaks and recesses by their other names,
-  shortened dates ("8/9/26", "8-Sep"), times beside dates, and days listed together ("October 13 and
-  15"). A day off inside a week of classes ("no class on Monday") no longer takes the whole week off.
-- Dates beside other numbers are read more carefully: a row's number, a time, a page or a mark next to
-  a date no longer changes its day, its year or the order of day and month. Where nothing tells which
-  number is the day, the date isn't read and is listed with the proposal.
-- When a folder's `course.toml` has both `term_start` and `term_end`, they are used to tell whether
-  a date is far from the course's term, so a past course's syllabus can be read too.
 
 ### Security
 - Libraries with published security advisories are updated, among them the bundled SQLite, the
