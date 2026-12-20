@@ -651,22 +651,56 @@ fn leave_out_the_schools(
 
 /// What one text gives, whatever material it is of.
 fn scan_text(parts: &[TextPart]) -> CalendarExtraction {
-    let source = SourceMaterial {
+    scan(&HashMap::from([(String::new(), text_alone(parts))]))
+}
+
+fn text_alone(parts: &[TextPart]) -> SourceMaterial {
+    SourceMaterial {
         material_id: String::new(),
         title: String::new(),
         url: None,
         published_at: None,
         parts: parts.to_vec(),
-    };
-    scan(&HashMap::from([(String::new(), source)]))
+    }
 }
 
-/// Whether the scan takes something from a text that a calendar can use: a date of the course or of
-/// one of its weeks, or a week off by its number ("Week 8: no class"). "Week 4: Rivers" is neither.
-pub(super) fn finds_dates(parts: &[TextPart]) -> bool {
+/// A kind of date that the scan finds in a text. Of announcements, the newest with each of these
+/// is read (`candidates::announcement_ids`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum FoundDate {
+    FirstClass,
+    LastClass,
+    WeekOff,
+    ExamPeriod,
+    FinalExam,
+    /// Less than a week without class.
+    DayOff,
+    /// The term's dates, or a row of a schedule.
+    Other,
+}
+
+/// What the scan takes from a text that a calendar can use: dates of the course or of one of its
+/// weeks, or a week off by its number ("Week 8: no class"). "Week 4: Rivers" is neither.
+pub(super) fn found_dates(parts: &[TextPart]) -> BTreeSet<FoundDate> {
     let found = scan_text(parts);
     let says_when = |row: &ExtractedWeek| row.starts_on.is_some() || row.kind != WeekKind::Teaching;
-    !found.claims.is_empty() || found.weeks.iter().any(says_when)
+    let order = numeric_order(&all_text(&text_alone(parts)));
+    let is_week = |claim: &ExtractedClaim| {
+        let weeks = stated_breaks(&claim.quote, order, "");
+        weeks.iter().any(|week| week.date == claim.date)
+    };
+    let kind = |claim: &ExtractedClaim| match claim.kind {
+        ClaimKind::FirstClass => FoundDate::FirstClass,
+        ClaimKind::LastClass => FoundDate::LastClass,
+        ClaimKind::Break if is_week(claim) => FoundDate::WeekOff,
+        ClaimKind::Break => FoundDate::DayOff,
+        ClaimKind::ExamPeriod => FoundDate::ExamPeriod,
+        ClaimKind::FinalExam => FoundDate::FinalExam,
+        ClaimKind::TermStart | ClaimKind::TermEnd => FoundDate::Other,
+    };
+    let rows = found.weeks.iter().filter(|row| says_when(row));
+    let rows = rows.map(|_| FoundDate::Other);
+    found.claims.iter().map(kind).chain(rows).collect()
 }
 
 /// How many weeks of a schedule with dates of their own a text has.
@@ -1500,7 +1534,37 @@ mod tests {
                 locator: None,
                 text: text.into(),
             };
-            assert_eq!(finds_dates(&[part]), expected, "{text}");
+            assert_eq!(!found_dates(&[part]).is_empty(), expected, "{text}");
+        }
+    }
+
+    /// A day without class is another thing than a reading week: neither stands for the other.
+    #[test]
+    fn a_text_gives_its_kinds_of_dates() {
+        use FoundDate::*;
+        for (text, expected) in [
+            ("Classes begin Tuesday, September 8.", vec![FirstClass]),
+            ("The last class is on December 4.", vec![LastClass]),
+            ("Reading week: October 26-30 (no classes).", vec![WeekOff]),
+            ("Reading week is the week of October 26.", vec![WeekOff]),
+            ("No classes from October 26 to October 30.", vec![WeekOff]),
+            ("No class on Monday, October 12.", vec![DayOff]),
+            ("There is no class on November 26 and 27.", vec![DayOff]),
+            ("The final exam period is December 10-22.", vec![ExamPeriod]),
+            ("The final exam is on December 16.", vec![FinalExam]),
+            ("Week 8: no class", vec![Other]),
+            ("Week 5 (October 5): Rivers of the north", vec![Other]),
+            (
+                "Reading week: October 26-30.\nThe last class is on December 4.",
+                vec![LastClass, WeekOff],
+            ),
+        ] {
+            let part = TextPart {
+                locator: None,
+                text: text.into(),
+            };
+            let found: Vec<FoundDate> = found_dates(&[part]).into_iter().collect();
+            assert_eq!(found, expected, "{text}");
         }
     }
 

@@ -20,9 +20,14 @@ use crate::dates::{days_between, monday_of};
 /// A row this many days before the first class may still have an earlier one.
 const BEFORE_FIRST_DAYS: i64 = 21;
 
+/// What so many rows say is something else than the class.
+const SAME_ROWS: usize = 3;
+
 /// The loose rows of the schedule.
 pub(super) struct Loose<'a> {
     rows: Vec<&'a LooseRow>,
+    /// The days of rows that say the same thing in several weeks, with a number or without.
+    same: BTreeSet<NaiveDate>,
     /// The days of class that rows with a number give.
     numbered: BTreeMap<NaiveDate, &'a DateEvidence>,
     /// How many such rows most weeks have: these are the week's other classes.
@@ -43,16 +48,30 @@ impl<'a> Loose<'a> {
             let material = &loose.evidence.material_id;
             days().any(|(on, row)| on == loose.beside && row.evidence.material_id == *material)
         };
-        let rows: Vec<&LooseRow> = facts.loose.iter().filter(is_of_schedule).collect();
+        // ("TA session" on the day of the week's class adds no day.)
+        let adds_a_day = |loose: &&LooseRow| loose.on != loose.beside;
+        let all = facts.loose.iter().filter(is_of_schedule);
+        let all: Vec<&LooseRow> = all.filter(adds_a_day).collect();
         let numbered: BTreeMap<NaiveDate, &DateEvidence> = days()
             .filter(|(_, row)| has_class(row))
             .map(|(on, row)| (on, &row.evidence))
+            .collect();
+        let is_same = say_the_same(&all);
+        let same: BTreeSet<NaiveDate> = all
+            .iter()
+            .filter(|loose| loose.says.iter().any(&is_same))
+            .map(|loose| loose.on)
+            .collect();
+        let rows: Vec<&LooseRow> = all
+            .iter()
+            .copied()
+            .filter(|loose| !loose.numbered)
             .collect();
         let mut weeks: BTreeMap<NaiveDate, BTreeSet<NaiveDate>> = BTreeMap::new();
         for on in numbered.keys() {
             weeks.entry(monday_of(*on)).or_default();
         }
-        for loose in &rows {
+        for loose in rows.iter().filter(|loose| !same.contains(&loose.on)) {
             let days = weeks.get_mut(&monday_of(loose.on));
             days.into_iter().for_each(|days| _ = days.insert(loose.on));
         }
@@ -62,6 +81,7 @@ impl<'a> Loose<'a> {
                 .take_while(|count| have(*count) * 2 > weeks.len())
                 .count(),
             rows,
+            same,
             numbered,
         }
     }
@@ -72,13 +92,14 @@ impl<'a> Loose<'a> {
 
     /// Whether `on` is the day of a loose row that may be no class.
     pub(super) fn is_doubtful(&self, on: NaiveDate) -> bool {
-        let week = self.rows.iter().map(|loose| loose.on);
-        let until: BTreeSet<_> = week
-            .filter(|day| (monday_of(on)..=on).contains(day))
+        let others = self.rows.iter().map(|loose| loose.on);
+        let until: BTreeSet<_> = others
+            .filter(|day| (monday_of(on)..=on).contains(day) && !self.same.contains(day))
             .collect();
         let is_usual = until.len() <= self.usual;
         let mut rows = self.rows.iter().filter(|loose| loose.on == on);
-        rows.any(|loose| !is_usual || may_be_no_class(&loose.evidence.words()))
+        self.same.contains(&on)
+            || rows.any(|loose| !is_usual || may_be_no_class(&loose.evidence.words()))
     }
 
     /// `days` from one end of the schedule on, up to the first that is a class for sure.
@@ -152,6 +173,37 @@ impl<'a> Loose<'a> {
     }
 }
 
+/// Tells what several of the `rows` say in the same column: "TA session" every week, "Screening:
+/// Maps" and "Screening: Roads", or most of them with the same word first or last ("TA session with
+/// Ann").
+fn say_the_same(rows: &[&LooseRow]) -> impl Fn(&(usize, String)) -> bool {
+    let words = |(column, said): &(usize, String)| {
+        let column = *column;
+        let words: Vec<String> = said.split(' ').map(Into::into).collect();
+        let [first, last] = [words.first(), words.last()].map(|word| word.cloned());
+        let is_own = |word: &String| !wording::only_names_class(word);
+        [(0, Some(said.clone())), (1, first), (2, last)]
+            .into_iter()
+            .filter_map(move |(at, word)| {
+                let word = word.filter(|word| at == 0 || is_own(word))?;
+                Some((column, at, word))
+            })
+    };
+    let days: BTreeSet<NaiveDate> = rows.iter().map(|loose| loose.on).collect();
+    let mut on: BTreeMap<(usize, i32, String), BTreeSet<NaiveDate>> = BTreeMap::new();
+    for loose in rows {
+        for word in loose.says.iter().flat_map(|said| words(said)) {
+            on.entry(word).or_default().insert(loose.on);
+        }
+    }
+    move |said| {
+        words(said).any(|word| {
+            let same = on.get(&word).map_or(0, BTreeSet::len);
+            same >= SAME_ROWS && (word.1 == 0 || same * 2 > days.len())
+        })
+    }
+}
+
 /// Whether the words of a loose row may be about something else than a class: "Essay due",
 /// "Make-up class", "Review", "Lab 12".
 fn may_be_no_class(words: &str) -> bool {
@@ -178,6 +230,12 @@ mod tests {
 
     const HEADING: [&str; 4] = ["Week", "Date", "Topic", "Reading"];
     const EXAMS: &str = "Final exam period: December 7 to 18, 2026.";
+    /// For `rows`: a class, with a topic of its own.
+    const CLASS: &str = "a class";
+    const TOPICS: [&str; 12] = [
+        "Maps", "Roads", "Rivers", "Towns", "Mills", "Wells", "Walls", "Gates", "Squares", "Ports",
+        "Parks", "Soils",
+    ];
 
     /// Twelve weeks from September 8 on (the last one begins on November 24), each with the row
     /// of its number and, where `second` gives its words, one of two days later.
@@ -190,8 +248,13 @@ mod tests {
             };
             let reading = format!("Ch. {week}");
             rows.push(cells(week.to_string(), on, format!("Clay {week}"), reading));
-            let second = second(week)
-                .map(|topic| cells(String::new(), add_days(on, 2), topic.into(), String::new()));
+            let second = second(week).map(|topic| {
+                let topic = match topic {
+                    CLASS => TOPICS[week as usize - 1],
+                    topic => topic,
+                };
+                cells(String::new(), add_days(on, 2), topic.into(), String::new())
+            });
             rows.extend(second);
         }
         rows
@@ -254,14 +317,13 @@ mod tests {
 
     #[test]
     fn the_last_second_class_is_the_last_class_where_most_weeks_have_one() {
-        let of =
-            |last: &'static str| rows(move |week| Some(if week == 12 { last } else { "Kilns" }));
-        assert_ends("every week", &of("Kilns"), ["09-08", "11-26"]);
+        let of = |last: &'static str| rows(move |week| Some(if week == 12 { last } else { CLASS }));
+        assert_ends("every week", &of(CLASS), ["09-08", "11-26"]);
         assert_ends("no week", &rows(|_| None), ["09-08", "11-24"]);
-        let but_one = rows(|week| (week < 12).then_some("Kilns"));
+        let but_one = rows(|week| (week < 12).then_some(CLASS));
         assert_ends("every week but the last", &but_one, ["09-08", "11-24"]);
         let more = |last: u32| {
-            let mut rows = rows(move |week| (week <= last).then_some("Kilns"));
+            let mut rows = rows(move |week| (week <= last).then_some(CLASS));
             let third = ["", "November 27", "Harbours", ""].map(String::from);
             rows.push(third);
             rows
@@ -273,9 +335,9 @@ mod tests {
             let on = format!("{}, 2026", row[1]);
             let on = NaiveDate::parse_from_str(&on, "%B %d, %Y").unwrap();
             let on = add_days(on, 1).format("%B %-d").to_string();
-            [String::new(), on, "Harbours".into(), String::new()]
+            [String::new(), on, format!("{} II", row[2]), String::new()]
         };
-        let three = rows(|_| Some("Kilns"))
+        let three = rows(|_| Some(CLASS))
             .chunks(2)
             .flat_map(|week| [&week[0], &week[1], &friday(&week[1])].map(Clone::clone))
             .collect::<Vec<_>>();
@@ -289,9 +351,9 @@ mod tests {
             assert_ends(topic, &unsure, ["09-08", "11-27 or 11-24 or 11-26"]);
         }
         // Only the last week, or some.
-        let last_only = rows(|week| (week == 12).then_some("Kilns"));
+        let last_only = rows(|week| (week == 12).then_some(CLASS));
         assert_ends("the last week", &last_only, ["09-08", "11-26 or 11-24"]);
-        let some = rows(|week| [3, 7, 12].contains(&week).then_some("Kilns"));
+        let some = rows(|week| [3, 7, 12].contains(&week).then_some(CLASS));
         assert_ends("some weeks", &some, ["09-08", "11-26 or 11-24"]);
         // It may be something else than a class.
         for words in [
@@ -326,7 +388,7 @@ mod tests {
     fn a_row_without_a_number_beside_the_schedule_may_be_its_first_or_last_class() {
         let cells = |cells: [&str; 4]| cells.map(String::from);
         let once = || rows(|_| None);
-        let every = || rows(|_| Some("Kilns"));
+        let every = || rows(|_| Some(CLASS));
         let above = |rows: Vec<[String; 4]>, on: &str, topic: &str| {
             let row = cells(["", on, topic, ""]);
             [vec![row], rows].concat()
@@ -370,7 +432,7 @@ mod tests {
             rows
         };
         assert_ends("every week", &off(every()), ["09-10", "11-26"]);
-        let only = rows(|week| (week == 1).then_some("Kilns"));
+        let only = rows(|week| (week == 1).then_some(CLASS));
         assert_ends("the first week", &off(only), ["09-10 or 09-15", "11-24"]);
     }
 
@@ -427,7 +489,7 @@ mod tests {
     #[test]
     fn the_second_row_may_open_a_unit() {
         let table = |last: &str| {
-            let mut rows = rows(|week| Some(if week == 12 { "LAST" } else { "Kilns" }));
+            let mut rows = rows(|week| Some(if week == 12 { "LAST" } else { CLASS }));
             for (at, row) in rows.iter_mut().enumerate() {
                 let unit = match at {
                     0 => "Unit 1",
@@ -440,7 +502,7 @@ mod tests {
             tables(&["Unit", "Week", "Date", "Topic"], &rows)
         };
         for (last, expected) in [
-            ("Kilns", "11-26"),
+            (CLASS, "11-26"),
             ("Presentations due", "11-26 or 11-24"),
             ("Review", "11-26 or 11-24"),
         ] {
@@ -460,8 +522,8 @@ mod tests {
     /// The week's name may stand in its cell and not in the heading.
     #[test]
     fn the_weeks_can_be_named_in_their_cells() {
-        for (last, sure) in [("Kilns", "11-26"), ("Review", "11-26 or 11-24")] {
-            let mut rows = rows(|week| Some(if week == 12 { last } else { "Kilns" }));
+        for (last, sure) in [(CLASS, "11-26"), ("Review", "11-26 or 11-24")] {
+            let mut rows = rows(|week| Some(if week == 12 { last } else { CLASS }));
             for row in rows.iter_mut().filter(|row| !row[0].is_empty()) {
                 row[0] = format!("Week {}", row[0]);
             }
@@ -486,10 +548,137 @@ mod tests {
         }
     }
 
+    /// The last column has no heading, so the file's first line ends before it.
+    #[test]
+    fn a_column_without_a_heading_is_no_indentation() {
+        let table = |heading: &str, second: fn(u32) -> Option<&'static str>, date: &str| {
+            let rows = rows(second).into_iter().map(|row| {
+                let [week, on, topic, _] = row;
+                format!("{week}\t{}\t{topic}", date.replace("{on}", &on))
+            });
+            let rows = rows.collect::<Vec<_>>().join("\n");
+            format!("DEMO101 Clay\n\n{EXAMS}\n\n{heading}\n{rows}")
+        };
+        for date in ["{on}", "{on}, 2026"] {
+            let text = table("Week\tDate", |_| Some(CLASS), date);
+            assert_eq!(ends(&text), ["09-08", "11-26"], "{text}");
+            let text = table("Week\tDate", |_| Some("TA session"), date);
+            assert_eq!(ends(&text), ["09-08", "11-26 or 11-24"], "{text}");
+            // With an empty column before the date.
+            let text = table("Week\tUnit\tDate", |_| Some(CLASS), &format!("\t{date}"));
+            assert_eq!(ends(&text), ["09-08", "11-26"], "{text}");
+            // One that is indented.
+            let text = table("Week\tDate\tTopic", |_| Some(CLASS), date);
+            let indented = text.replace('\n', "\n\t").replace("\n\tWeek", "\nWeek");
+            assert_eq!(ends(&indented), ["09-08", "11-26"], "{indented}");
+        }
+    }
+
+    /// What the second rows say every week is something beside the class.
+    #[test]
+    fn the_same_words_every_week_may_be_no_class() {
+        let of = |second: &dyn Fn(usize) -> String| {
+            let mut rows = rows(|_| Some(CLASS));
+            for (week, row) in rows.iter_mut().skip(1).step_by(2).enumerate() {
+                row[2] = second(week);
+            }
+            rows
+        };
+        let twice = |rows: &[[String; 4]]| {
+            let mut rows = rows.to_vec();
+            for at in (1..rows.len()).step_by(2) {
+                rows[at][0] = rows[at - 1][0].clone();
+            }
+            rows
+        };
+        let both = ["09-08", "11-26 or 11-24"];
+        for (words, expected) in [
+            ("TA session", both),
+            ("TA session with {name}", both),
+            ("Slides posted", both),
+            ("Reading response {week}", both),
+            ("Reading response #{week}, {topic}", both),
+            ("Screening: {topic}", both),
+            ("Screening \u{2013} {topic}", both),
+            ("{topic} screening", both),
+            ("Check-in (week {week})", both),
+            ("习题课", both),
+            ("第{week}次习题课", both),
+            ("讨论课：{topic}", both),
+            ("{topic}", ["09-08", "11-26"]),
+            ("{topic} II", ["09-08", "11-26"]),
+            ("{topic}, continued", ["09-08", "11-26"]),
+            ("{topic} (cont.)", ["09-08", "11-26"]),
+            ("{topic} lecture", ["09-08", "11-26"]),
+            ("Lecture", ["09-08", "11-26"]),
+            ("Lecture on {topic}", ["09-08", "11-26"]),
+            ("Class {week}", ["09-08", "11-26"]),
+            ("Seminar {week}", ["09-08", "11-26"]),
+            ("Seminar: {topic}", ["09-08", "11-26"]),
+            ("Part {week}: {topic}", ["09-08", "11-26"]),
+            ("continued", ["09-08", "11-26"]),
+            ("", ["09-08", "11-26"]),
+        ] {
+            let rows = of(&|week| {
+                let words = words.replace("{topic}", TOPICS[week]);
+                let words = words.replace("{name}", ["Ann", "Ben", "Carl"][week % 3]);
+                words.replace("{week}", &(week + 1).to_string())
+            });
+            assert_ends(words, &rows, expected);
+            // The same with the week's number in both rows.
+            assert_ends(words, &twice(&rows), expected);
+        }
+
+        // Two of them are no habit, three are; and what the week's first row says too is the class.
+        let last = |count: usize, words: &'static str| {
+            of(&move |week| match week + count >= 12 {
+                true => words.into(),
+                false => TOPICS[week].into(),
+            })
+        };
+        assert_ends("two", &last(2, "Presentations"), ["09-08", "11-26"]);
+        assert_ends("three", &last(3, "Presentations"), both);
+        let mut same = last(3, "Presentations");
+        for week in 9..12 {
+            same[2 * week][2] = "Presentations".into();
+        }
+        assert_ends("as the first row", &same, ["09-08", "11-26"]);
+        // Where only one week has something else than that, it isn't what the others have.
+        let but_last = of(&|week| ["TA session", "Soils II"][usize::from(week == 11)].into());
+        assert_ends("another row", &but_last, both);
+    }
+
+    /// The other days of the week are classes.
+    #[test]
+    fn only_one_of_the_weeks_rows_is_the_same() {
+        let mut three = Vec::new();
+        for pair in rows(|_| Some(CLASS)).chunks(2) {
+            three.extend(pair.to_vec());
+            let mut more = pair[1].clone();
+            let week = i64::try_from(three.len() / 3).unwrap();
+            let on = add_days(day("2026-09-12"), 7 * week);
+            more[1] = on.format("%B %-d").to_string();
+            more[2] = "TA session".into();
+            three.push(more);
+        }
+        assert_ends("at the end", &three, ["09-08", "11-28 or 11-26"]);
+        // Before the week's second class, and on the day of one.
+        let mut between = three.clone();
+        for week in between.chunks_mut(3) {
+            (week[1][2], week[2][2]) = (week[2][2].clone(), week[1][2].clone());
+        }
+        assert_ends("between", &between, ["09-08", "11-28"]);
+        let mut same_day = between;
+        for week in same_day.chunks_mut(3) {
+            week[1][1] = week[0][1].clone();
+        }
+        assert_ends("on the first day", &same_day, ["09-08", "11-28"]);
+    }
+
     /// Only a row with a class is one to choose. Its day may follow from the other rows.
     #[test]
     fn a_numbered_row_without_a_class_is_no_choice() {
-        let mut rows = rows(|week| Some(if week == 12 { "Review" } else { "Kilns" }));
+        let mut rows = rows(|week| Some(if week == 12 { "Review" } else { CLASS }));
         rows[22][2] = "No class".into();
         assert_ends("no class", &rows, ["09-08", "11-26 or 11-19"]);
         rows.remove(21);
@@ -551,7 +740,7 @@ mod tests {
 
     #[test]
     fn a_stated_day_settles_the_second_class_unless_the_table_goes_on_after_it() {
-        let last_only = rows(|week| (week == 12).then_some("Kilns"));
+        let last_only = rows(|week| (week == 12).then_some(CLASS));
         for text in tables(&HEADING, &last_only) {
             for (said, last) in [("November 26", "11-26"), ("November 24", "11-24 or 11-26")] {
                 let text = format!("Last class: {said}, 2026.\n\n{text}");
