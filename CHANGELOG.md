@@ -3,9 +3,9 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
-## [Unreleased]
+## [0.3.0-alpha.2] — 2026-12-20
 
-On the main branch for the next pre-release; in no release yet.
+The second pre-release of v0.3.
 
 ### Added
 - Removing a course (*Remove from PageLamp…* on the course's *Settings* tab, or `pagelamp course
@@ -199,11 +199,15 @@ On the main branch for the next pre-release; in no release yet.
   v0.3.0-alpha.1 a hidden course left its course list, search and deadlines, but not the study plan
   your AI app had saved: it went on getting the titles and descriptions of the course's tasks. They
   are left out now, also when the plan names the course by its code or name; the same goes for a
-  removed course. (PageLamp can't tell for a task that names no course.) The app still shows you a
+  removed course. (PageLamp can't tell for a task that names no course, or names it in a way
+  PageLamp doesn't recognise, such as only a part of a long name.) The app still shows you a
   hidden course's tasks, and when your AI app saves a new version of the plan, the tasks it can't
   see stay in it, from the new plan's first day on. When you remove a source, the tasks of its
   hidden and removed courses go too. A task that could be for a hidden or removed course or for one
-  you can see isn't given to your AI app either, but the app shows it and never deletes it.
+  you can see isn't given to your AI app either, but the app shows it and never deletes it. In rare
+  cases a task for a course you can see is taken for one of a removed course with nearly the same
+  code or name, and is hidden and deleted with it. Tasks that have PageLamp's own id for the course
+  aren't affected.
 - **Removing a source also clears its text out of the database file.** In v0.1.0 and
   v0.3.0-alpha.1 neither PageLamp nor your AI app could read it any more, but the text of its
   materials, the names of its courses and the name of your Canvas account could stay in
