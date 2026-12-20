@@ -389,6 +389,7 @@ export type ChangeCode =
   | "exams_removed"
   | "final_exam_moved"
   | "final_exam_removed"
+  | "final_exam_added"
   | "week_today_changes"
   | "phase_changes";
 /**
@@ -1703,7 +1704,8 @@ export interface CalendarProposal {
   ai_label?: AiLabel | null;
   calendar: CourseCalendar;
   /**
-   * What accepting would change compared with the calendar in force.
+   * What accepting would change compared with the calendar in force. (Nothing about the final
+   * exam while it asks which day that is: `asks_final_exam`.)
    */
   changes: CalendarChange[];
   /**
@@ -1731,6 +1733,11 @@ export interface CalendarProposal {
    * Many claims dropped, the week table dropped, or the stated term from another year.
    */
   low_quality: boolean;
+  /**
+   * The words of the announcements that say there is no final exam, where the course had a day
+   * for one: accepted, the calendar has none.
+   */
+  no_final_exam?: DateEvidence[];
   /**
    * What the materials don't show (§7.6): no question, but reason to compare the dates with
    * the outline. Accepted as it is, the calendar counts weeks at Medium.
@@ -2168,6 +2175,11 @@ export interface AcceptedCalendar {
 export interface CourseDatesInput {
   breaks: BreakInput[];
   exams_end?: string | null;
+  /**
+   * The day of the final exam. `None` says nothing about it: the one in force, or of the
+   * proposal that is accepted, stays.
+   */
+  final_exam_on?: string | null;
   first_class?: string | null;
   /**
    * The number of the first week of classes: 0 for a schedule that starts with "Week 0";
@@ -2177,6 +2189,10 @@ export interface CourseDatesInput {
    */
   first_week_number?: number | null;
   last_class?: string | null;
+  /**
+   * There is no final exam: the day in force goes.
+   */
+  no_final_exam?: boolean;
   /**
    * The second half of a full-year course.
    */
@@ -2605,6 +2621,10 @@ export interface TermResolution {
    */
   copied_calendar?: boolean;
   exams_end?: string | null;
+  /**
+   * The day of the final exam in the calendar in force. The dates form prefills it.
+   */
+  final_exam_on?: string | null;
   not_used: RejectedDates[];
   /**
    * Bounds the course lies within: the LMS term (plausible or not) ∪ the session window.
@@ -4025,6 +4045,10 @@ export interface TermResolution1 {
    */
   copied_calendar?: boolean;
   exams_end?: string | null;
+  /**
+   * The day of the final exam in the calendar in force. The dates form prefills it.
+   */
+  final_exam_on?: string | null;
   not_used: RejectedDates[];
   /**
    * Bounds the course lies within: the LMS term (plausible or not) ∪ the session window.

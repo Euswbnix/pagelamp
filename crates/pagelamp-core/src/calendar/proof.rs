@@ -34,7 +34,7 @@ use super::numbering::{Numbering, Table};
 use super::validate::{
     DateEvidence, SourceMaterial, ValidWeek, evidence, rows_monday, stated_term_start,
 };
-use super::{forms, scan, wording};
+use super::{exam_days, forms, scan, wording};
 use crate::calendar::extraction::WeekKind;
 use crate::dates::parse::{
     DateMention, NumericOrder, PartialDate, Placement, dates_in, normalise, numeric_order,
@@ -281,11 +281,17 @@ pub struct Facts {
     pub other_years: Vec<DateEvidence>,
     /// The weeks are counted from 1 again in the second half.
     pub restarts: bool,
-    /// The materials that say the course has no final exam.
-    pub no_final_exam: Vec<String>,
+    /// The words that say the course has no final exam.
+    pub no_final_exam: Vec<DateEvidence>,
 }
 
 impl Facts {
+    /// Whether the material says that the course has no final exam.
+    fn says_no_final_exam(&self, material_id: &str) -> bool {
+        let mut said = self.no_final_exam.iter();
+        said.any(|words| words.material_id == material_id)
+    }
+
     /// The weekdays on which a row may be a class.
     fn perhaps_weekdays(&self) -> Vec<Weekday> {
         [&self.weekdays[..], &self.bare_weekdays].concat()
@@ -318,9 +324,6 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         let text = parts.join("\n");
         let order = numeric_order(&text);
         let weekdays = forms::class_weekdays(&text);
-        if forms::says_no_final_exam(&text) {
-            facts.no_final_exam.push(source.material_id.clone());
-        }
         let heads_weeks = |line: &str| {
             let headings = wording::headings(line);
             headings.is_some_and(|headings| heads_schedule(&headings))
@@ -337,6 +340,8 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
                 first_class,
                 heads_weeks,
             };
+            let no_exam = forms::no_final_exam(text).map(|words| place.quote(words));
+            facts.no_final_exam.extend(no_exam);
             days.extend(place.read(text, &mut own));
         }
         // The rows' dates stand for their weeks: "Last class" in one gives no day.
@@ -770,7 +775,12 @@ impl Place<'_> {
         let own = row.map(|row| if row.own { &row.dates[..] } else { &[] });
         let days =
             |dates: &[DateMention]| dates.iter().filter_map(|date| self.span(date)).collect();
-        let Some(said) = forms::days_off(text, dates, own) else {
+        // ("The final exam on December 14 is cancelled" says of no day that it has no class.)
+        let mut words = text.to_string();
+        if let Some(exam) = exam_days::cancelled_in(text) {
+            words.replace_range(exam.clone(), &" ".repeat(exam.len()));
+        }
+        let Some(said) = forms::days_off(&words, dates, own) else {
             return;
         };
         let whole_week = said.named.whole_week;
@@ -915,7 +925,7 @@ impl Claimed<'_> {
             && (!says(evidence, |text| forms::names_final_exam(text, Some(date)))
                 || evidence
                     .iter()
-                    .any(|e| self.facts.no_final_exam.contains(&e.material_id)))
+                    .any(|e| self.facts.says_no_final_exam(&e.material_id)))
         {
             let what = NotShown::new(NotShownCode::FinalExam, 0);
             out.push(what.on(date).with(evidence.to_vec()));
@@ -2010,6 +2020,13 @@ mod tests {
         // So does one that isn't plainly an exam's.
         let paper = "Take-home final exam: due December 15\nThere is no final exam.";
         assert_eq!(final_exam(paper), (None, vec![]));
+        // The day on which it is cancelled has no class off.
+        for off in [
+            "There is no class on October 13, and the final exam on December 15 is cancelled.",
+            "The final exam on November 10 is cancelled, not the lecture.",
+        ] {
+            assert_eq!(final_exam(off), (None, vec![]), "{off}");
+        }
     }
 
     /// Lists of important dates with the day on the line before its event, and after it.

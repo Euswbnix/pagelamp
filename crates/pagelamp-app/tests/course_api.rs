@@ -620,6 +620,8 @@ fn dates_form(first: &str, last: &str, exams_end: Option<&str>) -> pagelamp_app:
         first_week_number: None,
         last_class: Some(date(last)),
         exams_end: exams_end.map(date),
+        final_exam_on: None,
+        no_final_exam: false,
         breaks: vec![],
         second_segment: None,
     }
@@ -812,6 +814,8 @@ fn a_calendar_is_copied_whole() {
     let with_break = |numbered| pagelamp_app::CourseDatesInput {
         breaks: vec![reading_week(numbered)],
         exams_end: Some(date("2026-12-22")),
+        final_exam_on: None,
+        no_final_exam: false,
         ..plain()
     };
     let open_ended = pagelamp_app::CourseDatesInput {

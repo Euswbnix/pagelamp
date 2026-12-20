@@ -53,6 +53,7 @@ import {
   defaultKeepUntil,
   ev,
   isoOf,
+  orFinalExam,
   withCourseDates,
   withoutStudentDates,
   withStudentDates,
@@ -1564,6 +1565,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         courseProposals.saveOwn(c, null);
         return courseProposals.api.courseCalendar(courseId);
       }
+      dates = orFinalExam(dates, c.timeline.term.final_exam_on);
       const problem = datesProblem(dates);
       if (problem) throw new ApiError("invalid", problem);
       copiedFrom.delete(courseId);

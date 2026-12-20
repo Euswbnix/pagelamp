@@ -29,6 +29,7 @@ import {
 import { addDays } from "@/features/courses/lib/plan";
 import { TechnicalDetails } from "@/features/sources/TechnicalDetails";
 import { breaksClash } from "@/lib/calendarInput";
+import { formatIsoDate } from "@/lib/format";
 import { firstWeekMonday, weeksBetween } from "@/lib/isoDate";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { SameSessionCourses, useApplyToSession, useSameSession } from "./SameSessionCourses";
@@ -50,6 +51,7 @@ interface DatesState {
   firstWeek: number;
   last: string;
   examsEnd: string;
+  finalExam: string;
   breaks: BreakRow[];
   hasSecond: boolean;
   secondFirst: string;
@@ -84,6 +86,7 @@ function initialState(term: TermResolution): DatesState {
     firstWeek: first?.first_week_number ?? 1,
     last: first?.last_class ?? "",
     examsEnd: term.exams_end ?? "",
+    finalExam: term.final_exam_on ?? "",
     breaks,
     hasSecond: !!second,
     secondFirst: second?.first_class ?? "",
@@ -183,6 +186,7 @@ type Missing =
   | "needsFirstLast"
   | "needsSecondFirst"
   | "needsLast"
+  | "needsFinalExam"
   | "needsBreakDates";
 
 /** The first date that is missing for the others to be saved, or null. */
@@ -212,20 +216,29 @@ function inOrder(s: DatesState): boolean {
   ].filter(Boolean);
   const chainOk = chain.every((d, i) => i === 0 || (chain[i - 1] ?? d) <= d);
   const secondOk = !s.hasSecond || !s.last || !s.secondFirst || s.secondFirst > s.last;
-  return chainOk && secondOk && s.breaks.every((b) => b.start <= b.end);
+  const examOk = !s.finalExam || s.finalExam >= s.first;
+  return chainOk && secondOk && examOk && s.breaks.every((b) => b.start <= b.end);
 }
 
 function breaksOverlap({ breaks }: DatesState): boolean {
   return breaks.some((one, i) => breaks.slice(i + 1).some((other) => breaksClash(one, other)));
 }
 
-/** `initial`: what the form was filled with, for the numbering the student left as it was. */
-function toInput(s: DatesState, initial: DatesState): CourseDatesInput {
+/**
+ * `initial`: what the form was filled with, for the numbering the student left as it was. A final
+ * exam left as it was is no answer either to a proposal that adds one or takes it away: the dates
+ * then say nothing about it, and the day in force stays. (`accepts`: they are a proposal's own
+ * dates, which say all that it has.)
+ */
+function toInput(s: DatesState, initial: DatesState, accepts = false): CourseDatesInput {
+  const saysExam = accepts || s.finalExam !== initial.finalExam;
   return {
     first_class: s.first || null,
     first_week_number: firstWeekNumber(s, initial),
     last_class: s.last || null,
     exams_end: s.examsEnd || null,
+    final_exam_on: (saysExam && s.finalExam) || null,
+    no_final_exam: saysExam && !s.finalExam,
     breaks: s.breaks.map((b) => ({
       kind: b.kind,
       start: b.start,
@@ -271,6 +284,8 @@ export function CourseDatesForm({
    */
   edit?: {
     term: TermResolution;
+    /** The days that the materials give for the final exam, while the student hasn't chosen one. */
+    examDays: string[];
     /** The student's answers changed the first part: the second one's weeks are counted again. */
     recountSecond?: boolean;
     title: string;
@@ -280,7 +295,7 @@ export function CourseDatesForm({
     onCancel: () => void;
   };
 }) {
-  const { t } = useTranslation("calendar");
+  const { t, i18n } = useTranslation("calendar");
   const { t: tc } = useTranslation();
   const errorText = useApiErrorText();
   const ids = {
@@ -290,6 +305,8 @@ export function CourseDatesForm({
     last: useId(),
     exams: useId(),
     examsHint: useId(),
+    finalExam: useId(),
+    finalExamHint: useId(),
     breaks: useId(),
     second: useId(),
     secondFirst: useId(),
@@ -322,6 +339,9 @@ export function CourseDatesForm({
   const session = useSameSession(course.id, { ownCalendar: false });
   const applyToSession = useApplyToSession(course.id, { changedInApp: true });
 
+  // Which day of several the final exam is on, only the student knows.
+  const examDays = edit?.examDays ?? [];
+  const asksExam = examDays.length > 0;
   const filled = initialState(term);
   const initial = edit?.recountSecond ? { ...filled, secondWeek: null } : filled;
   const initialDates = datesOf(initial);
@@ -436,7 +456,9 @@ export function CourseDatesForm({
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!canSave || pending) return;
-    const missing = savesDates ? missingDate(state) : null;
+    const missing = savesDates
+      ? (missingDate(state) ?? (asksExam && !state.finalExam ? "needsFinalExam" : null))
+      : null;
     if (missing) {
       setProblem(missing);
       document.getElementById(missingField[missing] ?? "")?.focus();
@@ -452,7 +474,7 @@ export function CourseDatesForm({
       return;
     }
     if (applying) void saveAndApply();
-    else void save(toInput(state, initial), edit ? edit.savedMessage : t("form.saved"));
+    else void save(toInput(state, initial, !!edit), edit ? edit.savedMessage : t("form.saved"));
   }
 
   // A missing date is said on its own field; anything else can be any date's.
@@ -462,6 +484,7 @@ export function CourseDatesForm({
     needsFirstLast: ids.last,
     needsSecondFirst: ids.secondFirst,
     needsLast: state.hasSecond ? ids.secondLast : ids.last,
+    needsFinalExam: ids.finalExam,
     needsBreakDates: half ? breakId(half.key, half.start ? "end" : "start") : null,
   };
   const missingId =
@@ -546,6 +569,22 @@ export function CourseDatesForm({
             hint: ids.examsHint,
           })}
           <FieldDescription id={ids.examsHint}>{t("form2.examsHint")}</FieldDescription>
+        </Field>
+        <Field data-invalid={isInvalid(ids.finalExam)}>
+          <FieldLabel htmlFor={ids.finalExam}>
+            {t(asksExam ? "form2.finalExamAsked" : "form2.finalExam")}
+          </FieldLabel>
+          {dateInput(ids.finalExam, state.finalExam, (finalExam) => update({ finalExam }), {
+            min: state.first,
+            hint: asksExam ? ids.finalExamHint : undefined,
+          })}
+          {asksExam ? (
+            <FieldDescription id={ids.finalExamHint}>
+              {t("form2.finalExamHint", {
+                days: examDays.map((on) => formatIsoDate(on, i18n.language)).join(", "),
+              })}
+            </FieldDescription>
+          ) : null}
         </Field>
       </div>
 

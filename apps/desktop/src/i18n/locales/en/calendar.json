@@ -209,6 +209,9 @@
     "description": "Set when classes run, the breaks and the end of exams. Your dates come before everything else.",
     "exams": "End of exams (optional)",
     "examsHint": "Without it, the three weeks after the last day of classes count as the exam period.",
+    "finalExam": "Final exam (optional)",
+    "finalExamAsked": "Final exam",
+    "finalExamHint": "The materials give {{days}}. Set the right one.",
     "breaks": "Breaks",
     "breaksHint": "Reading weeks and holidays. A break with its own week number is counted in the week numbers.",
     "noBreaks": "No breaks added.",
@@ -234,10 +237,11 @@
     "needsFirstLast": "Set the last day of classes of the first part: the second part comes after it.",
     "needsSecondFirst": "Set the first day of the second part, or untick the second part.",
     "needsLast": "Set the last day of classes too: the end of exams comes after it.",
+    "needsFinalExam": "Set the day of the final exam: the materials give more than one.",
     "needsBreakDates": "Set the first and last day of this break (the same day for a one-day break), or remove it.",
     "invalid": "These dates are out of order. Each date must come after the one before it, and no break can end before it starts.",
     "breaksOverlap": "Two of these breaks share a day. Change one of them, or make them one break.",
-    "refused": "These dates can't be saved as they are. A course lasts at most 36 weeks. Every break lies inside it and lasts at most 5 weeks, and at most 4 breaks have 3 or more weekdays. The end of exams comes at most 12 weeks after the last day of classes."
+    "refused": "These dates can't be saved as they are. A course lasts at most 36 weeks. Every break lies inside it and lasts at most 5 weeks, and at most 4 breaks have 3 or more weekdays. The end of exams and the final exam come at most 12 weeks after the last day of classes."
   },
   "groups": {
     "current": "Current",

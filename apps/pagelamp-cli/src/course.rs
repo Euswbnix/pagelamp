@@ -6,8 +6,8 @@
 use chrono::NaiveDate;
 use pagelamp_app::ai::GenEvent;
 use pagelamp_app::{
-    App, CourseCalendarView, PurgeReport, ReadCalendarOptions, RemovalPreviewItem, RemoveOptions,
-    RestoreFailure, TombstoneState,
+    App, CourseCalendarView, CourseDatesInput, PurgeReport, ReadCalendarOptions,
+    RemovalPreviewItem, RemoveOptions, RestoreFailure, TombstoneState,
 };
 use pagelamp_core::ai::{BlockReason, MaterialSharing};
 use pagelamp_core::brand::CLI_NAME;
@@ -449,12 +449,30 @@ pub enum CalendarAction {
     Accept {
         id: i64,
         yes: bool,
+        final_exam: Option<ExamDay>,
     },
     Dismiss(i64),
     Confirm,
 }
 
-/// `pagelamp course calendar <course> [--scan|--read|--accept N [--yes]|--dismiss N|--confirm]`
+/// The student's answer to when the final exam is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExamDay {
+    On(NaiveDate),
+    NoExam,
+}
+
+/// `--final-exam`: a day, or "none".
+pub fn exam_day(text: &str) -> Result<ExamDay, String> {
+    if text.eq_ignore_ascii_case("none") {
+        return Ok(ExamDay::NoExam);
+    }
+    let day = text.parse().map(ExamDay::On);
+    day.map_err(|_| "expected a day like 2026-12-15, or \"none\"".to_string())
+}
+
+/// `pagelamp course calendar <course> [--scan|--read|--accept N [--yes] [--final-exam DAY]
+/// |--dismiss N|--confirm]`
 pub async fn calendar(
     app: &App,
     course: &str,
@@ -514,20 +532,40 @@ pub async fn calendar(
                 println!("Proposal #{} read by AI.", proposal.id);
             }
         }
-        CalendarAction::Accept { id, yes } => {
+        CalendarAction::Accept {
+            id,
+            yes,
+            final_exam,
+        } => {
             let proposal = waiting_proposal(app, course, id)?;
-            if !proposal.passing && !yes {
+            let asks_exam = proposal.asks_final_exam();
+            if (!proposal.passing && !yes) || (asks_exam && final_exam.is_none()) {
                 if !json {
                     print_proposal(&proposal);
                 }
+                let exam = match asks_exam {
+                    true => " --final-exam <YYYY-MM-DD or none>",
+                    false => "",
+                };
                 let command = format!(
                     "The outline doesn't show all of proposal #{id}. Compare its dates with the \
                      outline; if they match: `{CLI_NAME} course calendar <course> --accept {id} \
-                     --yes`"
+                     --yes{exam}`"
                 );
                 anyhow::bail!(crate::text::for_course(&command, course));
             }
-            app.accept_calendar_proposal(id, None)?;
+            let edits = final_exam.map(|answer| {
+                let day = match answer {
+                    ExamDay::On(day) => Some(day),
+                    ExamDay::NoExam => None,
+                };
+                CourseDatesInput {
+                    final_exam_on: day,
+                    no_final_exam: day.is_none(),
+                    ..CourseDatesInput::from(&proposal.calendar)
+                }
+            });
+            app.accept_calendar_proposal(id, edits)?;
         }
         CalendarAction::Dismiss(id) => {
             waiting_proposal(app, course, id)?;
@@ -713,6 +751,10 @@ fn print_proposal(proposal: &CalendarProposal) {
         println!("  {:<11} {}", "not shown", not_shown(what));
         print_quotes(&what.evidence);
     }
+    if !proposal.no_final_exam.is_empty() {
+        println!("  {:<11} none, an announcement says", "final exam");
+        print_quotes(&proposal.no_final_exam);
+    }
     if !proposal.lost_quotes_in.is_empty() {
         println!(
             "  {:<11} some of these words can't be found in {} any more",
@@ -762,6 +804,9 @@ fn print_course_calendar(calendar: &CourseCalendar, indent: &str) {
     }
     if let Some(exams) = calendar.exam_period {
         println!("{indent}Exams {} – {}", exams.start, exams.end);
+    }
+    if let Some(exam) = calendar.final_exam_on {
+        println!("{indent}Final exam {}", day(exam));
     }
 }
 

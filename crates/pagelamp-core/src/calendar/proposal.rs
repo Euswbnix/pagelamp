@@ -10,9 +10,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::CourseCalendar;
-use super::assemble::{Assembled, CalendarChange, CalendarConflict, ProposedDate};
+use super::assemble::{Assembled, CalendarChange, CalendarConflict, DateKind, ProposedDate};
 use super::proof::NotShown;
-use super::validate::DropCount;
+use super::validate::{DateEvidence, DropCount};
 use crate::ai_gate::ManifestEntry;
 use crate::model::Timestamp;
 use crate::term::{AiLabel, CalendarOrigin, CoursePhase};
@@ -32,6 +32,10 @@ pub struct CalendarProposal {
     /// the outline. Accepted as it is, the calendar counts weeks at Medium.
     #[serde(default)]
     pub not_shown: Vec<NotShown>,
+    /// The words of the announcements that say there is no final exam, where the course had a day
+    /// for one: accepted, the calendar has none.
+    #[serde(default)]
+    pub no_final_exam: Vec<DateEvidence>,
     /// What the checks dropped, by reason.
     pub dropped: Vec<DropCount>,
     /// Many claims dropped, the week table dropped, or the stated term from another year.
@@ -50,9 +54,24 @@ pub struct CalendarProposal {
     /// Today's week once accepted.
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: CoursePhase,
-    /// What accepting would change compared with the calendar in force.
+    /// What accepting would change compared with the calendar in force. (Nothing about the final
+    /// exam while it asks which day that is: `asks_final_exam`.)
     pub changes: Vec<CalendarChange>,
     pub created_at: Timestamp,
+}
+
+impl CalendarProposal {
+    /// See `asks_final_exam`.
+    pub fn asks_final_exam(&self) -> bool {
+        asks_final_exam(&self.dates)
+    }
+}
+
+/// Whether a proposal with these dates asks which day the final exam is on: the materials give
+/// several, so it can only be accepted with the answer.
+pub fn asks_final_exam(dates: &[ProposedDate]) -> bool {
+    let mut exams = dates.iter().filter(|date| date.kind == DateKind::FinalExam);
+    exams.any(|exam| !exam.alternatives.is_empty())
 }
 
 /// The calendar in force for a course, with where its dates came from.
@@ -108,6 +127,7 @@ impl NewProposal {
             dates: assembled.dates,
             conflicts: assembled.conflicts,
             not_shown: assembled.not_shown,
+            no_final_exam: assembled.no_final_exam,
             dropped: assembled.dropped,
             low_quality: assembled.low_quality,
             passing: assembled.passing,
