@@ -16,7 +16,7 @@ use super::proof::WeekMark;
 use super::validate::{MIN_RUN_WEEKS, ValidWeek};
 use super::wording;
 use crate::dates::parse::{NumericOrder, dates_in};
-use crate::dates::{add_days, days_between};
+use crate::dates::{add_days, days_between, monday_of};
 
 /// A list with fewer weeks is no schedule, unless there is nothing else.
 const MIN_WEEKS: usize = 4;
@@ -259,6 +259,13 @@ impl<'a> List<'a> {
             }
         }
         words.into_values().max().unwrap_or(0) * 4 >= rows.count() * 3
+    }
+
+    /// Whether `other` is rather something beside the schedule than this list, by their looks.
+    fn looks_more_like_it(&self, other: &List<'_>) -> bool {
+        let form = other.is_side_form().cmp(&self.is_side_form());
+        let words = other.has_items().cmp(&self.has_items());
+        form.then(words).is_gt() && form.is_ge() && words.is_ge()
     }
 
     /// The line above it: its title, or what stands before it.
@@ -626,7 +633,7 @@ pub(super) fn beside(rows: &[&ValidWeek], said: &Said<'_>) -> (Vec<bool>, Unclea
     };
     let is_rather = |list: &List<'_>, other: &List<'_>| {
         let said = (is_on(list), is_stated(list)).cmp(&(is_on(other), is_stated(other)));
-        said.is_gt() || said.is_eq() && other.has_items() && !list.has_items()
+        said.is_gt() || said.is_eq() && list.looks_more_like_it(other)
     };
     // About as long as another: not shorter by more than a third.
     let is_near = |list: &List<'_>, other: &List<'_>| list.weeks() * 3 >= other.weeks() * 2;
@@ -672,14 +679,20 @@ pub(super) fn beside(rows: &[&ValidWeek], said: &Said<'_>) -> (Vec<bool>, Unclea
             open.extend([part, list]);
             continue;
         }
+        let week = |day: Option<NaiveDate>| day.map(monday_of);
+        let (from, to) = (week(part.first_day()), week(part.last_day()));
+        let within = list.weeks_where(|row| {
+            let monday = own_day(row).map(monday_of);
+            monday.is_none() || (from <= monday && monday <= to)
+        });
         let are_days = !weekdays.is_empty() && is_on(list) && is_on(part) && list.has_classes();
-        if !is_other && list.weeks() >= MIN_WEEKS && (are_days || list.is_other_day_of(part)) {
+        if !is_other && within >= MIN_WEEKS && (are_days || list.is_other_day_of(part)) {
             // One list for each day of the week on which the class meets.
             schedule.push(list);
             continue;
         }
         let is_clear = is_other
-            || list.weeks() * 3 < part.weeks() * 2
+            || within * 3 < part.weeks() * 2
             || part.has_classes() && !list.has_classes()
             || is_rather(part, list);
         match is_clear {

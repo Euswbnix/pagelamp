@@ -588,7 +588,6 @@ pub(super) fn is_exams_day(text: &str, name: &Range<usize>, date: &Range<usize>)
     let after = &text[name.end..];
     let after = &after[..after.find(". ").unwrap_or(after.len())];
     between.is_some_and(|between| BETWEEN.is_match(between) && !NO_ROOM.is_match(between))
-        && !is_about_an_exam(after)
         && LABEL.is_match(&text[..date.start])
         && ENDS.is_match(after)
         && !OPEN.is_match(after)

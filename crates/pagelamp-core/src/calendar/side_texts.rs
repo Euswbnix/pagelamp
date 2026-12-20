@@ -88,6 +88,26 @@ fn a_row_in_another_form_at_an_end_is_asked_about() {
         let found = read(&format!("{EXAMS}{table}\n- Week 13 (Dec 2): {point}\n"));
         assert!(found.contains("LastClass"), "{point} {found}");
     }
+    // Something due may be one too, and an earlier class with a number shows nothing of a later one.
+    for points in [
+        "- Week 13 (Dec 2): Conclusion, final paper due\n",
+        "- Week 5 (Oct 7): Lecture 5\n- Week 13 (Dec 2): Lecture 13\n",
+    ] {
+        let found = read(&format!("{EXAMS}{table}\n{points}"));
+        assert!(found.contains("LastClass"), "{points} {found}");
+    }
+    // The schedule has its week 1, and a class before it stands in another form.
+    let lines = part("2026-09-10", 1..=13, 0);
+    for first in [
+        "Sep 8 (Week 1): Opening lecture",
+        "- Week 1 (Sep 8): Opening lecture",
+    ] {
+        let found = read(&format!("{EXAMS}{first}\n\n{lines}"));
+        assert_eq!(
+            found, "09-10..12-03 exams 12-09..12-22 FirstClass",
+            "{first}"
+        );
+    }
     // Where the text says which is the last class, a later row that may be one contradicts it.
     let said = "Last class: November 25, 2026.\n";
     let found = read(&format!(
@@ -125,6 +145,14 @@ fn each_half_of_a_year_is_compared_with_its_own_lists() {
     let same = numbered("2027-01-14", 13, "Winter topic").replace("and", "or");
     assert_eq!(found(""), []);
     assert_eq!(found(&same.replace("topic", "workshop")), []);
+    // The same days in another list are no other days, though the year began before them.
+    let twin = numbered("2027-01-13", 13, "Winter topic").replace("and", "or");
+    assert_eq!(found(&twin), []);
+    // A list of the fall says nothing of the course's last class.
+    let fall = numbered("2026-09-10", 1, "Fall topic").replace("and", "or");
+    let listed = found(&fall);
+    assert!(listed.contains(&NotShownCode::FirstClass), "{listed:?}");
+    assert!(!listed.contains(&NotShownCode::LastClass), "{listed:?}");
     let ends = [NotShownCode::FirstClass, NotShownCode::LastClass];
     // (A second list on other days doesn't fit the first one's weeks either.)
     assert!(found(&same).starts_with(&ends));
@@ -160,6 +188,49 @@ fn a_schedule_cut_into_parts_is_one() {
     }
 }
 
+/// Tables with the same columns whose numbers go on are no parts of one schedule where the days
+/// don't go on with them, or where the second one is called something else.
+#[test]
+fn a_table_whose_numbers_go_on_may_be_another_one() {
+    let lectures = part("2026-09-09", 1..=6, 1);
+    let tutorials = part("2026-09-09", 7..=13, 1);
+    let found = read(&format!("{EXAMS}{lectures}\nTutorials\n{tutorials}"));
+    assert!(found.contains("LastClass"), "{found}");
+    // One row is enough for that: the stated last class stands.
+    let said = "First class: September 9, 2026\nLast class: December 2, 2026\n";
+    let whole = part("2026-09-09", 1..=13, 1);
+    for (title, row) in [
+        ("Labs", "13 | Dec 6 | Grelbin 1"),
+        ("Labs", "13 | Dec 3 | Grelbin 1"),
+        ("Sorvexes", "13 | Dec 1 | Poster 1"),
+    ] {
+        let found = read(&format!(
+            "{said}{EXAMS}{whole}\n{title}\nWeek | Date | Topic\n{row}\n"
+        ));
+        assert_eq!(found, WEDNESDAYS, "{title} {row}");
+    }
+    // Nor is a row whose day lies before the last one.
+    let (mondays, wednesdays) = (part("2026-09-14", 1..=12, 1), part("2026-09-16", 1..=12, 1));
+    let wednesdays = wednesdays.replace("and", "or");
+    let days = mondays.lines().zip(wednesdays.lines()).skip(1);
+    let rows: String = days.map(|(one, two)| format!("{one}\n{two}\n")).collect();
+    let found = read(&format!(
+        "{EXAMS}Week | Date | Topic\n{rows}\nWeek | Date | Topic\n12 | Nov 30 | Sorvex\n"
+    ));
+    assert_eq!(found, "09-14..12-02 exams 12-09..12-22");
+}
+
+/// A single row of work after the last class may be a class on which something is due.
+#[test]
+fn work_in_a_table_of_its_own_may_be_the_last_class() {
+    let table = part("2026-09-09", 1..=12, 1);
+    let due = "Week | Date | Work\n13 | Dec 2 | Case study 1 due\n";
+    for text in [format!("{due}\n{table}"), format!("{table}\n{due}")] {
+        let found = read(&format!("{EXAMS}{text}"));
+        assert!(found.contains("LastClass"), "{text}{found}");
+    }
+}
+
 /// The class's two days in a table each; but two sections are two groups' classes.
 #[test]
 fn two_days_in_two_tables_are_one_schedule() {
@@ -174,13 +245,16 @@ fn two_days_in_two_tables_are_one_schedule() {
     ] {
         assert_eq!(read(&format!("{EXAMS}{text}")), both, "{text}");
     }
+    // Also where the text names both days.
     for names in [["Section A", "Section B"], ["Gruppe 1", "Gruppe 2"]] {
         let text = format!("{}\n{one}\n{}\n{two}", names[0], names[1]);
-        let found = read(&format!("{EXAMS}{text}"));
-        assert!(
-            found.contains("FirstClass") && found.contains("LastClass"),
-            "{text}{found}"
-        );
+        for said in ["", "Lectures: Tuesdays and Thursdays, 10:00-12:00\n"] {
+            let found = read(&format!("{said}{EXAMS}{text}"));
+            assert!(
+                found.contains("FirstClass") && found.contains("LastClass"),
+                "{said}{text}{found}"
+            );
+        }
     }
 }
 
@@ -220,6 +294,14 @@ fn what_a_list_is_called_goes_before_its_length() {
             }
         }
     }
+    // The rows may say it themselves.
+    let rows = fridays(1).replace(" | Maps", " | Tutorial: Maps");
+    let rows = rows.lines().map(|row| match row.rsplit_once(" | ") {
+        Some((start, topic)) if !topic.starts_with("T") => format!("{start} | Tutorial, {topic}\n"),
+        _ => format!("{row}\n"),
+    });
+    let rows: String = rows.collect();
+    assert_eq!(read(&format!("{EXAMS}{few}\n{rows}")), WEDNESDAYS, "{rows}");
     // Where the class itself is called so, what the text says of it goes first.
     let fridays = "09-11..12-04 exams 12-09..12-22";
     for name in ["Rehearsal", "Clinical day", "Tutorial"] {
@@ -271,7 +353,11 @@ fn names_of_classes_and_of_deadlines_tell_the_lists_apart() {
             "{rows}"
         );
     }
+    // So is a weekday no name of a thing.
     let points = part("2026-09-09", 1..=13, 2);
+    let rows = points.replace("): ", "): Wednesday, ");
+    let posters = list("2026-09-11", &ALL, "Sorvex {n}", FORMS[2]);
+    assert_eq!(read(&format!("{EXAMS}{rows}\n{posters}")), WEDNESDAYS);
     for (day, what) in [
         ("Due date", "Assessment"),
         ("Due", "Work"),
@@ -306,7 +392,10 @@ fn the_latest_week_first_keeps_the_days_of_a_week() {
         .rev()
         .map(|(a, b)| format!("{b}\n{a}\n"))
         .collect();
-    for text in [up, down] {
+    // (Beside such a schedule, quizzes on the Fridays of some weeks.)
+    let quizzes = list("2026-09-11", &[1, 5, 9, 13], "Quiz {n}", FORMS[2]);
+    let beside = [&up, &down].map(|weeks| format!("{weeks}\nQuizzes\n{quizzes}"));
+    for text in [up, down].into_iter().chain(beside) {
         assert_eq!(
             read(&format!("{EXAMS}{text}")),
             "09-08..12-03 exams 12-09..12-22",
@@ -380,10 +469,15 @@ fn a_class_in_a_sentence_beside_the_table_is_no_secret() {
         "The portfolio is due in week 13 (Dec 2).",
         "Week 12 (Nov 25) is for presentations.",
         "Our last guest lecture is on November 18.",
+        "There is no class in week 13 (December 2).",
     ] {
         let found = read(&format!("{EXAMS}{table}\n{sentence}\n"));
         assert_eq!(found, "09-09..11-25 exams 12-09..12-22", "{sentence}");
     }
+    let whole = part("2026-09-09", 1..=13, 1);
+    let before = "In week 0 (September 2) we meet in the library.";
+    let found = read(&format!("{EXAMS}{before}\n\n{whole}"));
+    assert!(found.contains("FirstClass"), "{found}");
     let late = part("2026-09-09", 2..=13, 1);
     let sentence = "Our first regular lecture is on Wednesday, September 9.";
     assert_eq!(read(&format!("{EXAMS}{sentence}\n\n{late}")), WEDNESDAYS);
@@ -398,4 +492,93 @@ fn the_stated_first_class_chooses_the_weeks_too() {
     let said = "First class: Monday, September 7.\n";
     let found = read(&format!("{said}{EXAMS}{table}\n{mondays}"));
     assert!(found.contains("LastClass"), "{found}");
+}
+
+/// Readings with topics of their own, but fewer weeks, are no classes; and a schedule stays one
+/// under a title that names the deadlines as well.
+#[test]
+fn titles_say_what_a_list_is() {
+    let readings = part("2026-09-11", 2..=9, 1).replace("and", "or");
+    let table = part("2026-09-09", 1..=13, 1);
+    for text in [
+        format!("{table}\nReadings\n{readings}"),
+        format!("Readings\n{readings}\nLectures\n{table}"),
+    ] {
+        assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+    }
+    let found = read(&format!(
+        "{EXAMS}Course schedule and deadlines\n{table}\nGuests\n{readings}"
+    ));
+    assert!(found.starts_with("09-09"), "{found}");
+}
+
+/// Points with topics, and plain lines of as many weeks on the next day that all begin with the
+/// same word: their looks disagree, so both ends are asked about.
+#[test]
+fn looks_that_disagree_choose_nothing() {
+    let points = part("2026-09-09", 1..=12, 2);
+    let lines = list("2026-09-10", &ALL[..12], "Grelbin {n}", FORMS[0]);
+    let found = read(&format!("{EXAMS}{points}\nSorvexes\n{lines}"));
+    assert!(
+        found.contains("FirstClass") && found.contains("LastClass"),
+        "{found}"
+    );
+}
+
+/// Four rows of work, of which one lies in a week after the classes: too few of them stand beside
+/// the schedule to be the class's other day.
+#[test]
+fn rows_beyond_the_schedule_make_no_second_day() {
+    let table = part("2026-09-11", 1..=11, 1);
+    let said =
+        "First class: September 11, 2026\nLast class: November 20, 2026\nLectures: Fridays\n";
+    let due = "Week 2 (Sep 18): Grelbin 2\nWeek 4 (Oct 2): Grelbin 2\n\
+               Week 9 (Nov 6): Grelbin 4\nWeek 12 (Nov 25): Grelbin 4\n";
+    let found = read(&format!("{said}{EXAMS}{table}\nSorvexes\n{due}"));
+    assert_eq!(found, "09-11..11-20 exams 12-09..12-22");
+}
+
+/// The halves are counted again for the list that the stated last class chooses: it begins with
+/// week 1 again in January, and the lines, which were chosen first, go on with week 13.
+#[test]
+fn the_second_choice_has_halves_of_its_own() {
+    let lines = [("2026-09-10", 1..=12), ("2026-10-22", 13..=24)]
+        .map(|(first, weeks)| list(first, &weeks.collect::<Vec<i64>>(), "Grelbin {n}", FORMS[0]));
+    let half = |first: &str, off: &str| {
+        let points = part(first, 1..=12, 2);
+        let rows = points.lines().filter(|row| !row.contains(off));
+        rows.map(|row| format!("{row}\n")).collect::<String>()
+    };
+    let fall = half("2026-09-09", "Week 7 ");
+    let fall = fall.replace(" (Nov 18)", "").replace(" (Nov 25)", "");
+    assert!(fall.contains("- Week 12: "), "{fall}");
+    let winter = half("2027-01-13", "Week 6 ");
+    let text = format!(
+        "DEMO101 Demo, Fall/Winter 2026-27\nLast class: March 31, 2027\n\
+         Final exam period: April 12 to 23.\nReading week: February 15 to 19.\n\
+         {}\n{fall}{winter}",
+        lines.concat()
+    );
+    let mut inputs = inputs(&[("outline", &text)], FALL);
+    inputs.full_year = true;
+    let found = inputs.scan(None).unwrap();
+    let january = found.calendar.segments.last().unwrap();
+    assert_eq!(january.first_class.to_string(), "2027-01-13", "{text}");
+    assert_eq!(january.first_week_number, 1, "{text}");
+}
+
+/// Mondays that stand for their weeks say no day of class, also where the stated last class and
+/// not the list's form makes it the schedule.
+#[test]
+fn the_second_choice_may_give_weeks_and_no_days() {
+    let items = list("2026-09-10", &ALL[..12], "Grelbin {n}", FORMS[1]);
+    let points = part("2026-09-07", 1..=12, 2);
+    for text in [
+        format!("{items}\n{points}"),
+        format!("{points}\n{items}"),
+        points.clone(),
+    ] {
+        let found = read(&format!("Last class: November 23, 2026\n{EXAMS}{text}"));
+        assert!(found.contains("FirstClass"), "{text}{found}");
+    }
 }
