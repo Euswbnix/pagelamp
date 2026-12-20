@@ -55,6 +55,7 @@ mod docx;
 mod failure;
 mod format;
 mod html;
+mod html_tables;
 pub mod links;
 mod notebook;
 mod ooxml;
@@ -63,6 +64,7 @@ mod pdf_check;
 mod pdf_inflate;
 mod pptx;
 pub mod scrub;
+mod table;
 #[cfg(test)]
 mod test_support;
 mod text;
@@ -105,7 +107,8 @@ pub fn extract_file(path: &Path, mime_hint: Option<&str>) -> Result<Vec<Segment>
 /// (locator "§ Heading"). Scripts/styles removed; links rendered as "text (url)".
 ///
 /// Text before the first heading has no locator; each section's text starts with its
-/// heading. The 5 MB text cap applies here too.
+/// heading. A table's row is one line with a tab between two cells, unless the table only lays
+/// out the page. The 5 MB text cap applies here too.
 pub fn extract_html(html: &str) -> Vec<Segment> {
     finish_segments(html::segments(html), Limits::DEFAULT.max_text_bytes)
 }

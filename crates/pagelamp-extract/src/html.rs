@@ -29,6 +29,7 @@ use std::rc::Rc;
 use html2text::render::TextDecorator;
 
 use crate::Segment;
+use crate::html_tables;
 use crate::util::{catch_panic, heading_locator};
 
 /// Marks the start of an h1–h3 heading line in `html2text`'s output (private-use character).
@@ -52,7 +53,7 @@ fn is_marker_char(c: char) -> bool {
     ('\u{E000}'..='\u{E1FF}').contains(&c)
 }
 
-fn strip_markers(text: &str) -> String {
+pub(crate) fn strip_markers(text: &str) -> String {
     text.chars().filter(|c| !is_marker_char(*c)).collect()
 }
 
@@ -186,13 +187,16 @@ fn decode_entities(text: &str) -> String {
 /// Render with our decorator; `None` if html2text reports an error or panics.
 fn render(html: &str) -> Option<String> {
     let rendered = catch_panic("HTML", || {
-        html2text::config::with_decorator(ExtractDecorator::default())
-            // Tables become one cell per line instead of box drawings.
+        let config = html2text::config::with_decorator(ExtractDecorator::default())
+            // One cell per line instead of box drawings (and then a line for each row).
             .raw_mode(true)
             .link_footnotes(false)
             .no_link_wrapping()
-            .allow_width_overflow()
-            .string_from_read(html.as_bytes(), RENDER_WIDTH)
+            .allow_width_overflow();
+        let page = config.parse_html(html.as_bytes())?;
+        html_tables::mark(&page);
+        let rendered = config.render_to_string(config.dom_to_render_tree(&page)?, RENDER_WIDTH)?;
+        Ok::<_, html2text::Error>(html_tables::join_rows(&rendered))
     });
     rendered.ok()?.ok()
 }
