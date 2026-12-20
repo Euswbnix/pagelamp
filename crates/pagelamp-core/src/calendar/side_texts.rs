@@ -188,6 +188,54 @@ fn a_schedule_cut_into_parts_is_one() {
     }
 }
 
+/// A name that comes back with another number, each time due somewhere, is work. With anything else
+/// beside it, without its series, or where a row of it isn't due, it may be a class.
+#[test]
+fn a_series_that_is_due_is_no_class() {
+    let table = part("2026-09-09", 1..=13, 1);
+    let found = |first: &str, last: &str| {
+        let points = format!("- Week 5 (Oct 9): {first}\n- Week 13 (Dec 4): {last}\n");
+        read(&format!("{EXAMS}{table}\n{points}"))
+    };
+    for (first, last) in [
+        ("Grelbin 1 due on Moodle", "Grelbin 2 due on Moodle"),
+        ("Grelbin 1 due", "Grelbin 2 due via Canvas by 5 pm (10%)"),
+        (
+            "Grelbin 1 \u{e0} rendre",
+            "Grelbin 2 \u{e0} rendre sur Moodle",
+        ),
+        (
+            "Grelbin 1, Abgabe per Mail",
+            "Grelbin 2, Abgabe \u{fc}ber Moodle",
+        ),
+        (
+            "\u{62a5}\u{544a}1 \u{622a}\u{6b62}",
+            "\u{62a5}\u{544a}2 \u{5728}Moodle\u{63d0}\u{4ea4}",
+        ),
+    ] {
+        assert_eq!(found(first, last), WEDNESDAYS, "{first} {last}");
+    }
+    // Three things that are due are a list of deadlines, also without a series.
+    let due = "- Week 4 (Oct 2): Long city walk due\n- Week 9 (Nov 6): Small dam model due\n\
+               - Week 13 (Dec 4): Old soil map due\n";
+    assert_eq!(read(&format!("{EXAMS}{table}\n{due}")), WEDNESDAYS);
+    let first = "Grelbin 1 due on Moodle";
+    for (first, last) in [
+        (first, "Grelbin 2 due, last class"),
+        (first, "Grelbin 2 due on Moodle, last class"),
+        (first, "Grelbin 2 due in class"),
+        (first, "Grelbin 2 due in the final review"),
+        (first, "Grelbin 2 due on Moodle; summary"),
+        (first, "Grelbin 1 due on Moodle"),
+        (first, "Sorvex 2 due on Moodle"),
+        ("Grelbin 1", "Grelbin 2 due on Moodle"),
+        ("Lecture 5, due on Moodle", "Lecture 13, due on Moodle"),
+    ] {
+        let found = found(first, last);
+        assert!(found.contains("LastClass"), "{first} {last}: {found}");
+    }
+}
+
 /// Tables with the same columns whose numbers go on are no parts of one schedule where the days
 /// don't go on with them, or where the second one is called something else.
 #[test]

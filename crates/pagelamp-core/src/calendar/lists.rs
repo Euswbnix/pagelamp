@@ -296,7 +296,8 @@ impl<'a> List<'a> {
     fn is_no_class(&self, series: &HashMap<String, BTreeSet<u32>>) -> bool {
         let are_due = self.rows.len() >= MIN_WEEKS - 1;
         let is_item = |row: &ValidWeek| {
-            item(row).is_some_and(|(name, _)| series.get(&name).is_some_and(|all| all.len() > 1))
+            let mut names = items(row).into_iter();
+            names.any(|(name, _)| series.get(&name).is_some_and(|all| all.len() > 1))
         };
         self.is_called(wording::names_something_else)
             || self.is_called(wording::names_readings)
@@ -468,9 +469,28 @@ fn names_something_else(row: &ValidWeek) -> bool {
     wording::names_something_else(&start.join(" "))
 }
 
+/// The series in which a row is an item: of its name, and of those with the name that say they are
+/// due, where a place or a time may follow ("Case study 2 due on Moodle"; not "due in class").
+fn items(row: &ValidWeek) -> Vec<(String, u32)> {
+    static DUE_AT: LazyLock<Regex> = LazyLock::new(|| {
+        let due =
+            r"(?:(?-u:\b)(?:due|handed\s+in|abgabe|abzugeben)|à\s+(?:rendre|remettre))(?-u:\b)";
+        let at = r"(?:on|by|in|via|at|sur|par|avant|dans|auf|bis|über|per)(?-u:\b)(?:\s+\p{L}[\p{L}-]*)?";
+        let zh = r"(?:[在于於]\s*\p{L}+?\s*)?(?:截止|提交)";
+        Regex::new(&format!(r"{due}(?:\s+{at})*|{zh}")).expect("valid list regex")
+    });
+    let words = own_words(row).unwrap_or_default();
+    let at = DUE_AT
+        .find(&words)
+        .filter(|at| !wording::names_class(at.as_str()));
+    let due = at.and_then(|at| item(&words.replacen(at.as_str(), " due ", 1)));
+    let due = due.map(|(name, number)| (name + " due", number));
+    item(&words).into_iter().chain(due).collect()
+}
+
 /// The name and the number of a row that says nothing else, beside a weight, a weekday or a
 /// time: "Article 3", "Case study 2 | 10%". Not "Lecture 5", which is a class.
-fn item(row: &ValidWeek) -> Option<(String, u32)> {
+fn item(words: &str) -> Option<(String, u32)> {
     static ITEM: LazyLock<Regex> = LazyLock::new(|| {
         let item = format!(
             concat!(
@@ -482,8 +502,7 @@ fn item(row: &ValidWeek) -> Option<(String, u32)> {
         );
         Regex::new(&item).expect("valid list regex")
     });
-    let words = own_words(row)?;
-    let found = ITEM.captures(&words)?;
+    let found = ITEM.captures(words)?;
     let name = found["name"].trim().to_string();
     (!wording::names_class(&name)).then_some((name, found["number"].parse().ok()?))
 }
@@ -708,7 +727,7 @@ pub(super) fn beside(rows: &[&ValidWeek], said: &Said<'_>) -> (Vec<bool>, Unclea
     for (name, number) in aside
         .iter()
         .flat_map(|list| &list.rows)
-        .filter_map(|row| item(row))
+        .flat_map(|row| items(row))
     {
         series.entry(name).or_default().insert(number);
     }
