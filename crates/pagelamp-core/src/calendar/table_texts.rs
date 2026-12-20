@@ -166,6 +166,64 @@ fn rows_before_the_first_week_belong_to_the_table() {
     }
 }
 
+/// The border of a cell ends a statement, be it a tab or a bar: one day of a break without a number
+/// stands for its week, wherever its name is.
+#[test]
+fn a_breaks_row_is_the_same_with_tabs_and_bars() {
+    let orders: [(&str, fn(&str, &str, &str) -> String); 3] = [
+        ("Date\tWeek\tTopic", |week, day, topic| {
+            format!("{day}\t{week}\t{topic}")
+        }),
+        ("Topic\tWeek\tDate", |week, day, topic| {
+            format!("{topic}\t{week}\t{day}")
+        }),
+        ("Week\tDate\tTopic", |week, day, topic| {
+            format!("{week}\t{day}\t{topic}")
+        }),
+    ];
+    let days_off = |text: &str| {
+        let text = format!("DEMO101 Demo, Fall 2026\n{text}");
+        let found = inputs(&[("outline", &text)], FALL).scan(None).unwrap();
+        let spans = found.calendar.breaks.iter().map(|days| {
+            let (from, to) = (days.span.start, days.span.end);
+            format!("{}..{}", from.format("%m-%d"), to.format("%m-%d"))
+        });
+        spans.collect::<Vec<_>>().join(" ")
+    };
+    for (heading, row) in orders {
+        let weeks = TUESDAYS.iter().zip(TOPICS).zip(1..);
+        let weeks: Vec<String> = weeks
+            .map(|((day, topic), week)| row(&week.to_string(), day, topic))
+            .collect();
+        for day in ["Oct 27", "10/27"] {
+            for name in [
+                "Reading week",
+                "Mid-term break",
+                "Fall break",
+                "Herbstpause",
+            ] {
+                let mut rows = vec![
+                    row("", day, name),
+                    row("\u{2013}", day, name),
+                    format!("{name}\t{day}"),
+                ];
+                if heading.starts_with("Week") {
+                    rows.push(row(name, day, ""));
+                }
+                for off in rows {
+                    let mut table = weeks.clone();
+                    table.insert(7, off.clone());
+                    let table = format!("{heading}\n{}", table.join("\n"));
+                    for text in [table.replace('\t', " | "), table] {
+                        assert_eq!(days_off(&text), "10-26..10-30", "{off:?} in {text}");
+                        assert_eq!(read(&text), FOUND, "{off:?} in {text}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A long list of readings in a row: the quote has its first words.
 #[test]
 fn a_long_row_of_a_schedule_is_read_and_quoted_in_part() {

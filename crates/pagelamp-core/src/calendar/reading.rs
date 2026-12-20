@@ -2304,6 +2304,9 @@ pub(super) mod tests {
             ("Reading\nWeek 1", false),
             ("Reading Week 3: chapters 4 and 5", false),
             ("Reading week 26–30 October", true),
+            // The day is in a cell of its own.
+            ("Reading week\t11/4", true),
+            ("Reading week | 11/4", true),
             ("Reading week", true),
             ("The week after reading week is busy.", false),
             ("Autumn Week 5", false),

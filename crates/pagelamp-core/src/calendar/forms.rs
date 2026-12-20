@@ -889,7 +889,7 @@ pub(super) fn names_class(row: &str) -> Option<bool> {
     let row = &row.replace(" - ", " | ").replace(" / ", " | ");
     let parts = || {
         row.split([
-            '|', '\n', '·', ':', '：', '–', '—', ',', ';', '(', '（', '.', '!',
+            '|', '\t', '\n', '·', ':', '：', '–', '—', ',', ';', '(', '（', '.', '!',
         ])
     };
     let is = |pattern: &Regex| {
@@ -1081,8 +1081,8 @@ pub(super) fn days_off(
     // A class that isn't, in words that no list of names has.
     static DENIED: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
-            r"(?i)(?-u:\b)(?:except|excluding|sauf|(?:not?|never|aucune?|nicht|keine?)(?-u:\b)[^.!?;|]{0,30}(?-u:\b)(?:class(?:es)?|lectures?|seminar|meet|cours|s[ée]ances?|sitzung|vorlesung)",
-            r"|(?:class(?:es)?|lectures?|seminar|cours|s[ée]ance)(?-u:\b)[^.!?;|]{0,30}(?-u:\b)(?:not|pas|nicht))(?-u:\b)|n['’]t(?-u:\b)[^.!?;|]{0,30}(?-u:\b)(?:class(?:es)?|lectures?|meet)(?-u:\b)",
+            r"(?i)(?-u:\b)(?:except|excluding|sauf|(?:not?|never|aucune?|nicht|keine?)(?-u:\b)[^.!?;|\t]{0,30}(?-u:\b)(?:class(?:es)?|lectures?|seminar|meet|cours|s[ée]ances?|sitzung|vorlesung)",
+            r"|(?:class(?:es)?|lectures?|seminar|cours|s[ée]ance)(?-u:\b)[^.!?;|\t]{0,30}(?-u:\b)(?:not|pas|nicht))(?-u:\b)|n['’]t(?-u:\b)[^.!?;|\t]{0,30}(?-u:\b)(?:class(?:es)?|lectures?|meet)(?-u:\b)",
         ))
     });
     static CLOCK: LazyLock<Regex> = LazyLock::new(|| regex(r"(?-u:\b)\d{1,2}:\d{2}(?-u:\b)"));
@@ -1320,7 +1320,7 @@ pub(super) fn has_lectures(text: &str) -> bool {
     // "Vorlesung (Di 10–12)" as a line of its own. (Not "Voraussetzung: Besuch der Vorlesung".)
     static HEADING: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?im)(?:^|\|)[\s#*_•·>+-]*(?:lectures?|vorlesung(?:en)?|cours\s+magistra(?:l|ux))[\s*_]*(?:\(|$)",
+            r"(?im)(?:^|[|\t])[\s#*_•·>+-]*(?:lectures?|vorlesung(?:en)?|cours\s+magistra(?:l|ux))[\s*_]*(?:\(|$)",
         )
     });
     let mut found = LECTURES.captures_iter(text);
@@ -1639,6 +1639,8 @@ mod tests {
             ("Review for the last class test", None),
             ("Last class of section 2", None),
             ("No last class", None),
+            ("13\tDec 1\tLast class\tDH 2060", Some(true)),
+            ("13\tDec 1\tLast class\tmoved to Dec 8", None),
             ("13 | Dec 1 | Last class | moved to Dec 8", None),
             ("First and last class", None),
         ] {
@@ -1835,6 +1837,9 @@ mod tests {
         for text in [
             "We meet on October 13.",
             "Essay 1 is not due on October 13.",
+            // "No" and "in class" are two cells.
+            "Quiz 1\tno\tin class\tOctober 13",
+            "Quiz 1 | no | in class | October 13",
         ] {
             assert_eq!(off(text), None, "{text}");
         }

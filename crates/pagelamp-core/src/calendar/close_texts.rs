@@ -1087,6 +1087,8 @@ fn a_lecture_that_is_only_mentioned_is_none_of_the_courses() {
         "Die Vorlesung findet montags statt.",
         "The lecture is on Wednesdays.",
         "Cours magistral : lundi, 13 h",
+        "Week | Date | Lecture",
+        "Week\tDate\tLecture",
     ] {
         assert!(found(line, german), "{line}");
         assert!(found(line, "No seminars on October 14."), "{line}");

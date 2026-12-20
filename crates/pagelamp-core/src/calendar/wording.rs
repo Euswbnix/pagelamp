@@ -1087,8 +1087,9 @@ fn week_names(text: &str) -> Vec<Range<usize>> {
     if names.is_empty() {
         return names;
     }
-    // "Reading Week 3" is the third of them; "Reading week 26–30 October" isn't.
-    static COUNTED: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s+\d{1,2}(?-u:\b)"));
+    // "Reading Week 3" is the third of them; "Reading week 26–30 October" and a number in the next
+    // cell aren't.
+    static COUNTED: LazyLock<Regex> = LazyLock::new(|| regex(r"^[^\S\t]+\d{1,2}(?-u:\b)"));
     let dates = dates_in(text, None);
     let counted = |name: &Range<usize>| {
         COUNTED.find(&text[name.end..]).is_some_and(|number| {
@@ -1888,7 +1889,7 @@ pub(super) fn days_off_in(
     let dates = dates_in(row, order);
     let mut out = Vec::new();
     let ends = |(at, c): (usize, char)| {
-        (matches!(c, '|' | '\n') || ends_statement(row, at, c)).then(|| at + c.len_utf8())
+        (matches!(c, '|' | '\t' | '\n') || ends_statement(row, at, c)).then(|| at + c.len_utf8())
     };
     let mut from = 0;
     for end in row.char_indices().filter_map(ends).chain([row.len()]) {
