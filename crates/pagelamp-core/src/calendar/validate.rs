@@ -92,7 +92,7 @@ pub struct SourceMaterial {
     pub title: String,
     pub url: Option<String>,
     pub published_at: Option<Timestamp>,
-    /// The text rebuilt from its chunks (`text::rebuild_parts`).
+    /// The text rebuilt from its chunks (`text::calendar_parts`).
     pub parts: Vec<TextPart>,
 }
 

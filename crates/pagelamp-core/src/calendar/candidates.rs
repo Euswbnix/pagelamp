@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use super::scan;
-use super::text::{TextPart, rebuild_parts};
+use super::text::{TextPart, calendar_parts};
 use crate::ai_gate::looks_like_assessment;
 use crate::dates::parse::{find_dates, numeric_order};
 use crate::dates::{Tz, course_date, days_between};
@@ -1227,7 +1227,7 @@ pub(crate) fn candidates_in(
                 let chunks = store.get_chunks(&material.id, 0, None)?;
                 // Lecture notes and readers are named like the course too.
                 needs == NeedsDates::Any && !extra_chunks(&chunks).is_empty()
-                    || has_schedule(&rebuild_parts(&chunks), teaching_start)
+                    || has_schedule(&calendar_parts(&chunks), teaching_start)
             }
             None => false,
         };

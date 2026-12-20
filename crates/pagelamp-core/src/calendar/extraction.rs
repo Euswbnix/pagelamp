@@ -4,8 +4,12 @@
 //! arithmetic (years, weeks, assembly) and checks every date against its quote
 //! (`validate`).
 
+use std::borrow::Cow;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+use super::text::without_addresses;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +21,28 @@ pub struct CalendarExtraction {
     pub weeks: Vec<ExtractedWeek>,
     /// What the materials don't state.
     pub not_found: Vec<NotFound>,
+}
+
+impl CalendarExtraction {
+    /// The same statements in the words of the text that the calendar is read from
+    /// (`text::calendar_parts`): a model gets the addresses of links as well.
+    pub(super) fn without_addresses(&self) -> Self {
+        let mut out = self.clone();
+        let claims = out.claims.iter_mut();
+        let claims = claims.flat_map(|claim| [&mut claim.label, &mut claim.quote]);
+        let weeks = out.weeks.iter_mut().flat_map(|week| {
+            let others = [&mut week.topic, &mut week.header_quote];
+            std::iter::once(&mut week.quote).chain(others.into_iter().flatten())
+        });
+        let term = &mut out.stated_term;
+        let term = [&mut term.text, &mut term.quote].into_iter().flatten();
+        for words in claims.chain(weeks).chain(term) {
+            if let Cow::Owned(own) = without_addresses(words) {
+                *words = own;
+            }
+        }
+        out
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
