@@ -228,6 +228,7 @@ const MIRRORED: &[&str] = &[
     "StudyPlanRequest",
     "UnscheduledReason",
     "UnscheduledTask",
+    "PlanDeadline",
     "PlanWarningCode",
     "PlanWarning",
     "GeneratedStudyPlan",

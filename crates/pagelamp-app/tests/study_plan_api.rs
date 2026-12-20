@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate, SubsecRound, TimeDelta, Utc};
 use pagelamp_app::ai::{
-    BackendRef, CostBasis, EstimateRequest, GenEvent, ModelChoice, PlanWarningCode,
-    StudyPlanRequest,
+    BackendRef, CostBasis, EstimateRequest, GenEvent, GeneratedStudyPlan, ModelChoice,
+    PlanWarningCode, StudyPlanRequest,
 };
 use pagelamp_app::{ActivityKind, App, AppErrorKind, DayOfWeek};
 use pagelamp_core::ai::{
@@ -432,6 +432,57 @@ async fn a_task_for_new_materials_gets_the_plan_s_only_course() {
         };
         assert_eq!(course_of("Go through the new materials"), of_the_reading);
         assert_eq!(course_of("Solve problems from each course"), None);
+    }
+}
+
+/// A deadline for which the model gave no task is told with the draft, also where its only task
+/// would have produced graded work. One that found no place is told as such.
+#[tokio::test]
+async fn the_deadlines_a_plan_leaves_out_are_told() {
+    let reading = || task(Some("101"), "read", "Read the week 3 slides", &[], 5);
+    let graded = task(
+        Some("202"),
+        "prepare_deadline",
+        "Write A2's answers",
+        &[],
+        4,
+    );
+    let review = task(Some("202"), "review", "Review week 3 before A2", &[], 4);
+    let late = task(Some("202"), "review", "Review week 3 before A2", &[], -1);
+    let a2 = Some(course_id("202"));
+    for (second, is_told) in [
+        (None, true),
+        (Some(graded), true),
+        (Some(review), false),
+        (Some(late), false),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let server = with_local_model(&app).await;
+        let tasks: Vec<_> = [Some(reading()), second].into_iter().flatten().collect();
+        Mock::given(method("POST"))
+            .respond_with(answer(&json!({ "tasks": tasks })))
+            .mount(&server)
+            .await;
+        let request = StudyPlanRequest {
+            horizon_days: Some(7),
+            ..StudyPlanRequest::default()
+        };
+        let draft = app.generate_study_plan(request, "plan", |_| {}).await;
+        let draft = draft.unwrap();
+        let told = draft.without_a_task.iter();
+        let told: Vec<_> = told.map(|d| (&d.course_id, &*d.title, d.kind)).collect();
+        let expected: &[_] = match is_told {
+            true => &[(&a2, "A2", EventKind::AssignmentDue)],
+            false => &[],
+        };
+        assert_eq!(told, expected, "{tasks:?}");
+        // A draft that an earlier version wrote has none.
+        let mut stored = serde_json::to_value(&draft).unwrap();
+        assert!(stored["without_a_task"].is_array());
+        stored.as_object_mut().unwrap().remove("without_a_task");
+        let before: GeneratedStudyPlan = serde_json::from_value(stored).unwrap();
+        assert!(before.without_a_task.is_empty());
     }
 }
 

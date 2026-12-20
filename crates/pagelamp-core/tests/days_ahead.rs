@@ -1105,6 +1105,64 @@ fn new_materials_are_of_the_only_course() {
     assert_eq!(of(&store, 14), None);
 }
 
+/// The deadlines a plan can have a task for: what is due up to its last day, and a test that has a
+/// day of the plan before it. A calendar entry that may be a class is none.
+#[test]
+fn a_plan_s_deadlines_are_those_it_can_have_a_task_for() {
+    let store = store_with_calendars(&["DEMO101"]);
+    let of = |kind, title: &str, day: &str| Event {
+        source_id: FEED.into(),
+        ..event("DEMO101", kind, title, local(date(day), "10:00"))
+    };
+    let feed = [
+        of(EventKind::AssignmentDue, "Essay due today", "2026-10-19"),
+        of(EventKind::QuizDue, "Quiz today", "2026-10-19"),
+        of(EventKind::QuizDue, "Quiz 2", "2026-10-20"),
+        of(EventKind::AssignmentDue, "Essay\n2", "2026-10-25"),
+        of(EventKind::AssignmentDue, "Essay 3", "2026-10-26"),
+        of(EventKind::Exam, "Midterm", "2026-10-26"),
+        of(EventKind::Exam, "Exam", "2026-10-27"),
+        Event {
+            course_id: None,
+            ..of(EventKind::QuizDue, "Quiz 1 of another course", "2026-10-21")
+        },
+        // One that Canvas says is an assignment, stored as a class; one that may be due; a class.
+        Event {
+            course_id: Some(course_id("DEMO101")),
+            ..entry(
+                "event-assignment-7",
+                "Reflection",
+                local(date("2026-10-23"), "10:00"),
+            )
+        },
+        Event {
+            course_id: Some(course_id("DEMO101")),
+            ..entry("8", "Field notes", local(date("2026-10-24"), "10:00"))
+        },
+        lasting(of(EventKind::ClassEvent, "Tutorial", "2026-10-22")),
+    ];
+    store.replace_events(FEED, &feed).unwrap();
+    let scope = PlanScope {
+        horizon_days: 7,
+        ..PlanScope::default()
+    };
+    let context = plan_context(&store, &scope, at(date("2026-10-19"), "09:00")).unwrap();
+    assert!(text(&context).contains(": Field notes (calendar_entry)"));
+    let deadlines = context.deadlines().iter();
+    let told = deadlines.map(|d| (d.course_id.is_some(), &*d.title, d.due.to_string()));
+    let of_the_course = [
+        (true, "Essay due today", "2026-10-19"),
+        (true, "Quiz 2", "2026-10-20"),
+        (true, "Reflection", "2026-10-23"),
+        (true, "Essay 2", "2026-10-25"),
+        (true, "Midterm", "2026-10-26"),
+    ];
+    let mut expected = of_the_course.to_vec();
+    expected.push((false, "Quiz 1 of another course", "2026-10-21"));
+    let expected = expected.into_iter().map(|(c, t, d)| (c, t, d.to_string()));
+    assert_eq!(told.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
+}
+
 /// Between the two parts of a full-year course there is a break, as its phase says: the last
 /// class of the first part isn't the course's, and the note says when the break ends.
 #[test]

@@ -59,7 +59,7 @@
 //! A context can't be built by hand either:
 //! ```compile_fail,E0451
 //! # use pagelamp_core::ai_gate::*;
-//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new(), tests: Vec::new(), due: Vec::new(), new_materials_of: None, most_tasks: 0 };
+//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new(), tests: Vec::new(), due: Vec::new(), deadlines: Vec::new(), new_materials_of: None, most_tasks: 0 };
 //! ```
 
 mod builders;
@@ -81,6 +81,7 @@ use serde::{Deserialize, Serialize};
 use self::clearance::Cleared;
 use crate::ai::Destination;
 use crate::model::AiMaterialsState;
+use crate::planner::PlanDeadline;
 
 /// Material ids and versions a prompt was built from: to tell later whether a result is stale.
 /// Stored with a generation (no text).
@@ -215,6 +216,8 @@ pub struct GatedContext {
     tests: Vec<(String, NaiveDate)>,
     /// The days of the other deadlines a study plan's prompt lists for the courses, by course id.
     due: Vec<(String, NaiveDate)>,
+    /// The deadlines of a study plan's days that it can have a task for.
+    deadlines: Vec<PlanDeadline>,
     /// The only course of a study plan, if its facts name weeks whose materials aren't there yet,
     /// and the prompt lists no deadline without a course; and the day the first of them begins.
     new_materials_of: Option<(String, NaiveDate)>,
@@ -232,6 +235,7 @@ impl GatedContext {
             planned: Vec::new(),
             tests: Vec::new(),
             due: Vec::new(),
+            deadlines: Vec::new(),
             new_materials_of: None,
             most_tasks: builders::PLAN_TASKS,
         }
@@ -263,6 +267,14 @@ impl GatedContext {
     /// two blocks of work with one of them between their last days are for two assignments.
     pub fn due(&self) -> &[(String, NaiveDate)] {
         &self.due
+    }
+
+    /// The deadlines of a study plan's days that it can have a task for, also those no course is
+    /// linked to: what is due, up to the plan's last day, and the quizzes and exams from the day
+    /// after today to the day after the plan's last one. Not a calendar entry of which PageLamp
+    /// doesn't know whether anything is due.
+    pub fn deadlines(&self) -> &[PlanDeadline] {
+        &self.deadlines
     }
 
     /// The course whose materials a study plan's task without a course goes through, when only one
@@ -537,6 +549,7 @@ mod tests {
             planned: Vec::new(),
             tests: Vec::new(),
             due: Vec::new(),
+            deadlines: Vec::new(),
             new_materials_of: None,
             most_tasks: 0,
         }

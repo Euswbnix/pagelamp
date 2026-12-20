@@ -79,7 +79,7 @@ use pagelamp_core::model::{
     StudyPlanItem, TeachingSegment, TermAnchorSource, TermResolution, TermSource, TextErrorKind,
     TextStatus,
 };
-use pagelamp_core::planner::{UnscheduledReason, UnscheduledTask};
+use pagelamp_core::planner::{PlanDeadline, UnscheduledReason, UnscheduledTask};
 use pagelamp_core::source::{CourseSyncSummary, SyncStage};
 use pagelamp_core::views::{
     CourseCounts, CourseOverview, CourseSummary, Deadline, DigestCourse, DigestPlan, MaterialView,
@@ -1384,6 +1384,14 @@ pub struct UnscheduledTask {
     pub reason: UnscheduledReason,
 }
 
+#[uniffi::remote(Record)]
+pub struct PlanDeadline {
+    pub course_id: Option<String>,
+    pub title: String,
+    pub kind: EventKind,
+    pub due: IsoDate,
+}
+
 #[uniffi::remote(Enum)]
 pub enum PlanWarningCode {
     GradedWorkLeftOut,
@@ -1405,6 +1413,7 @@ pub struct GeneratedStudyPlan {
     pub meta: GenerationMeta,
     pub plan: StudyPlan,
     pub unscheduled: Vec<UnscheduledTask>,
+    pub without_a_task: Vec<PlanDeadline>,
     pub warnings: Vec<PlanWarning>,
 }
 
@@ -1414,6 +1423,7 @@ impl From<pagelamp_app::ai::GeneratedStudyPlan> for GeneratedStudyPlan {
             meta,
             plan,
             unscheduled,
+            without_a_task,
             warnings,
             proposed: _,
             graded_left_out: _,
@@ -1423,6 +1433,7 @@ impl From<pagelamp_app::ai::GeneratedStudyPlan> for GeneratedStudyPlan {
             meta,
             plan,
             unscheduled,
+            without_a_task,
             warnings,
         }
     }

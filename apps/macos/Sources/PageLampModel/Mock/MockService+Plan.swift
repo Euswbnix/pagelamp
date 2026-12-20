@@ -159,6 +159,7 @@ extension MockService {
                 items: items, notes: nil
             ),
             unscheduled: unscheduled,
+            withoutATask: [],
             // The "model" also proposed doing an assignment itself: dropped, only counted.
             warnings: [PlanWarning(code: .gradedWorkLeftOut, count: 1)]
         )

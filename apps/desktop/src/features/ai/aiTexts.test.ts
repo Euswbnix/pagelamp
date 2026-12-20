@@ -279,7 +279,7 @@ describe("what the note says is sent", () => {
       "course_structure",
       "list_earlier_weeks",
       "list_deadlines",
-      "unlinked_deadlines",
+      "list_unlinked",
       "list_phase",
       "progress_line",
       "list_materials",
