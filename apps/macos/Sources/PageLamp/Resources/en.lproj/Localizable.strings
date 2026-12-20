@@ -717,8 +717,8 @@
 "common.diagnostics.reportProblemOnGitHub" = "Report a problem on GitHub";
 "common.disclosure.acknowledge" = "I understand";
 "common.disclosure.acknowledgedOn" = "You confirmed this on %1$@.";
-"common.disclosure.full" = "When you ask your AI app about a course, it reads that course's materials from PageLamp and sends them to your AI provider under your own account. PageLamp itself stores nothing remotely. You're responsible for following each course's AI policy — and you can turn sharing off for any course.";
-"common.disclosure.short" = "PageLamp keeps your courses on this computer. Your AI app reads them only when you ask.";
+"common.disclosure.full" = "When you ask your AI app about a course, it reads that course's materials from PageLamp and sends them to your AI provider under your own account. PageLamp itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. You're responsible for following each course's AI policy — and you can turn sharing off for any course.";
+"common.disclosure.short" = "PageLamp keeps your courses on this computer. AI reads them only when you ask.";
 "common.disclosure.title" = "Privacy";
 "common.downloadBlock.locked" = "Locked in Canvas";
 "common.downloadBlock.too_large" = "Too large to download";
@@ -1695,9 +1695,9 @@
 "settings.help.reportHint" = "Version numbers, sync status and recent log lines. You'll see the whole report before anything is copied.";
 "settings.help.title" = "Help & feedback";
 "settings.privacy.aiProvider" = "Course text reaches an AI provider only when your AI app reads it to answer you, or when you ask PageLamp to read a syllabus with a cloud model you chose.";
-"settings.privacy.keychain" = "Your Canvas token and calendar feed addresses are kept in your system keychain, never in PageLamp's database.";
+"settings.privacy.keychain" = "Your Canvas token, calendar feed addresses and API keys for AI services are kept in your system keychain, never in PageLamp's database.";
 "settings.privacy.notAcknowledged" = "You haven't confirmed this yet. You'll be asked when you set up a source.";
-"settings.privacy.perCourse" = "You can stop your AI app from reading any course's materials: open the course and use the switch on its “AI policy” tab.";
+"settings.privacy.perCourse" = "You can stop your AI app from reading any course's materials: open the course and use the switch on its “AI policy” tab. PageLamp then doesn't read its syllabus with AI either.";
 "settings.privacy.readOnly" = "PageLamp only reads from Canvas: it never posts or submits anything there.";
 "settings.privacy.title" = "Privacy";
 "settings.title" = "Settings";
@@ -1933,7 +1933,7 @@
 "updates.whatsNew.topics.course_removal.title" = "Remove finished courses";
 "updates.whatsNew.topics.course_weeks.body" = "Each course shows its current week and phase, and finished courses move to “Past courses”.";
 "updates.whatsNew.topics.course_weeks.title" = "Weeks and phases for every course";
-"updates.whatsNew.topics.syllabus_reading.body" = "With a model you set up, PageLamp can read a course's syllabus and propose its dates, each quoting the words it comes from. Nothing changes until you accept them.";
+"updates.whatsNew.topics.syllabus_reading.body" = "On a course's Timeline tab, PageLamp now proposes the dates it finds in the syllabus, each with the words it comes from. After a sync it looks by itself, on this computer and without AI. An AI model can read the syllabus too, once you set one up in Settings → AI models: with an API key, which your provider bills you for, or on this computer, which is free. PageLamp sends text from the course's materials to the model only when you start a reading, and to a cloud model only if you said that this is allowed for the course. Nothing changes until you accept the dates, so compare them with your outline first. You can also enter breaks and the end of exams yourself, under “Course dates”.";
 "updates.whatsNew.topics.syllabus_reading.title" = "Course dates from the syllabus";
 "updates.whatsNew.topics.term_dates.body" = "Where PageLamp knows your school's published term dates, courses without dates of their own now follow them. Courses with their own dates keep them and take the reading week from your school's dates. A course where you only set the first day also takes its end from them. So a course's week can change. At such a school you can also use the dates you set for one course for other courses of the same session: open its Timeline tab and go to “Course dates”.";
 "updates.whatsNew.topics.term_dates.title" = "Weeks can follow your school's term dates";

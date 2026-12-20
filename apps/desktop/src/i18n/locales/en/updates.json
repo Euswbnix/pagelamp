@@ -93,7 +93,7 @@
       },
       "syllabus_reading": {
         "title": "Course dates from the syllabus",
-        "body": "With a model you set up, {{product}} can read a course's syllabus and propose its dates, each quoting the words it comes from. Nothing changes until you accept them."
+        "body": "On a course's Timeline tab, {{product}} now proposes the dates it finds in the syllabus, each with the words it comes from. After a sync it looks by itself, on this computer and without AI. An AI model can read the syllabus too, once you set one up in Settings → AI models: with an API key, which your provider bills you for, or on this computer, which is free. {{product}} sends text from the course's materials to the model only when you start a reading, and to a cloud model only if you said that this is allowed for the course. Nothing changes until you accept the dates, so compare them with your outline first. You can also enter breaks and the end of exams yourself, under “Course dates”."
       }
     }
   },

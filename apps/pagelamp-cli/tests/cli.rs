@@ -121,6 +121,14 @@ fn folder_add_sync_and_read_commands() {
         stderr.contains("stores nothing remotely"),
         "first add shows the disclosure: {stderr}"
     );
+    // The same sentence as in the app's `disclosure.full`.
+    assert!(
+        stderr.contains(
+            "It sends a course's materials to a cloud AI service only if you set one up, say that \
+             this is allowed for the course, and start the reading yourself."
+        ),
+        "{stderr}"
+    );
     // …but only once.
     let again = pagelamp(&home, &["folder", "add", courses.to_str().unwrap()]);
     ok(&again);
