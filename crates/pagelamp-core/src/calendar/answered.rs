@@ -1,8 +1,8 @@
 //! Whether the student has already decided about what a scan finds (docs/design/
 //! v0.3-course-calendar.md §7.10).
 //!
-//! An announcement takes one of the places of a reading (§7.1), and which two are read changes
-//! with every new one and with the first class in force. So a proposal and a later scan are
+//! A reading has at most four announcements (§7.1), and which ones changes with every new one and
+//! with the first class in force. So a proposal and a later scan are
 //! seldom made from the same materials, and what they tell the student is compared instead
 //! (`Told`): the days, the other days to choose from, and the numbers of the weeks.
 
@@ -234,7 +234,8 @@ impl ReadingInputs {
     /// What the scan finds now (`found`) next to what `row` told the student. Materials that are
     /// read now and weren't for the row count for what the scan finds with them and not without
     /// them. The calendar `in_force` has been decided about too: what it has, and the days that
-    /// its row told, are no news. Nor are the numbers of a schedule that fits the calendar `weeks`.
+    /// its row told, are no news, nor is what was `said_before`. Nor are the numbers of a schedule
+    /// that fits the calendar `weeks`.
     pub fn since(
         &self,
         store: &Store,
@@ -242,6 +243,7 @@ impl ReadingInputs {
         found: Option<&Assembled>,
         in_force: Option<&CalendarRow>,
         weeks: Option<&CourseCalendar>,
+        said_before: &SaidBefore,
     ) -> Result<Since> {
         // (It is so at most syncs, and another scan would say the same.)
         if self.reads_the_same_as(row) && !row.manifest.is_empty() {
@@ -272,7 +274,7 @@ impl ReadingInputs {
         not_read.retain(|day| !then.days().contains(day));
         let with_them = match missing.is_empty() && not_read.is_empty() {
             true => None,
-            false => self.scan_with_materials_of(store, row)?,
+            false => self.scan_with_materials_of(store, row, |_| true)?,
         };
         let is_read = with_them.is_none();
         let with_them = Told::by_scan(with_them.as_ref()).days();
@@ -300,7 +302,11 @@ impl ReadingInputs {
         };
         known.extend(without.days().iter().filter(|day| !is_written(day)));
         known.extend(decided.days());
-        let (news, exam) = now.adds_to(&known, calendar);
+        let (mut news, exam) = now.adds_to(&known, calendar);
+        if news {
+            known.extend(&said_before.0);
+            news = now.adds_to(&known, calendar).0;
+        }
         let mut since = Since {
             outline: !self.has_the_outlines_of(row),
             news,
@@ -459,24 +465,46 @@ impl ReadingInputs {
         in_source.is_some_and(|rest| rest.starts_with("/announcement/"))
     }
 
+    /// The announcements that have a text and no place (`CalendarChecks::passed_over`). Not the
+    /// ones that the student has taken out.
+    pub fn passed_over(&self) -> Vec<ManifestEntry> {
+        let texts = self.texts.iter().filter(|(text, taken_out)| {
+            let id = &text.material_id;
+            !taken_out
+                && text.content_hash.is_some()
+                && self.is_announcement(id)
+                && !self.manifest.iter().any(|entry| entry.material_id == *id)
+        });
+        texts.map(|(text, _)| text.clone()).collect()
+    }
+
     /// Whether the course still has this text, and the student hasn't taken it out.
     fn has_text(&self, entry: &ManifestEntry) -> bool {
         let mut texts = self.texts.iter().filter(|(_, taken_out)| !taken_out);
         texts.any(|(text, _)| is_same_text(text, entry))
     }
 
+    /// Whether an announcement that `row` was made from raises a doubt, and only isn't read now:
+    /// the course still has it, so the doubt stays.
+    pub fn leaves_out_a_doubt(&self, store: &Store, row: &CalendarRow) -> Result<bool> {
+        let is_one = |id: &str| self.is_announcement(id);
+        let with_them = self.scan_with_materials_of(store, row, is_one)?;
+        Ok(with_them.is_some_and(|found| !found.passing))
+    }
+
     /// What the scan finds in what it reads now and the materials of `row` that aren't read and
-    /// that the course still has. Nothing, if there are none.
+    /// that the course still has, if they `count`. Nothing, if there are none.
     fn scan_with_materials_of(
         &self,
         store: &Store,
         row: &CalendarRow,
+        count: impl Fn(&str) -> bool,
     ) -> Result<Option<Assembled>> {
         let mut sources = self.sources.clone();
         for (text, _) in self.texts.iter().filter(|(_, taken_out)| !taken_out) {
             let id = &text.material_id;
             let is_it = |then: &ManifestEntry| then.material_id == *id || is_same_text(text, then);
-            if sources.contains_key(id) || !row.manifest.iter().any(is_it) {
+            if sources.contains_key(id) || !count(id) || !row.manifest.iter().any(is_it) {
                 continue;
             }
             if let Some(material) = store.get_material(id)? {
@@ -663,7 +691,7 @@ fn by_day<'a>(
 /// is confirmed. It counts if a material says it that didn't when they decided: one that none of
 /// these rows was made from, or that has another text since. The day in force is none, nor is a
 /// final exam while none is in force: it is so after two days were told, and each reminder would
-/// ask.
+/// ask. An announcement that only got its place after the answer says nothing after it.
 pub fn says_a_day_again(
     dates: &[ProposedDate],
     conflicts: &[CalendarConflict],
@@ -700,13 +728,61 @@ pub fn says_a_day_again(
     })
 }
 
+/// Days that the student has answered on another card than a row's, and that nothing says now but
+/// announcements that had no place in that row.
+#[derive(Clone, Debug, Default)]
+pub struct SaidBefore(BTreeSet<Day>);
+
+/// What of these dates was `SaidBefore` for `row`: the places of a reading go round, so an
+/// announcement that was read for one of the `others` can be read again after this one.
+pub fn said_before(
+    dates: &[ProposedDate],
+    conflicts: &[CalendarConflict],
+    manifest: &[ManifestEntry],
+    row: &CalendarRow,
+    others: &[&CalendarRow],
+) -> SaidBefore {
+    let had_all = |then: &CalendarRow, day: &Day, words: &[&DateEvidence]| {
+        Told::by_row(then).days().contains(day)
+            && words.iter().all(|words| {
+                let mut now = manifest.iter();
+                let now = now.find(|entry| entry.material_id == words.material_id);
+                now.is_some_and(|now| {
+                    is_passed_over(row, now) && (has_read(then, now) || is_passed_over(then, now))
+                })
+            })
+    };
+    let said = Told { dates, conflicts }.said().into_iter();
+    let said = said.filter(|(day, words)| {
+        !words.is_empty() && others.iter().any(|then| had_all(then, day, words))
+    });
+    SaidBefore(said.map(|(day, _)| day).collect())
+}
+
 /// Whether the material had said this day when `row` was made: with the same text, or an earlier
-/// one that the row quotes for it.
+/// one that the row quotes for it. Or the row told this day, and passed the announcement over.
 fn had_said(row: &CalendarRow, day: &Day, now: &ManifestEntry) -> bool {
     let days = Told::by_row(row).said();
     let mut words = days.get(day).into_iter().flatten();
     row.manifest.iter().any(|then| is_same_text(then, now))
         || words.any(|words| words.material_id == now.material_id)
+        || days.contains_key(day) && is_passed_over(row, now)
+}
+
+/// Whether `row` was made from this very material, with the text it has `now`. (Not from another
+/// announcement in the same words: that says it again.)
+fn has_read(row: &CalendarRow, now: &ManifestEntry) -> bool {
+    has_entry(&row.manifest, now)
+}
+
+/// Whether the announcement was there with this text when `row` was made, and had no place.
+fn is_passed_over(row: &CalendarRow, now: &ManifestEntry) -> bool {
+    has_entry(&row.checks.passed_over, now)
+}
+
+fn has_entry(entries: &[ManifestEntry], now: &ManifestEntry) -> bool {
+    let mut entries = entries.iter();
+    entries.any(|then| then.material_id == now.material_id && is_same_text(then, now))
 }
 
 /// Whether a schedule counts a week in another way than the dates that were found, and no row
@@ -770,8 +846,11 @@ pub fn is_the_same_proposal(row: &CalendarRow, found: &Assembled) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::reading::tests::inputs;
     use super::*;
     use crate::calendar::{CalendarBreak, legacy_calendar};
+    use crate::model::Timestamp;
+    use crate::store::CalendarState;
     use crate::term::BreakKind;
 
     fn day(text: &str) -> NaiveDate {
@@ -794,6 +873,20 @@ mod tests {
             label: String::new(),
         });
         calendar
+    }
+
+    #[test]
+    fn two_weekends_are_not_the_same_week() {
+        let weekend = span("2026-10-10", "2026-10-11");
+        assert!(!has_the_same_weekdays(
+            weekend,
+            span("2026-10-17", "2026-10-18")
+        ));
+        let week = span("2026-10-10", "2026-10-18");
+        assert!(has_the_same_weekdays(
+            week,
+            span("2026-10-12", "2026-10-16")
+        ));
     }
 
     /// The same weekdays off are the same week; another one stays as it was typed.
@@ -862,5 +955,146 @@ mod tests {
                 "{at}"
             );
         }
+    }
+
+    /// The last day of classes on the `d`th of December, as these materials say it.
+    fn last_class(d: u32, said_by: &[&str]) -> ProposedDate {
+        let words = |id: &&str| DateEvidence {
+            material_id: id.to_string(),
+            title: "News".into(),
+            locator: None,
+            quote: Some("The last day of classes".into()),
+            url: None,
+            derived: false,
+        };
+        ProposedDate {
+            kind: DateKind::LastClass,
+            segment: 0,
+            date: NaiveDate::from_ymd_opt(2026, 12, d).unwrap(),
+            end: None,
+            label: "Last class".into(),
+            evidence: said_by.iter().map(words).collect(),
+            alternatives: Vec::new(),
+            week: None,
+            break_kind: None,
+            numbered: None,
+            from_institution: false,
+        }
+    }
+
+    /// The materials that were read, each with a text of its own.
+    fn read(ids: &[&str]) -> Vec<ManifestEntry> {
+        let entry = |id: &&str| ManifestEntry {
+            material_id: id.to_string(),
+            content_hash: Some(format!("text of {id}")),
+            chunk_ords: vec![0],
+        };
+        ids.iter().map(entry).collect()
+    }
+
+    /// A card the student has dismissed.
+    fn answered(told: ProposedDate, ids: &[&str]) -> CalendarRow {
+        CalendarRow {
+            id: 1,
+            course_id: "c1".into(),
+            origin: CalendarOrigin::Scan,
+            state: CalendarState::Dismissed,
+            calendar: CourseCalendar {
+                segments: Vec::new(),
+                breaks: Vec::new(),
+                exam_period: None,
+                final_exam_on: None,
+                weeks: Vec::new(),
+            },
+            dates: vec![told],
+            checks: Default::default(),
+            manifest: read(ids),
+            fingerprint: String::new(),
+            provenance: None,
+            created_at: Timestamp::UNIX_EPOCH,
+            decided_at: Some(Timestamp::UNIX_EPOCH),
+        }
+    }
+
+    /// A card keeps the announcements that had a text and no place. Not a document, nor one that
+    /// the student has taken out: what that one says is news once they put it back.
+    #[test]
+    fn a_card_keeps_the_announcements_without_a_place() {
+        let note = |n: &str| format!("canvas:demo.edu/announcement/{n}");
+        let ids = ["read", "waits", "empty", "taken_out"].map(note);
+        let of = |id: &str, text: Option<&str>| ManifestEntry {
+            material_id: id.to_string(),
+            content_hash: text.map(Into::into),
+            chunk_ords: Vec::new(),
+        };
+        let mut inputs = inputs(&[], "2026-10-01");
+        inputs.course_id = "canvas:demo.edu/course/101".into();
+        inputs.manifest = vec![of(&ids[0], Some("a"))];
+        inputs.texts = vec![
+            (of(&ids[0], Some("a")), false),
+            (of(&ids[1], Some("b")), false),
+            (of(&ids[2], None), false),
+            (of(&ids[3], Some("c")), true),
+            (of("canvas:demo.edu/file/1", Some("d")), false),
+        ];
+        assert_eq!(inputs.passed_over(), [of(&ids[1], Some("b"))]);
+    }
+
+    /// What an answered card knew of each announcement: read, or there without a place.
+    fn card(id: i64, told: u32, read_for_it: &[&str], passed_over: &[&str]) -> CalendarRow {
+        let mut row = answered(last_class(told, &read_for_it[1..]), read_for_it);
+        row.id = id;
+        row.checks.passed_over = read(passed_over);
+        row
+    }
+
+    /// A day was said before if an earlier answer was about it, and nothing says it now but
+    /// announcements which that one knew and which had no place in the later card.
+    #[test]
+    fn an_announcement_that_comes_back_says_nothing_new() {
+        let first = card(1, 8, &["outline", "note"], &["old"]);
+        let second = card(2, 4, &["outline", "other"], &["old", "note"]);
+        let is_said = |d: u32, said_by: &[&str], first: &CalendarRow, second: &CalendarRow| {
+            let manifest = read(&["outline", "old", "note", "new"]);
+            let dates = [last_class(d, said_by)];
+            !said_before(&dates, &[], &manifest, second, &[first])
+                .0
+                .is_empty()
+        };
+        assert!(is_said(8, &["note"], &first, &second));
+        assert!(is_said(8, &["old", "note"], &first, &second));
+        // Nobody was told this day.
+        assert!(!is_said(10, &["note"], &first, &second));
+        // Another announcement says it, a document does, or no material.
+        assert!(!is_said(8, &["note", "new"], &first, &second));
+        assert!(!is_said(8, &["outline"], &first, &second));
+        assert!(!is_said(8, &[], &first, &second));
+        // The later card read it with another text, or it wasn't there: it is posted again.
+        for without in [&[][..], &["old"]] {
+            let second = card(2, 4, &["outline", "other"], without);
+            assert!(!is_said(8, &["note"], &first, &second));
+        }
+        // It was changed after the first answer, to say this day.
+        let mut changed = first.clone();
+        changed.manifest[1].content_hash = Some("another text".into());
+        assert!(!is_said(8, &["note"], &changed, &second));
+    }
+
+    /// The same for an option of a question: an announcement that had no place said a day that
+    /// the card told, while it has the same text.
+    #[test]
+    fn an_announcement_without_a_place_had_said_what_the_card_told() {
+        let row = card(1, 8, &["outline", "note"], &["old"]);
+        let day = |d| (DateKind::LastClass, last_class(d, &[]).date, None);
+        let entry = |id| read(&[id]).remove(0);
+        assert!(had_said(&row, &day(8), &entry("note")));
+        assert!(had_said(&row, &day(8), &entry("old")));
+        assert!(!had_said(&row, &day(8), &entry("new")));
+        assert!(!had_said(&row, &day(4), &entry("old")));
+        let edited = ManifestEntry {
+            content_hash: Some("another text".into()),
+            ..entry("old")
+        };
+        assert!(!had_said(&row, &day(8), &edited));
     }
 }
