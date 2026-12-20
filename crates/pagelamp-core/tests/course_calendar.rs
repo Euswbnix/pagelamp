@@ -1999,6 +1999,7 @@ fn injected_syllabus_cannot_forge_dates() {
         session_start: Some(date("2026-09-01")),
         week_one_monday: None,
         lms_term_start: None,
+        ..ValidationContext::default()
     };
     let validated = validate(&extraction, &sources, &ctx);
     assert!(

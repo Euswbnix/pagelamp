@@ -13,10 +13,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use chrono::NaiveDate;
 
 use super::CourseCalendar;
-use super::assemble::{AssembleInput, Assembled, BadOutput, CrossChecks, assemble};
-use super::candidates::{CandidateSignals, ScoredCandidate, candidates_in};
+use super::assemble::{
+    AssembleInput, Assembled, BadOutput, CrossChecks, DateKind, ProposedDate, assemble,
+};
+use super::candidates::{
+    CandidateSignals, OwnName, ScoredCandidate, candidates_in, teaching_start,
+};
 use super::extraction::{CalendarExtraction, ClaimKind, StatedTerm};
 use super::scan::{plain_statements, scan, without_earlier_years};
+use super::schedule::{OffWhenRead, Schedule};
 use super::text::rebuild_parts;
 use super::validate::{
     SourceMaterial, ValidDate, ValidWeek, Validated, ValidationContext, validate,
@@ -124,6 +129,8 @@ pub fn reading_inputs(
             session_start: resolved.session.as_ref().map(|s| s.window.start),
             week_one_monday: resolution.week_one_monday,
             lms_term_start: lms.term_start.or(data.term_data.synced_term_start),
+            own_name: OwnName::of(course),
+            teaching_start: teaching_start(&resolved),
         },
         checks: CrossChecks {
             fit: resolved.fitted.map(|fit| (fit.monday, fit.weeks)),
@@ -223,9 +230,12 @@ impl ReadingInputs {
             .values()
             .filter(|source| self.sources.contains_key(&source.material_id))
             .map(|source| (source.material_id.clone(), source.clone()));
-        self.assemble_after(&validated, current, || {
+        let mut assembled = self.assemble_after(&validated, current, || {
             self.second_look(&validated, outlines.collect())
-        })
+        })?;
+        let off_when_read = guarded(|| off_when_read(&assembled.dates, sources));
+        assembled.off_when_read = off_when_read.unwrap_or_default();
+        Ok(assembled)
     }
 
     /// A second look that panics takes nothing from the answer. Then nothing shows its dates
@@ -370,10 +380,36 @@ impl ReadingInputs {
     }
 }
 
+/// What the row of each week said of days off in the materials as they were read.
+fn off_when_read(
+    dates: &[ProposedDate],
+    sources: &HashMap<String, SourceMaterial>,
+) -> Vec<OffWhenRead> {
+    let mut schedules: HashMap<&str, Schedule> = HashMap::new();
+    let mut off: Vec<OffWhenRead> = Vec::new();
+    for date in dates.iter().filter(|date| date.kind == DateKind::WeekStart) {
+        let Some(week) = date.week else { continue };
+        for words in &date.evidence {
+            // (The keys can be the handles of the answer.)
+            let mut sources = sources.values();
+            let is_its = |source: &&SourceMaterial| source.material_id == words.material_id;
+            let Some(source) = sources.find(is_its) else {
+                continue;
+            };
+            let schedule = schedules
+                .entry(&source.material_id)
+                .or_insert_with(|| Schedule::of(&source.parts));
+            off.extend(schedule.off_when_read(week, date.date, words));
+        }
+    }
+    off
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::calendar::assemble::{AlternativeDate, CalendarConflict, DateKind, resolution_of};
+    use crate::calendar::assemble::{AlternativeDate, CalendarConflict, resolution_of};
+    use crate::calendar::candidates::tests::store_of_course;
     use crate::calendar::extraction::{ExtractedClaim, ExtractedWeek, WeekKind};
     use crate::calendar::proof::NotShownCode;
     use crate::calendar::text::TextPart;
@@ -482,6 +518,133 @@ pub(super) mod tests {
         inputs
             .propose(&answer(claims, weeks), &inputs.sources, None)
             .unwrap_or_else(|_| panic!("no proposal: {text}"))
+    }
+
+    /// A reader may quote a row only up to its topic. What the row says of days off is known later,
+    /// also behind the 300 characters of a quote, and whether the week was plainly off. The quote
+    /// and the dates stay as they are.
+    #[test]
+    fn a_week_that_is_off_when_it_is_read_is_known() {
+        // What the rows said, and whether plainly, with the answer's quotes of weeks 1 and 2.
+        let off = |text: &str, quoted: [&str; 2]| -> Vec<(Vec<String>, bool)> {
+            let last = "The last day of classes is Tuesday, December 1, 2026.";
+            let inputs = inputs(&[("outline", &format!("{last}\n{text}"))], FALL);
+            let quoted_days = ["2026-09-08", "2026-09-15"];
+            let weeks = vec![
+                row(1, Some(quoted_days[0]), WeekKind::Teaching, quoted[0]),
+                row(2, Some(quoted_days[1]), WeekKind::Teaching, quoted[1]),
+            ];
+            let claims = vec![claim(ClaimKind::LastClass, "2026-12-01", None, last)];
+            // (An answer names its materials by handles.)
+            let mut answer = answer(claims, weeks);
+            answer
+                .claims
+                .iter_mut()
+                .for_each(|c| c.source = "c1".into());
+            answer.weeks.iter_mut().for_each(|w| w.source = "c1".into());
+            let sources = inputs.sources.values().cloned();
+            let by_handle = sources.map(|source| ("c1".to_string(), source)).collect();
+            let proposal = inputs
+                .propose(&answer, &by_handle, None)
+                .unwrap_or_else(|_| panic!("no proposal: {text}"));
+            let segment = &proposal.calendar.segments[0];
+            let first = (segment.first_class.to_string(), segment.first_week_number);
+            assert_eq!(first, ("2026-09-08".to_string(), 1), "{text}");
+            let weeks = proposal.dates.iter();
+            let weeks = weeks.filter(|date| date.kind == DateKind::WeekStart);
+            let kept: Vec<&str> = weeks
+                .map(|week| week.evidence[0].quote.as_deref().unwrap())
+                .collect();
+            assert_eq!(kept, quoted, "{text}");
+            let read = proposal.off_when_read.into_iter();
+            read.map(|read| {
+                let expected = quoted_days[read.week as usize - 1];
+                let its = (&read.material_id[..], &read.day.to_string()[..]);
+                assert_eq!(its, ("outline", expected));
+                (read.words, read.plainly)
+            })
+            .collect()
+        };
+        let plain = |two: &str, three: &str| {
+            format!(
+                "Week 1 (September 8): {two}\nWeek 2 (September 15): {three}\nWeek 3 (September 22): Sand\n"
+            )
+        };
+        let table = |three: &str| {
+            format!(
+                "Week\tDate\tTopic\tReading\n1\tSept 8\tKiln\tChapter 2\n{three}\n\
+                 3\tSept 22\tSand\tChapter 4\n"
+            )
+        };
+        let cells = |three: &str| {
+            format!("Week\nDate\nTopic\n1\nSept 8\nKiln\n{three}\n3\nSept 22\nSand\n")
+        };
+        let short = ["Week 1 (September 8)", "Week 2 (September 15)"];
+        // (With a list of readings that is longer than a quote may be.)
+        let long = |note: &str| {
+            let readings = "Read on. ".repeat(40);
+            format!(
+                "Week\nDate\nReading\nNotes\n1\nSept 8\nKiln\nRoom 1\n\
+                 2\nSept 15\n{readings}\n{note}\n3\nSept 22\nSand\nRoom 1\n"
+            )
+        };
+        let rows = ["1 Sept 8 Kiln", "2 Sept 15"];
+        let whole = [short[0], "Week 2 (September 15): Glass - class cancelled"];
+        let two = |row: &str| table(&format!("2\tSept 15\t{row}"));
+        for (text, quoted, said, plainly) in [
+            (plain("Kiln", "Glass"), short, vec![], false),
+            (
+                plain("Kiln", "Glass - quiz 1 cancelled"),
+                short,
+                vec![],
+                false,
+            ),
+            (
+                plain("Kiln", "Glass - Class cancelled"),
+                short,
+                vec!["week 2 (september 15): glass - class cancelled"],
+                true,
+            ),
+            // (Also where the quote says so itself.)
+            (
+                plain("Kiln", "Glass - class cancelled"),
+                whole,
+                vec!["week 2 (september 15): glass - class cancelled"],
+                true,
+            ),
+            (
+                two("Glass - CANCELLED\tChapter 3"),
+                rows,
+                vec!["glass - cancelled"],
+                false,
+            ),
+            (
+                two("Glass\tClass cancelled"),
+                rows,
+                vec!["class cancelled"],
+                true,
+            ),
+            (
+                two("Glass\tNo class Sept 17"),
+                rows,
+                vec!["no class sept 17"],
+                false,
+            ),
+            (cells("2\nSept 15\nNo class"), rows, vec!["no class"], true),
+            (long("Class cancelled"), rows, vec!["class cancelled"], true),
+            (long("Room 1"), rows, vec![], false),
+            // (With another class of the week.)
+            (
+                two("No class\tRoom 1\n2\tSept 17\tClass cancelled\tRoom 2"),
+                rows,
+                vec!["no class", "class cancelled"],
+                true,
+            ),
+        ] {
+            let said: Vec<String> = said.into_iter().map(String::from).collect();
+            let expected = vec![(vec![], false), (said, plainly)];
+            assert_eq!(off(&text, quoted), expected, "{text}");
+        }
     }
 
     /// The week number the proposal gives a day.
@@ -1053,6 +1216,165 @@ pub(super) mod tests {
             let text = format!("{heading}\nNo class on November 10.\n");
             assert_eq!(beside("page", &text).0, 2, "{heading}");
         }
+    }
+
+    /// The names of files say it too, as `candidates` reads them.
+    #[test]
+    fn an_outline_of_an_earlier_year_is_told_by_the_name_of_its_file() {
+        let (_, course) = store_of_course("DEMO101 Landscapes");
+        let this_year = format!(
+            "Fall 2026\n{FALL_DATES}{BREAK_IN_TEXT}{}",
+            tuesdays("", false, |_| true)
+        );
+        let beside = |title: &str, text: &str, start: Option<&str>| {
+            let both = [("outline", this_year.as_str()), (title, text)];
+            let mut inputs = inputs(&both, FALL);
+            inputs.validation.own_name = OwnName::of(&course);
+            inputs.validation.teaching_start = start.map(day);
+            inputs.validation.outer_frame = start.map(|_| DateSpan {
+                start: day("2026-09-01"),
+                end: day("2026-12-31"),
+            });
+            let proposal = inputs.scan(None).unwrap();
+            (breaks(&proposal).len(), proposal.passing)
+        };
+        let start = Some("2026-09-08");
+        let dates = "DEMO101 Landscapes\nFirst class: Tuesday, September 9\n\
+            Last class: Tuesday, December 2\nNo class on November 11.\n";
+        for title in [
+            "Syllabus_Fall2025.pdf",
+            "DEMO101-outline-fall-2025.docx",
+            "DEMO101_Outline_F25 (1).pdf",
+            "FALL2025_Syllabus.pdf",
+            "CourseOutlineW25.pdf",
+            "Seminarplan_WiSe25.pdf",
+            "Seminarplan WS25_26.pdf",
+            "plan_de_cours_A25.pdf",
+            "Syllabus2025.pdf",
+            "Course outline 2025-26.pdf",
+            "DEMO101_F25.pdf",
+            "Syllabus Landscapes 2025.pdf",
+            // The winter before a course of the fall is over too.
+            "Syllabus_W26.pdf",
+            "Syllabus_F25_W26.pdf",
+            "Seminarplan SS26.pdf",
+            "Seminarplan SoSe 2026.pdf",
+        ] {
+            assert_eq!(beside(title, dates, start), (1, true), "{title}");
+            // Nothing tells the course's year, or the text has a day or a term of it.
+            assert!(!beside(title, dates, None).1, "{title}");
+            for more in ["There is no class on November 10, 2026.", "Fall 2026"] {
+                assert!(
+                    !beside(title, &format!("{dates}{more}\n"), start).1,
+                    "{title}"
+                );
+            }
+        }
+        // Two days of that year leave no doubt, whatever else it says about this one.
+        let full = dates
+            .replace("9\n", "9, 2025\n")
+            .replace("2\n", "2, 2025\n");
+        for title in [
+            "Syllabus_F25.pdf",
+            "Syllabus2025.pdf",
+            "Outline 2025-26.pdf",
+        ] {
+            let text = format!("{full}Registration for Fall 2026 is open.\n");
+            assert_eq!(beside(title, &text, start), (1, true), "{title}");
+            let text = format!("{dates}Registration for Fall 2026 is open.\n");
+            assert!(!beside(title, &text, start).1, "{title}");
+        }
+        // It may be this year's: the year is of something else, or the title isn't an outline's.
+        for title in [
+            "Syllabus_2023, revised 2025.pdf",
+            "Syllabus template 2025.pdf",
+            "Syllabus_textbook_2024.pdf",
+            "Outline_template_2022.docx",
+            // Also where the word isn't beside the year.
+            "Textbook_syllabus_2024.pdf",
+            "Syllabus_updated_2025.pdf",
+            "Templates_outline_2025.docx",
+            "Plan_de_cours_2025_final_modèle.docx",
+            "Gabarit_plan_de_cours_2025.docx",
+            "3e_édition_plan_de_cours_2025.pdf",
+            "Kursvorlage_Seminarplan_2025.docx",
+            "Seminarplan_2025_final_Muster.docx",
+            "2. Ausgabe Seminarplan 2025.pdf",
+            "Plantilla_syllabus_2025.docx",
+            "3a_edición_syllabus_2025.pdf",
+            "模板_教学大纲2025.docx",
+            "Olympics 2024 outline.pdf",
+            "Elections 2025, readings.pdf",
+            "DEMO101_Outline_v25.pdf",
+            "DEMO101 Sections 24-25 Syllabus.pdf",
+            "DEMO101 Section S24 Syllabus.pdf",
+            "DEMO101 / DEMO 2025 Syllabus.pdf",
+        ] {
+            assert!(!beside(title, dates, start).1, "{title}");
+        }
+        // This year's, under a heading that is still last year's: it is read, and its year listed.
+        // Not so if the title names another term than this one.
+        let text = "DEMO101 Landscapes, Fall 2025\nNo class on November 10.\n";
+        for (title, left_out) in [
+            ("Syllabus_F26.pdf", false),
+            ("FALL2026-outline.pdf", false),
+            ("Outline 2026-27.pdf", false),
+            ("Syllabus.pdf", true),
+            ("Outline_F25.pdf", true),
+            ("Outline 2025-26.pdf", true),
+            ("Syllabus 2026.pdf", false),
+            ("Syllabus_W26.pdf", true),
+            ("Syllabus_W27.pdf", true),
+            ("Syllabus_F25_W26.pdf", true),
+            ("Syllabus Fall 2025 - Winter 2026.pdf", true),
+            ("Plan de cours Automne 2025 - Hiver 2026.pdf", true),
+        ] {
+            assert_eq!(beside(title, text, start), (1, left_out), "{title}");
+        }
+        let text = "DEMO101 Landscapes, Winter 2026\nNo class on November 10.\n";
+        for (title, left_out) in [
+            ("Syllabus_F26.pdf", false),
+            ("Outline 2026-27.pdf", false),
+            // The winter was in that year.
+            ("Syllabus 2026.pdf", true),
+        ] {
+            let days = if left_out { 1 } else { 2 };
+            assert_eq!(beside(title, text, start), (days, left_out), "{title}");
+        }
+        // A course that begins in January: last fall's outline isn't its own. "Syllabus 2025" may
+        // be, and the school year is still the same.
+        let winter =
+            "Winter 2026\nClasses begin January 12, 2026. The last class is April 10, 2026.\n";
+        let beside = |title: &str, text: &str| {
+            let mut inputs = inputs(&[("outline", winter), (title, text)], "2026-02-02");
+            inputs.validation.own_name = OwnName::of(&course);
+            inputs.validation.teaching_start = Some(day("2026-01-12"));
+            inputs.validation.outer_frame = Some(DateSpan {
+                start: day("2026-01-05"),
+                end: day("2026-04-30"),
+            });
+            let proposal = inputs.scan(None).unwrap();
+            let year = [NotShownCode::AnotherYear, NotShownCode::Year];
+            let asks = open(&proposal).iter().any(|code| year.contains(code));
+            (breaks(&proposal).len(), asks)
+        };
+        let text = "DEMO101 Landscapes\nNo class on February 10.\n";
+        for title in ["Syllabus_F25.pdf", "Outline_fall_25.pdf"] {
+            assert_eq!(beside(title, text).0, 0, "{title}");
+        }
+        let this_years = [
+            "Syllabus_2025.pdf",
+            "Syllabus2025.pdf",
+            "Outline 2025-26.pdf",
+            "Syllabus_W26.pdf",
+        ];
+        for title in this_years {
+            assert_eq!(beside(title, text).0, 1, "{title}");
+        }
+        // "2025-26" doesn't speak against its heading, "W26" does.
+        let text = "DEMO101 Landscapes, Fall 2025\nNo class on February 10.\n";
+        assert!(!beside("Outline 2025-26.pdf", text).1);
+        assert!(beside("Syllabus_W26.pdf", text).1);
     }
 
     /// Last year's outline takes nothing from this year's beside it, and shows nothing alone.

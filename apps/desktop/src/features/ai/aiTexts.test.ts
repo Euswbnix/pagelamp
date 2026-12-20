@@ -64,7 +64,7 @@ const SOURCES: Record<CandidateReason, { en: RegExp; "zh-CN": RegExp }> = {
   title_info: { en: /course information/, "zh-CN": /课程信息/ },
   front_page: { en: /the course home page/, "zh-CN": /课程主页/ },
   start_module: { en: /“Start here” modules/, "zh-CN": /“从这里开始”模块/ },
-  announcement: { en: /up to two announcements/, "zh-CN": /最多两条公告/ },
+  announcement: { en: /up to four announcements/, "zh-CN": /最多四条公告/ },
   student_added: { en: /any you add/, "zh-CN": /你添加的资料/ },
   // Only those passages of them.
   dated_parts: {
@@ -176,8 +176,8 @@ describe("what the note says a syllabus reading sends", () => {
     const body = /^pub enum CandidateReason \{([\s\S]*?)^\}/m.exec(rust)?.[1] ?? "";
     const variants = [...body.matchAll(/^ {4}(\w+),/gm)].map(([, name]) => snake(name ?? ""));
     expect(variants.sort()).toEqual(Object.keys(SOURCES).sort());
-    // "up to two announcements"
-    expect(/^pub const MAX_ANNOUNCEMENTS: usize = (\d+);/m.exec(rust)?.[1]).toBe("2");
+    // "up to four announcements"
+    expect(/^pub const MAX_ANNOUNCEMENTS: usize = (\d+);/m.exec(rust)?.[1]).toBe("4");
 
     const text = TEXTS[lang].disclosure.sent.material_text;
     const unnamed = Object.entries(SOURCES).filter(([, name]) => !name[lang].test(text));
@@ -364,7 +364,7 @@ describe("the disclosure's wording", () => {
     // still change under it. From the first release with 3 on, every change raises it.
     expect({ version, sha256 }).toEqual({
       version: 3,
-      sha256: "75861b1115c07f43b133e498b2db5ba0b24917db438b19a2accf2ad54637ed1d",
+      sha256: "3503341395b23fa2f89ab9b18e6fce7f05e49c4e46ee9291dff928630b148565",
     });
   });
 
