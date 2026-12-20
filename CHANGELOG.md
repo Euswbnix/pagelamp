@@ -3,9 +3,9 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
-## [Unreleased]
+## [0.3.0-alpha.2] — 2026-12-20
 
-On the main branch for the next pre-release; in no release yet.
+The second pre-release of v0.3.
 
 ### Added
 - Removing a course (*Remove from PageLamp…* on the course's *Settings* tab, or `pagelamp course
