@@ -27,7 +27,8 @@ pub(crate) fn chunk_segments(segments: &[Segment], max_chars: usize) -> Vec<Chun
         let chars: Vec<char> = text.chars().collect();
         for (start, end) in chunk_spans(&chars, max_chars) {
             let piece: String = chars[start..end].iter().collect();
-            let piece = piece.trim();
+            // (A row's first cell may be empty.)
+            let piece = piece.trim_end();
             if !piece.is_empty() {
                 chunks.push(ChunkText {
                     locator: segment.locator.clone(),
@@ -44,7 +45,7 @@ pub(crate) fn chunk_segments(segments: &[Segment], max_chars: usize) -> Vec<Chun
 fn chunk_spans(chars: &[char], max_chars: usize) -> Vec<(usize, usize)> {
     let overlap = max_chars / 10;
     let mut spans = Vec::new();
-    let mut start = skip_whitespace(chars, 0);
+    let mut start = first_row_or_word(chars);
     while start < chars.len() {
         if chars.len() - start <= max_chars {
             spans.push((start, chars.len()));
@@ -91,6 +92,20 @@ fn skip_whitespace(chars: &[char], mut index: usize) -> usize {
         index += 1;
     }
     index
+}
+
+/// Where a text begins: behind its blank lines and spaces, but at the tabs before a row's first
+/// words, which are its empty cells.
+fn first_row_or_word(chars: &[char]) -> usize {
+    let word = skip_whitespace(chars, 0);
+    let line = chars[word..].split(|c| *c == '\n').next();
+    let has_cells = line.is_some_and(|line| line.contains(&'\t'));
+    let is_in_line = |c: &&char| **c != '\n';
+    let before = chars[..word].iter().rev().take_while(is_in_line);
+    match has_cells {
+        true => word - before.take_while(|c| **c == '\t').count(),
+        false => word,
+    }
 }
 
 /// A chunk ending at `end` stops right before a blank line (`"\n\n"`).
@@ -332,6 +347,23 @@ mod tests {
         }
     }
 
+    /// A timetable's heading begins with an empty cell.
+    #[test]
+    fn a_table_keeps_its_first_empty_cell() {
+        let chunks = |text: &str| -> Vec<String> {
+            let chunks = chunk_segments(&[segment(None, text)], 100);
+            chunks.into_iter().map(|chunk| chunk.text).collect()
+        };
+        let table = "\tMonday\tTuesday\n9:00\t\tLecture";
+        assert_eq!(chunks(table), [table]);
+        assert_eq!(chunks(&format!("\n \n{table}\n")), [table]);
+        // An indented line is no row.
+        assert_eq!(
+            chunks("\tWelcome to the course.\n1\tClay"),
+            ["Welcome to the course.\n1\tClay"]
+        );
+    }
+
     #[test]
     fn stress_invariants_hold_for_random_text() {
         const ALPHABET: &[char] = &[
@@ -358,7 +390,9 @@ mod tests {
 
             for chunk in &chunks {
                 assert!(!chunk.text.is_empty());
-                assert_eq!(chunk.text, chunk.text.trim(), "untrimmed chunk");
+                // (The empty cells before a row's first words stay.)
+                let words = chunk.text.trim_start_matches('\t');
+                assert_eq!(words, chunk.text.trim(), "untrimmed chunk");
                 assert!(
                     chunk.text.chars().count() <= max,
                     "chunk longer than {max}: {:?}",

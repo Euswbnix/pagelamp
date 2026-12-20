@@ -9,8 +9,9 @@
 //! - A table (`<w:tbl>`) becomes one paragraph with a line for each row and a tab between its
 //!   cells, so that "3 | Sept 22 | Glass" stays together. A cell's own paragraphs, line breaks
 //!   and tabs become a space. Cells without text, and the rest of merged cells, stay empty, so
-//!   every cell keeps its column. Rows without text are dropped. Tables that only lay out the
-//!   page give one paragraph for each paragraph in their cells (see `Table::has_rows_to_read`).
+//!   every cell keeps its column (but none at the end of a row). Rows without text are dropped, and
+//!   so are the rows and cells that a tracked change deletes. Tables that only lay out the page
+//!   give one paragraph for each paragraph in their cells (see `Table::has_rows_to_read`).
 //! - `<mc:Fallback>` content is skipped: it is a second copy of text boxes for old readers.
 //!   So are `<w:pPrChange>`, `<w:trPrChange>` and `<w:tcPrChange>` (tracked changes): they hold
 //!   the *old* style of a paragraph and the old shape of a row or cell.
@@ -25,8 +26,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
+use std::iter;
 
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 
 use crate::ooxml::{
     Package, attr, end_local_name, event_text, for_each_event, local_name, related_part,
@@ -56,6 +58,10 @@ pub(crate) fn extract<R: Read + Seek>(
 struct Paragraph {
     style: Option<String>,
     text: String,
+    /// How many tables are around it.
+    depth: usize,
+    /// What a text box in it says, in a table's cell: it comes after the paragraph's own words.
+    boxes: Vec<Paragraph>,
 }
 
 /// A `<w:tbl>` while it is read: its cells with visible text, in reading order. The last one may
@@ -68,6 +74,12 @@ struct Table {
     column: usize,
     /// How many columns the cell being read covers.
     span: usize,
+    /// How many cells each row has.
+    widths: Vec<usize>,
+    /// A tracked change deletes the cell or the row being read.
+    cell_is_deleted: bool,
+    row_is_deleted: bool,
+    /// One of its cells holds a table with rows to read.
     holds_a_table: bool,
 }
 
@@ -85,10 +97,20 @@ impl Table {
     fn start_row(&mut self) {
         self.row += 1;
         self.column = 0;
+        self.widths.push(0);
+        self.row_is_deleted = false;
+    }
+
+    fn end_row(&mut self) {
+        if self.row_is_deleted {
+            self.cells.retain(|cell| cell.row != self.row);
+            self.widths.pop();
+        }
     }
 
     fn start_cell(&mut self) {
         self.span = 1;
+        self.cell_is_deleted = false;
         self.cells.push(Cell {
             row: self.row,
             column: self.column,
@@ -96,21 +118,49 @@ impl Table {
         });
     }
 
+    /// The shape of the row or cell being read: `<w:gridSpan w:val="2"/>`, with or without an end tag.
+    fn read_shape(&mut self, e: &BytesStart<'_>, in_row_properties: bool) {
+        let columns = || attr(e, "val")?.trim().parse::<usize>().ok();
+        match local_name(e) {
+            "gridSpan" => self.span = columns().unwrap_or(1).clamp(1, MAX_COLUMNS),
+            // Columns that a row leaves out before its first cell.
+            "gridBefore" => {
+                let left_out = columns().unwrap_or(0).min(MAX_COLUMNS);
+                self.column = self.column.max(left_out);
+            }
+            "cellDel" => self.cell_is_deleted = true,
+            "del" if in_row_properties => self.row_is_deleted = true,
+            _ => {}
+        }
+    }
+
     fn end_cell(&mut self) {
+        if self.cell_is_deleted {
+            self.cells.pop();
+            return;
+        }
         self.column += self.span;
+        if let Some(width) = self.widths.last_mut() {
+            *width += 1;
+        }
         // (Empty cells only count as columns.)
         self.cells.pop_if(|cell| cell.paragraphs.is_empty());
     }
 
     /// Whether the table has rows that say something together. Others lay out the page: those of
-    /// one row or column, those around another table, and those of two columns with several lines
-    /// in a cell ("Important dates" beside a list of them), where each line is a statement.
+    /// one row or column, those around another table with rows, and those of two columns with
+    /// several lines in a cell ("Important dates" beside a list of them), where each line is a
+    /// statement. (A row whose border is moved gives such a form no third column.)
     fn has_rows_to_read(&self) -> bool {
         let count = |place: fn(&Cell) -> usize| {
             let places: HashSet<usize> = self.cells.iter().map(place).collect();
             places.len()
         };
-        let columns = count(|cell| cell.column);
+        let wide = self.widths.iter().filter(|width| **width > 2).count();
+        let columns = match count(|cell| cell.column) {
+            3.. if wide * 2 <= self.widths.len() => 2,
+            columns => columns,
+        };
         let has_lines = |cell: &Cell| {
             let [only] = &cell.paragraphs[..] else {
                 return true;
@@ -133,14 +183,17 @@ impl Table {
             }
             let mut column = 0;
             for cell in row {
-                text.extend(std::iter::repeat_n('\t', cell.column - column));
+                text.extend(iter::repeat_n('\t', cell.column - column));
                 column = cell.column;
                 let words = cell.paragraphs.iter();
                 let words: Vec<&str> = words.flat_map(|p| p.text.split_whitespace()).collect();
                 text.push_str(&words.join(" "));
             }
         }
-        vec![Paragraph { style: None, text }]
+        vec![Paragraph {
+            text,
+            ..Paragraph::default()
+        }]
     }
 }
 
@@ -156,8 +209,17 @@ struct Reading {
 
 impl Reading {
     fn end_paragraph(&mut self) {
-        let paragraph = self.paragraphs.pop().filter(has_text);
-        self.place().extend(paragraph);
+        let Some(mut paragraph) = self.paragraphs.pop() else {
+            return;
+        };
+        let boxes = std::mem::take(&mut paragraph.boxes);
+        let words = iter::once(paragraph).filter(has_text).chain(boxes);
+        // (A text box is inside a paragraph, and may hold a table itself.)
+        let depth = self.tables.len();
+        match self.paragraphs.last_mut() {
+            Some(outer) if depth > 0 && outer.depth == depth => outer.boxes.extend(words),
+            _ => self.place().extend(words),
+        }
     }
 
     fn end_table(&mut self) {
@@ -165,7 +227,7 @@ impl Reading {
             return;
         };
         if let Some(outer) = self.tables.last_mut() {
-            outer.holds_a_table = true;
+            outer.holds_a_table |= table.holds_a_table || table.has_rows_to_read();
         }
         let paragraphs = table.into_paragraphs();
         self.place().extend(paragraphs);
@@ -189,57 +251,60 @@ fn paragraphs(xml: &str, part: &str) -> Result<Vec<Paragraph>, ExtractError> {
     let mut reading = Reading::default();
     let mut in_text = false; // inside <w:t>
     let mut in_tab_stops = false; // inside <w:tabs>, where <w:tab/> is a tab-stop definition
+    let mut in_row_properties = false; // inside <w:trPr>, where <w:del/> deletes the row
     let mut skip_depth = 0usize; // inside elements whose content is ignored (see below)
 
-    for_each_event(xml, part, |event| match event {
-        Event::Start(e) if is_skipped_element(local_name(e)) => skip_depth += 1,
-        Event::End(e) if is_skipped_element(end_local_name(e)) => {
-            skip_depth = skip_depth.saturating_sub(1);
+    for_each_event(xml, part, |event| {
+        if skip_depth == 0
+            && let (Event::Start(e) | Event::Empty(e), Some(table)) =
+                (&event, reading.tables.last_mut())
+        {
+            table.read_shape(e, in_row_properties);
         }
-        _ if skip_depth > 0 => {}
-        Event::Start(e) => match (local_name(e), reading.tables.last_mut()) {
-            ("p", _) => reading.paragraphs.push(Paragraph::default()),
-            ("t", _) => in_text = true,
-            ("tabs", _) => in_tab_stops = true,
-            ("tbl", _) => reading.tables.push(Table::default()),
-            ("tr", Some(table)) => table.start_row(),
-            ("tc", Some(table)) => table.start_cell(),
-            _ => {}
-        },
-        Event::End(e) => match (end_local_name(e), reading.tables.last_mut()) {
-            ("p", _) => reading.end_paragraph(),
-            ("t", _) => in_text = false,
-            ("tabs", _) => in_tab_stops = false,
-            ("tbl", _) => reading.end_table(),
-            ("tc", Some(table)) => table.end_cell(),
-            _ => {}
-        },
-        Event::Empty(e) => {
-            let columns = || attr(e, "val")?.trim().parse::<usize>().ok();
-            let paragraph = reading.paragraphs.last_mut();
-            match (local_name(e), paragraph, reading.tables.last_mut()) {
-                ("pStyle", Some(paragraph), _) => paragraph.style = attr(e, "val"),
-                ("tab", Some(paragraph), _) if !in_tab_stops => paragraph.text.push('\t'),
-                ("br" | "cr", Some(paragraph), _) => paragraph.text.push('\n'),
-                ("gridSpan", _, Some(table)) => {
-                    table.span = columns().unwrap_or(1).clamp(1, MAX_COLUMNS);
-                }
-                // Columns that a row leaves out before its first cell.
-                ("gridBefore", _, Some(table)) => {
-                    let left_out = columns().unwrap_or(0).min(MAX_COLUMNS);
-                    table.column = table.column.max(left_out);
-                }
+        match event {
+            Event::Start(e) if is_skipped_element(local_name(e)) => skip_depth += 1,
+            Event::End(e) if is_skipped_element(end_local_name(e)) => {
+                skip_depth = skip_depth.saturating_sub(1);
+            }
+            _ if skip_depth > 0 => {}
+            Event::Start(e) => match (local_name(e), reading.tables.last_mut()) {
+                ("p", _) => reading.paragraphs.push(Paragraph {
+                    depth: reading.tables.len(),
+                    ..Paragraph::default()
+                }),
+                ("t", _) => in_text = true,
+                ("tabs", _) => in_tab_stops = true,
+                ("trPr", _) => in_row_properties = true,
+                ("tbl", _) => reading.tables.push(Table::default()),
+                ("tr", Some(table)) => table.start_row(),
+                ("tc", Some(table)) => table.start_cell(),
                 _ => {}
+            },
+            Event::End(e) => match (end_local_name(e), reading.tables.last_mut()) {
+                ("p", _) => reading.end_paragraph(),
+                ("t", _) => in_text = false,
+                ("tabs", _) => in_tab_stops = false,
+                ("trPr", _) => in_row_properties = false,
+                ("tbl", _) => reading.end_table(),
+                ("tr", Some(table)) => table.end_row(),
+                ("tc", Some(table)) => table.end_cell(),
+                _ => {}
+            },
+            Event::Empty(e) => match (local_name(e), reading.paragraphs.last_mut()) {
+                ("pStyle", Some(paragraph)) => paragraph.style = attr(e, "val"),
+                ("tab", Some(paragraph)) if !in_tab_stops => paragraph.text.push('\t'),
+                ("br" | "cr", Some(paragraph)) => paragraph.text.push('\n'),
+                _ => {}
+            },
+            other if in_text => {
+                if let (Some(paragraph), Some(text)) =
+                    (reading.paragraphs.last_mut(), event_text(other))
+                {
+                    paragraph.text.push_str(&text);
+                }
             }
+            _ => {}
         }
-        other if in_text => {
-            if let (Some(paragraph), Some(text)) =
-                (reading.paragraphs.last_mut(), event_text(other))
-            {
-                paragraph.text.push_str(&text);
-            }
-        }
-        _ => {}
     })?;
     // Unclosed paragraphs cannot happen in well-formed XML, but keep their text if they do.
     while !reading.paragraphs.is_empty() {
@@ -488,7 +553,7 @@ mod tests {
                 cell("<w:vMerge/>", &[]) + &plain_row(&["Oct 8", "Ash", ""]),
                 // No text, and a row that begins at the third column.
                 plain_row(&["", "", "", ""]),
-                r#"<w:trPr><w:gridBefore w:val="2"/></w:trPr>"#.to_string()
+                r#"<w:trPr><w:gridBefore w:val="2"></w:gridBefore></w:trPr>"#.to_string()
                     + &plain_row(&["Glass", "Chapter 5"]),
             ]),
             para(None, "Topics may change."),
@@ -590,6 +655,89 @@ mod tests {
         assert_eq!(
             texts(&table(&rows)),
             ["1\tSept 8\tClay\n2\tSept 15\tKiln Quiz 1"]
+        );
+    }
+
+    /// One row whose border is moved makes a form of two columns no table of three.
+    #[test]
+    fn a_moved_border_is_no_third_column() {
+        let span = |n: u32| format!(r#"<w:gridSpan w:val="{n}"/>"#);
+        let dates = ["First class: Sept 8", "Last class: Dec 1"];
+        let rows = [
+            cell(&span(2), &["Instructor"]) + &cell("", &["Dr. Demo"]),
+            cell("", &["Dates"]) + &cell(&span(2), &dates),
+            cell(&span(2), &["Room"]) + &cell("", &["DH 2060"]),
+        ];
+        assert_eq!(
+            texts(&table(&rows)),
+            [
+                "Instructor",
+                "Dr. Demo",
+                "Dates",
+                dates[0],
+                dates[1],
+                "Room",
+                "DH 2060"
+            ]
+        );
+        // Merged cells take no column from a schedule.
+        let unit = cell(&span(3), &["Unit 1"]);
+        let rows = [
+            plain_row(&["Week", "Date", "Topic"]),
+            unit.clone(),
+            cell("", &["1"]) + &cell("", &["Sept 8"]) + &cell("", &["Clay", "Quiz 1"]),
+            plain_row(&["2", "Sept 15", "Kilns"]),
+            unit,
+        ];
+        assert_eq!(
+            texts(&table(&rows)),
+            ["Week\tDate\tTopic\nUnit 1\n1\tSept 8\tClay Quiz 1\n2\tSept 15\tKilns\nUnit 1"]
+        );
+    }
+
+    /// A table that only arranges words inside a cell leaves the rows around it as they are.
+    #[test]
+    fn a_small_table_in_a_cell_is_part_of_its_words() {
+        let inner = table(&[plain_row(&["DH 2060"]), plain_row(&["2 pm"])]);
+        let rows = [
+            plain_row(&["Week", "Date", "Topic"]),
+            plain_row(&["1", "Sept 8"])
+                + &format!("<w:tc>{}{inner}<w:p/></w:tc>", para(None, "Clay")),
+            plain_row(&["2", "Sept 15", "Kilns"]),
+        ];
+        assert_eq!(
+            texts(&table(&rows)),
+            ["Week\tDate\tTopic\n1\tSept 8\tClay DH 2060 2 pm\n2\tSept 15\tKilns"]
+        );
+        // A text box comes after the words that it is in.
+        let boxed = format!(
+            "<w:p><w:r><w:pict><w:txbxContent>{}</w:txbxContent></w:pict></w:r>\
+             <w:r><w:t>Clay</w:t></w:r></w:p>",
+            para(None, "Bring an apron")
+        );
+        let rows = [
+            plain_row(&["1", "Sept 8"]) + &format!("<w:tc>{boxed}</w:tc>"),
+            plain_row(&["2", "Sept 15", "Kilns"]),
+        ];
+        assert_eq!(
+            texts(&table(&rows)),
+            ["1\tSept 8\tClay Bring an apron\n2\tSept 15\tKilns"]
+        );
+    }
+
+    #[test]
+    fn deleted_rows_and_cells_take_no_place() {
+        let deleted_row = "<w:trPr><w:del w:id=\"1\" w:author=\"A\"/></w:trPr>".to_string();
+        let rows = [
+            plain_row(&["Week", "Date", "Topic"]),
+            cell(r#"<w:cellDel w:id="2" w:author="A"/>"#, &["0"])
+                + &plain_row(&["1", "Sept 8", "Clay"]),
+            deleted_row + &plain_row(&["2", "Sept 14", "Sand"]),
+            plain_row(&["2", "Sept 15", "Kilns"]),
+        ];
+        assert_eq!(
+            texts(&table(&rows)),
+            ["Week\tDate\tTopic\n1\tSept 8\tClay\n2\tSept 15\tKilns"]
         );
     }
 
