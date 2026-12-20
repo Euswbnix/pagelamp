@@ -294,9 +294,9 @@ On the main branch for the next pre-release; in no release yet.
   becomes "Cancelled, instructor away" is noticed. Where it can't be sure it proposes nothing, or
   lists what to compare. "Dec 14, 2 pm: Final exam" gives the exam's day, not so "Dec 14: Final
   exam, study session", and an exam weeks before the last class is listed.
-- A table in a Word file is stored with a line for each row, so the search, the notes and the AI
-  features see which words belong together. Files that PageLamp has already read stay as they are
-  until they change.
+- A table in a Word file or on a course page is stored with a line for each row, so the search, the
+  notes and the AI features see which words belong together. What PageLamp has already read stays as
+  it is until it changes.
 - Announcements posted after the first class are read for a course's dates too, with or without AI.
   "The last class is on December 4", posted in the second week, was never read. An announcement that
   your dates or a waiting proposal quote now stays among those that are read, so newer ones no
