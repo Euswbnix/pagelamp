@@ -757,7 +757,7 @@ fn heads_table(lines: &[&str], index: usize) -> bool {
 fn goes_on_below(header: &str, lines: &[&str]) -> bool {
     let border = if header.contains('|') { '|' } else { '\t' };
     let mut block = lines.iter().take_while(|line| !line.trim().is_empty());
-    header.contains(border) && block.any(|line| line.contains(border))
+    block.any(|line| line.contains(border))
 }
 
 /// The week's number that a table's row has in its column for it; a bare number at its start

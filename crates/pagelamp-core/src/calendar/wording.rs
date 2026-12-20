@@ -489,16 +489,14 @@ pub(super) fn headings(before: &str) -> Option<Vec<String>> {
         .find_map(|at| headings_at(&lines, at))
 }
 
-/// `headings` for this `row`: a line without cells ("Week 1: Clay (Sept 8)") has none from a table
-/// that a blank line has ended.
+/// `headings` for this `row`: a line without cells ("Week 1: Clay (Sept 8)") has none from a table.
 pub(super) fn headings_of(row: &str, before: &str) -> Option<Vec<String>> {
     let lines: Vec<&str> = before.lines().collect();
     let found = |at: usize| headings_at(&lines, at).map(|headings| (at, headings));
     let (at, headings) = (0..lines.len()).rev().find_map(found)?;
     let has_cells = |text: &str| text.contains(['|', '\t']);
     let is_line = !has_cells(row) && !row.trim().contains('\n');
-    let has_ended = || lines[at..].iter().any(|line| line.trim().is_empty());
-    (!is_line || !has_cells(lines[at]) || !has_ended()).then_some(headings)
+    (!is_line || !has_cells(lines[at])).then_some(headings)
 }
 
 /// The line above a schedule in the text before one of its rows ("Lab schedule"): above its
@@ -580,12 +578,21 @@ pub(super) fn week_dates(
     let mentions = dates_in(row, order);
     let cells = row_cells(row, headings);
     let columns = headings.filter(|headings| headings.len() == cells.len());
+    let in_deadline_column = |mention: &DateMention| {
+        let cell = cells.iter().position(|cell| holds(cell, mention));
+        columns
+            .zip(cell)
+            .is_some_and(|(columns, at)| heads_work(&columns[at]))
+    };
+    // ("Week | Due | Date": the day something is due may stand first.)
+    let is_after_number =
+        |mention: &DateMention| is_after_number(row, mention) && !in_deadline_column(mention);
     if let Some(columns) = columns {
         let dated = |at: usize| DATE_HEADING.is_match(&columns[at]) && !heads_work(&columns[at]);
         if (0..columns.len()).any(dated) {
             let in_column = mentions.into_iter().filter(|mention| {
                 let cell = cells.iter().position(|cell| holds(cell, mention));
-                cell.is_some_and(dated) || is_after_number(row, mention)
+                cell.is_some_and(dated) || is_after_number(mention)
             });
             return WeekDates {
                 dates: in_column.collect(),
@@ -594,7 +601,7 @@ pub(super) fn week_dates(
         }
     }
     let own = |mention: &DateMention| {
-        is_after_number(row, mention)
+        is_after_number(mention)
             || is_before_number(row, mention)
             || is_whole_cell(row, &cells, mention, columns)
             || ends_row_under_date(row, mention, headings)
@@ -606,12 +613,6 @@ pub(super) fn week_dates(
             own: true,
         };
     }
-    let in_deadline_column = |mention: &DateMention| {
-        let cell = cells.iter().position(|cell| holds(cell, mention));
-        columns
-            .zip(cell)
-            .is_some_and(|(columns, at)| heads_work(&columns[at]))
-    };
     let others = others
         .into_iter()
         .filter(|mention| !in_deadline_column(mention) && !is_deadline(row, mention, &CLASS));

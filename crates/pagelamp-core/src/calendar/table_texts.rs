@@ -72,6 +72,9 @@ fn assert_whole(text: &str) {
     assert_eq!(read(text), FOUND, "{text}");
     for week in &found.weeks {
         assert!(week.quote.chars().count() <= 300, "{}", week.quote);
+        let goes_on = |rest: &str| rest.starts_with(char::is_alphanumeric);
+        let after = text.split_once(&week.quote).map(|(_, rest)| rest);
+        assert!(!after.is_some_and(goes_on), "{}", week.quote);
         // (A quote is a piece of the material.)
         assert!(text.contains(&week.quote), "{}", week.quote);
     }
@@ -206,6 +209,7 @@ fn a_breaks_row_is_the_same_with_tabs_and_bars() {
                     row("", day, name),
                     row("\u{2013}", day, name),
                     format!("{name}\t{day}"),
+                    format!("{day}\t{name}"),
                 ];
                 if heading.starts_with("Week") {
                     rows.push(row(name, day, ""));
@@ -217,9 +221,58 @@ fn a_breaks_row_is_the_same_with_tabs_and_bars() {
                     for text in [table.replace('\t', " | "), table] {
                         assert_eq!(days_off(&text), "10-26..10-30", "{off:?} in {text}");
                         assert_eq!(read(&text), FOUND, "{off:?} in {text}");
+                        let weeks = scanned(&text).weeks;
+                        let off = weeks.iter().find(|week| week.kind == WeekKind::Break);
+                        assert_eq!(off.unwrap().starts_on.as_deref(), Some("10-27"));
                     }
                 }
             }
+        }
+    }
+}
+
+/// What is due stands before the day of class, right after the week's number.
+#[test]
+fn a_column_of_work_dates_no_class_wherever_it_is() {
+    let due = [
+        "Sept 4", "Sept 11", "Sept 18", "Sept 25", "Oct 2", "Oct 9", "Oct 16", "Oct 30", "Nov 6",
+        "Nov 13", "Nov 20", "Nov 27",
+    ];
+    let row = |number: usize, day: &str, topic: &str| {
+        format!("{number}\t{}\t{day}\t{topic}", due[number - 1])
+    };
+    let rows = schedule(row).replace("\tOct 27\t", "\t\tOct 27\t");
+    for heading in ["Due", "Essays due", "Assignment"] {
+        let table = format!("Week\t{heading}\tDate\tTopic\n{rows}");
+        assert_whole(&table);
+        assert_whole(&table.replace('\t', " | "));
+    }
+    let undated = schedule(|number, _, topic| format!("{number}\t{}\t{topic}", due[number - 1]));
+    let undated = scanned(&format!("Week\tDue\tTopic\n{undated}")).weeks;
+    let teaching = |week: &&ExtractedWeek| week.kind == WeekKind::Teaching;
+    let mut days = undated.iter().filter(teaching).map(|week| &week.starts_on);
+    assert!(days.all(Option::is_none), "{undated:?}");
+}
+
+/// Lines below the schedule that begin with numbers: the schedule is over where another text
+/// begins.
+#[test]
+fn numbered_lines_below_the_schedule_are_not_its_weeks() {
+    let groups = "1\tSept 17\tAnna\n2\tSept 24\tBen\n3\tOct 1\tCem\n14\tOct 8\tDana";
+    let points = "Grading\n10 points for the quiz on Oct 14\n11 points for the essay on Oct 21";
+    let schedule = format!("{HEADING}{}", schedule(plain));
+    for border in ["\t", " | ", "   "] {
+        let schedule = schedule.replace('\t', border);
+        let groups = groups.replace('\t', border);
+        for below in [
+            format!("\nPresentations\n{groups}"),
+            format!("\nPresentations\n\n{groups}"),
+            points.to_string(),
+            format!("{points}\n\n{groups}"),
+        ] {
+            let text = format!("{schedule}{below}\n");
+            let weeks = |text: &str| scanned(text).weeks.len();
+            assert_eq!(weeks(&text), weeks(&schedule), "{text}");
         }
     }
 }
@@ -271,6 +324,10 @@ fn a_row_without_its_last_cells_keeps_its_columns() {
         "\tReading week \u{2013} no class\t\tOct 27",
     );
     assert_whole(&format!("Week\tTopic\tSubmit by\tDate\tRoom\n{rows}"));
+    // Between wide gaps no one can say which cell is missing.
+    let gaps = scanned("Week   Topic   Due   Date\n1   Clay   Sept 8\n2   Kilns   Sept 15");
+    let days = gaps.weeks.iter().map(|week| week.starts_on.as_deref());
+    assert_eq!(days.collect::<Vec<_>>(), [Some("09-08"), Some("09-15")]);
 }
 
 /// "22 Oct" begins with a day, not with the number of a week.
@@ -476,12 +533,22 @@ fn a_table_of_tutorials_steps_back() {
                 assert_eq!(read(&text), read(schedule), "{text}");
             }
         }
-        let alone = read(&table);
-        assert!(
-            alone.starts_with("09-11..? FirstClass LastClass"),
-            "{work} {alone}"
-        );
+        // Beside another such table, neither does.
+        for table in [
+            table.clone(),
+            format!("{table}\n{}", rows("Week\tGroup\tDue")),
+        ] {
+            let alone = read(&table);
+            assert!(
+                alone.starts_with("09-11..? FirstClass LastClass"),
+                "{table} {alone}"
+            );
+        }
     }
+    // A few numbered weeks are no other schedule.
+    let table = rows("Week\tTutorial\tDate");
+    let few = without.lines().take(5).collect::<Vec<_>>().join("\n");
+    assert_eq!(read(&format!("{table}\n{few}\n")), read(&table));
     // What the rows are about says that they are classes.
     for heading in [
         "Week\tTopic\tDate",
@@ -490,6 +557,9 @@ fn a_table_of_tutorials_steps_back() {
     ] {
         let alone = read(&rows(heading));
         assert!(alone.starts_with("09-11..? LastClass"), "{heading} {alone}");
+        // ... and they don't step back.
+        let both = read(&format!("{}\n{without}", rows(heading)));
+        assert!(both.starts_with("09-11..?"), "{heading} {both}");
     }
 }
 
@@ -521,4 +591,13 @@ fn the_schedules_first_row_goes_before_the_first_day_for_every_course() {
         "First day of classes: September 3, 2026.\n\n{late}"
     ));
     assert!(late.starts_with("09-03"), "{late}");
+    for (later, first) in [(1, "09-15"), (2, "09-03"), (3, "09-03")] {
+        let rows = TUESDAYS[later..].iter().zip(TOPICS).zip(1..);
+        let rows = rows.map(|((day, topic), week)| plain(week, day, topic) + "\n");
+        let rows: String = rows.collect();
+        let found = read(&format!(
+            "First day of classes: September 3, 2026.\n\n{HEADING}{rows}"
+        ));
+        assert!(found.starts_with(first), "{later} {found}");
+    }
 }

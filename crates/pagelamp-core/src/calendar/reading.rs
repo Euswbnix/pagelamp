@@ -2317,6 +2317,29 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_line_without_cells_has_no_headings_from_a_table() {
+        let count = |row: &str, before: &str| wording::headings_of(row, before).map(|h| h.len());
+        let table = "Week\tLab\tDate\n1\tCones\tSept 11\n";
+        assert_eq!(count("Week 1: Clay (Sept 8)", table), None);
+        assert_eq!(count("Week 1: Clay (Sept 8)", &format!("{table}\n")), None);
+        // A blank line may stand between any two rows.
+        assert_eq!(count("2\tAsh\tSept 18", &format!("{table}\n")), Some(3));
+        assert_eq!(count("2\nAsh\nSept 18", &format!("{table}\n")), Some(3));
+        let plain = "Week   Lab   Date\n\n";
+        assert_eq!(count("1   Cones   Sept 11", plain), Some(3));
+    }
+
+    /// The blanked words keep their place, and the cells theirs.
+    #[test]
+    fn work_named_after_a_break_is_none() {
+        for border in ['\t', '|'] {
+            let row = format!("Reading week quiz{border}Oct 28");
+            let blank = format!("{}{border}Oct 28", " ".repeat("Reading week quiz".len()));
+            assert_eq!(wording::without_references(&row), blank);
+        }
+    }
+
+    #[test]
     fn one_week_off_under_two_names_is_a_question() {
         let words = "Reading week: October 26-30.\nMid-term break: November 2-6.";
         let proposal = scanned(&format!("{FALL_DATES}{words}\n"));
