@@ -123,6 +123,10 @@ pub struct CalendarChecks {
     /// The school's reading weeks were known when the proposal was made: it has them, or its
     /// materials say otherwise.
     pub school_weeks_known: bool,
+    /// The announcements that were there and had no place among those read (§7.1): what one of
+    /// them says isn't new when it gets a place after the answer. Empty in a row that was stored
+    /// without it.
+    pub passed_over: Vec<ManifestEntry>,
     /// Today's week and phase once accepted, and what accepting changes, as computed when the
     /// proposal was made.
     pub resulting_week_today: Option<u32>,

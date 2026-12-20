@@ -39,6 +39,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::assemble::{LONG_BREAK_WEEKDAYS, SEGMENT_GAP_DAYS, weekdays};
+use super::candidates::{OwnName, outline_year};
 use super::extraction::{CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, WeekKind};
 use super::forms::{self, Work};
 use super::lists::{self, RowPlace};
@@ -108,6 +109,9 @@ pub struct ValidationContext {
     pub session_start: Option<NaiveDate>,
     pub week_one_monday: Option<NaiveDate>,
     pub lms_term_start: Option<NaiveDate>,
+    /// What tells the year of an outline by its title, as `candidates` read it.
+    pub own_name: OwnName,
+    pub teaching_start: Option<NaiveDate>,
 }
 
 impl ValidationContext {
@@ -759,9 +763,9 @@ fn own_year(
 }
 
 /// Whether a material is the outline of an earlier year: its title or its heading gives an older
-/// term as its own, and nothing in it is of the course's year. "Offered again in Fall 2026" and
-/// two full dates in the older term leave no doubt either. In doubt it isn't: then it is read,
-/// and its year is listed.
+/// term as its own ("Syllabus_F25.pdf" does too), and nothing in it is of the course's year.
+/// "Offered again in Fall 2026" and two full dates in the older term leave no doubt either. In doubt
+/// it isn't: then it is read, and its year is listed.
 pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContext) -> bool {
     // Between the start of the line or a mark, a course's code or a word for an outline, and the
     // same: "DEMO101, Fall 2025", "Syllabus Fall 2025", "Fall 2025 important dates". Not "first
@@ -780,10 +784,17 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
     });
     static OF_SOMETHING_ELSE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)(?-u:\b)(?:taught|offered|approved|revised|updated|adapted|curriculum|requirements|template|text|textbook|book|edition|printing|press|exams?|award)(?-u:\b)|版|修[订訂]|制定|方案",
+            concat!(
+                r"(?i)(?-u:\b)(?:taught|offered|approved|revised|updated|adapted|curriculum|requirements|templates?|text|textbook|book|edition|printing|press|exams?|award",
+                r"|mod[èe]les?|gabarit|plantilla|muster\w*|ausgabe|edici[óo]n)(?-u:\b)",
+                // (Also "Kursvorlage"; "é" is no letter for that border.)
+                r"|(?:vorlage|édition)(?-u:\b)|版|修[订訂]|制定|方案|模板",
+            ),
         )
         .expect("valid regex")
     });
+    // ("Syllabus_textbook_2024.pdf": a border is there only between words.)
+    let title_words = ctx.own_name.title_words(&source.title).join(" ");
     static OFFERED_AGAIN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?i)\b(?:offered|given|taught|held|available|runs?|running)\b[\w\s]{0,20}\b(?:again|next)\b|\b(?:again|next)\s(?:\w+\s){0,2}(?:offered|given|taught|held|available|offering|runs?)\b|wieder\s+angeboten|(?:à|de)\s+nouveau\s+(?:offert|donné)|(?:offert|donné)\s+(?:à|de)\s+nouveau|(?:再次|下次|下一次)[开開]",
@@ -807,11 +818,24 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
     };
     let frame = ctx.frame();
     let in_frame = |date: NaiveDate| frame.start <= date && date <= frame.end;
-    let Some(own) = lines()
-        .take(HEADING_LINES + 1)
-        .find_map(heading)
-        .filter(|own| *own < frame.start)
-    else {
+    // The last term or year in its title, whether that is over when this course begins, and
+    // whether it is this course's.
+    let by_title = ctx.teaching_start.and_then(|start| {
+        let year = outline_year(&source.title, &ctx.own_name, start)?;
+        let before = add_days(start, -FRAME_BEFORE_DAYS);
+        Some((year, before, year.begins_by < before, year.is_of(start)))
+    });
+    let own = match (lines().take(HEADING_LINES + 1).find_map(heading), by_title) {
+        // "Syllabus_F26.pdf": its heading is a leftover. ("Syllabus_W26.pdf" says nothing for one
+        // of the fall before.)
+        (Some(own), Some((year, _, _, true))) if !year.is_of(own) => None,
+        (Some(own), _) => Some(own).filter(|own| *own < frame.start),
+        (None, Some((year, _, true, _))) if !OF_SOMETHING_ELSE.is_match(&title_words) => {
+            Some(year.from)
+        }
+        (None, _) => None,
+    };
+    let Some(own) = own else {
         return false;
     };
     let full =
@@ -820,7 +844,10 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
     let (older, others): (Vec<_>, Vec<_>) = dates_in(&normalise(&text), numeric_order(&text))
         .iter()
         .filter_map(full)
-        .partition(|date| (0..OLDER_TERM_DAYS).contains(&days_between(own, *date)));
+        .partition(|date| {
+            (0..OLDER_TERM_DAYS).contains(&days_between(own, *date))
+                || by_title.is_some_and(|(year, before, ..)| year.has(*date) && *date < before)
+        });
     let this_years = |line: &&str| {
         stated_terms(line)
             .filter_map(stated_term_start)
@@ -1898,6 +1925,7 @@ mod tests {
             session_start: Some(date(2026, 9, 1)),
             week_one_monday: None,
             lms_term_start: Some(date(2026, 5, 4)),
+            ..ValidationContext::default()
         }
     }
 

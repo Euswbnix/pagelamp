@@ -633,8 +633,8 @@ fn leave_out_the_schools(
     claims.retain(|_| left.next().unwrap_or(true));
 }
 
-/// How many weeks of a schedule with dates of their own a text has.
-pub(super) fn dated_weeks(parts: &[TextPart], is_near: impl Fn(i32) -> bool) -> usize {
+/// What one text gives, whatever material it is of.
+fn scan_text(parts: &[TextPart]) -> CalendarExtraction {
     let source = SourceMaterial {
         material_id: String::new(),
         title: String::new(),
@@ -642,7 +642,20 @@ pub(super) fn dated_weeks(parts: &[TextPart], is_near: impl Fn(i32) -> bool) -> 
         published_at: None,
         parts: parts.to_vec(),
     };
-    let found = scan(&HashMap::from([(String::new(), source)]));
+    scan(&HashMap::from([(String::new(), source)]))
+}
+
+/// Whether the scan takes something from a text that a calendar can use: a date of the course or of
+/// one of its weeks, or a week off by its number ("Week 8: no class"). "Week 4: Rivers" is neither.
+pub(super) fn finds_dates(parts: &[TextPart]) -> bool {
+    let found = scan_text(parts);
+    let says_when = |row: &ExtractedWeek| row.starts_on.is_some() || row.kind != WeekKind::Teaching;
+    !found.claims.is_empty() || found.weeks.iter().any(says_when)
+}
+
+/// How many weeks of a schedule with dates of their own a text has.
+pub(super) fn dated_weeks(parts: &[TextPart], is_near: impl Fn(i32) -> bool) -> usize {
+    let found = scan_text(parts);
     // ("2026-09-08" or "09-08": `date_text`)
     let year = |date: &str| date.get(..4)?.parse::<i32>().ok();
     let dated = found.weeks.iter().filter(|row| {
@@ -1403,6 +1416,30 @@ mod tests {
     }
 
     #[test]
+    fn a_weeks_number_says_something_with_a_day_or_without_a_class() {
+        for (text, expected) in [
+            ("The last class is on December 4.", true),
+            ("Week 5 (October 5): Rivers of the north", true),
+            ("Week 8: no class", true),
+            ("Week 8: reading week", true),
+            // (The scan reads a week off by its number only in a row of its own.)
+            ("There is no class in Week 8.", false),
+            ("Week 4: Rivers of the north", false),
+            (
+                "Week 4: Rivers of the north\nMy office hours move to September 30.",
+                false,
+            ),
+            ("Welcome to the course.", false),
+        ] {
+            let part = TextPart {
+                locator: None,
+                text: text.into(),
+            };
+            assert_eq!(finds_dates(&[part]), expected, "{text}");
+        }
+    }
+
+    #[test]
     fn only_days_off_come_in_lists() {
         for (line, expected) in [
             ("Oct 13 and 15: no class", vec!["10-13", "10-15"]),
@@ -2142,6 +2179,7 @@ mod tests {
             session_start: Some(date(2026, 9, 1)),
             week_one_monday: None,
             lms_term_start: None,
+            ..ValidationContext::default()
         }
     }
 
