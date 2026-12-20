@@ -2673,12 +2673,38 @@ pub(super) mod tests {
             ("Reading\nWeek 1", false),
             ("Reading Week 3: chapters 4 and 5", false),
             ("Reading week 26–30 October", true),
+            // The day is in a cell of its own.
+            ("Reading week\t11/4", true),
+            ("Reading week | 11/4", true),
             ("Reading week", true),
             ("The week after reading week is busy.", false),
             ("Autumn Week 5", false),
             ("Mid-semester break", true),
         ] {
             assert_eq!(wording::break_week(text).is_some(), named, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_line_without_cells_has_no_headings_from_a_table() {
+        let count = |row: &str, before: &str| wording::headings_of(row, before).map(|h| h.len());
+        let table = "Week\tLab\tDate\n1\tCones\tSept 11\n";
+        assert_eq!(count("Week 1: Clay (Sept 8)", table), None);
+        assert_eq!(count("Week 1: Clay (Sept 8)", &format!("{table}\n")), None);
+        // A blank line may stand between any two rows.
+        assert_eq!(count("2\tAsh\tSept 18", &format!("{table}\n")), Some(3));
+        assert_eq!(count("2\nAsh\nSept 18", &format!("{table}\n")), Some(3));
+        let plain = "Week   Lab   Date\n\n";
+        assert_eq!(count("1   Cones   Sept 11", plain), Some(3));
+    }
+
+    /// The blanked words keep their place, and the cells theirs.
+    #[test]
+    fn work_named_after_a_break_is_none() {
+        for border in ['\t', '|'] {
+            let row = format!("Reading week quiz{border}Oct 28");
+            let blank = format!("{}{border}Oct 28", " ".repeat("Reading week quiz".len()));
+            assert_eq!(wording::without_references(&row), blank);
         }
     }
 

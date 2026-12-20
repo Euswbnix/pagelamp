@@ -774,6 +774,13 @@ fn has_day(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
 /// Whether the calendar has a break with the same weekdays: "October 26-30" is the week from
 /// October 24 to November 1.
 fn has_week(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
+    let end = end.unwrap_or(*date);
+    let week = DateSpan { start: *date, end };
+    let mut breaks = calendar.breaks.iter();
+    *kind == DateKind::BreakSpan && breaks.any(|b| has_the_same_weekdays(b.span, week))
+}
+
+fn has_the_same_weekdays(one: DateSpan, other: DateSpan) -> bool {
     let weekdays = |span: DateSpan| {
         let is_weekday = |day: &NaiveDate| !matches!(day.weekday(), Weekday::Sat | Weekday::Sun);
         let days = span
@@ -784,10 +791,50 @@ fn has_week(calendar: &CourseCalendar, (kind, date, end): &Day) -> bool {
         let first = days.next();
         first.map(|first| (first, days.last().unwrap_or(first)))
     };
-    let end = end.unwrap_or(*date);
-    let week = weekdays(DateSpan { start: *date, end });
-    let mut breaks = calendar.breaks.iter();
-    *kind == DateKind::BreakSpan && week.is_some() && breaks.any(|b| weekdays(b.span) == week)
+    let week = weekdays(one);
+    week.is_some() && week == weekdays(other)
+}
+
+/// The dates that the student `typed`, with a break as the materials (`found`) write it where the
+/// weekdays are the same: the week from October 24 to November 1 is their October 26-30.
+pub fn as_the_materials_write(typed: &CourseCalendar, found: &CourseCalendar) -> CourseCalendar {
+    let mut typed = typed.clone();
+    for own in &mut typed.breaks {
+        let mut breaks = found.breaks.iter();
+        if let Some(same) = breaks.find(|b| has_the_same_weekdays(b.span, own.span)) {
+            own.span = same.span;
+        }
+    }
+    typed
+}
+
+/// Whether the dates that the student `typed` have all that the materials give: the same classes
+/// and breaks, and at most a last class or exams that `found` doesn't have. A class of the schedule
+/// (`Assembled::class_days`) after the typed last one is something to tell.
+pub fn has_all_of(
+    typed: &CourseCalendar,
+    found: &CourseCalendar,
+    class_days: &[NaiveDate],
+) -> bool {
+    let goes_on = |day: &NaiveDate| {
+        let mut halves = typed.segments.iter().rev();
+        let half = halves.find(|half| half.first_class <= *day);
+        half.and_then(|half| half.last_class)
+            .is_some_and(|last| last < *day)
+    };
+    if class_days.iter().any(goes_on) {
+        return false;
+    }
+    let mut typed = typed.clone();
+    for (own, half) in typed.segments.iter_mut().zip(&found.segments) {
+        own.last_class = own.last_class.filter(|_| half.last_class.is_some());
+    }
+    typed.exam_period = match (typed.exam_period, found.exam_period) {
+        // (The dates form doesn't know their first day.)
+        (Some(own), Some(exams)) if own.end == exams.end => Some(exams),
+        (own, exams) => own.filter(|_| exams.is_some()),
+    };
+    found.same_dates(&typed)
 }
 
 /// The words that give each day.
@@ -1006,8 +1053,122 @@ pub fn is_the_same_proposal(row: &CalendarRow, found: &Assembled) -> bool {
 mod tests {
     use super::super::reading::tests::{inputs, scanned};
     use super::*;
+    use crate::calendar::{CalendarBreak, legacy_calendar};
     use crate::model::Timestamp;
     use crate::store::CalendarState;
+    use crate::term::BreakKind;
+
+    fn day(text: &str) -> NaiveDate {
+        text.parse().unwrap()
+    }
+
+    fn span(start: &str, end: &str) -> DateSpan {
+        DateSpan {
+            start: day(start),
+            end: day(end),
+        }
+    }
+
+    fn with_break(week: DateSpan) -> CourseCalendar {
+        let mut calendar = legacy_calendar(day("2026-09-08"), None);
+        calendar.breaks.push(CalendarBreak {
+            kind: BreakKind::ReadingWeek,
+            span: week,
+            numbered: false,
+            label: String::new(),
+        });
+        calendar
+    }
+
+    #[test]
+    fn two_weekends_are_not_the_same_week() {
+        let weekend = span("2026-10-10", "2026-10-11");
+        assert!(!has_the_same_weekdays(
+            weekend,
+            span("2026-10-17", "2026-10-18")
+        ));
+        let week = span("2026-10-10", "2026-10-18");
+        assert!(has_the_same_weekdays(
+            week,
+            span("2026-10-12", "2026-10-16")
+        ));
+    }
+
+    /// The same weekdays off are the same week; another one stays as it was typed.
+    #[test]
+    fn a_typed_week_is_written_as_the_materials_write_it() {
+        let found = with_break(span("2026-10-26", "2026-10-30"));
+        let written = |start: &str, end: &str| {
+            let typed = with_break(span(start, end));
+            as_the_materials_write(&typed, &found).breaks[0].span
+        };
+        let week = found.breaks[0].span;
+        assert_eq!(written("2026-10-24", "2026-11-01"), week);
+        assert_eq!(written("2026-10-26", "2026-11-01"), week);
+        for (start, end) in [
+            ("2026-10-26", "2026-10-29"),
+            ("2026-10-24", "2026-11-02"),
+            ("2026-11-02", "2026-11-06"),
+            // A weekend has no weekday at all.
+            ("2026-10-31", "2026-11-01"),
+        ] {
+            assert_eq!(written(start, end), span(start, end));
+        }
+    }
+
+    /// Typed dates may have a last class and an end of the exams more than the materials, and
+    /// nothing less.
+    #[test]
+    fn typed_dates_have_all_that_is_found() {
+        let found = with_break(span("2026-10-26", "2026-10-30"));
+        type Edit = fn(&mut CourseCalendar);
+        let last: Edit = |c| c.segments[0].last_class = Some(day("2026-12-08"));
+        let exams: Edit = |c| c.exam_period = Some(span("2026-12-10", "2026-12-22"));
+        // As the dates form writes it: from the day after the last class on.
+        let typed_exams: Edit = |c| c.exam_period = Some(span("2026-12-09", "2026-12-22"));
+        let other_exams: Edit = |c| c.exam_period = Some(span("2026-12-10", "2026-12-21"));
+        let other_last: Edit = |c| c.segments[0].last_class = Some(day("2026-12-03"));
+        let first: Edit = |c| c.segments[0].first_class = day("2026-09-10");
+        let number: Edit = |c| c.segments[0].first_week_number = 0;
+        let no_break: Edit = |c| c.breaks.clear();
+        let with = |edits: &[Edit]| {
+            let mut calendar = found.clone();
+            edits.iter().for_each(|edit| edit(&mut calendar));
+            calendar
+        };
+        let cases: &[(&[Edit], &[Edit], bool)] = &[
+            (&[], &[], true),
+            (&[last], &[], true),
+            (&[last, typed_exams], &[], true),
+            (&[last, typed_exams], &[last], true),
+            (&[last, typed_exams], &[exams], true),
+            (&[last, typed_exams], &[last, exams], true),
+            (&[last, other_exams], &[exams], false),
+            (&[last], &[exams], false),
+            (&[], &[last], false),
+            (&[other_last], &[last], false),
+            (&[first], &[], false),
+            (&[number], &[], false),
+            // Classes in the typed week, and a week off that wasn't typed.
+            (&[], &[no_break], false),
+            (&[no_break], &[], false),
+        ];
+        for (at, (typed, materials, expected)) in cases.iter().enumerate() {
+            assert_eq!(
+                has_all_of(&with(typed), &with(materials), &[]),
+                *expected,
+                "{at}"
+            );
+        }
+        // A class after the typed last one is something new. (None in the second half's winter.)
+        let has_all = |days: &[&str]| {
+            let days: Vec<NaiveDate> = days.iter().map(|on| day(on)).collect();
+            has_all_of(&with(&[last]), &with(&[]), &days)
+        };
+        assert!(has_all(&["2026-09-08", "2026-12-08"]));
+        assert!(!has_all(&["2026-12-08", "2026-12-15"]));
+        assert!(has_all_of(&with(&[]), &with(&[]), &[day("2026-12-15")]));
+    }
 
     /// The last day of classes on the `d`th of December, as these materials say it.
     fn last_class(d: u32, said_by: &[&str]) -> ProposedDate {

@@ -13,7 +13,7 @@ design is in `docs/design/v0.3-plan.md` (M0.1, M0.3, M0.4, M0.6, M0.7).
 | `release.yml` with "rehearsal" | the same builds and checks from `main`, kept as workflow artifacts for 7 days; no release |
 | Publishing the draft (by hand) | `channels.yml` checks the release's `latest.json` against its `SHA256SUMS` and copies it to `updates/beta.json`, and for a full release also to `updates/stable.json`, each only if it is newer than what that channel serves |
 | `channels.yml` by hand | `promote` (point a channel at a published release: the rollback), `test-publish` / `test-delete` (the test channel) |
-| `gh-pages` branch | only what Pages serves: `.nojekyll`, `updates/*.json`, `updates/test/`. Each change replaces it with one commit |
+| `gh-pages` branch | only the channel files: `.nojekyll`, `updates/*.json`, `updates/test/`. Each change replaces it with one commit |
 
 The update channels (D5): `updates/stable.json`, `updates/beta.json` (default for pre-release
 installs, D3) and `updates/test.json` (only builds made with the rehearsal overlay read it) on
@@ -22,8 +22,9 @@ the `gh-pages` branch. The app asks
 branch itself; answers are cached for 5 minutes); stable then falls back to
 `releases/latest/download/latest.json`. The updater tries the next endpoint after a network
 error or an error status but stops at an answer that isn't JSON. A released app asks no other
-address for updates: both are on GitHub's own hosts. GitHub Pages serves the same branch, and
-only the test channel still uses it (a rehearsal build downloads its test update from there).
+address for updates: both are on GitHub's own hosts. No build needs GitHub Pages: a rehearsal build
+reads the test channel, and downloads its test update, from the same branch on
+`raw.githubusercontent.com`.
 
 **The updater is on** in a build when `apps/desktop/src-tauri/tauri.conf.json` has
 `bundle.createUpdaterArtifacts: true` and a real `plugins.updater.pubkey`. Until then a release
@@ -58,7 +59,8 @@ move.
    channels** → Run workflow → "Use workflow from": `main`, action `test-delete` (it creates
    `gh-pages` with `.nojekyll` when it is missing; any later channel change works too). Then
    Settings → Pages → Build and deployment → Source: **Deploy from a branch** → Branch:
-   **`gh-pages`**, folder **`/ (root)`** → Save. Pages is needed for the test channel only. After
+   **`gh-pages`**, folder **`/ (root)`** → Save. No build needs Pages, so you can leave this last
+   step out; the branch must exist. After
    the first channel update,
    `https://raw.githubusercontent.com/Euswbnix/pagelamp/gh-pages/updates/beta.json` answers:
    that is the address the app asks.
@@ -99,7 +101,7 @@ move.
 - **What's new matches what ships.** Every feature this release turns on for students has its
   `WhatsNewTopic` row in `crates/pagelamp-app/src/updates.rs` (`WHATS_NEW`, introduced in this
   version) and its desktop copy, and no row names a feature that is still behind a switch
-  (`DATES_V2_UI`, `CALENDAR_UI`, `AI_SETUP_ENABLED`, `REMINDERS_UI`…) in this build. A row lands in
+  (`DATES_V2_UI`, `CALENDAR_UI`, `AI_SETUP_ENABLED`, and any later one) in this build. A row lands in
   the same branch as its feature. A row that first ships in a later release than its
   `introduced_in` version is never shown to people upgrading from that version, so fix the
   version before tagging.
@@ -107,6 +109,11 @@ move.
   comes with `jiff-tzdb`; governments change their clocks at a few weeks' notice. Run
   `cargo update jiff-tzdb@1`, regenerate the notices (`node .github/scripts/third-party-notices.mjs`)
   and commit both if there is a newer one.
+- **The AppImage plugin's pin is current.** Upstream builds it anew on the 1st of every month, also
+  from an unchanged commit, and the Linux job then stops at "Pin the AppImage tools". Compare the
+  SHA-256 in `release.yml` with
+  `gh api repos/linuxdeploy/linuxdeploy-plugin-appimage/releases/tags/continuous --jq '.assets[] | [.name, .digest]'`,
+  and don't let a month begin between the rehearsal and the tag.
 - A rehearsal of that commit passed (next section).
 
 ## Rehearsal from main
@@ -129,8 +136,8 @@ back (a red `deny` still marks the run failed). Nothing is created or changed in
 
 ## Making a release
 
-1. Push the tag of the commit that passed the rehearsal (`git tag v0.3.0-alpha.1 <commit>` then
-   `git push origin v0.3.0-alpha.1`). Tags with a `-` (alpha, beta, rc) become pre-releases.
+1. Push the tag of the commit that passed the rehearsal (`git tag <tag> <commit>` then
+   `git push origin <tag>`). Tags with a `-` (alpha, beta, rc) become pre-releases.
 2. Approve the `release` deployments. `preflight` and `deny` must pass before anything is built.
 3. Check the draft on GitHub → Releases. With the updater on it holds (`<v>` is
    `tauri.conf.json`'s version, e.g. `0.3.0` for `v0.3.0-alpha.1` while it stays numeric):
@@ -159,17 +166,19 @@ back (a red `deny` still marks the run failed). Nothing is created or changed in
    publish the patch `0.3.1`); the run says so.
 
 A failed job: "Re-run failed jobs" on the same run. A new run for an existing tag only with the
-tag as ref: `gh workflow run release.yml --ref v0.3.0-alpha.1`.
+tag as ref: `gh workflow run release.yml --ref <tag>`.
 
-## The test channel (before alpha.1 is published)
+## The test channel (before a release that changes the updater)
 
 The update loop is tested end to end before any student gets an updater build (plan M0.4 "Test
-channel", M0 definition of done 2). You need: the updater on (key and pubkey), Pages on, and the
-frontend's `tauri.rehearsal.conf.json` (updater endpoint `updates/test.json`) on `main`.
+channel", M0 definition of done 2). You need: the updater on (key and pubkey), the branch
+`gh-pages`, and the frontend's `tauri.rehearsal.conf.json` (updater endpoint `updates/test.json`)
+on `main`.
 
-Use test versions below the coming tag, so the test can be repeated without using up a real
-version: N = `0.3.0-alpha.0.1`, N+1 = `0.3.0-alpha.0.2` (both come before `0.3.0-alpha.1`; a
-second round goes on with `.0.3` and `.0.4`).
+Use test versions between the last release and the coming tag, so the test can be repeated without
+using up a real version. For `v0.3.0-alpha.2`: N = `0.3.0-alpha.1.1`, N+1 = `0.3.0-alpha.1.2` (both
+come after `0.3.0-alpha.1` and before `0.3.0-alpha.2`; a second round goes on with `.1.3` and
+`.1.4`).
 
 1. **Build N:** set the Cargo workspace version (and `tauri.conf.json`'s, if it has the full
    version) to N, update `Cargo.lock` (`cargo update --workspace --offline`) and commit both, then
@@ -190,9 +199,9 @@ second round goes on with `.0.3` and `.0.4`).
 6. **Clean up:** Update channels → action **`test-delete`**. The files leave `gh-pages` and its
    history. The test machines keep the rehearsal build, whose updater reads only `test.json`
    (now gone: each check reports an error) and never moves to a real channel. Uninstall it and
-   install the published release (alpha.1) by hand once it is out.
-7. **Before the tag**, set the version to the real one (`0.3.0-alpha.1`), with `Cargo.lock`, as
-   in "Before a tag".
+   install the published release by hand once it is out.
+7. **Before the tag**, set the version to the real one (the tag without its `v`), with
+   `Cargo.lock`, as in "Before a tag".
 
 Linux isn't on the test channel: the AppImage (~95 MB) is too big to keep in a branch. Its signature is
 still checked in every rehearsal.
@@ -219,11 +228,16 @@ still checked in every rehearsal.
       last good release is v0.3.0-alpha.1 or older, copy the data folder's `files/` somewhere else
       first: their sync deletes the files there that the restored database doesn't know.
    2. Install the last good release by hand (after step 1 of this list, it won't be updated to the
-      bad one again).
+      bad one again). On Linux, from the `.deb` or the `.rpm` of another 0.3.0 pre-release, use
+      `sudo apt install --reinstall ./<file>.deb` or `sudo dnf reinstall ./<file>.rpm` (the package
+      version is the same); from any other version, remove the package first. If the AI app runs a
+      `pagelamp` installed on its own, put the older one back too: the newer one moves the data to
+      the new format again as soon as it starts.
    3. In the data folder, rename `pagelamp.db` to `pagelamp.db.broken` (and `pagelamp.db-wal`,
       `pagelamp.db-shm` if they exist), then copy `pagelamp.db.v<N>.bak` to `pagelamp.db`.
-   4. Open PageLamp and sync. What Canvas has comes back with the sync; what the student entered
-      after the update is lost. Keep `pagelamp.db.broken` for diagnosis, but never attach it to an
+   4. Open PageLamp and sync. Check each course's AI policy and AI access, and whether it is
+      hidden: they are as they were before the update. Open the AI app only after that. What
+      Canvas has comes back with the sync; what the student entered after the update is lost. Keep `pagelamp.db.broken` for diagnosis, but never attach it to an
       issue: it holds course material.
 4. **Find out what happened.** Updater errors go to the PageLamp log (the `logs/` folder of the
    data folder, kept 7 days), and the diagnostic report shows the last update check's result
@@ -243,7 +257,7 @@ still checked in every rehearsal.
   again for the Cargo version (a `tauri signer sign --app-version` step was skipped or changed);
   "another key" means the secret and `plugins.updater.pubkey` aren't a pair.
 - **app-linux-build, "Pin the AppImage tools":** a pinned linuxdeploy tool changed upstream (the
-  AppImage plugin comes from upstream's `continuous` release, which is replaced now and then).
+  AppImage plugin comes from upstream's `continuous` release, which is built anew every month).
   Find out why before updating its SHA-256 in `release.yml`; the step's comment says where the
   new digest comes from. A download from `tool-downloads-disabled.invalid` in the bundle step
   means a newer Tauri CLI wants a tool that isn't pinned yet.

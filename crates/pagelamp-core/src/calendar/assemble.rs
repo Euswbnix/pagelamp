@@ -29,11 +29,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::extraction::{ClaimKind, WeekKind};
-use super::forms::Work;
+use super::forms::{self, Work};
 use super::lists::Unclear;
 use super::numbering::{Numbering, Row, Said, Stated, Table};
 use super::proof::{
-    Claimed, DatedClass, Facts, NotShown, NotShownCode, TO_EXAMS_DAYS, WeekMark, last_before_exams,
+    Claimed, DatedClass, Facts, NotShown, NotShownCode, TO_EXAMS_DAYS, WeekMark, has_class,
+    last_before_exams,
 };
 use super::schedule::OffWhenRead;
 use super::validate::{
@@ -52,6 +53,9 @@ use crate::term::{
 
 /// First-class dates further apart than this start a second segment.
 pub(super) const SEGMENT_GAP_DAYS: i64 = 21;
+/// A course that meets once a week has its first class at most this long after the first day of
+/// classes (a week, and one more where that is a holiday).
+const MAX_DAYS_TO_OWN_CLASS: i64 = 13;
 /// Dated rows this far apart leave a winter break between two halves.
 const HALVES_APART_DAYS: i64 = 28;
 /// V7 limits.
@@ -342,6 +346,8 @@ pub struct Assembled {
     pub changes: Vec<CalendarChange>,
     /// See `CalendarChecks::off_when_read`.
     pub off_when_read: Vec<OffWhenRead>,
+    /// The days of the schedule's rows that have a class.
+    pub class_days: Vec<NaiveDate>,
     /// What the calendar's numbers of the weeks come from.
     pub(super) said: Said,
 }
@@ -652,7 +658,9 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     }
 
     // Segments: first classes, clustered (dates within 3 weeks are one field, V9).
-    let mut firsts = of_kind(ClaimKind::FirstClass);
+    let (of_every_course, mut firsts): (Vec<_>, Vec<_>) = of_kind(ClaimKind::FirstClass)
+        .into_iter()
+        .partition(|first| is_before_the_first_row(first, &validated.weeks));
     let by_row = firsts.is_empty();
     if by_row {
         firsts = stated_in_first_week(&stated_of(ClaimKind::FirstClass), &validated.weeks);
@@ -669,6 +677,15 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         cluster.push(date);
     }
     first_fields.extend(Field::from_dates(cluster));
+    // The other half's first class says nothing about this one's.
+    let row = first_of_rows(&validated.weeks).filter(|_| !by_row && !of_every_course.is_empty());
+    if let Some((row, _)) = row {
+        let is_near = |own: &Field| days_between(own.date, row.date).abs() <= SEGMENT_GAP_DAYS;
+        if !first_fields.iter().any(is_near) {
+            first_fields.push(row);
+            first_fields.sort_by_key(|field| field.date);
+        }
+    }
     // No words for it: the first dated week 0/1 row (V10 guarantees one).
     if first_fields.is_empty() {
         let (field, others) = first_of_rows(&validated.weeks).ok_or(BadOutput)?;
@@ -1131,8 +1148,9 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         &mut conflicts,
     );
     // A first or last class the materials state in plain words, on another day than the
-    // reader's.
-    for stated in &input.checks.stated {
+    // reader's. And the day for every course, where the schedule's first row goes before it.
+    let stated = input.checks.stated.iter();
+    for stated in stated.chain(of_every_course.iter().copied()) {
         let half = segment_of(stated.date);
         let (kind, own) = match stated.kind {
             ClaimKind::FirstClass => (DateKind::FirstClass, Some(&first_fields[half])),
@@ -1456,6 +1474,10 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         });
     }
 
+    let rows_with_class = validated.weeks.iter().chain(&input.checks.rows);
+    let rows_with_class = rows_with_class.filter(|row| row.own_date && has_class(row));
+    let class_days = rows_with_class.filter_map(|row| row.starts_on).collect();
+
     // Today, if accepted.
     let ProposalOutcome {
         resulting_week_today,
@@ -1516,6 +1538,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         resulting_week_today,
         resulting_phase,
         changes,
+        class_days,
         said: Said {
             rows,
             noted: validated.noted_breaks.clone(),
@@ -1600,8 +1623,8 @@ fn is_day_off(row: &ValidWeek) -> bool {
 }
 
 /// The first classes the materials state in plain words, for a reader that gave none: where the
-/// schedule's first row is in the same week, or there is none. (Else `ask_about_statements`
-/// shows both.)
+/// schedule's first row is in the same week, or there is none. (Else the student is asked about the
+/// two days.)
 fn stated_in_first_week<'a>(stated: &[&'a ValidDate], weeks: &[ValidWeek]) -> Vec<&'a ValidDate> {
     let Some(earliest) = stated.iter().map(|first| first.date).min() else {
         return Vec::new();
@@ -1609,6 +1632,15 @@ fn stated_in_first_week<'a>(stated: &[&'a ValidDate], weeks: &[ValidWeek]) -> Ve
     let same_week = first_of_rows(weeks)
         .is_none_or(|(row, _)| week_one_monday(row.date) == week_one_monday(earliest));
     stated.iter().copied().filter(|_| same_week).collect()
+}
+
+/// "First day of classes: September 3" is the day for every course: where the schedule's own first
+/// row comes soon after it, the row is the course's. (The student is asked about the two days.)
+fn is_before_the_first_row(first: &ValidDate, weeks: &[ValidWeek]) -> bool {
+    let soon =
+        |row: &Field| (1..=MAX_DAYS_TO_OWN_CLASS).contains(&days_between(first.date, row.date));
+    forms::is_for_every_course(&first.evidence.words())
+        && first_of_rows(weeks).is_some_and(|(row, _)| soon(&row))
 }
 
 /// The weeks that the text numbers right beside a date, and the scan's rows, for `numbering`.
@@ -3179,6 +3211,7 @@ mod tests {
             week_of: false,
             work: Work::No,
             beside: false,
+            two_days: false,
             place: None,
             week_off: Some(kind == WeekKind::Break),
             called_off: None,
@@ -3823,6 +3856,7 @@ mod tests {
                 mondays: vec![date(2026, 10, 26)],
                 beside,
                 class: beside,
+                of_work: false,
                 evidence: DateEvidence {
                     quote: Some(words.into()),
                     ..evidence("outline")

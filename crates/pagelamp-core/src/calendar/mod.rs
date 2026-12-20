@@ -27,6 +27,8 @@ pub mod scan;
 pub mod schedule;
 #[cfg(test)]
 mod side_texts;
+#[cfg(test)]
+mod table_texts;
 pub mod text;
 pub mod validate;
 mod wording;

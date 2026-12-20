@@ -550,19 +550,14 @@ fn names_of_classes_and_of_deadlines_tell_the_lists_apart() {
         ("Due date", "Assessment"),
         ("Due", "Work"),
         ("Date", "Assessment"),
+        // A day below it is no class's, whatever else the table has.
+        ("Deadline", "Topic"),
     ] {
         let due = fridays(1).replace("Date", day).replace("Topic", what);
         for text in [format!("{points}\n{due}"), format!("{due}\n{points}")] {
             assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
         }
     }
-    // With topics below "Deadline", they may be the classes as well.
-    let due = fridays(1).replace("Date", "Deadline");
-    let found = read(&format!("{EXAMS}{points}\n{due}"));
-    assert!(
-        found.contains("FirstClass") && found.contains("LastClass"),
-        "{found}"
-    );
 }
 
 /// With the latest week first, the rows of one week may stand either way round.

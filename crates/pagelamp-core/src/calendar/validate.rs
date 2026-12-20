@@ -30,7 +30,7 @@
 //!
 //! V7 (consistency and conflicts), V8 (cross-checks), V9 (alternatives) and assembly follow.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use chrono::{Datelike, NaiveDate, Weekday};
@@ -229,6 +229,9 @@ pub struct ValidWeek {
     /// It stands in a list beside the schedule (`lists::beside`): its day is no first and no last
     /// class either, whatever it names.
     pub beside: bool,
+    /// Its line holds another day than its own, which a quote of a long line may not reach: "Week 12
+    /// (December 1 & 3)" may be two classes, two sections, or a class and a lab.
+    pub two_days: bool,
     /// Where it is in its material, when it is found there.
     pub place: Option<RowPlace>,
     pub topic: Option<String>,
@@ -342,6 +345,17 @@ pub fn validate(
                 drop(reason);
                 rows_dropped += 1;
             }
+        }
+    }
+
+    // "Week | Due | Topic", and nothing else says when a week is: the deadlines do. They only stand
+    // for their weeks, so the student is asked about the first and the last class.
+    let gives_first = |(claim, ..): &(&ExtractedClaim, _, _)| claim.kind == ClaimKind::FirstClass;
+    let has_day = rows.iter().any(|(.., found)| found.is_some()) || claims.iter().any(gives_first);
+    if !has_day {
+        for (row, _, found) in &mut rows {
+            *found = row.due.take();
+            row.own_date = found.is_some();
         }
     }
 
@@ -1209,6 +1223,12 @@ struct CheckedRow<'a> {
     states: Option<Found>,
     /// The days it calls off in its week of classes.
     days_off: Vec<wording::DayOff>,
+    /// `ValidWeek::two_days`.
+    two_days: bool,
+    /// The last day in its words, where none of them is the week's.
+    last: Option<PartialDate>,
+    /// By when something is due, where that stands right after the number (`WeekDates::due`).
+    due: Option<Found>,
     /// Where the row is in its material (`quote_position`).
     position: Option<usize>,
     place: Option<RowPlace>,
@@ -1234,6 +1254,7 @@ impl CheckedRow<'_> {
             week_of: false,
             work: forms::work(&normalise(&self.row.quote)),
             beside: false,
+            two_days: self.two_days,
             place: self.place.clone(),
             topic: topic.map(|topic| clean(topic, MAX_TOPIC_CHARS)),
             evidence: self.evidence(false),
@@ -1339,10 +1360,13 @@ fn check_row<'a>(
         before,
         after,
     } = original_text(source, &row.quote);
+    // (A quote ends with its line, or where it has no room for more.)
+    let rest = after.lines().next().filter(|_| !text.contains('\n'));
+    let line = [&text[..], rest.unwrap_or_default()].concat();
     let given = row.header_quote.as_ref().filter(|_| header.is_some());
     let headings = given
         .and_then(|given| wording::heading_cells(&original_text(source, given).text))
-        .or_else(|| wording::headings(&before));
+        .or_else(|| wording::headings_of(&text, &before));
     let title = wording::title(&before);
     let mentions = dates_in(&text, order);
     let opens_with_date = mentions
@@ -1367,7 +1391,9 @@ fn check_row<'a>(
         WeekKind::Teaching if wording::names_week_off(&text, order) => WeekKind::Break,
         kind => kind,
     };
-    let wording::WeekDates { dates, own } = week_dates;
+    let wording::WeekDates { dates, own, due } = week_dates;
+    let last = mentions.last().filter(|_| dates.is_empty());
+    let last = last.map(|mention| mention.start);
     let of = |mention: &DateMention| Found {
         start: mention.start,
         end: mention.end,
@@ -1405,6 +1431,12 @@ fn check_row<'a>(
             .then(|| break_words(&text, headings.as_deref(), order))
             .flatten(),
         days_off,
+        two_days: has_two_days(&line),
+        last,
+        due: due.map(|mention| Found {
+            week_of: true,
+            ..of(&mention)
+        }),
         position,
         place: position.map(|_| {
             let mut again = after.match_indices(&text).map(|(at, _)| at);
@@ -1417,14 +1449,40 @@ fn check_row<'a>(
     })
 }
 
+/// Whether a row's words hold more than one day.
+fn has_two_days(line: &str) -> bool {
+    // (The order of "12/1 & 12/3" is the material's; here they only have to be two.)
+    let orders = [
+        None,
+        Some(NumericOrder::MonthFirst),
+        Some(NumericOrder::DayFirst),
+    ];
+    orders.into_iter().any(|order| {
+        let dates = dates_in(line, order);
+        let days = dates.iter().flat_map(|date| [Some(date.start), date.end]);
+        let days: HashSet<(u32, u32)> = days.flatten().map(|day| (day.month, day.day)).collect();
+        days.len() > 1
+    })
+}
+
 /// Whether a line heads a week column: it starts with the word for week and has no number ("Week |
-/// Topic | Date", "Week  Date", "周次").
+/// Topic | Date", "Week  Date", "周次"). Between bars or tabs, its other cells may be long or have
+/// numbers ("Week | Date | Readings (2 a week)"), but not be numbers or days ("Week | Oct 26–30 |
+/// Reading week"). The columns before it may have no heading.
 pub(super) fn heads_week_column(line: &str) -> bool {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^[\s|*#_]*(?:(?:week|wk|semaine|sem)(?-u:\b)|[周週])[^\d]*$")
             .expect("valid regex")
     });
-    line.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(line)
+    let cells = line.trim_matches(['|', ' ']).split(['|', '\t']);
+    let mut cells = cells.skip_while(|cell| cell.trim().is_empty());
+    let first = cells.next().unwrap_or_default();
+    let is_day = |cell: &str| {
+        let day = dates_in(cell, None).into_iter().next();
+        day.is_some_and(|day| !cell[..day.range.start].contains(char::is_alphabetic))
+    };
+    let is_value = |cell: &str| wording::cell_number(cell).is_some() || is_day(cell);
+    first.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(first) && !cells.any(is_value)
 }
 
 /// The nearest line before `row` that heads a week column.
@@ -1613,17 +1671,23 @@ impl Tables {
         let (before, mut run) = self.last.get(&row.source).copied().unwrap_or((0, 0));
         let own = checked.filter(|checked| checked.own_date);
         let day = own.and_then(|checked| Some(checked.found.as_ref()?.start));
-        // A second half begins after the first one ends. (Deadlines above the schedule.)
+        // A second half begins after the first one ends. (Deadlines above the schedule, which may
+        // have no other days.)
         let last_day = self.last_day.get(&(row.source.clone(), run));
         let is_later = day.as_ref().zip(last_day).is_none_or(|(day, last)| {
             let day_of_year = |date: &PartialDate| i64::from(date.month) * 31 + i64::from(date.day);
             (1..=186).contains(&(day_of_year(day) - day_of_year(last)).rem_euclid(12 * 31))
         });
-        if week <= 1 && before >= MIN_RUN_WEEKS && is_later {
+        // Rows without any day are a half if they number most of its weeks ("Week | Assessment | Due"
+        // above the schedule has a few).
+        let numbers = self.tables.get(&(row.source.clone(), run));
+        let numbers = numbers.map_or(0, |table| table.numbers.len());
+        let is_half = last_day.is_some() || numbers * 2 >= before as usize;
+        if week <= 1 && before >= MIN_RUN_WEEKS && is_later && is_half {
             run += 1;
         }
         self.last.insert(row.source.clone(), (week, run));
-        if let Some(day) = day {
+        if let Some(day) = day.or(checked.and_then(|checked| checked.last)) {
             self.last_day.insert((row.source.clone(), run), day);
         }
         let week_off = match checked {
@@ -2243,6 +2307,33 @@ mod tests {
         weeks.map(|w| (w.week, w.starts_on)).collect()
     }
 
+    /// Only the first cell says that a column has the weeks' numbers.
+    #[test]
+    fn the_other_headings_may_be_long_or_have_numbers() {
+        for heading in [
+            "Week\tDate\tTopic\tReadings (2 a week)",
+            "| Week | Date | Topic | What to read, and what to bring to the studio, for the class of this day |",
+            "Week  Date",
+            "\u{5468}\u{6b21}\t\u{65e5}\u{671f}",
+            // Nothing heads the column of the units.
+            "\tWeek\tDate\tTopic",
+            "| | Week | Date | Topic |",
+        ] {
+            assert!(heads_week_column(heading), "{heading}");
+        }
+        for line in [
+            "Week 3\tDate\tTopic",
+            "Week\t1\t2\t3",
+            "| Week | 1 | 2 |",
+            "Topic\tWeek",
+            "Week\tOct 26\u{2013}30\tReading week",
+            "Week | Oct 26\u{2013}30 | Reading week",
+            "Week by week, the course goes from the pit to the kiln and from there to the museum shelf",
+        ] {
+            assert!(!heads_week_column(line), "{line}");
+        }
+    }
+
     /// The reader left the header out, or the table is written in Markdown: the text itself
     /// says the number is a week.
     #[test]
@@ -2363,6 +2454,63 @@ mod tests {
             &context(),
         );
         assert_eq!(starts(&result)[7], (8, Some(date(2026, 10, 27))));
+    }
+
+    /// A few rows with their days are a half of their own; without a day, they are no half.
+    #[test]
+    fn numbers_start_again_after_dated_rows() {
+        let runs = |dated: bool| {
+            let day = |date: &'static str| dated.then_some(date);
+            let first = match dated {
+                true => ["Week 1 (Sept 8)", "Week 12 (Dec 1)"],
+                false => ["Week 1: Sampling", "Week 12: Review"],
+            };
+            let text = format!(
+                "{}\n{}\nWeek 1 (Jan 5)\nWeek 2 (Jan 12)",
+                first[0], first[1]
+            );
+            let weeks = vec![
+                row(1, day("09-08"), first[0], None),
+                row(12, day("12-01"), first[1], None),
+                row(1, Some("01-05"), "Week 1 (Jan 5)", None),
+                row(2, Some("01-12"), "Week 2 (Jan 12)", None),
+            ];
+            let halves = extraction(good_claims(), weeks);
+            let weeks = validate(&halves, &with_schedule(&text), &context()).weeks;
+            let runs = weeks.iter().map(|week| (week.run, week.week));
+            runs.collect::<Vec<_>>()
+        };
+        assert_eq!(runs(true), [(0, 1), (0, 12), (1, 1), (1, 2)]);
+        assert!(runs(false).iter().all(|(run, _)| *run == 0));
+        // A day named in passing isn't one of theirs; one by which something is due is.
+        let runs = |words: &str, first: &str, on| {
+            let text = format!("Week 3: {words}\nWeek 12: Review\n{first}");
+            let weeks = vec![
+                row(3, None, text.lines().next().unwrap(), None),
+                row(12, None, "Week 12: Review", None),
+                row(1, Some(on), first, None),
+            ];
+            let result = validate(
+                &extraction(good_claims(), weeks),
+                &with_schedule(&text),
+                &context(),
+            );
+            result
+                .weeks
+                .iter()
+                .map(|week| week.run)
+                .collect::<HashSet<_>>()
+                .len()
+        };
+        assert_eq!(
+            runs("see the list of September 2", "Week 1 (Sept 8)", "09-08"),
+            1
+        );
+        assert_eq!(
+            runs("essay due September 25", "Week 1 (Sept 8)", "09-08"),
+            1
+        );
+        assert_eq!(runs("essay due September 25", "Week 1 (Jan 5)", "01-05"), 2);
     }
 
     #[test]
