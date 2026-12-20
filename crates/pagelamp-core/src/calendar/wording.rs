@@ -680,6 +680,8 @@ pub(super) struct WeekDates {
     /// themselves. Else they only occur in its words ("Week 1: Introduction, tutorials start
     /// Sept 17").
     pub own: bool,
+    /// By when something is due, where that stands right after the number: "Week | Due | Topic".
+    pub due: Option<DateMention>,
 }
 
 /// The dates of a schedule row that may be the start of its week: those of its own date column,
@@ -699,6 +701,9 @@ pub(super) fn week_dates(
             .is_some_and(|(columns, at)| heads_work(&columns[at]))
     };
     // ("Week | Due | Date": the day something is due may stand first.)
+    let is_due =
+        |mention: &&DateMention| is_after_number(row, mention) && in_deadline_column(mention);
+    let due = mentions.iter().find(is_due).cloned();
     let is_after_number =
         |mention: &DateMention| is_after_number(row, mention) && !in_deadline_column(mention);
     if let Some(columns) = columns {
@@ -722,6 +727,7 @@ pub(super) fn week_dates(
             return WeekDates {
                 dates: in_column.collect(),
                 own: true,
+                due,
             };
         }
     }
@@ -736,6 +742,7 @@ pub(super) fn week_dates(
         return WeekDates {
             dates: own,
             own: true,
+            due,
         };
     }
     let others = others
@@ -744,6 +751,7 @@ pub(super) fn week_dates(
     WeekDates {
         dates: others.collect(),
         own: false,
+        due,
     }
 }
 
