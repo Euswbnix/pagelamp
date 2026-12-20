@@ -2351,6 +2351,34 @@ mod tests {
         assert_eq!(starts(&result)[7], (8, Some(date(2026, 10, 27))));
     }
 
+    /// A few rows with their days are a half of their own; without a day, they are no half.
+    #[test]
+    fn numbers_start_again_after_dated_rows() {
+        let runs = |dated: bool| {
+            let day = |date: &'static str| Some(date).filter(|_| dated);
+            let first = match dated {
+                true => ["Week 1 (Sept 8)", "Week 12 (Dec 1)"],
+                false => ["Week 1: Sampling", "Week 12: Review"],
+            };
+            let text = format!(
+                "{}\n{}\nWeek 1 (Jan 5)\nWeek 2 (Jan 12)",
+                first[0], first[1]
+            );
+            let weeks = vec![
+                row(1, day("09-08"), first[0], None),
+                row(12, day("12-01"), first[1], None),
+                row(1, Some("01-05"), "Week 1 (Jan 5)", None),
+                row(2, Some("01-12"), "Week 2 (Jan 12)", None),
+            ];
+            let halves = extraction(good_claims(), weeks);
+            let weeks = validate(&halves, &with_schedule(&text), &context()).weeks;
+            let runs = weeks.iter().map(|week| (week.run, week.week));
+            runs.collect::<Vec<_>>()
+        };
+        assert_eq!(runs(true), [(0, 1), (0, 12), (1, 1), (1, 2)]);
+        assert!(runs(false).iter().all(|(run, _)| *run == 0));
+    }
+
     #[test]
     fn an_uncertain_count_gives_no_date() {
         // Number 8 isn't listed: the reading week's, or a row the reader left out.

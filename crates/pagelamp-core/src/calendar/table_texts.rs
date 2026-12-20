@@ -523,6 +523,8 @@ fn a_table_of_tutorials_steps_back() {
         "Week\tTopic\tReadings\n{}",
         without.replace("\tOct 27\t", "\t")
     );
+    let groups = "Group\tWeek\tRoom\nRed\t2\tDH 1\nBlue\t4\tDH 2\nGreen\t6\tDH 1\nGrey\t8\tDH 2\n\
+        Black\t10\tDH 1\nWhite\t12\tDH 2\n";
     for work in ["Tutorial", "Lab", "Assessment", "Assignment", "Quiz"] {
         let table = rows(&format!("Week\t{work}\tDate"));
         for schedule in [&in_topics, &without] {
@@ -533,10 +535,11 @@ fn a_table_of_tutorials_steps_back() {
                 assert_eq!(read(&text), read(schedule), "{text}");
             }
         }
-        // Beside another such table, neither does.
+        // Beside another table that is no schedule, it stays.
         for table in [
             table.clone(),
-            format!("{table}\n{}", rows("Week\tGroup\tDue")),
+            format!("{table}\n{}", rows("Week\tLab\tDate")),
+            format!("{table}\n{groups}"),
         ] {
             let alone = read(&table);
             assert!(

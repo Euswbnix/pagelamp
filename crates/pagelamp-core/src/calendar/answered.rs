@@ -796,6 +796,20 @@ mod tests {
         calendar
     }
 
+    #[test]
+    fn two_weekends_are_not_the_same_week() {
+        let weekend = span("2026-10-10", "2026-10-11");
+        assert!(!has_the_same_weekdays(
+            weekend,
+            span("2026-10-17", "2026-10-18")
+        ));
+        let week = span("2026-10-10", "2026-10-18");
+        assert!(has_the_same_weekdays(
+            week,
+            span("2026-10-12", "2026-10-16")
+        ));
+    }
+
     /// The same weekdays off are the same week; another one stays as it was typed.
     #[test]
     fn a_typed_week_is_written_as_the_materials_write_it() {
