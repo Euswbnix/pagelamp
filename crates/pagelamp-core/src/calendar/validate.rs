@@ -1579,7 +1579,12 @@ impl Tables {
             let day_of_year = |date: &PartialDate| i64::from(date.month) * 31 + i64::from(date.day);
             (1..=186).contains(&(day_of_year(day) - day_of_year(last)).rem_euclid(12 * 31))
         });
-        if week <= 1 && before >= MIN_RUN_WEEKS && is_later {
+        // Rows without any day are a half if they number most of its weeks ("Week | Assessment | Due"
+        // above the schedule has a few).
+        let numbers = self.tables.get(&(row.source.clone(), run));
+        let numbers = numbers.map_or(0, |table| table.numbers.len());
+        let is_half = last_day.is_some() || numbers * 2 >= before as usize;
+        if week <= 1 && before >= MIN_RUN_WEEKS && is_later && is_half {
             run += 1;
         }
         self.last.insert(row.source.clone(), (week, run));

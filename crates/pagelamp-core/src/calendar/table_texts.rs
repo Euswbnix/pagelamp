@@ -2,7 +2,7 @@
 //! a schedule, and the tables beside it, whose cells say nothing about the classes.
 
 use super::close_texts::read;
-use super::extraction::{CalendarExtraction, WeekKind};
+use super::extraction::{CalendarExtraction, ExtractedWeek, WeekKind};
 use super::reading::tests::{FALL, inputs};
 use super::scan;
 
@@ -151,6 +151,38 @@ fn a_row_without_its_last_cells_keeps_its_columns() {
     assert_eq!(read(&rows(false)), read(&rows(true)));
     let dated = scanned(&rows(false)).weeks;
     assert!(dated.iter().all(|week| week.starts_on.is_none()));
+    // The day of class stands behind the day that something is due.
+    let due = |topic: &str| match topic {
+        "Clay" => "Sept 14",
+        "Raku" => "Nov 20",
+        _ => "",
+    };
+    let rows = schedule(|number, day, topic| format!("{number}\t{topic}\t{}\t{day}", due(topic)));
+    let rows = rows.replace(
+        "\tOct 27\tReading week \u{2013} no class",
+        "\tReading week \u{2013} no class\t\tOct 27",
+    );
+    assert_whole(&format!("Week\tTopic\tSubmit by\tDate\tRoom\n{rows}"));
+}
+
+/// "22 Oct" begins with a day, not with the number of a week.
+#[test]
+fn a_day_before_its_month_is_no_weeks_number() {
+    let day_first = |day: &str| {
+        let (month, day) = day.split_once(' ').unwrap();
+        format!("{day} {month}")
+    };
+    let rows = |row: &dyn Fn(&str, &str) -> String| {
+        let rows = schedule(|_, day, topic| row(day, topic));
+        rows.replace("\tOct 27\tReading week", &row("Oct 27", "Reading week"))
+    };
+    let table = |rows: String| format!("First class: September 8, 2026.\n\nDate\tTopic\n{rows}");
+    let found = table(rows(&|day, topic| format!("{}\t{topic}", day_first(day))));
+    let expected = table(rows(&|day, topic| format!("{day}\t{topic}")));
+    assert_eq!(read(&found), read(&expected));
+    let weeks = scanned(&found).weeks;
+    let teaching = |week: &&ExtractedWeek| week.kind == WeekKind::Teaching;
+    assert_eq!(weeks.iter().filter(teaching).count(), 0, "{weeks:?}");
 }
 
 /// Tables of work, grades and dates below (or above) the schedule.
@@ -190,6 +222,15 @@ fn the_cells_of_another_table_date_no_class() {
         ),
         (
             "Assessment\tWeight\tDate\nDraft, before reading week\t5%\tOct 23\nFinal version, after reading week\t15%\tNov 6",
+            FOUND,
+        ),
+        // (A "first lecture" with another day than the first row's is a question.)
+        (
+            "Assessment\tWeight\tDate\nFirst lecture quiz\t2%\tSept 22\nPortfolio\t20%\tDec 4",
+            "09-08..? FirstClass LastClass",
+        ),
+        (
+            "Assessment\tWeight\tDate\nLast class test\t2%\tNov 24\nPortfolio\t20%\tDec 4",
             FOUND,
         ),
         // "Every week" and "10%".
@@ -244,6 +285,19 @@ fn the_cells_of_another_table_date_no_class() {
             found,
             "above: {table}"
         );
+    }
+}
+
+/// A few numbered rows without a day, above the schedule, are no first half of a year.
+#[test]
+fn work_above_the_schedule_starts_no_second_half() {
+    let schedule = format!("{HEADING}{}", schedule(plain));
+    for table in [
+        "Week\tAssessment\tDue\n3\tQuiz 1\tSept 24\n7\tEssay 1\tOct 23\n12\tPortfolio\tDec 4",
+        "Week\tAssessment\tWeight\n3\tQuiz 1\t5%\n7\tEssay 1\t20%\n9\tQuiz 2\t5%\n12\tPortfolio\t20%",
+        "Week\tTopic\tDue\n5\tGlazes\tEssay 1\n12\tReview\tPortfolio",
+    ] {
+        assert_eq!(read(&format!("{table}\n\n{schedule}")), FOUND, "{table}");
     }
 }
 
