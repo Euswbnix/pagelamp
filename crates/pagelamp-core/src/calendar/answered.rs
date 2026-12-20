@@ -6,6 +6,7 @@
 //! seldom made from the same materials, and what they tell the student is compared instead
 //! (`Told`): the days, the other days to choose from, and the numbers of the weeks.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 
@@ -15,14 +16,19 @@ use super::CourseCalendar;
 use super::assemble::{
     AlternativeDate, Assembled, CalendarConflict, DateKind, KeptDate, ProposedDate,
 };
+use super::extraction::ClaimKind;
 use super::proof::{NotShown, NotShownCode};
 use super::reading::ReadingInputs;
+use super::scan::all_text;
 use super::text::{calendar_parts, find_quote};
+use super::validate::ValidDate;
 use super::validate::{DateEvidence, SourceMaterial};
+use super::{exam_days, forms};
 use crate::Result;
 use crate::ai_gate::ManifestEntry;
-use crate::model::{CalendarOrigin, Material};
-use crate::store::{CalendarRow, Store};
+use crate::dates::parse::normalise;
+use crate::model::{CalendarOrigin, Material, Timestamp};
+use crate::store::{CalendarRow, CalendarState, Store};
 use crate::term::DateSpan;
 use crate::term::phase::makes_some_break_week;
 
@@ -242,6 +248,14 @@ pub fn quoted_materials<'a>(
     ids
 }
 
+/// The materials whose words this card shows: for its dates, or for why it has no final exam.
+fn materials_of(card: &Assembled) -> BTreeSet<&str> {
+    let mut ids = quoted_materials(&card.dates, &card.conflicts);
+    let none = card.no_final_exam.iter();
+    ids.extend(none.map(|words| words.material_id.as_str()));
+    ids
+}
+
 /// Whether the two are the same text: one material, or the same file uploaded again.
 fn is_same_text(one: &ManifestEntry, other: &ManifestEntry) -> bool {
     one.content_hash == other.content_hash
@@ -318,7 +332,11 @@ impl ReadingInputs {
                 && !has_it(weeks, day)
                 && !has_it(Some(&row.calendar), day)
         };
-        known.extend(without.days().iter().filter(|day| !is_written(day)));
+        // (Nor had the row told the day that "There is no final exam" took away.)
+        let is_untold = self.lost_no_exam(store, row, true)?;
+        let is_untold = |day: &Day| is_untold && day.0 == DateKind::FinalExam;
+        let before = without.days().into_iter();
+        known.extend(before.filter(|day| !is_written(day) && !is_untold(day)));
         known.extend(decided.days());
         let (mut news, exam) = now.adds_to(&known, calendar);
         if news {
@@ -475,6 +493,211 @@ impl ReadingInputs {
         !row.manifest.is_empty() && outlines.all(|entry| self.is_there(entry))
     }
 
+    /// Whether no material says any more that there is no final exam, as `row` told. With
+    /// `by_student`, also because the student took it out of the readings.
+    pub fn lost_no_exam(&self, store: &Store, row: &CalendarRow, by_student: bool) -> Result<bool> {
+        let none = &row.checks.no_final_exam;
+        for words in none {
+            if self.says_none(store, row, words, !by_student)?.is_some() {
+                return Ok(false);
+            }
+        }
+        Ok(!none.is_empty())
+    }
+
+    /// The material that still says that there is no final exam, as these `words` told by `row`:
+    /// the same one, or another one with its text, as an announcement that was posted again. With
+    /// `taken_out`, also one that the student has taken out of the readings.
+    fn says_none(
+        &self,
+        store: &Store,
+        row: &CalendarRow,
+        words: &DateEvidence,
+        taken_out: bool,
+    ) -> Result<Option<Material>> {
+        let is_its = |entry: &&ManifestEntry| entry.material_id == words.material_id;
+        let then = row.manifest.iter().find(is_its);
+        let there = self.texts.iter().filter(|(_, out)| taken_out || !out);
+        let (own, others): (Vec<_>, Vec<_>) = there.map(|(text, _)| text).partition(is_its);
+        for text in own.into_iter().chain(others) {
+            let is_same = then.is_some_and(|then| is_same_text(text, then));
+            // (Another text of its own can say it of one section only, or of another course, with
+            // the same words.)
+            let is_own = |code: &str| self.validation.own_name.has_code(code);
+            let says = |text: &String| {
+                let words = forms::no_final_exam(text);
+                words.is_some_and(|words| exam_days::is_of_this_course(text, words, is_own))
+            };
+            let still_says = || -> Result<bool> {
+                let parts = calendar_parts(&store.get_chunks(&text.material_id, 0, None)?);
+                let mut parts = parts.iter().map(|part| normalise(&part.text));
+                Ok(is_its(&text) && parts.any(|text| says(&text)))
+            };
+            if is_same || still_says()? {
+                return store.get_material(&text.material_id);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether the material of these words says plainly that the final exam is on this day
+    /// (`exam_days`).
+    fn says_its_exams_day(&self, words: &DateEvidence, on: NaiveDate) -> bool {
+        let is_own = |code: &str| self.validation.own_name.has_code(code);
+        let source = self.sources.get(&words.material_id);
+        // (The quote is of the first sentence with the day, which may say something else of it.)
+        let text = source.map(|source| normalise(&all_text(source)));
+        let text = text.unwrap_or_default();
+        exam_days::says_day_in(&text, &words.words(), on, is_own)
+    }
+
+    /// A sync doesn't take the final exam in force away because of an announcement that the student
+    /// has answered: they turned its card down, left an exam in it, or have put one in again since,
+    /// which no newer announcement gives. (Their own scan goes by it.)
+    pub fn leave_out_refused(&mut self, in_force: &CalendarRow, answered: &[CalendarRow]) {
+        let Some(exam) = in_force.calendar.final_exam_on else {
+            return;
+        };
+        let posted = |id: &String| Some(self.sources.get(id)?.published_at);
+        // (Also the day that they chose of two.)
+        let said = Told::by_row(in_force).said().into_iter();
+        let gives = said.filter(|(day, _)| (day.0, day.1) == (DateKind::FinalExam, exam));
+        let ids = gives.flat_map(|(_, words)| words.into_iter().map(|words| &words.material_id));
+        let notes: Vec<&String> = ids.filter(|id| self.is_announcement(id)).collect();
+        // (One that is gone may have been a newer one.)
+        let is_kept = |none: &DateEvidence| {
+            let none = posted(&none.material_id).flatten();
+            let mut given = notes.iter().map(|id| posted(id));
+            given.all(|given| given.is_some_and(|given| given <= none))
+        };
+        let refused = answered.iter().flat_map(|row| {
+            let is_refused =
+                row.state == CalendarState::Dismissed || row.calendar.final_exam_on.is_some();
+            let told = row.checks.no_final_exam.iter();
+            told.filter(move |none| is_refused || is_kept(none))
+        });
+        self.no_exam_refused = refused.map(|words| words.material_id.clone()).collect();
+    }
+
+    /// A sync goes by what an announcement says plainly of the final exam (`exam_days`): not by "The
+    /// final exam for DEMO205 is on December 14". Unless the student was told that day by the same
+    /// announcement, on one of these `rows`: their own scan reads more.
+    pub fn leave_out_unclear_exams<'a>(&mut self, rows: impl Iterator<Item = &'a CalendarRow>) {
+        let told = rows.flat_map(|row| Told::by_row(row).evidence());
+        let told = told.filter(|(day, _)| day.0 == DateKind::FinalExam);
+        let told = told.flat_map(|(day, words)| {
+            let words = words.into_iter().filter(|words| self.is_there_now(words));
+            let ids = words.map(|words| words.material_id.clone());
+            ids.map(move |id| (day.1, id)).collect::<Vec<_>>()
+        });
+        self.exams_told = Some(told.collect());
+    }
+
+    /// Whether the material, as it is read now, has these words.
+    fn is_there_now(&self, words: &DateEvidence) -> bool {
+        let source = self.sources.get(&words.material_id);
+        let quote = words.quote.as_deref();
+        source
+            .zip(quote)
+            .is_some_and(|(source, quote)| find_quote(&source.parts, quote).is_some())
+    }
+
+    pub(super) fn is_plain_or_told(&self, date: &ValidDate) -> bool {
+        let words = &date.evidence;
+        match &self.exams_told {
+            Some(told) if date.kind == ClaimKind::FinalExam => {
+                !self.is_announcement(&words.material_id)
+                    || told.contains(&(date.date, words.material_id.clone()))
+                    || self.says_its_exams_day(words, date.date)
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether an announcement gives a day for the final exam since the one that said there is none,
+    /// by which the calendar in force has none (`none`, `told_no_exam`): "The final exam is on
+    /// December 14 after all". Also a day that the student was told before; once for each
+    /// announcement.
+    pub fn says_an_exam_again(
+        &self,
+        store: &Store,
+        found: &Assembled,
+        none: &CalendarRow,
+        answered: &[CalendarRow],
+    ) -> Result<bool> {
+        let mut last = None;
+        for words in &none.checks.no_final_exam {
+            let note = self.says_none(store, none, words, true)?;
+            last = last.max(note.and_then(|note| note.published_at));
+        }
+        let said = Told::by_scan(Some(found)).said();
+        let mut exams = said.iter().filter(|(day, _)| day.0 == DateKind::FinalExam);
+        let is_new = |day: &Day, words: &DateEvidence| {
+            let id = &words.material_id;
+            let posted = self.sources.get(id).and_then(|source| source.published_at);
+            let now = self.manifest.iter().find(|entry| entry.material_id == *id);
+            last.is_some() && posted > last && now.is_some_and(|now| !had_said(answered, day, now))
+        };
+        Ok(exams.any(|(day, words)| words.iter().any(|words| is_new(day, words))))
+    }
+
+    /// Whether what is `found` has a day for the final exam that the student hasn't been told on
+    /// any proposal they have `answered`, and an announcement says it plainly. Not two such days of
+    /// announcements, unless one gives both: one of them is wrong, and a sync doesn't ask which (one
+    /// that an older "There is no final exam" took away is none of them). The day that only the
+    /// outline or the school gives is no news, and the card asks about it next to an announced one.
+    pub fn has_a_new_exam(
+        &self,
+        store: &Store,
+        found: &Assembled,
+        answered: &[CalendarRow],
+    ) -> Result<bool> {
+        let is_exam = |day: &Day| day.0 == DateKind::FinalExam;
+        let of_rows = answered.iter().flat_map(|row| Told::by_row(row).days());
+        let told: BTreeSet<Day> = of_rows.filter(is_exam).collect();
+        let is_told = |day: &Day| {
+            let mut had = answered.iter().map(|row| &row.calendar);
+            told.contains(day) || had.any(|calendar| has_day(calendar, day))
+        };
+        // When it was said last that there is none. What the student has taken out of the readings
+        // since still goes before the outline's day, which a sync doesn't say by itself.
+        let last_said = |taken_out| -> Result<Option<Timestamp>> {
+            let mut last = None;
+            for row in answered {
+                for words in &row.checks.no_final_exam {
+                    let note = self.says_none(store, row, words, taken_out)?;
+                    last = last.max(note.and_then(|note| note.published_at));
+                }
+            }
+            Ok(last)
+        };
+        let (said_none, was_said) = (last_said(false)?, last_said(true)?);
+        let is_older = |words: &&DateEvidence| {
+            let none = match self.is_announcement(&words.material_id) {
+                true => said_none,
+                false => was_said,
+            };
+            let source = self.sources.get(&words.material_id);
+            let posted = source.and_then(|source| source.published_at);
+            none.is_some_and(|none| posted.is_none_or(|posted| posted < none))
+        };
+        let was_taken_away = |words: &[&DateEvidence]| words.iter().all(is_older);
+        let is_announced = |words: &[&DateEvidence]| {
+            let mut words = words.iter();
+            words.any(|words| self.is_announcement(&words.material_id))
+        };
+        let is_new = |day: &Day, words: &[&DateEvidence]| {
+            is_exam(day) && !is_told(day) && is_announced(words) && !was_taken_away(words)
+        };
+        let now = Told::by_scan(Some(found)).evidence().into_iter();
+        let new: Vec<_> = now.filter(|(day, words)| is_new(day, words)).collect();
+        let says = |id: &str, (_, words): &(Day, Vec<&DateEvidence>)| {
+            words.iter().any(|words| words.material_id == id)
+        };
+        let mut sources = self.sources.keys().filter(|id| self.is_announcement(id));
+        Ok(!new.is_empty() && sources.any(|id| new.iter().all(|new| says(id, new))))
+    }
+
     /// Whether the course still has this text, also if the student has taken it out.
     fn is_there(&self, entry: &ManifestEntry) -> bool {
         let mut texts = self.texts.iter();
@@ -489,7 +712,7 @@ impl ReadingInputs {
     /// other material that isn't read and gave a date that this `card` keeps. Not the ones that
     /// the student has taken out.
     pub fn passed_over(&self, card: &Assembled) -> Vec<ManifestEntry> {
-        let quoted = quoted_materials(&card.dates, &card.conflicts);
+        let quoted = materials_of(card);
         let texts = self.texts.iter().filter(|(text, taken_out)| {
             let id = &text.material_id;
             !taken_out
@@ -517,7 +740,8 @@ impl ReadingInputs {
     }
 
     /// What else the materials with the words of `kept` say of weeks and days off that the dates
-    /// don't have, as if they were read. (The rest shows on the dates themselves.)
+    /// don't have, as if they were read. (The rest shows on the dates themselves, or in a question
+    /// about them.)
     pub(super) fn doubts_of_kept(&self, store: &Store) -> Result<Vec<NotShown>> {
         let has_words = |words: &DateEvidence| {
             let mut own = self.kept.iter().flat_map(|kept| &kept.date.evidence);
@@ -527,12 +751,18 @@ impl ReadingInputs {
             let mut own = self.kept.iter().flat_map(|kept| &kept.date.evidence);
             own.any(|own| own.material_id == text.material_id)
         };
-        let with_them = self.scan_with_unread(store, is_one)?;
-        let mut open = with_them.map(|found| found.not_shown).unwrap_or_default();
+        let Some(with_them) = self.scan_with_unread(store, is_one)? else {
+            return Ok(Vec::new());
+        };
+        let asked = with_them.conflicts.iter().flat_map(|asked| &asked.options);
+        let asked = asked.chain(with_them.dates.iter().flat_map(|date| &date.alternatives));
+        let asked: Vec<&DateEvidence> = asked.flat_map(|option| &option.evidence).collect();
+        let mut open = with_them.not_shown.clone();
         open.retain(|what| {
             use NotShownCode::{DaysOff, UnreadDate, WeekDoesNotFit};
             matches!(what.code, DaysOff | UnreadDate | WeekDoesNotFit)
                 && what.evidence.iter().any(has_words)
+                && !what.evidence.iter().all(|words| asked.contains(&words))
         });
         Ok(open)
     }
@@ -638,6 +868,37 @@ impl ReadingInputs {
         Ok(kept.into_iter().map(|(_, date)| date).collect())
     }
 
+    /// `no_exam_kept` of the calendar in force: the words that a proposal which the student has
+    /// `answered` was told by.
+    pub(super) fn no_exam_not_read(
+        &self,
+        store: &Store,
+        in_force: &CalendarRow,
+        answered: &[CalendarRow],
+    ) -> Result<Vec<(DateEvidence, Timestamp)>> {
+        let mut kept: Vec<(DateEvidence, Timestamp)> = Vec::new();
+        for row in answered {
+            for words in &row.checks.no_final_exam {
+                let mut there = kept.iter().map(|(words, _)| words);
+                if in_force.calendar.final_exam_on.is_none()
+                    && let Some(note) = self.says_none(store, row, words, false)?
+                    && !self.sources.contains_key(&note.id)
+                    && !there.any(|there| there.material_id == note.id)
+                    && let Some(posted) = note.published_at
+                {
+                    let words = DateEvidence {
+                        material_id: note.id,
+                        title: note.title,
+                        url: note.url,
+                        ..words.clone()
+                    };
+                    kept.push((words, posted));
+                }
+            }
+        }
+        Ok(kept)
+    }
+
     /// The material that has the words which gave `row` a date, or another one with the same text:
     /// an announcement that was posted again.
     fn holder_of(
@@ -661,7 +922,7 @@ impl ReadingInputs {
     /// What a scan's proposal is made from: what is read, and the materials of the dates in force
     /// that this `card` keeps without them being read.
     pub fn made_from(&self, card: &Assembled) -> Vec<ManifestEntry> {
-        let quoted = quoted_materials(&card.dates, &card.conflicts);
+        let quoted = materials_of(card);
         let is_kept = |text: &&ManifestEntry| {
             let mut read = self.manifest.iter();
             quoted.contains(&*text.material_id)
@@ -681,6 +942,14 @@ impl ReadingInputs {
         if row.origin == CalendarOrigin::Scan && is_read {
             return Ok(false);
         }
+        self.has_words(store, row, words)
+    }
+
+    /// Whether the course still has the words of a material that gave `row` something, and the
+    /// student hasn't taken that out.
+    fn has_words(&self, store: &Store, row: &CalendarRow, words: &DateEvidence) -> Result<bool> {
+        let id = &words.material_id;
+        let then = row.manifest.iter().find(|entry| entry.material_id == *id);
         if then.is_some_and(|then| self.has_text(then)) {
             return Ok(true);
         }
@@ -692,6 +961,22 @@ impl ReadingInputs {
         let parts = calendar_parts(&store.get_chunks(id, 0, None)?);
         Ok(find_quote(&parts, words.quote.as_deref().unwrap_or_default()).is_some())
     }
+}
+
+/// By which calendar the one `in_force` has no final exam, where a material said that there is none:
+/// itself, or the last one before it that told so, with no day for the exam in force since. (The
+/// student confirmed the dates, or accepted others.)
+pub fn told_no_exam<'a>(
+    in_force: &'a CalendarRow,
+    answered: &'a [CalendarRow],
+) -> Option<&'a CalendarRow> {
+    let was_in_force = |row: &&CalendarRow| row.state == CalendarState::Superseded;
+    let mut before: Vec<&CalendarRow> = answered.iter().filter(was_in_force).collect();
+    before.sort_by_key(|row| Reverse((row.decided_at, row.id)));
+    let mut without = iter::once(in_force)
+        .chain(before)
+        .take_while(|row| row.calendar.final_exam_on.is_none());
+    without.find(|row| !row.checks.no_final_exam.is_empty())
 }
 
 /// Whether `found` gives only a part of what `row` told: one of its quoted days is missing, and
@@ -853,9 +1138,9 @@ fn by_day<'a>(
 /// date, and has decided about (`answered`): "December 8 after all", or the draft they turned down
 /// is confirmed. It counts if a material says it that didn't when they decided (`had_said`): one
 /// that none of these rows was made from, or that has another text since. The day in force is
-/// none, nor is a final exam while none is in force: it is so after two days were told, and each
-/// reminder would ask. An announcement that only got its place after the answer says nothing
-/// after it.
+/// none, nor is a final exam while none is in force (`says_an_exam_again`): it is so after two days
+/// were told, and each reminder would ask. An announcement that only got its place after the answer
+/// says nothing after it.
 pub fn says_a_day_again(
     dates: &[ProposedDate],
     conflicts: &[CalendarConflict],
@@ -891,7 +1176,6 @@ pub fn says_a_day_again(
         words.iter().any(is_new)
     })
 }
-
 /// Days that the student has answered on another card than a row's, and that nothing says now but
 /// announcements that had no place in that row.
 #[derive(Clone, Debug, Default)]
@@ -961,7 +1245,7 @@ fn said_it(row: &CalendarRow, day: &Day, now: &ManifestEntry) -> Option<bool> {
 }
 
 /// (By its id: it may be gone.)
-fn is_announcement(course_id: &str, material_id: &str) -> bool {
+pub(super) fn is_announcement(course_id: &str, material_id: &str) -> bool {
     let source = course_id.split_once("/course/").map(|(id, _)| id);
     let in_source = source.and_then(|source| material_id.strip_prefix(source));
     in_source.is_some_and(|rest| rest.starts_with("/announcement/"))
@@ -1036,6 +1320,20 @@ pub fn names_another_day<'a>(
         .iter()
         .filter(|(day, words)| (told_an_exam || !is_exam(day)) && !words.is_empty());
     named.any(|(day, _)| !told.contains(day) && !has_day(in_force, day))
+}
+
+/// Whether an announcement says that there is no final exam (`none`) while the calendar `in_force`
+/// has one, and hasn't said so on a proposal that the student has `answered`.
+pub fn says_no_exam_first(
+    none: &[DateEvidence],
+    in_force: &CourseCalendar,
+    answered: &[CalendarRow],
+) -> bool {
+    let is_told = |words: &DateEvidence| {
+        let mut told = answered.iter().flat_map(|row| &row.checks.no_final_exam);
+        told.any(|told| told.material_id == words.material_id)
+    };
+    in_force.final_exam_on.is_some() && none.iter().any(|words| !is_told(words))
 }
 
 /// Whether a scan that found `found` tells the same dates as the waiting `row`, from whatever

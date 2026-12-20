@@ -18,6 +18,8 @@ export function calendarToInput(calendar: CourseCalendar): CourseDatesInput {
     first_week_number: first?.first_week_number ?? null,
     last_class: first?.last_class ?? null,
     exams_end: calendar.exam_period?.end ?? null,
+    final_exam_on: calendar.final_exam_on ?? null,
+    no_final_exam: !calendar.final_exam_on,
     breaks: calendar.breaks.map((b) => ({
       kind: b.kind,
       start: b.span.start,
@@ -71,6 +73,7 @@ export function proposalAsTerm(
       label: b.label ?? "",
     })),
     exams_end: input.exams_end ?? null,
+    final_exam_on: input.final_exam_on ?? null,
     anchor: "none",
     anchor_confidence: "low",
     anchor_origin: null,
@@ -128,6 +131,8 @@ export function applyChoice(
         : { ...input, last_class: choice.date, second_segment: following(input.last_class) };
     case "exam_period":
       return { ...input, exams_end: choice.end ?? choice.date };
+    case "final_exam":
+      return { ...input, final_exam_on: choice.date, no_final_exam: false };
     default:
       return input;
   }

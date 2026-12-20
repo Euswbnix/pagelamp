@@ -83,7 +83,7 @@ describe("calendar proposal cards", () => {
     ).toBeInTheDocument();
   });
 
-  it("says in a line that accepting moves an exam, or takes one away", async () => {
+  it("says in a line that accepting moves an exam, adds one, or takes one away", async () => {
     const day = (iso: string) => formatIsoDate(iso, "en");
     const change = (code: CalendarChange["code"], params: Record<string, string>) => ({
       code,
@@ -92,6 +92,7 @@ describe("calendar proposal cards", () => {
     const changes = [
       change("final_exam_moved", { from: "2026-12-15", to: "2026-12-17" }),
       change("final_exam_removed", { from: "2026-12-15" }),
+      change("final_exam_added", { to: "2026-12-17" }),
       change("exams_removed", { start: "2026-12-10", end: "2026-12-22" }),
     ];
     const api = apiWith((proposal) => ({ ...proposal, changes }));
@@ -100,6 +101,7 @@ describe("calendar proposal cards", () => {
     const lines = [
       `Final exam: ${day("2026-12-15")} → ${day("2026-12-17")}`,
       `Final exam removed: ${day("2026-12-15")}`,
+      `Final exam added: ${day("2026-12-17")}`,
       `Exam period removed: ${day("2026-12-10")} – ${day("2026-12-22")}`,
     ];
     for (const line of lines) expect(c.getByText(line)).toBeInTheDocument();
@@ -424,37 +426,149 @@ describe("calendar proposal cards", () => {
     expect((await api.courseCalendar(UNLABELLED)).accepted?.calendar.exam_period?.start).toBe(own);
   });
 
-  it("shows the days the materials give for the final exam, and asks nothing about it", async () => {
-    const api = apiWith((p) => {
-      const quoted = (date: string, title: string, quote: string) => ({
-        date,
-        label: "Final exam",
-        evidence: [{ material_id: title, title, quote, derived: false }],
+  describe("with two days for the final exam", () => {
+    const NOTE = "Final exam: it moves to the week after";
+
+    /** The outline's day and an announcement's, which is the proposal's own; and a break to ask about. */
+    async function openExam() {
+      let days: string[] = [];
+      const api = apiWith((p) => {
+        const last = p.calendar.segments[0]?.last_class ?? "";
+        days = [addDays(last, 5), addDays(last, 7)];
+        const quoted = (date = "", title: string, quote: string) => ({
+          date,
+          label: "Final exam",
+          evidence: [{ material_id: title, title, quote, derived: false }],
+        });
+        const exam: ProposedDate = {
+          ...quoted(days[0], "Course outline", "The final exam is at the end of term."),
+          kind: "final_exam",
+          segment: 0,
+          alternatives: [quoted(days[1], "Exam moved", NOTE)],
+        };
+        const off = p.dates.filter((d) => d.kind === "break_span");
+        const conflicts = [
+          { code: "inconsistent" as const, kind: "break_span" as const, segment: 0, options: off },
+        ];
+        const calendar = { ...p.calendar, final_exam_on: days[1] };
+        return { ...p, passing: false, calendar, dates: [...p.dates, exam], conflicts };
       });
-      const exam: ProposedDate = {
-        ...quoted("2026-12-14", "Course outline", "The final exam is on December 14."),
-        kind: "final_exam",
-        segment: 0,
-        alternatives: [quoted("2026-12-16", "Exam page", "Final exam: December 16")],
-      };
-      return { ...p, passing: false, dates: [...p.dates, exam] };
+      const page = await openProposals(UNLABELLED, api);
+      return { ...page, c: within(page.section), days: days as [string, string] };
+    }
+
+    it("lets the student choose, with nothing chosen beforehand, and saves that day", async () => {
+      const { user, api, c, days } = await openExam();
+      const accept = vi.spyOn(api, "acceptCalendarProposal");
+      const question = within(c.getByRole("radiogroup", { name: /^Final exam: / }));
+      const radios = question.getAllByRole("radio");
+      expect(radios).toHaveLength(2);
+      for (const radio of radios) expect(radio).not.toBeChecked();
+      const day = (iso: string) => formatIsoDate(iso, "en");
+      expect(question.getByText(`${day(days[0])} — from Course outline`)).toBeInTheDocument();
+      expect(question.getByText(`${day(days[1])} — from Exam moved`)).toBeInTheDocument();
+      expect(question.getByText(`“${NOTE}”`)).toBeInTheDocument();
+      // No day is listed as the course's while the question is open.
+      const dates = within(c.getByRole("region", { name: "Dates and where they come from" }));
+      expect(dates.getByText("Exam period")).toBeInTheDocument();
+      expect(dates.queryByText("Final exam")).toBeNull();
+      const button = c.getByRole("button", { name: /^Accept/ });
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).toHaveAccessibleDescription("Choose a date for each question above first.");
+      // The other answer says nothing about the exam.
+      const preview = vi.spyOn(api, "previewCalendarProposal");
+      await user.click(c.getByRole("radio", { name: "No break then" }));
+      await waitFor(() =>
+        expect(preview).toHaveBeenLastCalledWith(
+          expect.any(Number),
+          expect.objectContaining({ breaks: [], final_exam_on: null, no_final_exam: false }),
+        ),
+      );
+      await user.click(button);
+      expect(accept).not.toHaveBeenCalled();
+
+      await user.click(radios[1] as HTMLElement);
+      await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+      await user.click(button);
+      expect(accept).toHaveBeenCalledWith(
+        expect.any(Number),
+        expect.objectContaining({ breaks: [], final_exam_on: days[1], no_final_exam: false }),
+      );
+      const { accepted } = await api.courseCalendar(UNLABELLED);
+      expect(accepted?.calendar.final_exam_on).toBe(days[1]);
     });
-    const accept = vi.spyOn(api, "acceptCalendarProposal");
+
+    it("asks for the day in the form too, until the student chose", async () => {
+      const { user, api, c, days } = await openExam();
+      const save = vi.spyOn(api, "saveProposalDates");
+      const day = (iso: string) => formatIsoDate(iso, "en");
+      const hint = `The materials give ${day(days[0])}, ${day(days[1])}. Set the right one.`;
+      const openForm = async () => {
+        await user.click(c.getByRole("button", { name: "Edit…" }));
+        return within(c.getByRole("form", { name: "Edit the proposed dates" }));
+      };
+      const form = await openForm();
+      const field = form.getByLabelText("Final exam");
+      expect(field).toHaveValue("");
+      expect(field).toHaveAccessibleDescription(hint);
+      await user.click(form.getByRole("button", { name: "Accept these dates" }));
+      expect(save).not.toHaveBeenCalled();
+      expect(field).toHaveFocus();
+      expect(field).toBeInvalid();
+      expect(field).toHaveAccessibleDescription(
+        `${hint} Set the day of the final exam: the materials give more than one.`,
+      );
+      await user.click(form.getByRole("button", { name: "Cancel" }));
+
+      await user.click(c.getByRole("radio", { name: new RegExp(`^${day(days[1])}`) }));
+      const again = await openForm();
+      expect(again.getByLabelText("Final exam (optional)")).toHaveValue(days[1]);
+      expect(again.queryByText(hint)).toBeNull();
+      await user.click(again.getByRole("button", { name: "Accept these dates" }));
+      expect(save).toHaveBeenCalledWith(
+        expect.any(Number),
+        expect.objectContaining({ final_exam_on: days[1] }),
+      );
+    });
+  });
+
+  it("keeps the final exam of a proposal in its form, and saves none when it is cleared", async () => {
+    let on = "";
+    const api = apiWith((p) => {
+      on = addDays(p.calendar.segments[0]?.last_class ?? "", 5);
+      return { ...p, calendar: { ...p.calendar, final_exam_on: on } };
+    });
+    const save = vi.spyOn(api, "saveProposalDates");
     const { user, section } = await openProposals(UNLABELLED, api);
-    const c = within(section);
-    const notice = c.getByText(/^Final exam: The materials give different dates for this, so /);
-    expect(notice).toHaveTextContent(/PageLamp saves none of them/);
-    expect(notice).toHaveTextContent(/Dec 14, 2026 — from Course outline/);
-    expect(notice).toHaveTextContent(/“The final exam is on December 14\.”/);
-    expect(notice).toHaveTextContent(/Dec 16, 2026 — from Exam page/);
-    expect(notice).toHaveTextContent(/“Final exam: December 16”/);
-    // Neither is listed as a date that accepting saves.
-    const dates = within(c.getByRole("region", { name: "Dates and where they come from" }));
-    expect(dates.getByText("Exam period")).toBeInTheDocument();
-    expect(dates.queryByText("Final exam")).toBeNull();
-    expect(c.queryByRole("radiogroup")).toBeNull();
-    await user.click(c.getByRole("button", { name: "Accept" }));
-    expect(accept).toHaveBeenCalledWith(expect.any(Number), null);
+    await user.click(within(section).getByRole("button", { name: "Edit…" }));
+    const form = within(within(section).getByRole("form", { name: "Edit the proposed dates" }));
+    const field = form.getByLabelText("Final exam (optional)");
+    expect(field).toHaveValue(on);
+    const first = form.getByLabelText<HTMLInputElement>("First day of classes").value;
+    const button = form.getByRole("button", { name: "Accept these dates" });
+    await user.clear(field);
+    await user.type(field, addDays(first, -1));
+    await user.click(button);
+    expect(form.getByText(/^These dates are out of order\./)).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+    await user.clear(field);
+    await user.click(button);
+    expect(save).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.objectContaining({ final_exam_on: null, no_final_exam: true }),
+    );
+  });
+
+  it("quotes the announcement that says there is no final exam", async () => {
+    const quote = "There is no final exam in this course.";
+    const evidence = { material_id: "note", title: "No final exam", quote, derived: false };
+    const api = apiWith((p) => ({ ...p, passing: false, no_final_exam: [evidence] }));
+    const { section } = await openProposals(UNLABELLED, api);
+    const said = within(section).getByText(
+      "An announcement says that this course has no final exam.",
+    );
+    expect(said.closest("[role=status]")).toHaveTextContent(`“${quote}”`);
+    expect(within(section).getByRole("button", { name: "Accept" })).toBeEnabled();
   });
 
   it("says which materials lost the words of a proposal, which can be accepted all the same", async () => {

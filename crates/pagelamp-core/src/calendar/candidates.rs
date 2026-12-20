@@ -610,6 +610,19 @@ impl OwnName {
         self.code.as_ref().is_some_and(|code| code.is(word))
     }
 
+    /// Whether this is the course's code as words write it ("DEMO101", "demo 101"). Its name can have
+    /// it too, where it has none of its own.
+    pub(super) fn has_code(&self, code: &str) -> bool {
+        static CODE: LazyLock<Regex> = LazyLock::new(|| regex(r"^(\p{L}+)[^\p{L}\p{N}]*(\p{N}+)"));
+        let code = code.to_lowercase();
+        let number = CODE.captures(&code);
+        let number = number.map(|found| (found[1].to_string(), found[2].to_string()));
+        number.is_some_and(|number| self.numbers.contains(&number))
+            || title_words(&code, |_| true)
+                .iter()
+                .any(|word| self.is_code(word))
+    }
+
     /// (Only its own code is put together: "Contract Law 2026" ends in a year.)
     pub(super) fn title_words(&self, title: &str) -> Vec<String> {
         title_words(title, |word| self.is_code(word))

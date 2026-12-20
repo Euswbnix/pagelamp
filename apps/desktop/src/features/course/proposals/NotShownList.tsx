@@ -53,13 +53,11 @@ function useNotShown(proposal: CalendarProposal): Map<string, DateEvidence[]> {
   return lines;
 }
 
-/** What becomes of a date that the materials differ about and that isn't asked about. */
+/** What becomes of the first day of the exams, which the materials differ about. */
 export function useDatesDiffer() {
   const { t, i18n } = useTranslation("proposals");
-  return ({ kind, options: [own] }: Notice) =>
-    kind === "exam_period" && own
-      ? t("card.examStartDiffers", { date: formatIsoDate(own.date, i18n.language) })
-      : t("card.finalExamDiffers");
+  return ({ options: [own] }: Notice) =>
+    t("card.examStartDiffers", { date: own ? formatIsoDate(own.date, i18n.language) : "" });
 }
 
 /** Only the texts, for a list of several courses, with whether there is a question to answer. */
@@ -68,6 +66,7 @@ export function NotShownTexts({ proposal }: { proposal: CalendarProposal }) {
   const datesDiffer = useDatesDiffer();
   const lines = new Set(useNotShown(proposal).keys());
   if (questionsOf(proposal).length > 0) lines.add(t("batch.question"));
+  if (proposal.no_final_exam?.length) lines.add(t("card.noFinalExam"));
   for (const notice of noticesOf(proposal)) {
     const { code, kind } = notice;
     lines.add(code ? t(`conflict.${code}`) : `${t(`card.kind.${kind}`)}: ${datesDiffer(notice)}`);

@@ -1441,6 +1441,7 @@ fn a_week_zero_calendar_agrees_with_materials_that_number_week_one() {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: vec![],
         second_segment: None,
     });
@@ -1478,6 +1479,7 @@ fn a_week_zero_calendar_agrees_with_materials_after_its_reading_week() {
         first_week_number: 0,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: vec![],
         second_segment: None,
     });
@@ -1517,6 +1519,7 @@ fn fall_draft(numbered: bool) -> DatesDraft {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: Some(date("2026-12-22")),
+        final_exam_on: None,
         breaks: vec![a_break(
             BreakKind::ReadingWeek,
             "2026-10-26",
@@ -1652,6 +1655,7 @@ fn full_year_course() {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: Vec::new(),
         second_segment: Some(SecondSegment {
             first_class: date("2027-01-11"),
@@ -1692,6 +1696,7 @@ fn two_open_halves_end_like_any_other_course() {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: Vec::new(),
         second_segment: Some(SecondSegment {
             first_class: date("2027-01-11"),
@@ -1744,6 +1749,7 @@ fn the_dates_form_numbers_weeks_from_its_first_week() {
         first_week_number,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: Vec::new(),
         second_segment: Some(SecondSegment {
             first_class: date("2027-01-11"),
@@ -1809,6 +1815,7 @@ fn breaks_that_take_out_the_same_week_are_refused() {
             first_week_number: 1,
             last_class: Some(date("2026-12-08")),
             exams_end: None,
+            final_exam_on: None,
             // Whichever the student wrote first.
             breaks: vec![
                 a_break(BreakKind::ReadingWeek, second.0, second.1, false),
@@ -1842,6 +1849,7 @@ fn breaks_that_take_out_the_same_week_are_refused() {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: vec![a_break(BreakKind::Holiday, "2026-10-12", "2026-10-12", false); 2],
         second_segment: None,
     });
@@ -1855,6 +1863,7 @@ fn dates_form_problems_are_reported_together() {
         first_week_number: 1,
         last_class: Some(date("2026-09-01")),
         exams_end: Some(date("2026-08-30")),
+        final_exam_on: None,
         breaks: vec![
             a_break(BreakKind::ReadingWeek, "2026-10-30", "2026-10-26", false),
             a_break(BreakKind::Other, "2027-06-01", "2027-06-05", false),
@@ -1879,6 +1888,7 @@ fn dates_form_problems_are_reported_together() {
         first_week_number: 1,
         last_class: None,
         exams_end: Some(date("2026-12-22")),
+        final_exam_on: None,
         breaks: Vec::new(),
         second_segment: Some(SecondSegment {
             first_class: date("2026-09-01"),
@@ -2360,6 +2370,7 @@ fn a_calendar_read_without_a_break_says_where_the_school_has_one() {
             first_week_number: 1,
             last_class: Some(date("2026-12-04")),
             exams_end: None,
+            final_exam_on: None,
             breaks: Vec::new(),
             second_segment: None,
         })
@@ -4274,6 +4285,7 @@ fn a_late_start_saved_as_a_calendar_changes_nothing() {
             first_week_number: first_week,
             last_class: term.teaching.last().and_then(|s| s.last_class),
             exams_end: term.exams_end,
+            final_exam_on: None,
             breaks: term.breaks.clone(),
             second_segment: None,
         }));
@@ -4307,6 +4319,7 @@ fn a_late_start_saved_as_a_calendar_changes_nothing() {
         first_week_number: 6,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: Vec::new(),
         second_segment: None,
     }));

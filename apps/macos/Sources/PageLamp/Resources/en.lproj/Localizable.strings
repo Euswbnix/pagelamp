@@ -532,17 +532,21 @@
 "calendar.form2.description" = "Set when classes run, the breaks and the end of exams. Your dates come before everything else.";
 "calendar.form2.exams" = "End of exams (optional)";
 "calendar.form2.examsHint" = "Without it, the three weeks after the last day of classes count as the exam period.";
+"calendar.form2.finalExam" = "Final exam (optional)";
+"calendar.form2.finalExamAsked" = "Final exam";
+"calendar.form2.finalExamHint" = "The materials give %1$@. Set the right one.";
 "calendar.form2.firstPartEnd" = "Last day of classes";
 "calendar.form2.invalid" = "These dates are out of order. Each date must come after the one before it, and no break can end before it starts.";
 "calendar.form2.moreOptions" = "More options";
 "calendar.form2.needsBreakDates" = "Set the first and last day of this break (the same day for a one-day break), or remove it.";
+"calendar.form2.needsFinalExam" = "Set the day of the final exam: the materials give more than one.";
 "calendar.form2.needsFirst" = "Set the first day of classes.";
 "calendar.form2.needsFirstLast" = "Set the last day of classes of the first part: the second part comes after it.";
 "calendar.form2.needsLast" = "Set the last day of classes too: the end of exams comes after it.";
 "calendar.form2.needsSecondFirst" = "Set the first day of the second part, or untick the second part.";
 "calendar.form2.noBreaks" = "No breaks added.";
 "calendar.form2.numbering" = "Week numbers in the second part";
-"calendar.form2.refused" = "These dates can't be saved as they are. A course lasts at most 36 weeks. Every break lies inside it and lasts at most 5 weeks, and at most 4 breaks have 3 or more weekdays. The end of exams comes at most 12 weeks after the last day of classes.";
+"calendar.form2.refused" = "These dates can't be saved as they are. A course lasts at most 36 weeks. Every break lies inside it and lasts at most 5 weeks, and at most 4 breaks have 3 or more weekdays. The end of exams and the final exam come at most 12 weeks after the last day of classes.";
 "calendar.form2.removeBreak" = "Remove break %1$@";
 "calendar.form2.restart" = "Start again at week 1";
 "calendar.form2.restartZero" = "Start again at Week 0";
@@ -1364,6 +1368,7 @@
 "proposals.card.change.exams_end_moved" = "End of exams: %1$@ → %2$@";
 "proposals.card.change.exams_end_moved_no_from" = "End of exams: %1$@";
 "proposals.card.change.exams_removed" = "Exam period removed: %1$@ – %2$@";
+"proposals.card.change.final_exam_added" = "Final exam added: %1$@";
 "proposals.card.change.final_exam_moved" = "Final exam: %1$@ → %2$@";
 "proposals.card.change.final_exam_removed" = "Final exam removed: %1$@";
 "proposals.card.change.first_class_moved" = "First day of classes: %1$@ → %2$@";
@@ -1398,7 +1403,6 @@
 "proposals.card.editTitle" = "Edit the proposed dates";
 "proposals.card.examStartDiffers" = "The materials give different first days for this, and PageLamp saves %1$@. Compare them with your outline.";
 "proposals.card.fileUnavailable" = "%1$@ isn't on this computer, or it isn't a document PageLamp opens.";
-"proposals.card.finalExamDiffers" = "The materials give different dates for this, so PageLamp saves none of them. Compare them with your outline.";
 "proposals.card.found" = "Dates found. Compare them with your outline.";
 "proposals.card.from.differs_from_institution_calendar" = "the university's calendar";
 "proposals.card.from.disagrees_with_class_event" = "the class times in your calendar";
@@ -1412,6 +1416,7 @@
 "proposals.card.kind.last_class" = "Last day of classes";
 "proposals.card.kind.week_start" = "Week %1$@ starts";
 "proposals.card.lowQuality" = "Few dates could be checked. Look at them carefully before accepting.";
+"proposals.card.noFinalExam" = "An announcement says that this course has no final exam.";
 "proposals.card.onDevice" = "Read by a model on this computer: check the dates before you accept.";
 "proposals.card.open" = "Open %1$@";
 "proposals.card.openFile" = "Open file";

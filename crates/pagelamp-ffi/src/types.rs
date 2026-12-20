@@ -454,6 +454,8 @@ pub struct TermResolution {
     pub teaching: Vec<TeachingSegment>,
     pub breaks: Vec<CalendarBreak>,
     pub exams_end: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub final_exam_on: Option<IsoDate>,
     pub anchor: TermAnchorSource,
     pub anchor_confidence: Confidence,
     pub anchor_origin: Option<CalendarOrigin>,
@@ -1926,6 +1928,10 @@ pub struct CourseDatesInput {
     pub first_week_number: Option<u32>,
     pub last_class: Option<IsoDate>,
     pub exams_end: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub final_exam_on: Option<IsoDate>,
+    #[uniffi(default = false)]
+    pub no_final_exam: bool,
     pub breaks: Vec<BreakInput>,
     pub second_segment: Option<SegmentInput>,
 }
@@ -2303,6 +2309,7 @@ pub enum ChangeCode {
     ExamsRemoved,
     FinalExamMoved,
     FinalExamRemoved,
+    FinalExamAdded,
     WeekTodayChanges,
     PhaseChanges,
 }
@@ -2323,6 +2330,8 @@ pub struct CalendarProposal {
     pub conflicts: Vec<CalendarConflict>,
     #[uniffi(default)]
     pub not_shown: Vec<NotShown>,
+    #[uniffi(default)]
+    pub no_final_exam: Vec<DateEvidence>,
     pub dropped: Vec<DropCount>,
     pub low_quality: bool,
     pub passing: bool,

@@ -10,6 +10,7 @@ pub mod assemble;
 pub mod candidates;
 #[cfg(test)]
 mod close_texts;
+mod exam_days;
 #[cfg(test)]
 mod exam_texts;
 pub mod extraction;
@@ -81,8 +82,8 @@ impl CourseCalendar {
     /// Whether a proposal with `self`'s dates would change nothing about `in_force`: the same
     /// classes, week numbers, breaks and end of exams. Two readers name a break differently, a day
     /// off takes no week, whether or not a schedule has a row for it, and the dates form knows
-    /// neither the first day of exams (the day after the last class stands for it) nor the final
-    /// exam nor a schedule's topics: none of these makes other dates.
+    /// neither the first day of exams (the day after the last class stands for it) nor a schedule's
+    /// topics: none of these makes other dates. Nor does a final exam that only one of them has.
     pub fn same_dates(&self, in_force: &CourseCalendar) -> bool {
         let breaks = |calendar: &CourseCalendar| -> Vec<(DateSpan, bool)> {
             let mut days: Vec<_> = calendar
@@ -206,6 +207,8 @@ pub struct DatesDraft {
     pub first_week_number: u32,
     pub last_class: Option<NaiveDate>,
     pub exams_end: Option<NaiveDate>,
+    /// The day of the final exam, if the course has one.
+    pub final_exam_on: Option<NaiveDate>,
     pub breaks: Vec<CalendarBreak>,
     pub second_segment: Option<SecondSegment>,
 }
@@ -234,6 +237,8 @@ pub enum DatesProblem {
     ExamsEndWithoutLastClass,
     /// The exams end more than 12 weeks after the last class.
     ExamsTooLong,
+    /// The final exam is before the first class, or more than 12 weeks after the last one.
+    FinalExamOutsideCourse,
     /// The course (both halves) is longer than 36 weeks.
     CourseTooLong,
     /// The second half starts before the first half ends (or the first has no end).
@@ -265,6 +270,9 @@ impl DatesProblem {
                 "set the last day of classes before the end of exams"
             }
             DatesProblem::ExamsTooLong => "exams end more than 12 weeks after the last class",
+            DatesProblem::FinalExamOutsideCourse => {
+                "the final exam is before the first class or long after the last one"
+            }
             DatesProblem::CourseTooLong => "the course is longer than 36 weeks",
             DatesProblem::SecondSegmentOverlaps => {
                 "the second half must start after the first half's last day of classes"
@@ -398,6 +406,13 @@ fn from_dates(
             }))
         }
     };
+    // (It can be on a day of class, and after the exam period that the form has.)
+    if let Some(exam) = draft.final_exam_on
+        && (exam < draft.first_class
+            || course_last.is_some_and(|last| days_between(last, exam) > MAX_EXAM_DAYS))
+    {
+        problems.push(DatesProblem::FinalExamOutsideCourse);
+    }
     let course_span_end = draft.exams_end.or(course_last);
     let mut long_breaks = 0;
     let mut breaks = Vec::new();
@@ -457,7 +472,7 @@ fn from_dates(
         segments,
         breaks,
         exam_period,
-        final_exam_on: None,
+        final_exam_on: draft.final_exam_on,
         weeks: Vec::new(),
     })
 }
@@ -564,6 +579,48 @@ mod tests {
         }
     }
 
+    /// The day of the final exam is saved with the other dates. It can be on any day from the first
+    /// class to 12 weeks after the last one, also outside the exam period.
+    #[test]
+    fn the_day_of_the_final_exam_is_saved() {
+        let (first, last) = (date(2026, 9, 8), date(2026, 12, 8));
+        let draft = |exam: NaiveDate, last_class| DatesDraft {
+            first_class: first,
+            first_week_number: 1,
+            last_class,
+            exams_end: last_class.map(|_| date(2026, 12, 21)),
+            final_exam_on: Some(exam),
+            breaks: Vec::new(),
+            second_segment: None,
+        };
+        let far = add_days(last, MAX_EXAM_DAYS);
+        for (exam, last_class, fits) in [
+            (date(2026, 12, 14), Some(last), true),
+            (date(2026, 12, 23), Some(last), true),
+            (first, Some(last), true),
+            (add_days(first, -1), Some(last), false),
+            (far, Some(last), true),
+            (add_days(far, 1), Some(last), false),
+            (add_days(far, 1), None, true),
+        ] {
+            let problem = vec![DatesProblem::FinalExamOutsideCourse];
+            let saved = calendar_from_dates(&draft(exam, last_class));
+            let saved = saved.map(|calendar| calendar.final_exam_on);
+            let expected = if fits { Ok(Some(exam)) } else { Err(problem) };
+            assert_eq!(saved, expected, "{exam}");
+        }
+        // In the second half it counts from that one's last class.
+        let mut year = draft(date(2027, 4, 20), Some(last));
+        year.exams_end = None;
+        year.second_segment = Some(SecondSegment {
+            first_class: date(2027, 1, 11),
+            last_class: Some(date(2027, 4, 9)),
+            restart_numbering: false,
+            first_week_number: None,
+        });
+        assert!(calendar_from_dates(&year).is_ok());
+    }
+
     /// Answers to a proposal's questions don't have to fill what it leaves open.
     #[test]
     fn choices_may_leave_open_what_the_proposal_does() {
@@ -583,6 +640,7 @@ mod tests {
             first_week_number: 1,
             last_class: None,
             exams_end: Some(exams.end),
+            final_exam_on: None,
             breaks: Vec::new(),
             second_segment: None,
         };
@@ -604,6 +662,7 @@ mod tests {
         ];
         let draft = DatesDraft {
             exams_end: None,
+            final_exam_on: None,
             second_segment: Some(SecondSegment {
                 first_class: january,
                 last_class: Some(april),
@@ -640,6 +699,7 @@ mod tests {
             first_week_number: 1,
             last_class: Some(last),
             exams_end: Some(end),
+            final_exam_on: None,
             breaks: Vec::new(),
             second_segment: None,
         };

@@ -644,21 +644,30 @@ describe("Read syllabi for N courses", () => {
   });
 
   it("says in the list that a question waits, and what isn't one", async () => {
+    const quoted = { material_id: "note", title: "No exam", quote: "There is no final exam." };
     const api = await batchApi();
     const real = api.courseCalendar;
     api.courseCalendar = vi.fn(async (id) => {
       const view = await real(id);
-      const asked: DateKind = id === FITTED ? "first_class" : "final_exam";
       const proposals = view.proposals.map((p) => {
         const [first, ...others] = p.dates;
         if (!first) return p;
         const other = { date: "2026-12-16", label: "", evidence: [] };
-        const dates = [{ ...first, kind: asked, alternatives: [other] }, ...others];
-        // Materials that agree on when the exams end: their first day is no question either.
-        const exams = dates.map((d) =>
+        const asked: DateKind = "final_exam";
+        const dates = [...p.dates, { ...first, kind: asked, alternatives: [other] }];
+        // Materials that agree on when the exams end: their first day is no question.
+        const exams = [first, ...others].map((d) =>
           d.kind === "exam_period" ? { ...d, alternatives: [{ ...d, date: d.end ?? d.date }] } : d,
         );
-        return { ...p, passing: false, dates: id === FITTED ? dates : exams };
+        const no_final_exam = id === FITTED ? [] : [{ ...quoted, derived: false }];
+        const calendar = { ...p.calendar, final_exam_on: "2026-12-14" };
+        return {
+          ...p,
+          calendar,
+          passing: false,
+          dates: id === FITTED ? dates : exams,
+          no_final_exam,
+        };
       });
       return { ...view, proposals };
     });
@@ -667,12 +676,15 @@ describe("Read syllabi for N courses", () => {
     const question = "The materials give different dates: there is a question to answer.";
     expect(await open.findByText(question)).toBeInTheDocument();
     expect(
-      await exam.findByText(/^Final exam: The materials give different dates for this, so /),
-    ).toBeInTheDocument();
-    expect(
-      exam.getByText(/^Exam period: The materials give different first days for this, and /),
+      await exam.findByText(/^Exam period: The materials give different first days for this, and /),
     ).toBeInTheDocument();
     expect(exam.queryByText(question)).toBeNull();
+    const none = "An announcement says that this course has no final exam.";
+    expect(exam.getByText(none)).toBeInTheDocument();
+    expect(open.queryByText(none)).toBeNull();
+    // Which day the exam is on is what the open one asks.
+    expect(exam.getByText("Final exam")).toBeInTheDocument();
+    expect(open.queryByText("Final exam")).toBeNull();
   });
 
   it.each([

@@ -314,6 +314,7 @@ impl InstitutionCalendar {
                 first_week_number: 1,
                 last_class: Some(fall.last_class),
                 exams_end: winter.exams_end,
+                final_exam_on: None,
                 breaks: breaks_of(fall).chain(breaks_of(winter)).collect(),
                 second_segment: Some(SecondSegment {
                     first_class: winter.first_class,
@@ -333,6 +334,7 @@ impl InstitutionCalendar {
                 first_week_number: 1,
                 last_class: Some(dates.last_class),
                 exams_end: dates.exams_end,
+                final_exam_on: None,
                 breaks: breaks_of(dates).collect(),
                 second_segment: None,
             }

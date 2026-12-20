@@ -31,8 +31,9 @@ export interface Question {
   codes: ConflictCode[];
   options: Option[];
   /**
-   * No default, the student must choose: a conflict, or the day in force is one of the others. A
-   * note that moves a date names both days, and the proposal's own can be the wrong one.
+   * No default, the student must choose: a conflict, the day of the final exam, or the day in
+   * force is one of the others. A note that moves a date names both days, and the proposal's own
+   * can be the wrong one.
    */
   required: boolean;
   /** "No break then" is an answer too (`NO_BREAK`). */
@@ -55,7 +56,7 @@ export const NO_BREAK = "none";
 
 /** What choosing an option saves: one day, the last day of the exams, or a break's two. */
 export function optionKey(kind: DateKind, { date, end }: AlternativeDate): string {
-  if (kind === "first_class" || kind === "last_class") return date;
+  if (kind === "first_class" || kind === "last_class" || kind === "final_exam") return date;
   return kind === "exam_period" ? (end ?? date) : `${date}/${end ?? date}`;
 }
 
@@ -65,11 +66,8 @@ export const answersTo = ({ kind, options, orNone }: Question): string[] => [
   ...(orNone ? [NO_BREAK] : []),
 ];
 
-/**
- * The materials give several days for the final exam. None of them is saved, and what accepting
- * sends has no place for one, so a choice would have no effect.
- */
-export const isExamNotice = (d: ProposedDate) =>
+/** The materials give several days for the final exam: no day is known until the student says so. */
+export const isExamQuestion = (d: ProposedDate) =>
   d.kind === "final_exam" && d.alternatives.length > 0;
 
 /**
@@ -81,14 +79,11 @@ const sameExamsEnd = (kind: DateKind, options: AlternativeDate[]) =>
 
 /** The materials differ about a date that no choice changes. */
 const isDateNotice = (d: ProposedDate) =>
-  isExamNotice(d) || (d.alternatives.length > 0 && sameExamsEnd(d.kind, readings(d)));
+  d.alternatives.length > 0 && sameExamsEnd(d.kind, readings(d));
 
 /** A conflict that no choice of a date settles: the student reads it, and edits if needed. */
 const isNotice = (c: CalendarConflict) =>
-  c.options.length === 0 ||
-  c.kind === "week_start" ||
-  c.kind === "final_exam" ||
-  sameExamsEnd(c.kind, c.options);
+  c.options.length === 0 || c.kind === "week_start" || sameExamsEnd(c.kind, c.options);
 
 const readings = ({ date, end, label, evidence, alternatives }: ProposedDate) => [
   { date, end, label, evidence },
@@ -118,6 +113,7 @@ function hasDate(
     return calendar.breaks.some(({ span }) => weekdaysOf(span.start, span.end) === days);
   }
   if (kind === "exam_period") return calendar.exam_period?.end === optionKey(kind, option);
+  if (kind === "final_exam") return calendar.final_exam_on === date;
   return parts.some(
     (part) => date === (kind === "first_class" ? part.first_class : part.last_class),
   );
@@ -164,7 +160,7 @@ export function questionsOf(
         materialsDiffer: true,
         codes: [],
         options: readings(d).map((option) => ({ ...option, sources: [] })),
-        required: false,
+        required: isExamQuestion(d),
         orNone: false,
       })),
     ...conflicts

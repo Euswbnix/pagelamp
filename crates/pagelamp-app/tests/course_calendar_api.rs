@@ -14,12 +14,14 @@ use pagelamp_app::ai::{
     GenStage, HeldCourse, ModelChoice, RetentionFact,
 };
 use pagelamp_app::{
-    ActivityItem, ActivityKind, App, AppErrorKind, BreakInput, CalendarBatchEvent,
+    ActivityItem, ActivityKind, App, AppError, AppErrorKind, BreakInput, CalendarBatchEvent,
     CourseDatesInput, ReadCalendarOptions,
 };
 use pagelamp_core::ai::{
     AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind, ProviderRow, UsageRecord,
 };
+use pagelamp_core::calendar::CourseCalendar;
+use pagelamp_core::calendar::assemble::CalendarChange;
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
 use pagelamp_core::calendar::proof::NotShownCode;
 use pagelamp_core::calendar::proposal::CalendarProposal;
@@ -704,6 +706,8 @@ async fn the_scan_proposes_and_the_student_decides() {
                 first_week_number: None,
                 last_class: Some(day(70)),
                 exams_end: None,
+                final_exam_on: None,
+                no_final_exam: false,
                 breaks: vec![],
                 second_segment: None,
             }),
@@ -724,6 +728,8 @@ async fn the_scan_proposes_and_the_student_decides() {
                 first_week_number: None,
                 last_class: Some(day(0)),
                 exams_end: None,
+                final_exam_on: None,
+                no_final_exam: false,
                 breaks: vec![],
                 second_segment: None,
             }),
@@ -2539,6 +2545,8 @@ fn plain_form() -> CourseDatesInput {
         first_week_number: None,
         last_class: Some(day(70)),
         exams_end: None,
+        final_exam_on: None,
+        no_final_exam: false,
         breaks: vec![],
         second_segment: None,
     }
@@ -2609,8 +2617,16 @@ fn the_dates_in_force_can_be_confirmed_as_they_are() {
     let view = app.accept_calendar_proposal(proposal.id, None).unwrap();
     let before = view.accepted.unwrap();
     assert!(before.in_doubt);
+    let store = Store::open(&app.db_path()).unwrap();
+    let exam = format!("Final exam: {}.", spoken(day(78)));
+    let kind = MaterialKind::File;
+    add_material(&store, "202", "file/e", kind, "Exam schedule", &exam);
+    let adds_the_exam = app.scan_course_calendar("DEMO202").unwrap().unwrap();
 
-    let after = confirm().unwrap().accepted.unwrap();
+    let view = confirm().unwrap();
+    // (That says nothing about the final exam that a proposal adds.)
+    assert_eq!(view.proposals[0].id, adds_the_exam.id);
+    let after = view.accepted.unwrap();
     assert_eq!(after.calendar, before.calendar);
     assert_eq!(after.origin, CalendarOrigin::User);
     assert!(!after.in_doubt);
@@ -2939,6 +2955,8 @@ fn a_question_can_be_answered_where_the_last_class_is_open() {
         first_week_number: Some(1),
         last_class: None,
         exams_end: Some(end),
+        final_exam_on: None,
+        no_final_exam: false,
         breaks: vec![],
         second_segment: None,
     };
@@ -2952,7 +2970,9 @@ fn a_question_can_be_answered_where_the_last_class_is_open() {
     assert_eq!(questions + readings.sum::<usize>(), 1, "{proposal:?}");
 
     let accept = |id, first_class| {
-        let view = app.accept_calendar_proposal(id, Some(answer(first_class)));
+        let mut answer = answer(first_class);
+        answer.final_exam_on = Some(day(78));
+        let view = app.accept_calendar_proposal(id, Some(answer));
         view.unwrap().accepted.unwrap().calendar
     };
     let same = accept(proposal.id, first);
@@ -2967,6 +2987,231 @@ fn a_question_can_be_answered_where_the_last_class_is_open() {
     assert_eq!(changed.segments[0].first_class, other);
     assert_eq!(changed.segments[0].last_class, None);
     assert_eq!(changed.exam_period, Some(exams));
+}
+
+/// A final exam is in force until the student says another day, or that there is none: not when
+/// dates are saved or accepted that say nothing about it. Where the materials give two days, a
+/// proposal can't be accepted without the answer, and doesn't say which one it would put in force.
+#[test]
+fn a_final_exam_goes_only_when_the_student_says_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let outline = format!(
+        "{}\n{}\nFinal exam: {}.\n{}",
+        first_class_words(),
+        last_class_words(),
+        spoken(day(78)),
+        week_rows()
+    );
+    let kind = MaterialKind::File;
+    add_material(&store, "202", "file/o", kind, "Course outline", &outline);
+    let unsaid = |calendar: &CourseCalendar| CourseDatesInput {
+        final_exam_on: None,
+        no_final_exam: false,
+        ..CourseDatesInput::from(calendar)
+    };
+    let none = |calendar: &CourseCalendar| CourseDatesInput {
+        no_final_exam: true,
+        ..unsaid(calendar)
+    };
+    let on = |calendar: &CourseCalendar, exam| CourseDatesInput {
+        final_exam_on: Some(exam),
+        ..unsaid(calendar)
+    };
+    let scan = || app.scan_course_calendar("DEMO202").unwrap().unwrap();
+    let save = |dates: Option<CourseDatesInput>| {
+        app.set_course_dates("DEMO202", dates).unwrap();
+        app.course_timeline("DEMO202").unwrap().term.final_exam_on
+    };
+    let accept = |id, edits| {
+        let view = app.accept_calendar_proposal(id, edits)?;
+        Ok::<_, AppError>(view.accepted.unwrap().calendar.final_exam_on)
+    };
+
+    let one = scan();
+    assert!(!one.asks_final_exam());
+    let edits = unsaid(&one.calendar);
+    assert_eq!(accept(one.id, Some(edits)).unwrap(), Some(day(78)));
+    let calendar = one.calendar;
+    let moved = CourseDatesInput {
+        last_class: Some(day(69)),
+        ..unsaid(&calendar)
+    };
+    assert_eq!(save(Some(moved.clone())), Some(day(78)));
+    assert_eq!(save(Some(on(&calendar, day(77)))), Some(day(77)));
+    assert_eq!(save(Some(moved.clone())), Some(day(77)));
+    assert_eq!(save(Some(none(&calendar))), None);
+    assert_eq!(save(Some(moved)), None);
+    // (The form of a calendar says all that this has: also that there is none.)
+    assert_eq!(save(Some((&calendar).into())), Some(day(78)));
+    let without = CourseCalendar {
+        final_exam_on: None,
+        ..calendar.clone()
+    };
+    assert_eq!(save(Some((&without).into())), None);
+
+    // A proposal that adds the day waits until they say something about it.
+    let id = scan().id;
+    let waits = || {
+        let waiting = app.course_calendar("DEMO202").unwrap().proposals;
+        waiting.iter().map(|card| card.id).collect::<Vec<_>>()
+    };
+    let another = CourseDatesInput {
+        last_class: Some(day(69)),
+        ..unsaid(&calendar)
+    };
+    for unsaid in [unsaid(&calendar), another, unsaid(&calendar)] {
+        assert_eq!(save(Some(unsaid)), None);
+        assert_eq!(waits(), [id]);
+    }
+    assert_eq!(save(Some(none(&calendar))), None);
+    assert_eq!(waits(), [0; 0]);
+
+    let other = format!("Final exam: {}.", spoken(day(80)));
+    add_material(&store, "202", "file/s", kind, "Lecture schedule", &other);
+    for now in [None, Some(day(78))] {
+        match now {
+            Some(now) => save(Some(on(&calendar, now))),
+            None => save(Some(none(&calendar))),
+        };
+        let id = scan().id;
+        let waiting = || app.course_calendar("DEMO202").unwrap().proposals.remove(0);
+        let about_exam = |changes: Vec<CalendarChange>| -> Vec<String> {
+            let lines = changes
+                .iter()
+                .map(|change| change.code.as_str().to_string());
+            lines.filter(|line| line.contains("final_exam")).collect()
+        };
+        let preview = |edits| app.preview_calendar_proposal(id, edits).unwrap().changes;
+        assert!(waiting().asks_final_exam());
+        assert!(about_exam(waiting().changes).is_empty());
+        let proposed = waiting().calendar;
+        for edits in [None, Some(unsaid(&proposed))] {
+            assert!(about_exam(preview(edits.clone())).is_empty());
+            let refused = accept(id, edits).unwrap_err();
+            assert_eq!(refused.kind, AppErrorKind::Invalid);
+            assert_eq!(waiting().id, id);
+        }
+        let in_force = app.course_calendar("DEMO202").unwrap().accepted;
+        assert_eq!(in_force.unwrap().calendar.final_exam_on, now);
+        let (chosen, removed) = match now {
+            Some(_) => ("final_exam_moved", &["final_exam_removed"][..]),
+            None => ("final_exam_added", &[][..]),
+        };
+        let other = Some(on(&proposed, day(80)));
+        assert_eq!(about_exam(preview(other.clone())), [chosen]);
+        assert_eq!(about_exam(preview(Some(none(&proposed)))), removed);
+        assert_eq!(accept(id, other).unwrap(), Some(day(80)));
+    }
+    // Neither document gives the student's own day: it doesn't count as removed either.
+    save(Some(on(&calendar, day(77))));
+    let asked = scan();
+    assert_eq!(asked.calendar.final_exam_on, None);
+    let view = app.course_calendar("DEMO202").unwrap();
+    for changes in [asked.changes, view.proposals[0].changes.clone()] {
+        assert_eq!(changes, []);
+    }
+    let preview = app.preview_calendar_proposal(asked.id, None).unwrap();
+    assert_eq!(preview.changes, []);
+    save(None);
+    let asked = scan();
+    assert_eq!(accept(asked.id, Some(none(&asked.calendar))).unwrap(), None);
+}
+
+/// Two announcements give two days for the final exam. Until the student has chosen one, neither
+/// the card nor the preview has a line about it, whatever the dates in force have.
+#[test]
+fn an_open_final_exam_has_no_line() {
+    for (in_force, line, card_first) in [
+        (None, "final_exam_added", true),
+        (None, "final_exam_added", false),
+        (Some(day(78)), "final_exam_moved", true),
+        (Some(day(78)), "final_exam_moved", false),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let store = Store::open(&app.db_path()).unwrap();
+        let outline = format!(
+            "{}\n{}\n{}",
+            first_class_words(),
+            last_class_words(),
+            week_rows()
+        );
+        let kind = MaterialKind::File;
+        add_material(&store, "202", "file/o", kind, "Course outline", &outline);
+        let announce = |id: &str, text: &str, days_ago| {
+            let id = format!("announcement/{id}");
+            let kind = MaterialKind::Announcement;
+            add_material(&store, "202", &id, kind, "News", text);
+            let posted = Utc::now() - chrono::Duration::days(days_ago);
+            let sql = "UPDATE materials SET published_at = ?2 WHERE id = ?1";
+            let said = rusqlite::params![format!("{SOURCE}/{id}"), posted.to_rfc3339()];
+            let there = rusqlite::Connection::open(app.db_path()).unwrap();
+            assert_eq!(there.execute(sql, said).unwrap(), 1);
+        };
+        for (id, exam, days_ago) in [("a", 78, 3), ("b", 80, 2)] {
+            let text = format!("Final exam: {}.", spoken(day(exam)));
+            announce(id, &text, days_ago);
+        }
+        let about_exam = |changes: &[CalendarChange]| -> Vec<String> {
+            let lines = changes.iter().map(|change| change.code.as_str());
+            let lines = lines.filter(|line| line.contains("final_exam"));
+            lines.map(str::to_string).collect()
+        };
+        let preview = |id, edits| app.preview_calendar_proposal(id, edits).unwrap().changes;
+        let stored = |id| {
+            let row = store.calendar_proposals(&course_id("202")).unwrap();
+            let row = row.into_iter().find(|row| row.id == id).unwrap();
+            row.checks.changes
+        };
+        let scan = || app.scan_course_calendar("DEMO202").unwrap().unwrap();
+        let first = scan();
+        assert!(first.asks_final_exam());
+        assert_eq!(first.calendar.final_exam_on, Some(day(80)));
+        let own = CourseDatesInput {
+            final_exam_on: in_force,
+            no_final_exam: in_force.is_none(),
+            last_class: Some(day(69)),
+            ..(&first.calendar).into()
+        };
+        if !card_first {
+            app.dismiss_calendar_proposal(first.id).unwrap();
+        }
+        app.set_course_dates("DEMO202", Some(own)).unwrap();
+        if !card_first {
+            let other = format!("Final exam: {}.", spoken(day(81)));
+            announce("c", &other, 1);
+            assert!(about_exam(&scan().changes).is_empty(), "{in_force:?}");
+        }
+        let card = app.course_calendar("DEMO202").unwrap().proposals.remove(0);
+        assert!(card.asks_final_exam());
+        // (What is stored has the line.)
+        let left_out: &[&str] = if card_first { &[] } else { &[line] };
+        assert_eq!(about_exam(&stored(card.id)), left_out);
+        assert!(about_exam(&card.changes).is_empty(), "{in_force:?}");
+        assert!(about_exam(&preview(card.id, None)).is_empty());
+        let chosen = CourseDatesInput {
+            final_exam_on: Some(day(80)),
+            no_final_exam: false,
+            ..(&card.calendar).into()
+        };
+        assert_eq!(about_exam(&preview(card.id, Some(chosen))), [line]);
+        // With one day there is no question, and the card says it.
+        if !card_first {
+            let there = rusqlite::Connection::open(app.db_path()).unwrap();
+            for id in ["a", "b"] {
+                let sql = "DELETE FROM materials WHERE id = ?1";
+                let gone = there.execute(sql, [format!("{SOURCE}/announcement/{id}")]);
+                assert_eq!(gone.unwrap(), 1);
+            }
+            let card = scan();
+            assert!(!card.asks_final_exam());
+            assert_eq!(card.calendar.final_exam_on, Some(day(81)));
+            assert_eq!(about_exam(&card.changes), [line], "{in_force:?}");
+            assert_eq!(about_exam(&preview(card.id, None)), [line]);
+        }
+    }
 }
 
 /// What an earlier version of the scan proposed is replaced once the scan finds other dates.
@@ -3232,6 +3477,8 @@ fn what_a_proposal_changes_follows_the_calendar_in_force() {
             first_week_number: None,
             last_class: Some(day(70)),
             exams_end: None,
+            final_exam_on: None,
+            no_final_exam: false,
             breaks: vec![],
             second_segment: None,
         }),
@@ -3366,6 +3613,8 @@ fn saving_or_accepting_a_calendar_ends_the_copied_mark() {
         first_week_number: None,
         last_class: Some(day(70)),
         exams_end: None,
+        final_exam_on: None,
+        no_final_exam: false,
         breaks: vec![],
         second_segment: None,
     };

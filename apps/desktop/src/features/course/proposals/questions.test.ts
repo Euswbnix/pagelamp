@@ -74,6 +74,14 @@ describe("a choice between the day in force and another one", () => {
     expect(mustChoose(kind, segment, other, third)).toBe(false);
   });
 
+  it("has no default for the day of the final exam, whichever is in force", () => {
+    const [own, other]: Days[] = [["2026-12-14"], ["2026-12-16"]];
+    for (const day of ["2026-12-14", "2026-12-16", "2026-12-18", null]) {
+      const inForce = { ...CALENDAR, final_exam_on: day } as CourseCalendar;
+      expect(mustChoose("final_exam", 0, own as Days, other as Days, inForce)).toBe(true);
+    }
+  });
+
   it("has no default for the last class of a year that is one part still", () => {
     const year = [{ ...CALENDAR.segments[0], last_class: "2027-04-09" }];
     const inForce = { ...CALENDAR, segments: year } as CourseCalendar;
