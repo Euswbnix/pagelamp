@@ -436,12 +436,63 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
 /// `text` with a bar for each tab, the border between two cells of a row: "Final exam", "December",
 /// "30%" name no day. Only a weekday may have its own cell. (Positions stay.)
 pub(crate) fn with_bars(text: &str) -> Cow<'_, str> {
-    static TAB: LazyLock<Regex> =
-        LazyLock::new(|| regex(&format!(r"(?i)(?P<day>(?-u:\b){WEEKDAY})?\t")));
-    TAB.replace_all(text, |found: &Captures<'_>| match found.name("day") {
-        Some(_) => found[0].to_string(),
-        None => "|".to_string(),
-    })
+    if !text.contains('\t') {
+        return Cow::Borrowed(text);
+    }
+    let mut bars = text.replace('\t', "|").into_bytes();
+    for inside in tabs_in_dates(text) {
+        for at in inside.filter(|at| text.as_bytes()[*at] == b'\t') {
+            bars[at] = b'\t';
+        }
+    }
+    String::from_utf8(bars).map_or(Cow::Borrowed(text), Cow::Owned)
+}
+
+/// Where a tab is no border: behind a weekday, in "Week\t1 Sept 8", and inside a day or a stretch of
+/// days that has its year or a label ("December\t8, 2026", "Exams: December 10\t–\t22"). Others may
+/// be cells: "Final exam", "December", "30"; "Oct 20", "–", "12 pages".
+fn tabs_in_dates(text: &str) -> Vec<Range<usize>> {
+    static DATES: LazyLock<[Regex; 4]> = LazyLock::new(|| {
+        let month = format!("(?:{MONTH}|{FRENCH_MONTH}|{GERMAN_ONLY_MONTH}|{SHARED_MONTH})");
+        // (Not the short "mar.", which is March, too.)
+        let weekday = format!(
+            r"(?:{WEEKDAY}|{GERMAN_WEEKDAY}|(?:lun(?:di)?|mardi|mer(?:credi)?|jeu(?:di)?|ven(?:dredi)?|sam(?:edi)?|dim(?:anche)?)\.?)"
+        );
+        let label = format!(r"(?i)(?P<label>:\s*(?:{weekday}\s*,?\s+)?)?(?-u:\b)");
+        let year = r"(?P<year>\s*,?\s*20\d\d(?-u:\b))?";
+        let day = r"\d{1,2}(?:st|nd|rd|th|er|\.)?";
+        [
+            format!(r"(?i)(?-u:\b){weekday}\t"),
+            format!(r"(?i)(?-u:\b)(?:week|wk|semaine|woche)\t\d{{1,2}}[^\S\t]+{month}\.?\s+\d"),
+            format!(r"{label}(?:{month}\.?\t{day}|{day}\t{month})(?-u:\b){year}"),
+            format!(
+                r"{label}(?:{month}\.?\s+)?{day}(?:\s+{month}\.?)?\s*[-–—]\s*(?:{month}\.?\s+)?{day}(?-u:\b)(?:\s+{month}(?-u:\b))?{year}"
+            ),
+        ]
+        .map(|pattern| regex(&pattern))
+    });
+    // ("Final exam: December" and "30 marks" are two cells.)
+    static COUNTED: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^[^\S\t]*(?:%|(?:percent|points?|pts|marks?|hours?|hrs?|min(?:utes?)?|questions?|pages?|pp|pour\s+cent|heures?|prozent|punkte?|stunden?|minuten|fragen|seiten?)(?-u:\b))",
+        )
+    });
+    let [weekday, week, day, days] = &*DATES;
+    let plain = [weekday, week].into_iter().flat_map(|date| {
+        let found = date.find_iter(text);
+        found.map(|found| found.range())
+    });
+    let dated = [day, days].into_iter().flat_map(|date| {
+        let found = date.captures_iter(text).filter_map(|found| {
+            let range = found.get(0)?.range();
+            let is_count = COUNTED.is_match(&text[range.end..]);
+            let label = found.name("label").filter(|_| !is_count);
+            let is_date = found.name("year").or(label).is_some();
+            is_date.then_some(range)
+        });
+        found.collect::<Vec<_>>()
+    });
+    plain.chain(dated).collect()
 }
 
 /// `find_dates` in normalised text, or in a piece cut out of it: the ranges point into `text`
@@ -2389,6 +2440,8 @@ mod tests {
             "Final exam\t35%\tDecember\t18 DH",
             "Essay 2\tOctober",
             "May\t10%",
+            "Final exam: December\t30%",
+            "Final exam: December\t30 marks",
         ] {
             assert!(found(text, None).is_empty(), "{text}");
         }
@@ -2401,8 +2454,40 @@ mod tests {
         ] {
             assert_eq!(found(text, None), [expected], "{text}");
         }
-        let weekday = find_dates("3\tWed\tSept 22\tSlips", None);
-        assert_eq!(weekday[0].start.weekday, Some(Weekday::Wed));
+        for text in [
+            "3\tWed\tSept 22\tSlips",
+            "3\tMi.\t22. September\tTon",
+            "3\tmer.\t22 sept.\tArgile",
+            "3\tmercredi\t22 septembre\tArgile",
+        ] {
+            let dates = find_dates(text, None);
+            assert_eq!(dates[0].start.weekday, Some(Weekday::Wed), "{text}");
+        }
+    }
+
+    /// A tab inside a date is no border between two cells.
+    #[test]
+    fn a_tab_in_a_date_is_a_space() {
+        for (text, expected) in [
+            ("Last class: December\t8, 2026.", ((12, 8), None)),
+            ("Last class\tDecember\t8, 2026", ((12, 8), None)),
+            ("Final exam: December\t14", ((12, 14), None)),
+            (
+                "Derni\u{e8}re s\u{e9}ance : 8\td\u{e9}cembre",
+                ((12, 8), None),
+            ),
+            (
+                "Exam period: December 10\t\u{2013}\t22, 2026.",
+                ((12, 10), Some((12, 22))),
+            ),
+            (
+                "Exams\tDecember 10\t-\tDecember 22, 2026",
+                ((12, 10), Some((12, 22))),
+            ),
+            ("Week\t1 Sept 8\tClay", ((9, 8), None)),
+        ] {
+            assert_eq!(found(text, None), [expected], "{text}");
+        }
     }
 
     /// A number joined to a date is read as a day of it, or the date isn't read at all.

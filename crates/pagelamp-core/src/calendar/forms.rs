@@ -93,11 +93,13 @@ static BESIDE_CLASS: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Whether the words for a class end a table's cell that only dates something else: "one week after
-/// the last class", "December 8".
+/// Whether the words for a class only date something else in a table's cell: "one week after the
+/// last class (5 pm)", "December 8".
 pub(super) fn only_dates_a_cell(text: &str, name: &Range<usize>) -> bool {
-    let rest = text[name.end..].trim_start_matches([' ', '.', ')']);
-    rest.starts_with(['\t', '|']) && BESIDE_CLASS.is_match(&text[..name.start])
+    let cell = text[name.end..].split(['\t', '|', '\n', ':', ';']).next();
+    let rest = &text[name.end + cell.unwrap_or_default().len()..];
+    let is_undated = cell.is_some_and(|cell| dates_in(cell, None).is_empty());
+    is_undated && rest.starts_with(['\t', '|']) && BESIDE_CLASS.is_match(&text[..name.start])
 }
 
 /// Of a part of the course.
@@ -476,6 +478,24 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
             r"|diff[ée]r[ée]s?|de\s+reprise|reprise|rattrapage|blanc)\b|\s*\(\s*(?:deferred|make-?\s?up|resit|diff[ée]r[ée]|reprise)\b)",
         ))
     });
+    // The same in a cell beside the name: "Final exam | Deferred sitting", "Review session | Final
+    // exam". ("Review" alone before it is a topic, and "Registration in October" says no more of
+    // the exam's day.)
+    const OTHER_CELL: &str = concat!(
+        r"(?:(?:deferred|conflict|make-?\s?up|supplement(?:al|ary)|alternat(?:e|ive)|practice|mock|resit)(?:\s+(?:exams?|sittings?|dates?|period))?|resits?|retakes?|viewing",
+        r"|(?:regist(?:er|ration)|sign[\s-]?up)(?:\s+(?:deadline|opens|closes|ends|period))?|(?:review|revision)\s+(?:sessions?|class(?:es)?|lectures?)",
+        r"|inscriptions?|reprise|rattrapage|consultation|(?:session|examen)\s+diff[ée]r[ée]e?|anmeldung|wiederholung|nachklausur|einsicht(?:nahme)?|[补補缓緩]考|重修|[复複][习習][课課])",
+    );
+    static CELL_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            r"(?i)(?:^|[|\n])[\s*_]*{OTHER_CELL}[\s*_]*\|[\s*_]*$"
+        ))
+    });
+    static CELL_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            r"(?i)^[\s*_]*\|[\s*_]*(?:{OTHER_CELL}|reviews?|revision)[\s*_]*(?:[|(\n]|$)"
+        ))
+    });
     // "Registration by", "wird … bekannt gegeben am".
     static TO_DATE: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
@@ -518,6 +538,8 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
     if BEFORE.is_match(before)
         || ORAL.is_match(before) && !is_one
         || AFTER.is_match(&text[name.end..])
+        || CELL_BEFORE.is_match(before)
+        || CELL_AFTER.is_match(&text[name.end..])
         || TO_DATE.is_match(between)
         || TO_DATE_ZH.is_match(between)
         || CLOSES.is_match(&text[date.end..])

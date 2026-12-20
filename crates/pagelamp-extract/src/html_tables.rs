@@ -6,11 +6,18 @@
 //! and [`join_rows`] makes the rows of the rendered text. Tables that only lay out the page
 //! (`table::has_rows_to_read`) get no marks: they stay one cell a line.
 
+use std::collections::HashSet;
+use std::ops::Deref;
+use std::rc::Rc;
+
 use html2text::{Comment, Element, Handle, RcDom};
 use html5ever::interface::{NodeOrText, TreeSink};
 
 use crate::html::strip_markers;
 use crate::table::{self, MAX_COLUMNS, Place};
+
+/// Where a node of the page is kept.
+type NodeId = *const <Handle as Deref>::Target;
 
 /// The first cell with text of a row.
 const ROW: char = '\u{E002}';
@@ -23,6 +30,7 @@ const END: char = '\u{E004}';
 ///
 /// (Without recursion: a page whose end tags don't match may be nested as deep as it likes.)
 pub(crate) fn mark(dom: &RcDom) {
+    let with_rows = with_rows(dom);
     let mut nodes = vec![dom.document.clone()];
     while let Some(node) = nodes.pop() {
         // In a quotation, every line would begin with its sign.
@@ -30,14 +38,41 @@ pub(crate) fn mark(dom: &RcDom) {
             continue;
         }
         if is_element(&node, &["table"]) {
-            let cells = cells(&node);
-            if !cells.iter().any(|cell| cell.content.holds_a_table) {
-                mark_table(dom, &cells);
+            let table = Table::of(&node, &with_rows);
+            if !table.holds_a_table() {
+                mark_table(dom, &table);
                 continue;
             }
         }
         nodes.extend(node.children.borrow().iter().cloned());
     }
+}
+
+/// The tables that have rows to read, or hold one that does.
+fn with_rows(dom: &RcDom) -> HashSet<NodeId> {
+    let (mut tables, mut nodes) = (Vec::new(), vec![dom.document.clone()]);
+    while let Some(node) = nodes.pop() {
+        nodes.extend(node.children.borrow().iter().cloned());
+        if is_element(&node, &["table"]) {
+            tables.push(node);
+        }
+    }
+    let mut found = HashSet::new();
+    // (The inner ones stand after those around them.)
+    for node in tables.iter().rev() {
+        let table = Table::of(node, &found);
+        if table.holds_a_table() || table.has_rows_to_read() {
+            found.insert(Rc::as_ptr(node));
+        }
+    }
+    found
+}
+
+#[derive(Default)]
+struct Table {
+    cells: Vec<Cell>,
+    /// How many cells each row has, with those that one above covers.
+    widths: Vec<usize>,
 }
 
 struct Cell {
@@ -47,28 +82,19 @@ struct Cell {
     content: Content,
 }
 
-/// What a cell shows: how many lines, and whether one of them is in another table.
+/// What a cell shows: how many lines, and whether some of them are in another table's rows.
 #[derive(Debug, Default, PartialEq)]
 struct Content {
     lines: usize,
     holds_a_table: bool,
 }
 
-fn mark_table(dom: &RcDom, cells: &[Cell]) {
-    let filled = || cells.iter().filter(|cell| cell.content.lines > 0);
-    let places = filled().map(|cell| Place {
-        row: cell.row,
-        column: cell.column,
-        has_lines: cell.content.lines > 1,
-    });
-    let Some(last) = cells.last() else {
+fn mark_table(dom: &RcDom, table: &Table) {
+    let Some(last) = table.cells.last().filter(|_| table.has_rows_to_read()) else {
         return;
     };
-    if !table::has_rows_to_read(places) {
-        return;
-    }
     let mut before: Option<&Cell> = None;
-    for cell in filled() {
+    for cell in table.filled() {
         let mut mark = String::new();
         let mut column = 0;
         match before.filter(|before| before.row == cell.row) {
@@ -91,35 +117,57 @@ fn put_first(dom: &RcDom, node: &Handle, text: &str) {
     }
 }
 
-/// The table's cells in reading order, each with its place. A cell that covers several columns or
-/// rows stands in the first of them; the others stay empty.
-fn cells(table: &Handle) -> Vec<Cell> {
-    let parts = children(table, &["thead", "tbody", "tfoot"]);
-    let rows = parts.iter().flat_map(|part| children(part, &["tr"]));
-    let mut cells = Vec::new();
-    // In how many of the next rows each column is taken by a cell above.
-    let mut taken: Vec<usize> = Vec::new();
-    for (row, node) in rows.enumerate() {
-        let mut column = 0;
-        let mut below = taken.iter().map(|rows| rows.saturating_sub(1)).collect();
-        for node in children(&node, &["td", "th"]) {
-            while taken.get(column).is_some_and(|rows| *rows > 0) {
-                column += 1;
+impl Table {
+    /// The table's cells in reading order, each with its place. A cell that covers several columns
+    /// or rows stands in the first of them; the others stay empty.
+    fn of(table: &Handle, with_rows: &HashSet<NodeId>) -> Self {
+        let parts = children(table, &["thead", "tbody", "tfoot"]);
+        let rows = parts.iter().flat_map(|part| children(part, &["tr"]));
+        let mut found = Table::default();
+        // In how many of the next rows each column is taken by a cell above.
+        let mut taken: Vec<usize> = Vec::new();
+        for (row, node) in rows.enumerate() {
+            let mut column = 0;
+            let mut width = taken.iter().filter(|rows| **rows > 0).count();
+            let mut below = taken.iter().map(|rows| rows.saturating_sub(1)).collect();
+            for node in children(&node, &["td", "th"]) {
+                while taken.get(column).is_some_and(|rows| *rows > 0) {
+                    column += 1;
+                }
+                let (columns, rows) = (span(&node, "colspan"), span(&node, "rowspan"));
+                let end = (column + columns).min(MAX_COLUMNS);
+                take(&mut below, column..end, rows - 1);
+                width += 1;
+                found.cells.push(Cell {
+                    content: content(&node, with_rows),
+                    node,
+                    row,
+                    column,
+                });
+                column = end.max(column);
             }
-            let (columns, rows) = (span(&node, "colspan"), span(&node, "rowspan"));
-            let end = (column + columns).min(MAX_COLUMNS);
-            take(&mut below, column..end, rows - 1);
-            cells.push(Cell {
-                content: content(&node),
-                node,
-                row,
-                column,
-            });
-            column = end.max(column);
+            taken = below;
+            found.widths.push(width);
         }
-        taken = below;
+        found
     }
-    cells
+
+    fn filled(&self) -> impl Iterator<Item = &Cell> {
+        self.cells.iter().filter(|cell| cell.content.lines > 0)
+    }
+
+    fn holds_a_table(&self) -> bool {
+        self.cells.iter().any(|cell| cell.content.holds_a_table)
+    }
+
+    fn has_rows_to_read(&self) -> bool {
+        let places = self.filled().map(|cell| Place {
+            row: cell.row,
+            column: cell.column,
+            has_lines: cell.content.lines > 1,
+        });
+        table::has_rows_to_read(places, &self.widths)
+    }
 }
 
 fn take(taken: &mut Vec<usize>, columns: std::ops::Range<usize>, rows: usize) {
@@ -137,7 +185,7 @@ fn span(cell: &Handle, name: &str) -> usize {
     said.unwrap_or(1).max(1)
 }
 
-fn content(cell: &Handle) -> Content {
+fn content(cell: &Handle, with_rows: &HashSet<NodeId>) -> Content {
     enum Step {
         Into(Handle),
         Break,
@@ -158,7 +206,7 @@ fn content(cell: &Handle) -> Content {
             }
             Some("img") => attribute(&node, "alt").is_some_and(|alt| !alt.trim().is_empty()),
             Some(name) => {
-                content.holds_a_table |= name == "table";
+                content.holds_a_table |= with_rows.contains(&Rc::as_ptr(&node));
                 if BLOCKS.contains(&name) {
                     in_line = false;
                     steps.push(Step::Break);
@@ -178,10 +226,10 @@ fn content(cell: &Handle) -> Content {
 }
 
 /// Elements whose content stands on lines of its own.
-const BLOCKS: [&str; 26] = [
-    "address", "article", "aside", "center", "dd", "details", "div", "dl", "dt", "fieldset",
-    "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "li", "ol", "p",
-    "pre", "section", "ul",
+const BLOCKS: [&str; 30] = [
+    "caption", "table", "td", "th", "address", "article", "aside", "center", "dd", "details",
+    "div", "dl", "dt", "fieldset", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
+    "header", "li", "ol", "p", "pre", "section", "ul",
 ];
 
 fn children(node: &Handle, names: &[&str]) -> Vec<Handle> {
@@ -347,6 +395,39 @@ mod tests {
         // In a quotation, as before.
         let quoted = text(&format!("<blockquote>{inner}</blockquote>"));
         assert!(!quoted.contains('\t'), "{quoted}");
+    }
+
+    #[test]
+    fn a_small_table_in_a_cell_is_part_of_its_row() {
+        let room = "<table><tr><td>DH 2060</td></tr><tr><td>2 pm</td></tr></table>";
+        let html = format!(
+            "<table><tr><td>Week</td><td>Date</td><td>Topic</td></tr>\
+             <tr><td>1</td><td>Sept 8</td><td>Clay{room}</td></tr>\
+             <tr><td>2</td><td>Sept 15</td><td>Kilns</td></tr></table>"
+        );
+        let rows = "Week\tDate\tTopic\n1\tSept 8\tClay DH 2060 2 pm\n2\tSept 15\tKilns";
+        assert_eq!(text(&html), rows);
+        // Beside a title, its lines are statements.
+        let html = format!(
+            "<table><tr><td>Place</td><td>{room}</td></tr><tr><td>a</td><td>b</td></tr></table>"
+        );
+        assert!(!text(&html).contains('\t'), "{}", text(&html));
+    }
+
+    /// One row whose border is moved makes a form of two columns no table of three. A cell that
+    /// covers the rows below it is one of theirs.
+    #[test]
+    fn a_moved_border_is_no_third_column() {
+        let dates = "<p>First class: Sept 8</p><p>Last class: Dec 1</p>";
+        let html = format!(
+            "<table><tr><td colspan=2>Instructor</td><td>Dr. Demo</td></tr>\
+             <tr><td>Dates</td><td colspan=2>{dates}</td></tr>\
+             <tr><td colspan=2>Room</td><td>DH 2060</td></tr></table>"
+        );
+        assert!(!text(&html).contains('\t'), "{}", text(&html));
+        let html = "<table><tr><td rowspan=3>Unit 1</td><td>1</td><td>Clay<br>Quiz 1</td></tr>\
+            <tr><td>2</td><td>Kilns</td></tr><tr><td>3</td><td>Slips</td></tr></table>";
+        assert_eq!(text(html), "Unit 1\t1\tClay Quiz 1\n\t2\tKilns\n\t3\tSlips");
     }
 
     #[test]

@@ -355,7 +355,8 @@ impl Place<'_> {
         let mut title: Option<&str> = None;
         let mut at = 0;
         while at < lines.len() {
-            let line = lines[at].trim();
+            let row = wording::row_of(lines[at]);
+            let line = row.trim_start();
             // A blank line ends the table.
             if line.is_empty() {
                 headings = None;
@@ -375,16 +376,16 @@ impl Place<'_> {
                 headings = None;
                 continue;
             }
-            if let Some(found) = wording::headings(line) {
+            if let Some(found) = wording::headings(row) {
                 headings = Some(found);
                 title = wording::title_at(&lines, at);
                 at += 1;
                 continue;
             }
             let columns = headings.as_deref();
-            if wording::row_number(line, columns).is_some() {
+            if wording::row_number(row, columns).is_some() {
                 let title = title.or_else(|| wording::title_at(&lines, at));
-                days.extend(self.read_row(line, columns, title, facts));
+                days.extend(self.read_row(row, columns, title, facts));
                 at += 1;
                 continue;
             }
@@ -392,7 +393,10 @@ impl Place<'_> {
                 wording::row_number(line, columns).is_some()
             });
             let text: Vec<&str> = lines[at..at + count].iter().map(|l| l.trim()).collect();
-            let text = text.join(" ");
+            let text = match columns {
+                Some(columns) if count == 1 => wording::without_its_part(row, columns).to_string(),
+                _ => text.join(" "),
+            };
             let sentences = wording::sentences(&text);
             for (index, sentence) in sentences.iter().enumerate() {
                 self.read_sentence(sentence, facts);
@@ -1353,7 +1357,7 @@ fn week_around(day: NaiveDate, days: i64) -> DateSpan {
 
 /// Whether a row's date is a class, and no day off: one that only names a day ("Martin Luther
 /// King Jr. Day") may be any holiday.
-fn has_class(row: &ValidWeek) -> bool {
+pub(super) fn has_class(row: &ValidWeek) -> bool {
     static A_DAY: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)(?-u:\b)day[\s.!)|*_]*$").expect("valid proof regex"));
     let quote = &row.evidence.words();
@@ -1512,29 +1516,9 @@ pub(super) fn last_before_exams(
         && !has_another_day
         && !may_be_work
         && !stands_for_week
-        && !has_second_day(row)
+        && !row.two_days
         && (1..=TO_EXAMS_DAYS).contains(&gap))
     .then_some(last)
-}
-
-/// Whether a row's words hold another date than its own: "Week 12 (December 1 & 3)" may be two
-/// classes, two sections, or a class and a lab.
-fn has_second_day(row: &ValidWeek) -> bool {
-    let quote = row.evidence.words();
-    // (The order of "12/1 & 12/3" is the material's; here they only have to be two.)
-    let orders = [
-        None,
-        Some(NumericOrder::MonthFirst),
-        Some(NumericOrder::DayFirst),
-    ];
-    orders.into_iter().any(|order| {
-        let dates = dates_in(&quote, order);
-        let days = dates.iter().flat_map(|date| [Some(date.start), date.end]);
-        let mut days: Vec<(u32, u32)> = days.flatten().map(|day| (day.month, day.day)).collect();
-        days.sort_unstable();
-        days.dedup();
-        days.len() > 1
-    })
 }
 
 #[cfg(test)]

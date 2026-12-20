@@ -377,9 +377,17 @@ pub(super) fn beside(
         let mut others = undated.iter().filter(|other| !other.may_be_work());
         others.any(|other| other.weeks() >= list.weeks().max(MIN_WEEKS))
     };
+    let is_short = |list: &List<'_>| list.is_side_form() && list.weeks() < MIN_WEEKS;
+    let steps_back = |list: &List<'_>| list.may_be_work() && has_more_weeks(list);
+    // Not the only table that gives any day: then the student is asked about its ends.
+    let stays =
+        |list: &&List<'_>| !is_short(list) && !steps_back(list) && list.weeks() >= MIN_WEEKS;
+    let has_days = |list: &List<'_>| list.rows.iter().any(|row| row.starts_on.is_some());
+    let has_others = stated.iter().all(Option::is_some)
+        || dated.iter().any(stays)
+        || undated.iter().any(|list| has_days(list));
     dated.retain(|list| {
-        let is_beside = list.is_side_form() && list.weeks() < MIN_WEEKS
-            || list.may_be_work() && has_more_weeks(list);
+        let is_beside = is_short(list) || has_others && steps_back(list);
         if is_beside {
             leave(list);
         }

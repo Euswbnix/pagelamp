@@ -86,11 +86,11 @@ static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
-/// A cell that names a piece of work after a break: "Reading week reflection", "5%". (Without its
-/// cell, "Reading week" and "Assignment 1" may be two columns.)
+/// A cell that names a piece of work after a break: "Reading week reflection", "5%". ("Reading
+/// week" and "Essay 1" may be two cells, with a tab or a line's end between them.)
 static WORK_IN_A_BREAK: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?-u:\b)(?:(?:fall|autumn|winter|spring|mid-?\s?term|reading|study)\s+)*(?:weeks?|breaks?|recess|holidays?)\s+(?:reflections?|journals?|quiz(?:zes)?|tests?|papers?|essays?|reports?|posts?|responses?|exercises?|surveys?|assignments?|homework) *[\t|]",
+        r"(?i)(?-u:\b)(?:(?:fall|autumn|winter|spring|mid-?\s?term|reading|study) +)*(?:weeks?|breaks?|recess|holidays?) +(?:reflections?|journals?|quiz(?:zes)?|tests?|papers?|essays?|reports?|posts?|responses?|exercises?|surveys?|assignments?|homework) *[\t|]",
     )
 });
 
@@ -201,6 +201,17 @@ fn is_any_date_cell(cell: &str) -> bool {
     ORDERS.iter().any(|order| is_date_cell(cell, *order))
 }
 
+/// A line without the spaces around it. The tabs before its first words stay where it has others:
+/// they are the empty cells at the start of a table's row ("", "2", "Sept 15" below "Unit 1").
+pub(super) fn row_of(line: &str) -> &str {
+    let line = line.trim_end();
+    let words = line.trim_start();
+    match line.find('\t') {
+        Some(tab) if words.contains('\t') => &line[tab.min(line.len() - words.len())..],
+        _ => words,
+    }
+}
+
 /// The cells of a row of the table with these `headings`: also one a line.
 fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
     let one_a_line = headings.is_some_and(|headings| headings.len() == row.lines().count());
@@ -208,15 +219,31 @@ fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
         return cells_by(row, true);
     }
     let mut cells = cells(row);
-    // A Word table's row leaves out the empty cells at its end. (With its number in its place,
-    // it has the ones at its start.)
-    if let Some(headings) = headings
-        && row.contains('\t')
-        && let Some(week) = week_column(headings).and_then(|at| cells.get(at))
-        && cell_number(&row[week.clone()]).is_some()
-        && cells.len() < headings.len()
-    {
-        cells.resize(headings.len(), row.len()..row.len());
+    let Some(headings) = headings.filter(|headings| headings.len() != cells.len()) else {
+        return cells;
+    };
+    let week = week_column(headings);
+    let number_at = |cells: &[Range<usize>], at: usize| {
+        let cell = cells.get(at).map(|cell| &row[cell.clone()]);
+        cell.and_then(cell_number).is_some()
+    };
+    let has_its_number = |cells: &[Range<usize>]| week.is_some_and(|at| number_at(cells, at));
+    if row.contains('|') {
+        // The bar after an empty first cell looks like one that opens the row.
+        let opens = row.trim_start().starts_with('|') && cells.len() < headings.len();
+        let with_first = [&[0..0], &cells[..]].concat();
+        if opens && (has_its_number(&with_first) || !row.trim_end().ends_with('|')) {
+            return with_first;
+        }
+    } else if row.contains('\t') {
+        // The empty cells at a row's end are left out, those at its start aren't. (A row that has
+        // its number in its place has none there.)
+        if cells.len() < headings.len() && (row.starts_with('\t') || has_its_number(&cells)) {
+            cells.resize(headings.len(), row.len()..row.len());
+        } else if row.starts_with('\t') && cells.len() > headings.len() {
+            // A table that is indented below its heading.
+            cells.remove(0);
+        }
     }
     cells
 }
@@ -288,7 +315,7 @@ pub(super) fn heading_of<'h>(
 
 /// The cells of a table's heading as the material writes it.
 pub(super) fn heading_cells(heading: &str) -> Option<Vec<String>> {
-    let heading = heading.trim();
+    let heading = row_of(heading);
     let cells = cells_by(heading, true);
     (cells.len() > 1).then(|| {
         cells
@@ -317,6 +344,24 @@ pub(super) fn week_cell(row: &str, headings: Option<&[String]>) -> Option<u32> {
     }
     let number = AFTER_DATES.captures(&row[first.range.end..])?;
     number["n"].parse().ok()
+}
+
+/// Whether a line below a table's `header` is the heading of another table ("Lab | Held on |
+/// Topic"): several cells with words, also where the week's number would stand, and none with a
+/// number or a day. (A unit's name has the row for itself, or a number: "Part II | Fire". The
+/// week's second class has no words there.)
+pub(super) fn heads_another_table(row: &str, header: &str) -> bool {
+    static ROMAN: LazyLock<Regex> = LazyLock::new(|| regex(r"(?-u:\b)[IVX]+(?-u:\b)"));
+    let Some(headings) = headings(header) else {
+        return false;
+    };
+    let cells = row_cells(row, Some(&headings));
+    let has_words = |cell: &Range<usize>| row[cell.clone()].contains(char::is_alphabetic);
+    let week = week_column(&headings).and_then(|at| cells.get(at));
+    cells.iter().filter(|cell| has_words(cell)).count() > 1
+        && week.is_some_and(has_words)
+        && !row.contains(char::is_numeric)
+        && !ROMAN.is_match(row)
 }
 
 /// Whether a row of the table with these `headings` is none of its weeks, as it may stand right
@@ -512,14 +557,29 @@ pub(super) fn headings(before: &str) -> Option<Vec<String>> {
         .find_map(|at| headings_at(&lines, at))
 }
 
-/// `headings` for this `row`: a line without cells ("Week 1: Clay (Sept 8)") has none from a table.
+/// `headings` for this `row`: a line without cells ("Week 1: Clay (Sept 8)") has none from a
+/// table, nor has one that names its week ("Week 1", "Clay", "Sept 8") from a table that has ended.
 pub(super) fn headings_of(row: &str, before: &str) -> Option<Vec<String>> {
     let lines: Vec<&str> = before.lines().collect();
     let found = |at: usize| headings_at(&lines, at).map(|headings| (at, headings));
     let (at, headings) = (0..lines.len()).rev().find_map(found)?;
     let has_cells = |text: &str| text.contains(['|', '\t']);
     let is_line = !has_cells(row) && !row.trim().contains('\n');
-    (!is_line || !has_cells(lines[at])).then_some(headings)
+    let goes_on = || !is_line && !(has_ended(&lines[at + 1..]) && names_its_week(row));
+    (!has_cells(lines[at]) || goes_on()).then_some(headings)
+}
+
+/// Whether the table whose heading stands above these lines has ended: a blank line comes after its
+/// rows. (One right below the heading says nothing.)
+pub(super) fn has_ended(below: &[&str]) -> bool {
+    let mut are_blank = below.iter().map(|line| line.trim().is_empty());
+    let has_rows = are_blank.by_ref().any(|is_blank| !is_blank);
+    has_rows && are_blank.any(|is_blank| is_blank)
+}
+
+/// Whether a row says itself which week it is of: "Week 3", not only "3".
+pub(super) fn names_its_week(row: &str) -> bool {
+    BEFORE_OWN_DATE_START.is_match(row)
 }
 
 /// The line above a schedule in the text before one of its rows ("Lab schedule"): above its
@@ -620,9 +680,20 @@ pub(super) fn week_dates(
     if let Some(columns) = columns {
         let dated = |at: usize| DATE_HEADING.is_match(&columns[at]) && !heads_work(&columns[at]);
         if (0..columns.len()).any(dated) {
+            // ("Final paper due Dec 8" may stand there, too.)
+            let is_weeks = |at: usize, mention: &DateMention| {
+                let start = cells[at].start;
+                let words = &row[start..mention.range.end];
+                let range = mention.range.start - start..words.len();
+                let within = DateMention {
+                    range,
+                    ..mention.clone()
+                };
+                dated(at) && !is_deadline(words, &within, &CLASS)
+            };
             let in_column = mentions.into_iter().filter(|mention| {
                 let cell = cells.iter().position(|cell| holds(cell, mention));
-                cell.is_some_and(dated) || is_after_number(mention)
+                cell.is_some_and(|at| is_weeks(at, mention)) || is_after_number(mention)
             });
             return WeekDates {
                 dates: in_column.collect(),
@@ -1395,8 +1466,23 @@ pub(super) fn row_number(line: &str, headings: Option<&[String]>) -> Option<u32>
     })
 }
 
+/// A row without its first cell where that only says which part of the course the row belongs to:
+/// "Unit 3 | Oct 26–30 | Reading week" under "Unit | Date | Topic".
+pub(super) fn without_its_part<'a>(row: &'a str, headings: &[String]) -> &'a str {
+    static PART: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^[\s*_]*(?:units?|modules?|parts?|themes?|blocks?|months?|unit[ée]s?|parties?|th[èe]mes?|blocs?|mois|einheit(?:en)?|module?n?|teile?|themen?|bl[öo]cke?|monate?|单元|單元|模块|模塊|部分|主题|主題|月份)[\s*_]*$",
+        )
+    });
+    let opening = row.trim_start_matches([' ', '|']);
+    let rest = opening.split_once(['\t', '|']).map(|(_, rest)| rest);
+    let named = headings.first().is_some_and(|first| PART.is_match(first));
+    rest.filter(|_| named).unwrap_or(row).trim()
+}
+
 /// Whether a row has something that looks like a date and isn't among the `dates` read in it.
 pub(super) fn has_unread_date(row: &str, dates: &[DateMention]) -> bool {
+    let row = &*with_bars(row);
     static NAMED: LazyLock<Regex> = LazyLock::new(|| {
         let month = "jan(?:uary|vier|uar)?|feb(?:ruary|ruar)?|f[ée]v(?:r(?:ier)?)?|mar(?:ch|s)?|m[äa]rz|apr(?:il)?|avr(?:il)?|ma[iy]|jun[ei]?|juin|jul[yi]?|juil(?:let)?|aug(?:ust)?|ao[ûu]t|sep(?:t(?:ember|embre)?)?|o[ck]t(?:ober|obre)?|nov(?:ember|embre)?|de[cz](?:ember)?|d[ée]c(?:embre)?";
         regex(&format!(
