@@ -4439,6 +4439,74 @@ mod tests {
         }
     }
 
+    /// "The final exam on December 14 is cancelled. It will be held on December 16": the course has
+    /// one, and a sync asks about its new day. Without a plain day, or where only the room changes, it
+    /// says nothing, as the student would have no exam at all.
+    #[test]
+    fn a_final_exam_that_is_cancelled_for_another_day_is_not_taken_away() {
+        let exam = "The final exam is on December 14, 2026.";
+        let off = "The final exam on December 14 is cancelled";
+        let days = ["2026-12-14", "2026-12-16"].map(date);
+        let in_force = || {
+            let (store, course) = demo();
+            outline(&store, &format!("{DATES}{exam}"));
+            accept(&store, after_a_sync(&store, &course).remove(0).id);
+            (store, course)
+        };
+        for text in [
+            format!("{off}. It will be held on December 16, 2026 instead."),
+            format!("{off}; it will be held on December 16, 2026 instead."),
+            "原定12月14日的期末考试已取消。考试顺延至2026年12月16日。".into(),
+        ] {
+            let (store, course) = in_force();
+            announce(&store, "1", &text, "2026-10-05");
+            let card = after_a_sync(&store, &course).remove(0);
+            assert_eq!(exam_days(&card), days, "{text}");
+            assert!(card.checks.no_final_exam.is_empty(), "{text}");
+            assert!(losses(&card).is_empty(), "{text}");
+            let asked = card.dates.iter().find(|d| d.kind == DateKind::FinalExam);
+            let new = &asked.unwrap().alternatives[0];
+            assert_eq!(new.evidence[0].quote.as_deref(), Some(&*text));
+            assert_eq!(card.checks.not_shown, [], "{text}");
+        }
+        for text in [
+            format!("{off}. We will reschedule it for later this week."),
+            "The final exam on December 14 in Room 204 is cancelled; we are now in Room 310 at the same time."
+                .into(),
+            "期末考试已取消，新的日期另行通知。".into(),
+        ] {
+            let (store, course) = in_force();
+            announce(&store, "1", &text, "2026-10-05");
+            assert!(after_a_sync(&store, &course).is_empty(), "{text}");
+            assert_eq!(own_scan(&store, &course), None, "{text}");
+        }
+
+        // An outline gives other days beside it: the student compares.
+        let (store, course) = demo();
+        outline(
+            &store,
+            &format!("{DATES}{exam}\nThe final exam is cancelled."),
+        );
+        let card = after_a_sync(&store, &course).remove(0);
+        let open = card.checks.not_shown.iter().map(|what| what.code);
+        assert_eq!(open.collect::<Vec<_>>(), [NotShownCode::FinalExam]);
+
+        // It is taken away, and then the same announcement says more.
+        let (store, course) = in_force();
+        announce(&store, "1", &format!("{off}."), "2026-10-05");
+        let card = after_a_sync(&store, &course).remove(0);
+        assert_eq!(losses(&card), ["final_exam_removed 2026-12-14"]);
+        accept(&store, card.id);
+        let open = format!("{off}. We will reschedule it for later this week.");
+        announce(&store, "1", &open, "2026-10-05");
+        assert!(after_a_sync(&store, &course).is_empty());
+        let more = format!("{off}. It will be held on December 16, 2026 instead.");
+        announce(&store, "1", &more, "2026-10-05");
+        let card = after_a_sync(&store, &course).remove(0);
+        assert_eq!(exam_days(&card), [days[1], days[0]]);
+        assert!(card.checks.no_final_exam.is_empty());
+    }
+
     /// A sync asks once about the day of a final exam that was never told, if an announcement says
     /// it. Not about two such days of two announcements, or one that only the outline gives.
     #[test]

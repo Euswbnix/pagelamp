@@ -744,29 +744,45 @@ pub(super) fn says_no_final_exam(text: &str) -> bool {
     no_final_exam(text).is_some()
 }
 
+/// Whether a text only says that the final exam is cancelled, not that there is none.
+pub(super) fn only_cancels_final_exam(text: &str) -> bool {
+    statement_of(&NONE, text).is_none() && statement_of(&CANCELLED, text).is_some()
+}
+
 /// The sentence in which a text says that the course has no final exam, as a whole statement: not
 /// "no final exam will be moved", "no final exam review", "auditors write no final exam", "Evening
 /// section: no final exam".
 pub(super) fn no_final_exam(text: &str) -> Option<&str> {
-    static NONE: LazyLock<Regex> = LazyLock::new(|| {
-        regex(concat!(
-            r"(?im)(?:(?:^[\s#>*_+•·-]*|[.,;:!?()|/–—]\s*|(?-u:\b)(?:and|but|so|that|with|because|et|mais|und|aber)\s+)[*_]*",
-            r"(?:(?:(?:there(?:\s+(?:is|will\s+be)|['’]s)|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:has|will\s+have)|we\s+(?:have|will\s+have)",
-            r"|(?:il\s+)?n['’]y\s+a(?:ura)?|(?:ce|le)\s+(?:cours|s[ée]minaire)\s+n['’]a|ne\s+comporte|es\s+(?:gibt|findet)|in\s+diese[mr]\s+(?:kurs|seminar|modul|veranstaltung|vorlesung)\s+(?:findet|gibt\s+es)|(?:der|dieser)\s+kurs\s+hat|(?:das|dieses)\s+seminar\s+hat)[\s*_]+)?",
-            r"(?:no|without\s+a|pas\s+d(?:e\s+|['’])|aucun|sans|keine?|ohne)",
-            r"|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:(?:does|will)\s+not|doesn['’]t|won['’]t)\s+have\s+an?y?|we\s+(?:(?:do|will)\s+not|don['’]t|won['’]t)\s+have\s+an?y?",
-            r"|there\s+(?:(?:is|will)\s+not|isn['’]t|won['’]t)(?:\s+be)?\s+an?y?)",
-            r"[\s*_]*(?:final\s+exam(?:ination)?|examen\s+final|abschluss(?:klausur|pr[üu]fung))[\s*_]*",
-            r"(?:$|[.,;:!()|/–—]|(?:in|for|dans|in)\s+(?:this|the|our|ce|diese[mr]?)\s+(?:course|class|seminar|module|unit|cours|s[ée]minaire|kurs|veranstaltung)|(?:and|but|only|mais|et|und|sondern|statt)(?-u:\b))",
-            r"|(?:^|[^\p{Han}]|[课課]程?|[学學]期)(?:没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行)期末考[试試]\s*(?:$|[^\p{Han}\s])",
-            // "The final exam (on December 14) has been cancelled", "期末考试取消"
-            r"|(?:(?:^[\s#>*_+•·-]*|[.,;:!?()|/–—]\s*|(?-u:\b)(?:and|but|so|that|et|und)\s+)[*_]*(?:(?:the|our|this)\s+)?final\s+exam(?:ination)?(?:\s+(?:on|of|scheduled\s+for|planned\s+for)\s+[^.;:!?\n]{3,40}?)?",
-            r"\s*(?::|(?-u:\b)(?:is|was|has\s+been)(?:\s+(?:now|hereby|therefore))?)?\s+cancell?ed|[课課]?期末考[试試](?:已|已[经經]|被)?取消了?)[\s*_]*(?:$|[.,;!)|。！，；]))",
-        ))
-    });
+    statement_of(&NONE, text).or_else(|| statement_of(&CANCELLED, text))
+}
+
+static NONE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?im)(?:(?:^[\s#>*_+•·-]*|[.,;:!?()|/–—]\s*|(?-u:\b)(?:and|but|so|that|with|because|et|mais|und|aber)\s+)[*_]*",
+        r"(?:(?:(?:there(?:\s+(?:is|will\s+be)|['’]s)|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:has|will\s+have)|we\s+(?:have|will\s+have)",
+        r"|(?:il\s+)?n['’]y\s+a(?:ura)?|(?:ce|le)\s+(?:cours|s[ée]minaire)\s+n['’]a|ne\s+comporte|es\s+(?:gibt|findet)|in\s+diese[mr]\s+(?:kurs|seminar|modul|veranstaltung|vorlesung)\s+(?:findet|gibt\s+es)|(?:der|dieser)\s+kurs\s+hat|(?:das|dieses)\s+seminar\s+hat)[\s*_]+)?",
+        r"(?:no|without\s+a|pas\s+d(?:e\s+|['’])|aucun|sans|keine?|ohne)",
+        r"|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:(?:does|will)\s+not|doesn['’]t|won['’]t)\s+have\s+an?y?|we\s+(?:(?:do|will)\s+not|don['’]t|won['’]t)\s+have\s+an?y?",
+        r"|there\s+(?:(?:is|will)\s+not|isn['’]t|won['’]t)(?:\s+be)?\s+an?y?)",
+        r"[\s*_]*(?:final\s+exam(?:ination)?|examen\s+final|abschluss(?:klausur|pr[üu]fung))[\s*_]*",
+        r"(?:$|[.,;:!()|/–—]|(?:in|for|dans|in)\s+(?:this|the|our|ce|diese[mr]?)\s+(?:course|class|seminar|module|unit|cours|s[ée]minaire|kurs|veranstaltung)|(?:and|but|only|mais|et|und|sondern|statt)(?-u:\b))",
+        r"|(?:^|[^\p{Han}]|[课課]程?|[学學]期)(?:没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行)期末考[试試]\s*(?:$|[^\p{Han}\s]))",
+    ))
+});
+
+/// "The final exam (on December 14) has been cancelled", "期末考试取消".
+static CANCELLED: LazyLock<Regex> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?im)(?:(?:(?:^[\s#>*_+•·-]*|[.,;:!?()|/–—]\s*|(?-u:\b)(?:and|but|so|that|et|und)\s+)[*_]*(?:(?:the|our|this)\s+)?final\s+exam(?:ination)?(?:\s+(?:on|of|scheduled\s+for|planned\s+for)\s+[^.;:!?\n]{3,40}?)?",
+        r"\s*(?::|(?-u:\b)(?:is|was|has\s+been)(?:\s+(?:now|hereby|therefore))?)?\s+cancell?ed|[课課]?期末考[试試](?:已|已[经經]|被)?取消了?)[\s*_]*(?:$|[.,;!)|。！，；]))",
+    ))
+});
+
+/// The sentence of `text` in which `words` stand as a whole statement of the course.
+fn statement_of<'a>(words: &Regex, text: &'a str) -> Option<&'a str> {
     let ends = ['.', '\n', '!', '?', '。', '！', '？'];
     let bars = with_bars(text);
-    NONE.find_iter(&bars).find_map(|found| {
+    words.find_iter(&bars).find_map(|found| {
         // (The match can begin and end with the marks around the statement.)
         let words = found
             .as_str()

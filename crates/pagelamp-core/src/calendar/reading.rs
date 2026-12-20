@@ -322,7 +322,10 @@ impl ReadingInputs {
         facts.no_final_exam.retain(|none| {
             let source = this_year.get(&none.material_id);
             let text = source.map(|source| normalise(&all_text(source)));
-            exam_days::is_of_this_course(&text.unwrap_or_default(), &none.words(), is_own)
+            let text = text.unwrap_or_default();
+            exam_days::is_of_this_course(&text, &none.words(), is_own)
+                && !(is_announcement(&self.course_id, &none.material_id)
+                    && exam_days::is_moved(&text))
         });
         CrossChecks {
             stated: looked.dates,

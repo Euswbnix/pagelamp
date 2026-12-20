@@ -176,7 +176,7 @@ fn says_it_is_on(between: &str) -> bool {
     });
     static KNOWN_ZH: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"本?[课課]程|本?[学學]期|本[课課]|[时時][间間]|日期|地[点點]|星期|[周週]|上午|下午|[晚]上|[举舉]行|[进進]行|安排|[将將]|改到|改[为為]|改在|[调調]整到|[推][迟遲]到|提前到|[现現]在|已|[经經]|[确確]定|定于|定於|定在|教室|在|于|於|是|[为為]|的|[点點]|分|日|[一二三四五六]",
+            r"本?[课課]程|本?[学學]期|本[课課]|[时時][间間]|日期|地[点點]|星期|[周週]|上午|下午|[晚]上|[举舉]行|[进進]行|安排|[将將]|改到|改[为為]|改在|[调調]整到|(?:推[迟遲]|[顺順]延|延期|延[后後]|提前)[到至]|[现現]在|已|[经經]|[确確]定|定于|定於|定在|教室|在|于|於|是|[为為]|的|[点點]|分|日|[一二三四五六]",
         )
     });
     if NOT_THEN.is_match(between) {
@@ -464,6 +464,10 @@ pub(super) fn says_day_in(
 ) -> bool {
     let mut all = statements(text);
     all.push(statement_with(text, quote));
+    all.extend(new_days(text).into_iter().filter_map(|new| {
+        let is_anothers = names_another_course(&new.words, &is_own_code);
+        (!is_anothers).then_some(new.said)
+    }));
     all.iter().any(|said| says_its_day(said, on, &is_own_code))
 }
 
@@ -568,6 +572,308 @@ fn is_day_of_it(text: &str, name: &Range<usize>, date: &Range<usize>) -> bool {
     });
     let between = text.get(date.end..name.start);
     between.is_some_and(|between| WITH.is_match(between)) && START.is_match(&text[..date.start])
+}
+
+/// The words of a sentence that say that the final exam is cancelled, with the day it was on: "final
+/// exam on December 14 in Room 204 is cancelled", "原定12月14日的期末考试已取消".
+pub(super) fn cancelled_in(sentence: &str) -> Option<Range<usize>> {
+    if !cancels(sentence) {
+        return None;
+    }
+    static CANCELLED: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?P<name>(?-u:\b)final\s+exam(?:ination)?)(?:\s+(?:on|of|in|at|for|from|scheduled\s+for|planned\s+for)\s+(?:[^.;:!?\n]|:\d|[ap]\.m\.){3,60}?)?",
+            r"\s*(?::|(?-u:\b)(?:is|was|has\s+been|had\s+to\s+be|will\s+be)(?:\s+(?:now|hereby|therefore|unfortunately))?)?\s+(?:cancell?ed|called\s+off)(?-u:\b)",
+            r"|(?P<zh>[^。；，！？,;!?\n]{0,24}?期末考[试試])[^。；，！？,;!?\n]{0,12}?取消了?",
+        ))
+    });
+    let mut found = CANCELLED.captures_iter(sentence).filter_map(|found| {
+        let words = found.get(0)?;
+        let is_whole = match found.name("name") {
+            Some(name) => is_its_subject(&sentence[..name.start()], ""),
+            None => true,
+        };
+        (is_whole && !has_not(words.as_str())).then_some(words.range())
+    });
+    let is_whole = || !forms::is_of_a_part(sentence) && !is_open(sentence);
+    found.next().filter(|_| is_whole())
+}
+
+/// Whether a text has a word for it at all. (An outline is long.)
+fn cancels(text: &str) -> bool {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)cancel|called\s+off|取消"));
+    WORD.is_match(text)
+}
+
+/// Whether an announcement says that the course has no final exam, and not only that another time
+/// or place is meant (`is_moved`).
+pub(super) fn says_none(text: &str) -> bool {
+    forms::says_no_final_exam(text) && !is_moved(text)
+}
+
+/// Whether an announcement cancels the final exam and also says when or where it is: "It will be
+/// held on December 16 instead", "We will reschedule it", "we are now in Room 310". The course has
+/// one then. What is plainly about something else isn't meant ("The final paper is due on December
+/// 16"); any other statement with a day or a place is.
+pub(super) fn is_moved(text: &str) -> bool {
+    if !forms::only_cancels_final_exam(text) {
+        return false;
+    }
+    let all = statements(text);
+    let cancelled = all
+        .iter()
+        .filter_map(|said| Some(&said[cancelled_in(said)?]));
+    let days: Vec<DateMention> = cancelled.flat_map(dates_of).collect();
+    let mut rest = all.iter().flat_map(|said| around_cancelled(said));
+    rest.any(|words| clauses(words).iter().any(|clause| says_when(clause, &days)))
+}
+
+/// What stands before and after the words of a statement that cancel the exam (`cancelled_in`).
+fn around_cancelled(said: &str) -> [&str; 2] {
+    let words = cancelled_in(said).unwrap_or(0..0);
+    [&said[..words.start], &said[words.end..]]
+}
+
+/// The clauses of a statement that have a subject of their own: "it is cancelled, and we write on".
+fn clauses(words: &str) -> Vec<&str> {
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?:[,，]\s*|(?-u:\b)(?:and|but|so|while|whereas|as|because|since)\s+)(?:and\s+|but\s+|so\s+)?(?:we|you|it|there|the|our|this)(?-u:\b)|[:–—-]\s|[—;!?，：；！？]",
+        )
+    });
+    let mut out = Vec::new();
+    let mut from = 0;
+    for next in NEXT.find_iter(words) {
+        out.push(&words[from..next.start()]);
+        from = next.start();
+    }
+    out.push(&words[from..]);
+    out
+}
+
+/// Whether a clause says when or where the exam is, or that it is moved. `days`: those on which it
+/// is cancelled, which say nothing new.
+fn says_when(clause: &str, days: &[DateMention]) -> bool {
+    static MOVES: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?-u:\b)(?:re-?schedul\w*|postpon\w*|delay\w*|shift(?:ed|s)?|mov(?:e|ed|es|ing)|make-?\s?up|until\s+further\s+notice",
+            r"|later|earlier|more\s+(?:time|days?|weeks?)|take-?\s?home",
+            r"|(?:new|an?other|other|different|bigger|revised|updated|same|alternat(?:e|ive))\s+(?:\w+\s+)?(?:dates?|days?|times?|rooms?|places?|locations?|venues?|halls?|slots?|buildings?|schedules?|timetables?)",
+            r"|(?:dates?|times?|rooms?|places?|locations?|venues?)(?:\s+and\s+\w+)?\s+(?:is|are|will|tb[acd]|to\s+be)",
+            r"|the\s+(?:dates?|times?|rooms?|places?|locations?|venues?)",
+            // "It will take place, but not then", "We will do it orally", "We switch to an oral exam"
+            r"|an?\s+(?:[\w-]+\s+){0,3}?(?:exam(?:ination)?|test)",
+            r"|takes?\s+place|be\s+held|(?:do|hold|give|run|offer|write|sit|take)\s+(?:it|the\s+exam)|(?:it|the\s+exam)(?:\s+(?:will|is\s+going\s+to)|['’]ll)\s+(?:(?:now|still|also|instead)\s+)?(?:be|count|cover|start|begin|last|have|take)|(?:it|the\s+exam)\s+is\s+now|after\s+all|as\s+(?:planned|scheduled))(?-u:\b)",
+            r"|照常|[顺順]延|延期|延[后後]|推[迟遲]|提前|改[到至在期]|另行|另定|重新安排|新的?(?:考[试試])?安排|[补補緩缓]考|[时時][间間]|日期|地[点點]|教室|[开開闭閉]卷|作答|[笔筆口][试試]|居家|考[场場]|[监監]考",
+        ))
+    });
+    static WHEN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?-u:\b)(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|march|april|june|july|august|september|october|november|december|in\s+may|tomorrow|tonight|noon|(?:next|this|following|coming|same)\s+(?:week|month|day|morning|afternoon|evening)|finals\s+week|exam\s+period|the\s+\d{1,2}(?:st|nd|rd|th)",
+            r"|\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m|o['’]clock)|\d{1,2}:\d{2}|online|zoom|in\s+person|(?:room|rm|hall|gym(?:nasium)?|auditorium|theat(?:re|er)|building|classroom)(?-u:\b)|[a-z]{2,4}\s?\d{3,4}(?-u:\b))",
+            r"|[上下]午|[晚早]上|\d\s*[点點时時]|[下本][周週]|[下本]个?月|星期|[周週][一二三四五六日]|[线線]上|\d{2,4}室",
+        ))
+    });
+    let clause = without_reports(clause);
+    if is_of_something_else(&clause) {
+        return false;
+    }
+    let day = |date: &DateMention| (date.start.month, date.start.day);
+    let is_new = |date: &DateMention| days.iter().all(|old| day(old) != day(date));
+    let dates = dates_of(&clause);
+    let mut rest = clause.clone();
+    for date in dates.iter().rev() {
+        rest.replace_range(date.range.clone(), " ");
+    }
+    let new = dates.iter().filter(|date| is_new(date));
+    let mut marks = new.map(|date| &clause[..date.range.start]).chain(
+        [&MOVES, &WHEN]
+            .into_iter()
+            .flat_map(|marks| marks.find_iter(&rest).map(|mark| &rest[..mark.start()])),
+    );
+    marks.any(|before| !is_denied(before, &clause))
+}
+
+/// Whether what follows `before` in a clause is said not to be so: "It will not be rescheduled",
+/// "没有补考". Not if it is only open: "We don't have a new date yet".
+fn is_denied(before: &str, clause: &str) -> bool {
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:yet|so\s+far|at\s+the\s+moment|for\s+now|until|before|currently|still|know|sure|decided)(?-u:\b)|知道|尚|[还還][没沒未]|[暂暫]",
+        )
+    });
+    static NOT: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?:(?-u:\b)(?:not|never|no|nor|neither|without)(?-u:\b)|n['’]t(?-u:\b))[^,;]{0,40}$|[不没沒无無未][^，。；]{0,4}$",
+        )
+    });
+    static THEN: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:but|and|so|therefore|instead)(?-u:\b)|而是"));
+    let from = THEN.find_iter(before).last().map_or(0, |then| then.end());
+    !OPEN.is_match(clause) && NOT.is_match(&before[from..])
+}
+
+/// A clause without words that tell no day of the exam: "as announced on December 9", "see you in
+/// January", "was planned for December 14".
+fn without_reports(clause: &str) -> String {
+    static REPORT: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?-u:\b)as\s+(?:\w+\s+){0,3}?(?:announced|told|said|wrote|written|mentioned|discussed|posted|e-?mailed)(?:\s+(?:you|to\s+you|in\s+class|by\s+e-?mail))*(?:\s+(?:on|last|this)\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|week|\w+\s+\d{1,2}(?:,\s*\d{4})?))?",
+            r"|(?-u:\b)see\s+you\s+(?:all\s+)?(?:again\s+)?(?:in\s+(?:january|the\s+new\s+year|the\s+(?:winter|spring|fall)(?:\s+term)?)|next\s+(?:year|term|semester))",
+        ))
+    });
+    static WAS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)was\s+(?:(?:originally|first|initially)\s+)?(?:scheduled|planned|set|supposed\s+to\s+be|to\s+be|on)\s.*",
+        )
+    });
+    static NOW: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:now|and|but|then|instead|new|an?other|replacement|make-?\s?up)(?-u:\b)",
+        )
+    });
+    let clause = REPORT.replace_all(clause, " ");
+    match NOW.is_match(&clause) {
+        true => clause.into_owned(),
+        false => WAS.replace(&clause, " ").into_owned(),
+    }
+}
+
+/// Whether a clause is about other work or another hour of the course: "The final paper is due",
+/// "Office hours are", "Instead, submit a portfolio by", "Your grade is based on". Not with the exam
+/// in it, nor "it" ("The review is on Tuesday, and it will be held on Friday").
+fn is_of_something_else(clause: &str) -> bool {
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)^[\s,;:.!?–—-]*(?:(?:and|but|so|also|then|as|if|instead|because|since|while|please|however|of|the|exam)[\s,]+)*",
+            r"(?:(?:there\s+(?:is|are|will\s+be)|(?:we|you|i|everyone)(?:\s+(?:will|must|should|can|shall|all|still|now|have\s+to|need\s+to))*\s+(?:have|hold|give|submit|hand\s+in|upload|write|do|finish|send)",
+            r"|submit|hand\s+in|upload|send|finish|enjoy|have|happy|use|bring|come\s+to|visit|read|check|see)\s+)?",
+            r"(?:(?:the|our|your|my|all|an?|any|this|these|no|final|last|next|first|second|remaining|other|group|team|individual|short|long|research|course|class|term|lab|take-home|project|great|good|\d+)\s+)*",
+            r"(?:papers?|essays?|projects?|portfolios?|reports?|assignments?|homework|quiz(?:zes)?|presentations?|mid-?\s?terms?|grades?|marks|reviews?|office\s+hours|tutorials?|labs?|lectures?|classes|(?:last|final|next|regular)\s+(?:class|seminar|session|meeting)|deadlines?|discussions?|posters?|reflections?|submissions?|slides|solutions?|evaluations?|surveys?|feedback|break|holidays?)(?-u:\b)",
+            r"|^[\s,;:.!?–—-]*(?:(?:if\s+you\s+have|for|any)\s+(?:any\s+)?questions?|(?:come\s+to|visit|(?:see|find)\s+me\s+in|i\s+am\s+in)\s+my\s+office)(?-u:\b)",
+            r"|^[\s，。；：]*[^。；，\n]{0,10}?(?:[论論]文|作[业業]|[报報]告|[项項]目|展示|[复複][习習]|答疑|成[绩績]|最[后後]一[次节節堂]?[课課]|[课課]程|小[测測]|期中|提交|截止|[办辦]公)",
+        ))
+    });
+    static DUE: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:due|submit(?:ted)?|hand(?:ed)?\s+in)(?-u:\b)"));
+    static IT: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?-u:\b)it(?-u:\b)"));
+    static EXAM: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?-u:\b)(?:exam(?:ination)?s?|finals|tests?|(?:new|the|revised|updated)\s+(?:dates?|days?|times?|rooms?|places?|schedules?|timetables?)|(?:write|writes|sit|sits)\s+(?:on|at|in|then|with))(?-u:\b)",
+            r"|(?-u:\b)the\s+final\s*(?:$|[.,;:!?)]|(?:is|will|has|on|at|in)(?-u:\b))|考[试試]",
+        ))
+    });
+    // "Instead of the exam", "The review for the exam", "考试成绩"; "due to the storm"
+    static ITS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?-u:\b)(?:instead\s+of|in\s+place\s+of|for|before|after|replac(?:es?|ing))\s+(?:(?:the|our|this)\s+)?(?:final\s+)?exam(?:ination)?(?-u:\b)",
+            r"|(?-u:\b)(?:it|(?:the\s+)?(?:final\s+)?exam(?:ination)?)\s+(?:(?:is|was|will\s+be|has\s+been)\s+replaced\s+(?:by|with)|(?P<of>reviews?|grades?|results?|marks?))(?-u:\b)",
+            r"|(?:期末)?考[试試](?P<zh>成[绩績]|[复複][习習]|答疑)|(?-u:\b)due\s+to(?-u:\b)",
+            // "In the lecture hall" is a place.
+            r"|(?-u:\b)(?:lecture|class|seminar|lab|campus|university)\s?(?P<place>halls?|rooms?|theat(?:re|er)s?|buildings?)(?-u:\b)",
+        ))
+    });
+    let clause = ITS.replace_all(clause, " $of$zh$place ");
+    let is_due = DUE.is_match(&clause);
+    (OTHER.is_match(&clause) && !IT.is_match(&clause) || is_due) && !EXAM.is_match(&clause)
+}
+
+/// A new day that a text gives for a final exam that it cancels, in words that don't name it:
+/// "It will be held on December 16 instead", "New date: December 16", "考试顺延至12月16日".
+pub(super) struct NewDay {
+    /// What is said, with the exam's name.
+    pub(super) said: String,
+    /// The text's own words from the cancelled exam on, as one line.
+    pub(super) words: String,
+}
+
+/// The statements that may give a new day right after the one that cancels the exam, before any
+/// about something else.
+pub(super) fn new_days(text: &str) -> Vec<NewDay> {
+    if !cancels(text) {
+        return Vec::new();
+    }
+    let line = one_line(text);
+    let all: Vec<String> = statements(text).iter().map(|said| one_line(said)).collect();
+    let mut out = Vec::new();
+    let mut from = 0;
+    for (at, said) in all.iter().enumerate() {
+        let Some(start) = line[from..].find(said.as_str()).map(|start| from + start) else {
+            continue;
+        };
+        from = start + said.len();
+        let Some(cancelled) = cancelled_in(said) else {
+            continue;
+        };
+        let mut end = from;
+        let after = [&said[cancelled.end..]].into_iter();
+        let after = after.chain(all[at + 1..].iter().map(String::as_str));
+        for (index, next) in after.enumerate() {
+            if index > 0 {
+                let Some(start) = line[end..].find(next) else {
+                    break;
+                };
+                end += start + next.len();
+            }
+            if is_of_something_else(next) || cancelled_in(next).is_some() {
+                break;
+            }
+            let named = with_its_name(next);
+            out.extend(named.map(|said| NewDay {
+                said,
+                words: line[start..end].to_string(),
+            }));
+        }
+    }
+    out
+}
+
+/// `words` about the exam with its name for "it", "the exam", "the new date".
+fn with_its_name(words: &str) -> Option<String> {
+    static SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)^(?:(?:the|our|its)\s+)?new\s+(?:(?:final\s+)?exam(?:ination)?\s+)?(?:date|day|time)(?:\s+and\s+(?:time|place|room))?(?:\s+(?:of|for)\s+(?:it|(?:the|our)\s+(?:final\s+)?exam(?:ination)?))?",
+            r"|^(?:it|(?:the|this|our)\s+(?:exam(?:ination)?|final|test))(?-u:\b)",
+            r"|^(?:(?:本次|[该該此])?考[试試])?(?:的)?新的?(?:考[试試])?(?:[时時][间間]|日期)|^(?:本次|[该該此])?考[试試]",
+        ))
+    });
+    // "We will write it on", "You write on"
+    static WE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^(?P<we>(?:we|you)(?:\s+(?:will|shall|now|instead|are\s+going\s+to)|['’]ll)*\s+(?:write|hold|have|sit|take))\s+(?:(?:it|the\s+exam)\s+)?",
+        )
+    });
+    // "… is cancelled and will be held on", "取消。改到"
+    static GOES_ON: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^(?:will|is|has\s+been)(?-u:\b)|^(?:[将將现現]?已?)?(?:改[到至为為在]|[顺順]延|延[期后後]|推[迟遲]|提前)",
+        )
+    });
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^(?:[\s,;:.!?，；：。！？–—*_-]|(?:and|but|so|now|instead|please\s+note\s+that|note\s+that|however|unfortunately)(?-u:\b))*",
+        )
+    });
+    let words = &words[LEAD.find(words).map_or(0, |lead| lead.end())..];
+    if FINAL_EXAM.is_match(words) && !SUBJECT.is_match(words) {
+        return None;
+    }
+    let is_chinese = words.starts_with(|c: char| matches!(c, '\u{4e00}'..='\u{9fff}'));
+    let name = if is_chinese {
+        "期末考试"
+    } else {
+        "The final exam"
+    };
+    if SUBJECT.is_match(words) {
+        return Some(SUBJECT.replace(words, name).into_owned());
+    }
+    if WE.is_match(words) {
+        return Some(WE.replace(words, "$we the final exam ").into_owned());
+    }
+    let space = if is_chinese { "" } else { " " };
+    GOES_ON
+        .is_match(words)
+        .then(|| format!("{name}{space}{words}"))
 }
 
 /// "DEMO 205", "Demo 205".
@@ -964,5 +1270,166 @@ mod tests {
             "期末考试：笔试12月14日，口试12月16日。",
         ];
         assert_eq!(wrong(&lines, &[14, 16]), []);
+    }
+
+    /// Whether a text says that there is none, and the days that it gives.
+    fn told(text: &str) -> (bool, Vec<u32>) {
+        let is_own = |code: &str| code == "DEMO101";
+        let days = (1..=31).filter_map(|day| NaiveDate::from_ymd_opt(2026, 12, day));
+        let days = days.filter(|day| says_day_in(text, "", *day, is_own));
+        (says_none(text), days.map(|day| day.day()).collect())
+    }
+
+    #[test]
+    fn an_exam_that_is_cancelled_can_have_another_day() {
+        let lines = [
+            "The final exam on December 14 is cancelled. It will be held on December 16, 2026 instead.",
+            "The final exam on December 14 is cancelled; it will be held on December 16, 2026 instead.",
+            "The final exam on December 14 is cancelled and will be held on December 16, 2026 instead.",
+            "The final exam on December 14 is cancelled, and it will take place on December 16, 2026.",
+            "The final exam has been cancelled due to the storm. The new date is December 16, 2026.",
+            "The final exam on December 14 at 9:00 am is cancelled. The new date is Wednesday, December 16, 2026, at 9 am.",
+            "The final exam on December 14 is cancelled. Sorry for the short notice! The exam will be held on December 16, 2026 at 2 pm in DH 110.",
+            "The final exam on December 14 is cancelled. Instead, we will write it on December 16, 2026.",
+            "The final exam on December 14 is cancelled. You will now write on December 16, 2026.",
+            "The final exam on December 14 is cancelled. The final exam is on December 16, 2026.",
+            "FINAL EXAM CANCELLED\nNew date: December 16, 2026",
+            "Because of the storm, our final exam on December 14 has been\ncancelled. It will now be held in the Demo Hall on Wednesday,\nDecember 16, 2026.",
+            "原定12月14日的期末考试已取消。考试顺延至2026年12月16日。",
+            "原定12月14日的期末考试已取消。改到2026年12月16日。",
+            "The final exam on December 14 is cancelled. Will be held on December 16, 2026.",
+            "12月14日的期末考试取消，改到2026年12月16日举行。",
+            "12月14日的期末考试已取消，新的考试日期是2026年12月16日。",
+        ];
+        let others = lines.map(|line| (line, told(line))).into_iter();
+        let others: Vec<_> = others
+            .filter(|(_, told)| *told != (false, vec![16]))
+            .collect();
+        assert_eq!(others, []);
+    }
+
+    /// It has one, and its day isn't plain: a sync is silent.
+    /// Only words without the exam's name get it, and each once.
+    #[test]
+    fn a_new_day_is_said_once() {
+        let off = "The final exam on December 14 is cancelled.";
+        for (next, said) in [
+            ("It will be held on December 16.", 1),
+            (
+                "The final exam on December 15 is cancelled. It will be held on December 16.",
+                1,
+            ),
+            ("We will hold the final exam on December 16.", 0),
+        ] {
+            assert_eq!(new_days(&format!("{off} {next}")).len(), said, "{next}");
+        }
+    }
+
+    #[test]
+    fn an_exam_that_is_cancelled_can_be_moved() {
+        let lines = [
+            "The final exam on December 14 is cancelled. We will reschedule it for later this week.",
+            "The final exam on December 14 is cancelled. A new date will be announced.",
+            "The final exam on December 14 is cancelled. We don't have a new date yet.",
+            "The final exam on December 14 is cancelled. The registrar will find another day.",
+            "The final exam on December 14 is cancelled. You will write it in January.",
+            "The final exam on December 14 is cancelled. You will all write on the 16th.",
+            "The final exam on December 14 is cancelled. It will probably be held on December 16.",
+            "The final exam on December 14 is cancelled. It will be held on December 16; this date is tentative.",
+            "The final exam on December 14 is cancelled. Our class will write on December 16 instead.",
+            "The final exam on December 14 is cancelled. Because the campus is closed, all finals are moved to December 16.",
+            "The final exam on December 14 is cancelled. See you in class on December 16 for the final.",
+            "The final exam on December 14 is cancelled. There is no need to worry – we meet on December 16.",
+            "The final exam on December 14 is cancelled. The room was flooded on December 13.",
+            "The final exam on December 14 is cancelled. The exam will take place, but not on that day.",
+            "The final exam on December 14 is cancelled, but the exam is not: we write online.",
+            "The final exam on December 14 is cancelled. We will do it orally.",
+            "The final exam on December 14 is cancelled. The exam will still count 40%.",
+            "The final exam on December 14 is cancelled. Correction: we write on December 14 after all.",
+            "We write on December 16, and the final exam on December 14 is cancelled.",
+            "The final exam on December 14 is cancelled. It was planned for Room 204 and is now in Room 310.",
+            "The final exam on December 14 is cancelled. Bring your project to the exam on December 16.",
+            "The final exam on December 14 is cancelled. Will December 16 work for you?",
+            "The final exam on December 14 is cancelled. The university has scheduled us for December 16.",
+            "The final exam on December 14 is cancelled. We switch to an open-book exam.",
+            "The final exam on December 14 is cancelled. Same time, other building.",
+            "The final exam on December 14 is cancelled. You get two more days to study.",
+            "The final exam on December 14 is cancelled; the review is as planned; we write on December 16.",
+            "The final exam on December 14 is cancelled. We could not get a room and will write on December 16.",
+            "The final exam on December 14 is cancelled. A new exam was scheduled for December 16.",
+            "The final exam on December 14 is cancelled. The deadline that the registrar gave us for it is December 16.",
+            // The room or the hour.
+            "The final exam on December 14 in Room 204 is cancelled; we are now in Room 310 at the same time.",
+            "The final exam on December 14 is cancelled. On Wednesday in the lecture hall, then.",
+            "The final exam on December 14 is cancelled. It is in DH 110.",
+            "The final exam on December 14 is cancelled; it starts at 2 pm.",
+            "The final exam on December 14 is cancelled. See the course page for the time and room.",
+            "期末考试已取消，时间另行通知。",
+            "期末考试取消。改在线上进行。",
+            "期末考试取消，现改为居家开卷作答。",
+            "期末考试取消，新的日期尚未确定。",
+            "期末考试已取消，下周三上午补考。",
+        ];
+        let others = lines.map(|line| (line, told(line))).into_iter();
+        let others: Vec<_> = others
+            .filter(|(_, told)| *told != (false, vec![]))
+            .collect();
+        assert_eq!(others, []);
+    }
+
+    /// The other days and places are not the exam's.
+    #[test]
+    fn an_exam_that_is_cancelled_is_none_beside_other_work() {
+        let lines = [
+            "The final exam on December 14 is cancelled.",
+            "FINAL EXAM CANCELLED\nThe final exam on December 14 is cancelled. Have a good break!",
+            "The final exam is cancelled; the essay counts 60% instead.",
+            "The final exam is cancelled. The final paper is due on December 16, 2026.",
+            "The final exam is cancelled. Instead, submit a portfolio by December 16, 2026. It is due at 5 pm.",
+            "The final exam is cancelled. There will be a take-home essay instead, posted on December 10.",
+            "The final exam is cancelled. Project presentations will be held on December 14, 2026 in Room 204.",
+            "The final exam is cancelled. Instead of the exam, there will be a presentation on December 8, 2026.",
+            "The final exam is cancelled. The exam is replaced by a project on December 16, 2026.",
+            "The final exam is cancelled. The last lecture will be held on December 8, 2026 in DH 110.",
+            "The final exam is cancelled. Your grade will be based on the midterm (October 20) and the project (December 4).",
+            "The final exam is cancelled. If you have questions, come to my office on Friday.",
+            "The final exam is cancelled. As I told you in class on Tuesday, the essay counts 60%.",
+            "The final exam is cancelled. Enjoy the break and see you in January!",
+            "The final exam was planned for December 14. The final exam has been cancelled.",
+            "The final exam on December 14 is cancelled. There is nothing to bring on December 14.",
+            "The final exam is cancelled. It will not be rescheduled.",
+            "The final exam is cancelled. There will be no make-up exam.",
+            "The final exam is cancelled. You do not have to come to DH 110.",
+            "期末考试取消。期末论文请于2026年12月16日前提交。",
+            "期末考试取消，课程论文12月16日截止。",
+            "期末考试取消。考试成绩于12月20日公布。",
+            "期末考试取消，不再补考。",
+            // "There is none" needs no such look.
+            "There is no final exam in this course. We meet on December 16, 2026 in Room 204.",
+            "The final exam on December 14 is cancelled: there is no final exam. We meet on December 16.",
+        ];
+        let others = lines.map(|line| (line, told(line))).into_iter();
+        let others: Vec<_> = others.filter(|(_, told)| *told != (true, vec![])).collect();
+        assert_eq!(others, []);
+    }
+
+    /// Only the whole exam of this course has a new day so.
+    #[test]
+    fn only_a_cancelled_final_exam_gives_the_next_words_its_name() {
+        for text in [
+            "The final exam review on December 10 is cancelled. It will be held on December 16, 2026.",
+            "The office hours before the final exam on December 14 are cancelled. They will be held on December 16, 2026.",
+            "The review for the final exam on December 10 is cancelled. It will be held on December 16, 2026.",
+            "The final exam for section 2 is cancelled. It will be held on December 16, 2026.",
+            "The final exam on December 14 is cancelled if nobody registers. It will be held on December 16, 2026.",
+            "If the final exam on December 14 is cancelled, it will be held on December 16, 2026.",
+            "The final exam on December 14 is not cancelled. It will be held on December 16, 2026.",
+            "The final exam in DEMO205 is cancelled. It will be held on December 16, 2026.",
+            "The final exam on December 14 is cancelled. The review stays. It will be held on December 16, 2026.",
+            "The lecture is cancelled. It will be held on December 16, 2026.",
+            "The final exam is worth 40%. It will be held on December 16, 2026.",
+        ] {
+            assert_eq!(told(text).1, Vec::<u32>::new(), "{text}");
+        }
     }
 }

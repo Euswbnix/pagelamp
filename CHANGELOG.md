@@ -103,10 +103,11 @@ On the branch for v0.3.0-alpha.3; in no release yet.
   was lost before, without a word.
 - A sync now also asks, once for each, about a day for the final exam that an announcement gives for
   the first time, and about an announcement that says "There is no final exam in this course" or "The
-  final exam is cancelled", whose words are on the card. A day that an announcement only mentions
-  beside the exam, such as "Office hours before the final exam: December 11", brings up no card. Of
-  several announcements that give another reading week or other exam dates, the newest one's come
-  first.
+  final exam is cancelled", whose words are on the card. Where the same announcement gives the exam
+  another day ("It will be held on December 16 instead"), it asks about that one. A day that an
+  announcement only mentions beside the exam, such as "Office hours before the final exam: December
+  11", brings up no card. Of several announcements that give another reading week or other exam
+  dates, the newest one's come first.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the

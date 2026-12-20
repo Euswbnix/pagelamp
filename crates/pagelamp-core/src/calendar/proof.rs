@@ -34,7 +34,7 @@ use super::numbering::{Numbering, Table};
 use super::validate::{
     DateEvidence, SourceMaterial, ValidWeek, evidence, rows_monday, stated_term_start,
 };
-use super::{forms, scan, wording};
+use super::{exam_days, forms, scan, wording};
 use crate::calendar::extraction::WeekKind;
 use crate::dates::parse::{
     DateMention, NumericOrder, PartialDate, Placement, dates_in, normalise, numeric_order,
@@ -775,7 +775,12 @@ impl Place<'_> {
         let own = row.map(|row| if row.own { &row.dates[..] } else { &[] });
         let days =
             |dates: &[DateMention]| dates.iter().filter_map(|date| self.span(date)).collect();
-        let Some(said) = forms::days_off(text, dates, own) else {
+        // ("The final exam on December 14 is cancelled" says of no day that it has no class.)
+        let mut words = text.to_string();
+        if let Some(exam) = exam_days::cancelled_in(text) {
+            words.replace_range(exam.clone(), &" ".repeat(exam.len()));
+        }
+        let Some(said) = forms::days_off(&words, dates, own) else {
             return;
         };
         let whole_week = said.named.whole_week;
@@ -2015,6 +2020,13 @@ mod tests {
         // So does one that isn't plainly an exam's.
         let paper = "Take-home final exam: due December 15\nThere is no final exam.";
         assert_eq!(final_exam(paper), (None, vec![]));
+        // The day on which it is cancelled has no class off.
+        for off in [
+            "There is no class on October 13, and the final exam on December 15 is cancelled.",
+            "The final exam on November 10 is cancelled, not the lecture.",
+        ] {
+            assert_eq!(final_exam(off), (None, vec![]), "{off}");
+        }
     }
 
     /// Lists of important dates with the day on the line before its event, and after it.
