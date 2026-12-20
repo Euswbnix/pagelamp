@@ -4008,12 +4008,37 @@ mod tests {
                         let asked = after_a_sync(&store, &course);
                         assert!(asked.is_empty(), "{week:?} {last:?} {exams:?}");
                     }
-                    // Their own scan says what it finds.
-                    if last.is_some() {
+                    // Their own scan says what it finds, also a week without its weekends.
+                    if last.is_some() || week == with_weekends {
                         assert!(own_scan(&store, &course).is_some());
                     }
                 }
             }
+        }
+    }
+
+    /// A schedule with a class in the typed reading week: the later weeks have other numbers.
+    #[test]
+    fn a_class_in_the_typed_week_is_asked_about_once() {
+        for week in [("2026-10-26", "2026-10-30"), ("2026-10-24", "2026-11-01")] {
+            let (store, course) = demo();
+            outline(&store, "Bring an apron to every class.");
+            typed(&store, "2026-09-08", Some(week), |_| {});
+            let full = ROWS.replace("\tOct 26–30\tReading week – no class", "8\tOct 27\tAsh");
+            let full = full
+                .replace("12\tDec", "13\tDec")
+                .replace("11\tNov", "12\tNov");
+            let full = full
+                .replace("10\tNov 17", "11\tNov 17")
+                .replace("9\tNov 10", "10\tNov 10");
+            let full = full.replace("8\tNov 3", "9\tNov 3");
+            outline(&store, &full);
+            let asked = after_a_sync(&store, &course);
+            assert_eq!(asked.len(), 1, "{week:?}");
+            assert!(asked[0].calendar.breaks.is_empty());
+            dismiss(&store, asked[0].id);
+            outline(&store, &full.replace("Glazes", "Salt"));
+            assert!(after_a_sync(&store, &course).is_empty(), "{week:?}");
         }
     }
 
@@ -4080,6 +4105,29 @@ mod tests {
                 assert_eq!(asked.len(), usize::from(how == "neither"), "{how}");
             }
         }
+    }
+
+    /// The outline said everything in sentences, and its table can be read since: no news. A
+    /// paragraph for each cell is what a Word file had in the store before.
+    #[test]
+    fn the_rows_of_a_table_are_no_news_next_to_the_same_dates() {
+        let said = "Week 7 (October 20, 2026): Porcelain\nReading week: October 26-30, 2026 (no \
+                    classes).\nWeek 8 (November 3, 2026): Stoneware\n";
+        let table = format!("{ROWS}13\tDec 8\tExhibition\n");
+        let cells = table.replace(['\t', '\n'], "\n\n");
+        let (store, course) = demo();
+        outline(&store, &format!("{BARE}{said}\n{cells}"));
+        let row = after_a_sync(&store, &course).remove(0);
+        let current = accept(&store, row.id);
+        assert!(!current.in_doubt(&store.calendar_staleness(&current).unwrap()));
+        for table in [table.clone(), table.replace("Glazes", "Ash")] {
+            outline(&store, &format!("{BARE}{said}\n{table}"));
+            assert!(after_a_sync(&store, &course).is_empty());
+        }
+        // A class that the table calls off is.
+        let off = table.replace("Porcelain", "No class: faculty retreat");
+        outline(&store, &format!("{BARE}{said}\n{off}"));
+        assert_eq!(after_a_sync(&store, &course).len(), 1);
     }
 
     /// An announcement with a class in the school's week was read for the dates in force and isn't

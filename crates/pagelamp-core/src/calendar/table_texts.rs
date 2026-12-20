@@ -80,6 +80,14 @@ fn assert_whole(text: &str) {
 #[test]
 fn a_schedule_in_a_word_table_is_read_whole() {
     assert_whole(&format!("{HEADING}{}", schedule(plain)));
+    // One cell for the whole week off.
+    for week in [
+        "Reading Week (October 26\u{2013}30): no classes",
+        "\tReading week, October 26 to 30: no class.",
+    ] {
+        let rows = schedule(plain).replace("\tOct 27\tReading week \u{2013} no class", week);
+        assert_whole(&format!("{HEADING}{rows}"));
+    }
     // The week's second class has no number of its own.
     let two_days = |number: usize, day: &str, topic: &str| {
         let second = THURSDAYS[number - 1];
@@ -236,6 +244,67 @@ fn the_cells_of_another_table_date_no_class() {
             found,
             "above: {table}"
         );
+    }
+}
+
+/// The cells beside the final exam's name say nothing of its day.
+#[test]
+fn the_final_exams_day_stands_in_another_cell() {
+    let schedule = format!("{HEADING}{}", schedule(plain));
+    for row in [
+        "Final exam\tReview of all weeks\tDec 14",
+        "Final exam\tRegistration in October\tDec 14",
+        "Review\tFinal exam\tDec 14",
+        "No\tFinal exam\tDec 14",
+    ] {
+        let found = read(&format!("{schedule}\nName\tAbout\tDate\n{row}\n"));
+        assert!(found.contains(" exam 12-14"), "{row} {found}");
+    }
+}
+
+/// "Week | Tutorial | Date" is the schedule only where there is no other one, and then the ends
+/// are asked about: it may be what stands beside the classes.
+#[test]
+fn a_table_of_tutorials_steps_back() {
+    let days = ["Sept 11", "Sept 18", "Sept 25", "Oct 2", "Oct 9"];
+    let rows = |heading: &str| {
+        let rows = days.iter().zip(TOPICS).zip(1..);
+        let rows = rows.map(|((day, what), week)| format!("{week}\t{what}\t{day}\n"));
+        format!("{heading}\n{}", rows.collect::<String>())
+    };
+    // The schedule has its days in the topics, or none.
+    let in_topics =
+        |number: usize, day: &str, topic: &str| format!("Week {number}: {topic} ({day})");
+    let in_topics = schedule(in_topics);
+    let without = schedule(|number, _, topic| format!("{number}\t{topic}\tChapter {number}"));
+    let without = format!(
+        "Week\tTopic\tReadings\n{}",
+        without.replace("\tOct 27\t", "\t")
+    );
+    for work in ["Tutorial", "Lab", "Assessment", "Assignment", "Quiz"] {
+        let table = rows(&format!("Week\t{work}\tDate"));
+        for schedule in [&in_topics, &without] {
+            for text in [
+                format!("{schedule}\n{table}"),
+                format!("{table}\n{schedule}"),
+            ] {
+                assert_eq!(read(&text), read(schedule), "{text}");
+            }
+        }
+        let alone = read(&table);
+        assert!(
+            alone.starts_with("09-11..? FirstClass LastClass"),
+            "{work} {alone}"
+        );
+    }
+    // What the rows are about says that they are classes.
+    for heading in [
+        "Week\tTopic\tDate",
+        "Week\tSession\tDate",
+        "Week\tKiln\tDate",
+    ] {
+        let alone = read(&rows(heading));
+        assert!(alone.starts_with("09-11..? LastClass"), "{heading} {alone}");
     }
 }
 

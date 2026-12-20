@@ -1947,6 +1947,9 @@ mod tests {
             "Il n'y a pas d'examen final.",
             "Aucun examen final, mais un travail final.",
             "Es findet keine Abschlussklausur statt.",
+            // A cell of its own.
+            "Final exam\t0%\tNo final exam in this course",
+            "Exams\tno final exam\ttwo essays",
         ] {
             assert!(says_no_final_exam(text), "{text}");
         }
