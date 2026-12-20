@@ -477,6 +477,24 @@ async fn linked_pages_stay_and_an_automatic_sync_leaves_them_alone_for_a_day() {
         (line.not_read, line.linked_pages, line.pages_hidden),
         (0, 0, false)
     );
+
+    // Pages whose stored text an earlier version made are read again all the same
+    // (`read_again`), but never when nobody is at the app.
+    let listed = [600, 611].map(|id| (format!("{}/page/{id}", f.source), json!(0)));
+    let listed: serde_json::Map<String, Value> = listed.into_iter().collect();
+    let listed = json!({ "version": 1, "materials": listed });
+    f.store().set_setting(READ_AGAIN_KEY, &listed).unwrap();
+    for (options, times) in [(light, [2, 2, 2]), (automatic, [3, 3, 2])] {
+        sync_with(&f.api_for(true), &f.db, &f.source, &options, &no_progress)
+            .await
+            .unwrap();
+        let paths = ["front_page", "pages/notes-1", "pages/notes-2"];
+        for (path, times) in paths.into_iter().zip(times) {
+            let path = format!("/courses/101/{path}");
+            assert_eq!(asked(&f, &path).await, times, "{path}");
+        }
+    }
+    assert_eq!(entries(&record(&f)), entries(&first));
 }
 
 #[tokio::test]
@@ -976,6 +994,9 @@ async fn listed_pages_are_scanned_once_after_an_update_and_a_must_view_page_is_n
         "/courses/101/modules",
         json!([{"id": 1, "name": "Week 1", "position": 1, "items": [
             {"id": 12, "type": "Page", "page_url": "must-view", "title": "Read me first",
+             "completion_requirement": {"type": "must_view", "completed": false}},
+            {"id": 13, "type": "Page", "page_url": "old-address", "title": "Read me second",
+             "content_id": 603,
              "completion_requirement": {"type": "must_view", "completed": false}}
         ]}]),
     )
@@ -984,7 +1005,8 @@ async fn listed_pages_are_scanned_once_after_an_update_and_a_must_view_page_is_n
         "/courses/101/pages",
         json!([
             {"page_id": 601, "url": "week-1", "title": "Week 1", "updated_at": "2026-09-08T10:00:00Z"},
-            {"page_id": 602, "url": "must-view", "title": "Read me first", "updated_at": "2026-09-08T10:00:00Z"}
+            {"page_id": 602, "url": "must-view", "title": "Read me first", "updated_at": "2026-09-08T10:00:00Z"},
+            {"page_id": 603, "url": "new-address", "title": "Read me second", "updated_at": "2026-09-08T10:00:00Z"}
         ]),
     )
     .await;
@@ -1036,8 +1058,26 @@ async fn listed_pages_are_scanned_once_after_an_update_and_a_must_view_page_is_n
     assert_eq!(asked(&f, "/courses/101/pages/week-1").await, 2);
     f.sync(&f.options(false)).await.unwrap();
     assert_eq!(asked(&f, "/courses/101/pages/week-1").await, 2);
-    assert_eq!(asked(&f, "/courses/101/pages/must-view").await, 0);
     assert!(has_material(&f, "/file/701"));
+
+    // A better reader has its unchanged text read again (`read_again`): not that of a page the
+    // student is to view, also where only its id says so.
+    let store = f.store();
+    let listed = [601, 602, 603].map(|id| (format!("{}/page/{id}", f.source), json!(0)));
+    for (id, _) in &listed {
+        store
+            .set_text_state(id, TextStatus::Ok, None, Some("an earlier version's"))
+            .unwrap();
+    }
+    let listed: serde_json::Map<String, Value> = listed.into_iter().collect();
+    let listed = json!({ "version": 1, "materials": listed });
+    store.set_setting(READ_AGAIN_KEY, &listed).unwrap();
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(asked(&f, "/courses/101/pages/week-1").await, 3);
+    for slug in ["must-view", "old-address", "new-address"] {
+        let path = format!("/courses/101/pages/{slug}");
+        assert_eq!(asked(&f, &path).await, 0, "{slug}");
+    }
 }
 
 #[tokio::test]
