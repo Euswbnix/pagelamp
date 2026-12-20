@@ -3048,6 +3048,7 @@ mod tests {
                 mondays: vec![date(2026, 10, 26)],
                 beside,
                 class: beside,
+                of_work: false,
                 evidence: DateEvidence {
                     quote: Some(words.into()),
                     ..evidence("outline")

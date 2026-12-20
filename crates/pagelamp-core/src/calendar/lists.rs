@@ -850,8 +850,13 @@ fn look_outside(
     let marks = said.marks.iter().filter(|mark| {
         let words = mark.evidence.words();
         let is_row = |row: &&ValidWeek| row.week == mark.week && own_day(row) == Some(mark.on);
+        // (Such a table may still have a class: "Final lecture | 13 | Dec 8".)
+        let is_work = match mark.of_work {
+            true => !wording::names_class(&words),
+            false => wording::is_about_work(&words),
+        };
         !rows.iter().any(is_row)
-            && (!wording::is_about_work(&words) || forms::prepares_for_exam(&words))
+            && (!is_work || forms::prepares_for_exam(&words))
             && !wording::says_no_classes(&words, None)
     });
     let marks: Vec<&WeekMark> = marks.collect();

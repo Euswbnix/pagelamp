@@ -185,6 +185,8 @@ pub struct WeekMark {
     /// The number is right beside the date, and there is a class then: also a test, whose day
     /// proves no number.
     pub class: bool,
+    /// It stands in a table that lists work, not classes ("Component | Week | Date").
+    pub of_work: bool,
     pub evidence: DateEvidence,
 }
 
@@ -525,7 +527,11 @@ impl Place<'_> {
         let own = found.dates.first();
         if let Some((week, date)) = week.zip(own) {
             let on_its_own = (found.own, found.own);
-            facts.marks.extend(self.mark(week, date, on_its_own, row));
+            let of_work = columns.is_some_and(wording::lists_work);
+            let mark = self.mark(week, date, on_its_own, row);
+            facts
+                .marks
+                .extend(mark.map(|mark| WeekMark { of_work, ..mark }));
         }
         if wording::has_unread_date(row, &dates) {
             facts.unread.push(self.quote(row));
@@ -734,6 +740,7 @@ impl Place<'_> {
             mondays,
             beside,
             class,
+            of_work: false,
             evidence: self.quote(text),
         })
     }

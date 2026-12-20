@@ -399,6 +399,69 @@ fn a_column_of_work_dates_no_class_wherever_it_is() {
     assert!(days.all(Option::is_none), "{undated:?}");
 }
 
+/// The days of a table of deadlines say when its weeks are: those above the schedule are the same
+/// weeks, and no half of a year before it.
+#[test]
+fn deadlines_for_every_week_are_no_half_of_a_year() {
+    let due = |day_at: usize| {
+        let days = [
+            "Sept 11", "Sept 18", "Sept 25", "Oct 2", "Oct 9", "Oct 16", "Oct 23",
+        ];
+        let days = days
+            .into_iter()
+            .chain(["Nov 6", "Nov 13", "Nov 20", "Nov 27", "Dec 4"]);
+        let rows = days
+            .zip(TOPICS)
+            .zip(1..)
+            .map(|((day, topic), week)| match day_at {
+                1 => format!("{week}\t{day}\t{topic}\n"),
+                _ => format!("{week}\t{topic}\t{day}\n"),
+            });
+        rows.collect::<String>()
+    };
+    let schedule = format!("{HEADING}{}", schedule(plain));
+    for table in [
+        format!("Week\tTopic\tDue\n{}", due(2)),
+        format!("Week\tDue\tTopic\n{}", due(1)),
+        format!("Week\tEssay\tDeadline\n{}", due(2)),
+    ] {
+        for text in [
+            format!("{table}\n{schedule}"),
+            format!("{schedule}\n{table}"),
+        ] {
+            assert_eq!(read(&text), FOUND, "{text}");
+            assert_eq!(read(&text.replace('\t', " | ")), FOUND, "{text}");
+        }
+    }
+}
+
+/// What a table of work has after the last week is no class, unless it says so.
+#[test]
+fn work_after_the_last_week_is_no_class() {
+    let exams = "Final exam period: December 10 to 21, 2026.\n";
+    let schedule = format!("{exams}{HEADING}{}", schedule(plain));
+    let with = |heading: &str, what: &str| {
+        let rows = format!("Essay 1\t6\tOct 13\t20%\n{what}\t13\tDec 8\t20%");
+        read(&format!(
+            "{schedule}\n{heading}\tWeek\tDate\tWeight\n{rows}\n"
+        ))
+    };
+    assert_eq!(read(&schedule), "09-08..12-01 exams 12-10..12-21");
+    for heading in ["Component", "Assessment", "Task"] {
+        for what in ["Portfolio", "Portfolio review", "Final project", "Poster"] {
+            assert_eq!(with(heading, what), read(&schedule), "{heading} {what}");
+        }
+    }
+    assert_eq!(
+        with("Activity", "Final lecture"),
+        "09-08..12-08 exams 12-10..12-21"
+    );
+    for what in ["Lecture 13", "Guest lecture"] {
+        let found = with("Activity", what);
+        assert_eq!(found, "09-08..? exams 12-10..12-21 LastClass", "{what}");
+    }
+}
+
 /// Lines below the schedule that begin with numbers: the schedule is over where another text
 /// begins.
 #[test]

@@ -1214,6 +1214,8 @@ struct CheckedRow<'a> {
     days_off: Vec<wording::DayOff>,
     /// `ValidWeek::two_days`.
     two_days: bool,
+    /// The day by which something is due, where the row has no other one.
+    due: Option<PartialDate>,
     /// Where the row is in its material (`quote_position`).
     position: Option<usize>,
     place: Option<RowPlace>,
@@ -1377,6 +1379,8 @@ fn check_row<'a>(
         kind => kind,
     };
     let wording::WeekDates { dates, own } = week_dates;
+    let due = mentions.last().filter(|_| dates.is_empty());
+    let due = due.map(|mention| mention.start);
     let of = |mention: &DateMention| Found {
         start: mention.start,
         end: mention.end,
@@ -1415,6 +1419,7 @@ fn check_row<'a>(
             .flatten(),
         days_off,
         two_days: has_two_days(&line),
+        due,
         position,
         place: position.map(|_| {
             let mut again = after.match_indices(&text).map(|(at, _)| at);
@@ -1649,7 +1654,8 @@ impl Tables {
         let (before, mut run) = self.last.get(&row.source).copied().unwrap_or((0, 0));
         let own = checked.filter(|checked| checked.own_date);
         let day = own.and_then(|checked| Some(checked.found.as_ref()?.start));
-        // A second half begins after the first one ends. (Deadlines above the schedule.)
+        // A second half begins after the first one ends. (Deadlines above the schedule, which may
+        // have no other days.)
         let last_day = self.last_day.get(&(row.source.clone(), run));
         let is_later = day.as_ref().zip(last_day).is_none_or(|(day, last)| {
             let day_of_year = |date: &PartialDate| i64::from(date.month) * 31 + i64::from(date.day);
@@ -1664,7 +1670,7 @@ impl Tables {
             run += 1;
         }
         self.last.insert(row.source.clone(), (week, run));
-        if let Some(day) = day {
+        if let Some(day) = day.or(checked.and_then(|checked| checked.due)) {
             self.last_day.insert((row.source.clone(), run), day);
         }
         let week_off = match checked {
@@ -2459,6 +2465,35 @@ mod tests {
         };
         assert_eq!(runs(true), [(0, 1), (0, 12), (1, 1), (1, 2)]);
         assert!(runs(false).iter().all(|(run, _)| *run == 0));
+        // A day named in passing isn't one of theirs; one by which something is due is.
+        let runs = |words: &str, first: &str, on| {
+            let text = format!("Week 3: {words}\nWeek 12: Review\n{first}");
+            let weeks = vec![
+                row(3, None, text.lines().next().unwrap(), None),
+                row(12, None, "Week 12: Review", None),
+                row(1, Some(on), first, None),
+            ];
+            let result = validate(
+                &extraction(good_claims(), weeks),
+                &with_schedule(&text),
+                &context(),
+            );
+            result
+                .weeks
+                .iter()
+                .map(|week| week.run)
+                .collect::<HashSet<_>>()
+                .len()
+        };
+        assert_eq!(
+            runs("see the list of September 2", "Week 1 (Sept 8)", "09-08"),
+            1
+        );
+        assert_eq!(
+            runs("essay due September 25", "Week 1 (Sept 8)", "09-08"),
+            1
+        );
+        assert_eq!(runs("essay due September 25", "Week 1 (Jan 5)", "01-05"), 2);
     }
 
     #[test]
