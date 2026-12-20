@@ -293,7 +293,8 @@ On the main branch for the next pre-release; in no release yet.
   two), beside the other materials and not in place of one. And of outlines whose titles name an
   earlier year, at most the latest two are read before other materials: four old ones could take all
   the places of this year's. Beside this year's outline, an old one is left out by its file's name
-  too ("Syllabus_F25.pdf"), not only by "Fall 2025" in its title or above its text.
+  too ("Syllabus_F25.pdf"), not only by "Fall 2025" in its title or above its text. A number that
+  may be something else, such as "HIST 2025" or "Sections 24-25", doesn't count as a year.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the

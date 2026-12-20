@@ -1073,6 +1073,10 @@ pub(super) mod tests {
             let mut inputs = inputs(&both, FALL);
             inputs.validation.own_name = OwnName::of(&course);
             inputs.validation.teaching_start = start.map(day);
+            inputs.validation.outer_frame = start.map(|_| DateSpan {
+                start: day("2026-09-01"),
+                end: day("2026-12-31"),
+            });
             let proposal = inputs.scan(None).unwrap();
             (breaks(&proposal).len(), proposal.passing)
         };
@@ -1091,6 +1095,11 @@ pub(super) mod tests {
             "Syllabus2025.pdf",
             "Course outline 2025-26.pdf",
             "DEMO101_F25.pdf",
+            // The winter before a course of the fall is over too.
+            "Syllabus_W26.pdf",
+            "Syllabus_F25_W26.pdf",
+            "Seminarplan SS26.pdf",
+            "Seminarplan SoSe 2026.pdf",
         ] {
             assert_eq!(beside(title, dates, start), (1, true), "{title}");
             // Nothing tells the course's year, or the text has a day or a term of it.
@@ -1122,10 +1131,14 @@ pub(super) mod tests {
             "Syllabus template 2025.pdf",
             "Elections 2025, readings.pdf",
             "DEMO101_Outline_v25.pdf",
+            "DEMO101 Sections 24-25 Syllabus.pdf",
+            "DEMO101 Section S24 Syllabus.pdf",
+            "DEMO101 / DEMO 2025 Syllabus.pdf",
         ] {
             assert!(!beside(title, dates, start).1, "{title}");
         }
         // This year's, under a heading that is still last year's: it is read, and its year listed.
+        // Not so if the title names another term than this one.
         let text = "DEMO101 Landscapes, Fall 2025\nNo class on November 10.\n";
         for (title, left_out) in [
             ("Syllabus_F26.pdf", false),
@@ -1134,8 +1147,24 @@ pub(super) mod tests {
             ("Syllabus.pdf", true),
             ("Outline_F25.pdf", true),
             ("Outline 2025-26.pdf", true),
+            ("Syllabus 2026.pdf", false),
+            ("Syllabus_W26.pdf", true),
+            ("Syllabus_W27.pdf", true),
+            ("Syllabus_F25_W26.pdf", true),
+            ("Syllabus Fall 2025 - Winter 2026.pdf", true),
+            ("Plan de cours Automne 2025 - Hiver 2026.pdf", true),
         ] {
             assert_eq!(beside(title, text, start), (1, left_out), "{title}");
+        }
+        let text = "DEMO101 Landscapes, Winter 2026\nNo class on November 10.\n";
+        for (title, left_out) in [
+            ("Syllabus_F26.pdf", false),
+            ("Outline 2026-27.pdf", false),
+            // The winter was in that year.
+            ("Syllabus 2026.pdf", true),
+        ] {
+            let days = if left_out { 1 } else { 2 };
+            assert_eq!(beside(title, text, start), (days, left_out), "{title}");
         }
         // A course that begins in January: last fall's outline isn't its own. "Syllabus 2025" may
         // be, and the school year is still the same.

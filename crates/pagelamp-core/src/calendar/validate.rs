@@ -811,18 +811,20 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
     };
     let frame = ctx.frame();
     let in_frame = |date: NaiveDate| frame.start <= date && date <= frame.end;
-    // The year in its title, and whether that is over when this course begins.
+    // The last term or year in its title, whether that is over when this course begins, and
+    // whether it is this course's.
     let by_title = ctx.teaching_start.and_then(|start| {
         let year = outline_year(&source.title, &ctx.own_name, start)?;
         let before = add_days(start, -FRAME_BEFORE_DAYS);
-        Some((year, before, year.begins_by < before))
+        Some((year, before, year.begins_by < before, year.is_of(start)))
     });
     let own = match (lines().take(HEADING_LINES + 1).find_map(heading), by_title) {
-        // "Syllabus_F26.pdf": its heading is a leftover.
-        (Some(own), Some((year, _, false))) if !year.has(own) => None,
+        // "Syllabus_F26.pdf": its heading is a leftover. ("Syllabus_W26.pdf" says nothing for one
+        // of the fall before.)
+        (Some(own), Some((year, _, _, true))) if !year.is_of(own) => None,
         (Some(own), _) => Some(own).filter(|own| *own < frame.start),
-        (None, Some((year, _, true))) if !OF_SOMETHING_ELSE.is_match(&source.title) => {
-            Some(year.begins_by)
+        (None, Some((year, _, true, _))) if !OF_SOMETHING_ELSE.is_match(&source.title) => {
+            Some(year.from)
         }
         (None, _) => None,
     };
@@ -837,7 +839,7 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
         .filter_map(full)
         .partition(|date| {
             (0..OLDER_TERM_DAYS).contains(&days_between(own, *date))
-                || by_title.is_some_and(|(year, before, _)| year.has(*date) && *date < before)
+                || by_title.is_some_and(|(year, before, ..)| year.has(*date) && *date < before)
         });
     let this_years = |line: &&str| {
         stated_terms(line)
