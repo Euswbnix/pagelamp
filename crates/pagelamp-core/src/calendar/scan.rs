@@ -74,7 +74,7 @@ struct Keyword {
 static KEYWORDS: LazyLock<Vec<Keyword>> = LazyLock::new(|| {
     let keyword = |kind, near, patterns: &[&str]| Keyword {
         kind,
-        words: regex(&format!("(?i)(?:{})", patterns.join("|"))),
+        words: regex(&format!("(?i)(?:{})", patterns.join("|")).replace("USUAL", forms::USUAL)),
         near,
     };
     vec![
@@ -82,10 +82,10 @@ static KEYWORDS: LazyLock<Vec<Keyword>> = LazyLock::new(|| {
             ClaimKind::FirstClass,
             false,
             &[
-                r"(?-u:\b)(?:class(?:es)?\s+(?:begin|start)s?|first\s+(?:class|lecture|day\s+of\s+class(?:es)?|meet(?:s|ing)?|session|seminar)|meet\s+for\s+the\s+first\s+time|lectures?\s+(?:begin|start))(?-u:\b)",
+                r"(?-u:\b)(?:class(?:es)?\s+(?:begin|start)s?|first\s+USUAL(?:class|lecture|day\s+of\s+class(?:es)?|meet(?:s|ing)?|session|seminar)|meet\s+for\s+the\s+first\s+time|lectures?\s+(?:begin|start))(?-u:\b)",
                 r"(?-u:\b)(?:premi[eè]re?\s+(?:s[ée]ance|cours|rencontre|classe)|cours\s+(?:commencent|d[ée]butent)|d[ée]but\s+des\s+cours|rentr[ée]e\s+des\s+cours)(?-u:\b)",
-                r"(?-u:\b)(?:vorlesungsbeginn|seminarbeginn|kursbeginn|(?:erste[rns]?|1\.)\s+(?:sitzung|vorlesung|veranstaltung|seminarsitzung|termin)|vorlesung(?:en)?\s+beginn(?:t|en)|beginn\s+der\s+(?:vorlesung|veranstaltung|lehrveranstaltung)(?:en|szeit)?)(?-u:\b)",
-                r"开课|開課|第一次课|第一次課|首次课|首次課|(?:第一次|首次)上[课課]|第一堂[课課]",
+                r"(?-u:\b)(?:vorlesungsbeginn|seminarbeginn|kursbeginn|(?:erste[rns]?|1\.)\s+(?:regul[äa]re[rns]?\s+)?(?:sitzung|vorlesung|veranstaltung|seminarsitzung|termin)|vorlesung(?:en)?\s+beginn(?:t|en)|beginn\s+der\s+(?:vorlesung|veranstaltung|lehrveranstaltung)(?:en|szeit)?)(?-u:\b)",
+                r"开课|開課|(?:第一次|首次)(?:正式)?[上授]?[课課]|第一堂[课課]",
             ],
         ),
         keyword(
@@ -102,10 +102,10 @@ static KEYWORDS: LazyLock<Vec<Keyword>> = LazyLock::new(|| {
             ClaimKind::LastClass,
             false,
             &[
-                r"(?-u:\b)(?:last\s+day\s+of\s+class(?:es)?|(?:last|final)\s+(?:(?:fall|autumn|winter|spring|summer)\s+)?(?:class|lecture|meeting|session|seminar)|classes\s+end|lectures\s+end)(?-u:\b)",
+                r"(?-u:\b)(?:last\s+day\s+of\s+class(?:es)?|(?:last|final)\s+(?:(?:fall|autumn|winter|spring|summer)\s+)?USUAL(?:class|lecture|meeting|session|seminar)|classes\s+end|lectures\s+end)(?-u:\b)",
                 r"(?-u:\b)(?:derni[eè]re?\s+(?:s[ée]ance|cours|rencontre|classe)|fin\s+des\s+cours|cours\s+(?:se\s+terminent|finissent|prennent\s+fin))(?-u:\b)",
-                r"(?-u:\b)(?:vorlesungsende|letzte[rns]?\s+(?:sitzung|vorlesung|veranstaltung|seminarsitzung|termin)|ende\s+der\s+(?:vorlesung|veranstaltung|lehrveranstaltung)(?:en|szeit)?|vorlesung(?:en)?\s+end(?:et|en))(?-u:\b)",
-                r"最[后後]一次[课課]|最[后後]一[节節][课課]|最[后後]一次上[课課]|[结結][课課]",
+                r"(?-u:\b)(?:vorlesungsende|letzte[rns]?\s+(?:regul[äa]re[rns]?\s+)?(?:sitzung|vorlesung|veranstaltung|seminarsitzung|termin)|ende\s+der\s+(?:vorlesung|veranstaltung|lehrveranstaltung)(?:en|szeit)?|vorlesung(?:en)?\s+end(?:et|en))(?-u:\b)",
+                r"最[后後]一(?:次|[节節])(?:正式)?[上授]?[课課]|[结結][课課]",
             ],
         ),
         keyword(

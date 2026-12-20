@@ -276,16 +276,23 @@ On the main branch for the next pre-release; in no release yet.
 - The scan without AI (after every sync, or `--scan`) reads many more outlines: French, German and
   Chinese ones, Markdown tables, weeks given as headings or lists, tables whose week column isn't
   the first one, tables from web pages with empty cells or with their dates first, sentences such
-  as "we begin on … and finish on …" and sentences wrapped over several lines. It leaves out last
+  as "we begin on … and finish on …" and sentences wrapped over several lines. Rows may start with a
+  day and a short month ("9 Sept. (Week 1)", "9.9. (Woche 1)"), and a full-year course is read when
+  the only date with a year is at its end ("Final exam: April 21, 2027"). It leaves out last
   year's outline when this year's is there (its heading gives the old term, and nothing in it is of
   this year), and the university's dates where the course gives its own. The day of a registration,
   a resit or a revision class is no exam, and the end of a unit, a novel or the homework help isn't
   the last class. The first and last class come from the schedule alone: a list of deadlines, labs or
   quizzes beside it with weeks and dates of its own no longer moves them, whatever it names. Where
   two lists may be the schedule, work is due on a day of class after the last topic, or a class on
-  two days a week has a date for only one of them, it asks. "Cells; no seminar" is no day off.
+  two days a week has a date for only one of them, it asks. It also asks when a list that it left out,
+  or a row or a sentence beside the schedule ("In week 13 (December 2) we look back at the course"),
+  may have the first or the last class, also where the last class is on another day of the week
+  ("Final session: Week 13 (Dec 3)"). A schedule with a table for each month or each part is read as
+  one, and so are two tables for the class's two days. "Cells; no seminar" is no day off.
   Where it can't be sure it proposes nothing, or lists what to compare. "Dec 14, 2 pm: Final exam"
-  gives the exam's day, and an exam weeks before the last class is listed.
+  gives the exam's day, not so "Dec 14: Final exam, study session", and an exam weeks before the last
+  class is listed.
 - Announcements posted after the first class are read for a course's dates too, with or without AI.
   "The last class is on December 4", posted in the second week, was never read. An announcement that
   your dates or a waiting proposal quote now stays among those that are read, so newer ones no

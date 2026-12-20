@@ -1577,7 +1577,8 @@ fn dotted_date(text: &str, captures: &Captures<'_>) -> Option<DateMention> {
 }
 
 /// Whether numbers with dots are a date in a German text, and no section ("siehe 3.10.") or
-/// version: they have a year, are one end of a range, or fill a table cell or a line.
+/// version: they have a year, are one end of a range, fill a table cell or a line, or start one with
+/// the week's number right after them.
 fn is_dotted_date(text: &str, date: &DateMention, captures: &Captures<'_>) -> bool {
     static CELL_BEFORE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?:^|[\n\t|(]| {2})\s*$"));
     static CELL_AFTER: LazyLock<Regex> = LazyLock::new(|| {
@@ -1596,6 +1597,11 @@ fn is_dotted_date(text: &str, date: &DateMention, captures: &Captures<'_>) -> bo
             r"(?i)(?-u:\b)\d{{1,2}}\.(?:\s?\d{{1,2}}\.(?:\s?\d{{4}}|\d{{2}})?)?\s*(?:-|–|—|,?\s*{GERMAN_BIS}\s)\s*(?:den\s+)?$"
         ))
     });
+    // "9.9. (Woche 1): …" starts a row of a schedule.
+    static LINE_BEFORE: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?:^|\n)\s*(?:[-*+•·]\s+)?(?:\*\*|__)?$"));
+    static WEEK_AFTER: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)^(?:\*\*|__)?[\s,(|:–—-]{1,3}woche\s*\d{1,2}(?-u:\b)"));
     let (before, after) = (&text[..date.range.start], &text[date.range.end..]);
     let two_digits = captures["day"].len() == 2 && captures["mon"].len() == 2;
     match date.start.year {
@@ -1604,6 +1610,7 @@ fn is_dotted_date(text: &str, date: &DateMention, captures: &Captures<'_>) -> bo
             let in_range = RANGE_AFTER.is_match(after) || RANGE_BEFORE.is_match(before);
             in_range && !is_numbered(text, date) && !are_sections(text, date)
                 || two_digits && CELL_BEFORE.is_match(before) && CELL_AFTER.is_match(after)
+                || LINE_BEFORE.is_match(before) && WEEK_AFTER.is_match(after)
         }
     }
 }
@@ -3098,6 +3105,8 @@ mod tests {
             ("Do, 4.2.", (2, 4), None),
             ("Do. 4.2.", (2, 4), None),
             ("DO 4.2.", (2, 4), None),
+            ("9.9. (Woche 1): Karten", (9, 9), None),
+            ("- 09.09., Woche 1: Karten", (9, 9), None),
         ] {
             assert_eq!(found(text, None), [], "{text}");
             let order = Some(NumericOrder::German);
@@ -3432,6 +3441,8 @@ mod tests {
             "1 | Das Haus und der Garten | 1.1.–1.4.",
             "Noten ab 1.3. werden aufgehoben",
             "Python ab 3.10. nötig",
+            "Aufgabe 3.10. (Woche 5)",
+            "3.10. (siehe Woche 5)",
         ] {
             for order in [None, GERMAN] {
                 assert_eq!(found(text, order), [], "{text} {order:?}");
