@@ -514,6 +514,7 @@ enum CourseTitle {
 }
 
 /// A course's code as one word, and without its ending.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct OwnCode {
     full: String,
     core: String,
@@ -557,7 +558,8 @@ impl OwnCode {
 }
 
 /// What a course is called, as titles are compared with it.
-struct OwnName {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnName {
     code: Option<OwnCode>,
     /// The words of its name without code, section and session.
     words: Vec<String>,
@@ -566,7 +568,7 @@ struct OwnName {
 }
 
 impl OwnName {
-    fn of(course: &Course) -> OwnName {
+    pub(super) fn of(course: &Course) -> OwnName {
         let code = OwnCode::of(course.code.as_deref().unwrap_or_default());
         let mut own = OwnName {
             code,
@@ -1090,10 +1092,53 @@ fn announcement_ids(
     ids
 }
 
+/// When the course's classes begin, as far as it is known.
+pub(super) fn teaching_start(resolved: &ResolvedTerm) -> Option<NaiveDate> {
+    let resolution = &resolved.resolution;
+    resolution
+        .teaching
+        .first()
+        .map(|segment| segment.first_class)
+        .or(resolution.week_one_monday)
+        .or(resolution.outer_frame.map(|frame| frame.start))
+}
+
+/// A year or a school year that a title names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TitleYear {
+    /// The year it counts as. A school year counts by its end: "2025-26" is over for a course that
+    /// starts in September 2026, not for one of May.
+    pub counts_as: i32,
+    /// The first year it names.
+    pub from: i32,
+    /// The last day on which its classes may begin.
+    pub begins_by: NaiveDate,
+}
+
+impl TitleYear {
+    /// Whether the title names the year of this day.
+    pub fn has(&self, day: NaiveDate) -> bool {
+        (self.from..=self.begins_by.year()).contains(&day.year())
+    }
+}
+
 /// How many years before the one the course starts in a title names, if it names no later one:
-/// "Syllabus Fall 2025", "Outline_F25", "Syllabus2025", "Outline 2025-26". A school year counts by
-/// its end: that one is over for a course that starts in September 2026, not for one of May.
+/// "Syllabus Fall 2025", "Outline_F25", "Syllabus2025", "Outline 2025-26".
 fn years_before(title: &str, own: &OwnName, start: NaiveDate) -> usize {
+    let latest = latest_year(title, own, start).map_or(start.year(), |year| year.counts_as);
+    (start.year() - latest).try_into().unwrap_or(0)
+}
+
+/// The latest year that the title of the course's outline names ("Syllabus_F25.pdf",
+/// "DEMO101 Fall2025"). Other titles have years too: "Elections 2025, readings".
+pub(super) fn outline_year(title: &str, own: &OwnName, start: NaiveDate) -> Option<TitleYear> {
+    let is_outline = matches!(title_name(title, own), Some(TitleName::Course(..)))
+        || matches!(own.title(title), Some((CourseTitle::Whole, _)));
+    latest_year(title, own, start).filter(|_| is_outline)
+}
+
+/// The latest year that a title names.
+fn latest_year(title: &str, own: &OwnName, start: NaiveDate) -> Option<TitleYear> {
     // (A word with a year is longer than a course's code: "HIST2025" may be one.)
     static SESSION: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
@@ -1128,10 +1173,18 @@ fn years_before(title: &str, own: &OwnName, start: NaiveDate) -> usize {
         let is_past = full(word).is_some_and(|year| year < start.year());
         !(is_past && own.years.contains(word))
     });
-    let mut years: Vec<i32> = Vec::new();
+    let last_start = |year: i32, month: u32, day: u32| {
+        NaiveDate::from_ymd_opt(year, month, day).unwrap_or(NaiveDate::MAX)
+    };
+    let mut years: Vec<TitleYear> = Vec::new();
     let mut before = "";
     let mut words = words.iter().map(String::as_str).peekable();
     while let Some(word) = words.next() {
+        let names_session = |word: &str| {
+            let found = SESSION.captures(word);
+            found.is_some_and(|found| found.get(3).is_none())
+        };
+        let in_session = names_session(word) || names_session(before);
         let session = SESSION.captures(word);
         let session = session.and_then(|found| found.iter().skip(1).flatten().next());
         let year = full(word)
@@ -1148,13 +1201,25 @@ fn years_before(title: &str, own: &OwnName, start: NaiveDate) -> usize {
             Some(first) => {
                 words.next();
                 let is_over = start.month() >= SCHOOL_YEAR_FROM;
-                years.push(if is_over { first } else { first + 1 });
+                years.push(TitleYear {
+                    counts_as: if is_over { first } else { first + 1 },
+                    from: first,
+                    begins_by: last_start(first + 1, 6, 30),
+                });
             }
-            None => years.extend(year),
+            // A winter semester begins in October; without a session it may be a course that
+            // begins right after the year.
+            None => years.extend(year.map(|year| TitleYear {
+                counts_as: year,
+                from: year,
+                begins_by: match in_session {
+                    true => last_start(year, 10, 31),
+                    false => last_start(year, 12, 31),
+                },
+            })),
         }
     }
-    let latest = years.into_iter().max().unwrap_or(start.year());
-    (start.year() - latest).try_into().unwrap_or(0)
+    years.into_iter().max_by_key(|year| year.counts_as)
 }
 
 /// Score the course's materials (§7.1): candidates first by whether they are read, then by
@@ -1363,13 +1428,7 @@ pub(crate) fn candidates_in(
     lifecycle: &CourseLifecycle,
     signals: &CandidateSignals,
 ) -> crate::Result<Vec<ScoredCandidate>> {
-    let resolution = &resolved.resolution;
-    let teaching_start = resolution
-        .teaching
-        .first()
-        .map(|segment| segment.first_class)
-        .or(resolution.week_one_monday)
-        .or(resolution.outer_frame.map(|frame| frame.start));
+    let teaching_start = teaching_start(resolved);
     let module_names: HashMap<&str, &str> = data
         .modules
         .iter()
@@ -1618,7 +1677,7 @@ pub fn extra_chunks<'a>(chunks: impl IntoIterator<Item = &'a Chunk>) -> Vec<&'a 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use chrono::{DateTime, Utc};
 
     use super::*;
@@ -1661,7 +1720,7 @@ mod tests {
         store_of_course("Writing Plainly")
     }
 
-    fn store_of_course(name: &str) -> (Store, Course) {
+    pub(in crate::calendar) fn store_of_course(name: &str) -> (Store, Course) {
         let store = Store::open_in_memory().unwrap();
         store
             .upsert_source(&SourceRecord {

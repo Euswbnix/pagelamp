@@ -39,6 +39,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::assemble::{LONG_BREAK_WEEKDAYS, SEGMENT_GAP_DAYS, weekdays};
+use super::candidates::{OwnName, outline_year};
 use super::extraction::{CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, WeekKind};
 use super::forms::{self, Work};
 use super::lists::{self, RowPlace};
@@ -108,6 +109,9 @@ pub struct ValidationContext {
     pub session_start: Option<NaiveDate>,
     pub week_one_monday: Option<NaiveDate>,
     pub lms_term_start: Option<NaiveDate>,
+    /// What tells the year of an outline by its title, as `candidates` read it.
+    pub own_name: OwnName,
+    pub teaching_start: Option<NaiveDate>,
 }
 
 impl ValidationContext {
@@ -759,9 +763,9 @@ fn own_year(
 }
 
 /// Whether a material is the outline of an earlier year: its title or its heading gives an older
-/// term as its own, and nothing in it is of the course's year. "Offered again in Fall 2026" and
-/// two full dates in the older term leave no doubt either. In doubt it isn't: then it is read,
-/// and its year is listed.
+/// term as its own ("Syllabus_F25.pdf" does too), and nothing in it is of the course's year.
+/// "Offered again in Fall 2026" and two full dates in the older term leave no doubt either. In doubt
+/// it isn't: then it is read, and its year is listed.
 pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContext) -> bool {
     // Between the start of the line or a mark, a course's code or a word for an outline, and the
     // same: "DEMO101, Fall 2025", "Syllabus Fall 2025", "Fall 2025 important dates". Not "first
@@ -807,11 +811,22 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
     };
     let frame = ctx.frame();
     let in_frame = |date: NaiveDate| frame.start <= date && date <= frame.end;
-    let Some(own) = lines()
-        .take(HEADING_LINES + 1)
-        .find_map(heading)
-        .filter(|own| *own < frame.start)
-    else {
+    // The year in its title, and whether that is over when this course begins.
+    let by_title = ctx.teaching_start.and_then(|start| {
+        let year = outline_year(&source.title, &ctx.own_name, start)?;
+        let before = add_days(start, -FRAME_BEFORE_DAYS);
+        Some((year, before, year.begins_by < before))
+    });
+    let own = match (lines().take(HEADING_LINES + 1).find_map(heading), by_title) {
+        // "Syllabus_F26.pdf": its heading is a leftover.
+        (Some(own), Some((year, _, false))) if !year.has(own) => None,
+        (Some(own), _) => Some(own).filter(|own| *own < frame.start),
+        (None, Some((year, _, true))) if !OF_SOMETHING_ELSE.is_match(&source.title) => {
+            Some(year.begins_by)
+        }
+        (None, _) => None,
+    };
+    let Some(own) = own else {
         return false;
     };
     let full =
@@ -820,7 +835,10 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
     let (older, others): (Vec<_>, Vec<_>) = dates_in(&normalise(&text), numeric_order(&text))
         .iter()
         .filter_map(full)
-        .partition(|date| (0..OLDER_TERM_DAYS).contains(&days_between(own, *date)));
+        .partition(|date| {
+            (0..OLDER_TERM_DAYS).contains(&days_between(own, *date))
+                || by_title.is_some_and(|(year, before, _)| year.has(*date) && *date < before)
+        });
     let this_years = |line: &&str| {
         stated_terms(line)
             .filter_map(stated_term_start)
@@ -1898,6 +1916,7 @@ mod tests {
             session_start: Some(date(2026, 9, 1)),
             week_one_monday: None,
             lms_term_start: Some(date(2026, 5, 4)),
+            ..ValidationContext::default()
         }
     }
 

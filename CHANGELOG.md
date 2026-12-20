@@ -292,7 +292,8 @@ On the main branch for the next pre-release; in no release yet.
   longer bring up dates again that you have answered. Up to four announcements are read (it was
   two), beside the other materials and not in place of one. And of outlines whose titles name an
   earlier year, at most the latest two are read before other materials: four old ones could take all
-  the places of this year's.
+  the places of this year's. Beside this year's outline, an old one is left out by its file's name
+  too ("Syllabus_F25.pdf"), not only by "Fall 2025" in its title or above its text.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the

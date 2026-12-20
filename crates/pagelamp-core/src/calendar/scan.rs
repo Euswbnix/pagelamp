@@ -2105,6 +2105,7 @@ mod tests {
             session_start: Some(date(2026, 9, 1)),
             week_one_monday: None,
             lms_term_start: None,
+            ..ValidationContext::default()
         }
     }
 
