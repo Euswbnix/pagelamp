@@ -72,6 +72,8 @@ On the branch for v0.3.0-alpha.3; in no release yet.
   cancelled" is noticed, and one with "Cancelled: quiz 2" is left as it is. Where it can't be sure
   it proposes nothing, or lists what to compare. "Dec 14, 2 pm: Final exam" gives the exam's day,
   not so "Dec 14: Final exam, study session", and an exam weeks before the last class is listed.
+  "Do 10.09." is a Thursday in a course taught in English too, where its other days have German
+  names as well.
 - A table in a Word file or on a course page is stored with a line for each row, so the search, the
   notes and the AI features see which words belong together. What PageLamp has already read is read
   again once. For a course page this takes a request to Canvas, so it happens only for the pages

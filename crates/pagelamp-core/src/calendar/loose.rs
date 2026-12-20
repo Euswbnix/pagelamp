@@ -704,6 +704,45 @@ mod tests {
         }
     }
 
+    /// Weekdays repeat every week, also by their short names.
+    #[test]
+    fn the_names_of_weekdays_say_nothing() {
+        for names in [
+            ["Tuesday", "Thursday"],
+            ["Tue", "Thu"],
+            ["Tu", "Th"],
+            ["T", "Th"],
+            ["T", "R"],
+            ["mardi", "jeudi"],
+            ["mar.", "jeu."],
+            ["Ma", "Je"],
+            ["Dienstag", "Donnerstag"],
+            ["Di", "Do"],
+            ["Di.,", "Do.,"],
+            ["周二", "周四"],
+            ["二", "四"],
+        ] {
+            let mut own = rows(|_| Some(CLASS));
+            let mut beside = own.clone();
+            for at in 0..own.len() {
+                own[at][3] = names[at % 2].into();
+                beside[at][3].clear();
+                beside[at][1] = format!("{} {}", names[at % 2], beside[at][1]);
+            }
+            for text in tables(&["Week", "Date", "Topic", "Day"], &own) {
+                assert_eq!(ends(&text), ["09-08", "11-26"], "{text}");
+            }
+            assert_ends(names[0], &beside, ["09-08", "11-26"]);
+            // What stands beside them still counts.
+            for at in (1..own.len()).step_by(2) {
+                own[at][3] = format!("{} lab", names[1]);
+            }
+            for text in tables(&["Week", "Date", "Topic", "Day"], &own) {
+                assert_eq!(ends(&text), ["09-08", "11-26 or 11-24"], "{text}");
+            }
+        }
+    }
+
     /// The other days of the week are classes.
     #[test]
     fn only_one_of_the_weeks_rows_is_the_same() {

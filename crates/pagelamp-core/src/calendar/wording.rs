@@ -419,8 +419,9 @@ pub(super) fn is_dated_without_number(
     !found.dates.is_empty() && (found.own || is_first() && is_date_cell(row, order))
 }
 
-/// What the cells of a schedule's row say, to find rows that say the same: the words of each one up to a colon, a comma, a dash or a bracket, without dates and numbers. Nothing for a cell that
-/// only names the class ("Lecture 5", "Seminar: Maps", "continued") or is about its readings, its
+/// What the cells of a schedule's row say, to find rows that say the same: the words of each one up
+/// to a colon, a comma, a dash or a bracket, without dates, weekdays and numbers. Nothing for a cell
+/// that only names the class ("Lecture 5", "Seminar: Maps", "continued") or is about its readings, its
 /// place or its teacher. A cell about work counts where the others are empty.
 pub(super) fn says(
     row: &str,
@@ -432,7 +433,8 @@ pub(super) fn says(
         regex(concat!(
             r"(?i)^(?:\d+[a-z]{0,2}|[ivx]+|[a-z]|am|pm|uhr|weeks?|wk|woche|semaine",
             r"|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?s?|(?:lun|mar|mercre|jeu|vendre|same)di|dimanche",
-            r"|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch)$|第|[周週星]期?[一二三四五六日天]|[\d一二三四五六七八九十]+[次回]?",
+            r"|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch",
+            r"|mo|tu|we|th|fr|sa|su|lun?|mar?|mer?|jeu?|ven?|sam|dim?|mi|do|so)$|第|[周週星]期?[一二三四五六日天]|[\d一二三四五六七八九十]+[次回]?",
         ))
     });
     static DETAILS: LazyLock<Regex> = LazyLock::new(|| {

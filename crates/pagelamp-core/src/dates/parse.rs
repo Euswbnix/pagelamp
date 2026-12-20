@@ -34,6 +34,7 @@
 //! unlike `timeline::parse_week_hint` (material titles, 1-based).
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -365,8 +366,8 @@ fn without_emphasis(text: &str) -> String {
 /// The order numeric dates have in `material`: fixed by the unambiguous ones ("9/22" → month
 /// first, "22/9" → day first). One is enough with a year, a weekday or its week's number beside
 /// it ("Week 3 (9/22)"); without, it takes two different days, since "10/20" may be a mark.
-/// None when there are none, or when both kinds appear, and the material isn't German. Dates with
-/// dots never show the order of "9/8".
+/// None when there are none, or when both kinds appear, and the material isn't German (by its words
+/// or by its days). Dates with dots never show the order of "9/8".
 pub fn numeric_order(material: &str) -> Option<NumericOrder> {
     static NUMBERED_WEEK: LazyLock<Regex> = LazyLock::new(|| {
         regex(
@@ -399,7 +400,7 @@ pub fn numeric_order(material: &str) -> Option<NumericOrder> {
             || NUMBERED_WEEK.is_match(&text[..whole.start]);
     }
     let shown = (sure[0] || after.len() > 1, sure[1] || before.len() > 1);
-    match (shown, is_german(&text)) {
+    match (shown, is_german(&text) || has_german_days(&text)) {
         ((true, false), false) => Some(NumericOrder::MonthFirst),
         ((false, true), false) => Some(NumericOrder::DayFirst),
         ((true, false), true) => Some(NumericOrder::GermanMonthFirst),
@@ -1485,7 +1486,7 @@ fn goes_on_from(text: &str, ends: &[usize], captures: &Captures<'_>) -> bool {
 }
 
 /// Takes away what looks like a weekday and is none. Of two letters it is one with a capital
-/// ("to do 14. November"). Outside a German text much else looks like that too, so there
+/// ("to do 14. November"). Outside a German text or material much else looks like that too, so there
 /// - two capitals are a code ("SA 2.1. Sentences", "FR 2.3.");
 /// - "Do", "So" and "Mo" need a comma, or a dot where a line or a cell starts ("Things To Do. 3.
 ///   Nov 5: quiz");
@@ -1784,6 +1785,34 @@ fn is_german(text: &str) -> bool {
         other += usize::from(is_chinese || is_other_word(&word));
     }
     own && german >= 2 && german > 3 * other
+}
+
+/// Whether a material writes its days the German way, whatever its other words are ("Di 08.09." and
+/// "Do 10.09." in a course taught in English): several days with a weekday that fit one year. "Do
+/// 10.11." and "Do 10.12.", two exercises, don't.
+fn has_german_days(text: &str) -> bool {
+    const DAYS: usize = 3;
+    let mut fitting: [BTreeSet<(u32, u32)>; 7] = Default::default();
+    let found = GERMAN.captures_iter(text).chain(DOTTED.captures_iter(text));
+    for captures in found {
+        let Some(name) = captures.name("wd").map(|name| name.as_str()) else {
+            continue;
+        };
+        let month = &captures["mon"];
+        let month = month.parse().ok().or_else(|| month_number(month));
+        // (In any year: they only have to fit one another.)
+        let date = number(&captures, "day")
+            .zip(month)
+            .and_then(|(day, month)| NaiveDate::from_ymd_opt(2026, month, day));
+        let (Some(date), Some(weekday)) = (date, weekday_of(name)) else {
+            continue;
+        };
+        if name.starts_with(char::is_uppercase) {
+            let apart = weekday.days_since(date.weekday()) as usize;
+            fitting[apart].insert((date.month(), date.day()));
+        }
+    }
+    fitting.iter().any(|days| days.len() >= DAYS)
 }
 
 /// German words that Danish, Swedish, Norwegian, Dutch or Portuguese has too.
@@ -3234,6 +3263,54 @@ mod tests {
         // One date in dots says nothing about slashes.
         let material = "First class: Mi, 14.10.2026 or 9/8";
         assert_eq!(numeric_order(material), None);
+    }
+
+    /// "Do 10.09." in a course taught in English: its other days show what "Do" is.
+    #[test]
+    fn german_weekdays_in_another_language() {
+        let days = |text: &str| -> Vec<(u32, u32)> {
+            let found = find_dates(text, numeric_order(text)).into_iter();
+            found.map(|on| (on.start.month, on.start.day)).collect()
+        };
+        for written in [
+            ["Di 08.09.", "Do 10.09.", "Di 15.09.", "Do 17.09."],
+            ["Di, 8.9.", "Do 10.9.", "Di 15.9.", "Do 17.9."],
+            ["DI 08.09.", "DO 10.09.", "DI 15.09.", "DO 17.09."],
+            [
+                "Di 8. Sept.",
+                "Do 10. Sept.",
+                "Di 15. Sept.",
+                "Do 17. Sept.",
+            ],
+            [
+                "Di 08.09.2026",
+                "Do 10.09.26",
+                "Di 15.09.",
+                "Do 17.09. 10-12",
+            ],
+        ] {
+            let rows = ["Maps of the world", "Roads", "Rivers and the sea", "Towns"];
+            let text = std::iter::zip(written, rows).map(|(on, topic)| format!("{on} {topic}\n"));
+            let text = format!(
+                "The class meets twice a week.\n{}",
+                text.collect::<String>()
+            );
+            assert_eq!(days(&text), [(9, 8), (9, 10), (9, 15), (9, 17)], "{text}");
+        }
+        // The winter term goes on in the next year.
+        let text = "Mo 07.12., So 13.12., Mo 14.12., Mo 11.01. and So 17.01.";
+        assert_eq!(days(text), [(12, 7), (12, 13), (12, 14), (1, 11), (1, 17)]);
+        // Exercises and sections have no such order, and two days may be chance.
+        for text in [
+            "Do 10.11.\nDo 10.12.\nDo 11.10.\nDo 11.11.\nDo 12.10.",
+            "SA 14.10. Sentences\nSA 14.11. Words\nSA 14.12. Signs",
+            "Do 10.09. and then Do 17.09.",
+            "Do 10.09., Do 10.09. and Do 10.09.",
+            "do 10.09., do 17.09. and do 24.09.",
+        ] {
+            assert_eq!(numeric_order(text), None, "{text}");
+            assert_eq!(days(text), [], "{text}");
+        }
     }
 
     const GERMAN: Option<NumericOrder> = Some(NumericOrder::German);
