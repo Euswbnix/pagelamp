@@ -762,7 +762,7 @@ pub(super) struct Claimed<'a> {
     pub final_exam: Option<Quoted<'a>>,
     /// Every row of a schedule: the reader's, and those PageLamp finds itself.
     pub rows: Vec<&'a ValidWeek>,
-    /// Two lists of them may be the schedule.
+    /// The ends that they leave open (`lists::beside`).
     pub unclear: Unclear,
     pub facts: &'a Facts,
 }
@@ -906,7 +906,7 @@ impl Claimed<'_> {
             .dated()
             .filter(opens)
             .any(|(on, _, row)| on < date && is_on_day_of_class(row, &self.rows, &perhaps, date));
-        if may_be_earlier || self.unclear.first {
+        if may_be_earlier || self.unclear.first.get(half) == Some(&true) {
             return false;
         }
         let mut firsts: HashMap<&str, (NaiveDate, bool)> = HashMap::new();

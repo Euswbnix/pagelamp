@@ -77,6 +77,8 @@ const FALLBACK_FRAME_DAYS: i64 = 240;
 const OLDER_TERM_DAYS: i64 = 120;
 /// A stated term further than this from the course's own session is another year's.
 const STATED_TERM_TOLERANCE_DAYS: i64 = 120;
+/// A course ends about this long after its first class: more in a full year, less in one term.
+const END_AFTER_DAYS: i64 = 120;
 /// Highest week a schedule row may name.
 const MAX_ROW_WEEK: i64 = 40;
 /// A table starts again (a second half) when its numbers fall back to 0 or 1 from here on.
@@ -309,8 +311,12 @@ pub fn validate(
     let mut break_rows: Vec<CheckedRow<'_>> = Vec::new();
     let mut tables = Tables::default();
     let (mut rows_total, mut rows_dropped) = (0usize, 0usize);
+    // A row given twice may stand in two lists.
+    let mut given: HashMap<(&str, &str), usize> = HashMap::new();
     for row in &extraction.weeks {
-        let checked = check_row(row, sources);
+        let before = given.entry((&row.source, &row.quote)).or_default();
+        let checked = check_row(row, *before, sources);
+        *before += 1;
         // A break row without a number of its own states a break; it isn't a week.
         if let Ok(checked) = &checked
             && checked.kind == WeekKind::Break
@@ -400,21 +406,43 @@ pub fn validate(
     out.elsewhere = elsewhere.keys().map(|id| id.to_string()).collect();
     let of_this_year = |source: &SourceMaterial| !elsewhere.contains_key(&*source.material_id);
 
+    // The first class: the earliest first-class claim, else a dated week 0/1 row.
+    let first_of = |is_of: &dyn Fn(&SourceMaterial) -> bool, around: NaiveDate| {
+        let claims = claims.iter();
+        let stated = claims
+            .filter(|(claim, source, _)| claim.kind == ClaimKind::FirstClass && is_of(source))
+            .map(|(_, _, found)| found.start);
+        let first_rows = rows
+            .iter()
+            .filter(|(row, ..)| row.week <= 1 && is_of(row.source))
+            .filter_map(|(_, _, found)| found.as_ref().map(|f| f.start));
+        let placed = stated.chain(first_rows);
+        placed
+            .filter_map(|partial| match place_first(partial, around) {
+                Placement::Date(date) => Some(date),
+                _ => None,
+            })
+            .min()
+    };
+
     // V5: the anchor for the first class's year, not a date of another year's material.
-    let dates = claims
-        .iter()
-        .map(|(_, source, found)| (source, found.start));
+    let dates = claims.iter().map(|(claim, source, found)| {
+        use ClaimKind::{ExamPeriod, FinalExam, LastClass};
+        let is_end = matches!(claim.kind, LastClass | ExamPeriod | FinalExam);
+        (source, found.start, is_end)
+    });
     let row_dates = rows
         .iter()
-        .filter_map(|(row, _, found)| Some((&row.source, found.as_ref()?.start)));
+        .filter_map(|(row, _, found)| Some((&row.source, found.as_ref()?.start, false)));
     let explicit = dates
         .chain(row_dates)
-        .filter(|(source, _)| of_this_year(source))
-        .map(|(_, start)| start)
-        .find_map(|partial| {
-            partial
-                .year
-                .and_then(|y| NaiveDate::from_ymd_opt(y, partial.month, partial.day))
+        .filter(|(source, ..)| of_this_year(source))
+        .find_map(|(_, day, is_end)| {
+            let date = NaiveDate::from_ymd_opt(day.year?, day.month, day.day)?;
+            // Not where it ended before this course.
+            let before = Some(add_days(date, -END_AFTER_DAYS))
+                .filter(|around| is_end && first_of(&of_this_year, *around).is_some_and(in_frame));
+            Some(before.unwrap_or(date))
         });
     let stated = extraction
         .stated_term
@@ -444,24 +472,6 @@ pub fn validate(
         .or(ctx.today)
         .unwrap_or(NaiveDate::MIN);
 
-    // The first class: the earliest first-class claim, else a dated week 0/1 row.
-    let first_of = |is_of: &dyn Fn(&SourceMaterial) -> bool, around: NaiveDate| {
-        let claims = claims.iter();
-        let stated = claims
-            .filter(|(claim, source, _)| claim.kind == ClaimKind::FirstClass && is_of(source))
-            .map(|(_, _, found)| found.start);
-        let first_rows = rows
-            .iter()
-            .filter(|(row, ..)| row.week <= 1 && is_of(row.source))
-            .filter_map(|(_, _, found)| found.as_ref().map(|f| f.start));
-        let placed = stated.chain(first_rows);
-        placed
-            .filter_map(|partial| match place_first(partial, around) {
-                Placement::Date(date) => Some(date),
-                _ => None,
-            })
-            .min()
-    };
     let first_class = first_of(&of_this_year, anchor);
     // Another year's material has its own.
     let elsewhere: HashMap<&str, NaiveDate> = elsewhere
@@ -687,22 +697,17 @@ pub fn validate(
         .collect();
     let all_weekdays: Vec<Weekday> = weekdays.values().flatten().copied().collect();
     let rows: Vec<&ValidWeek> = placed_rows.iter().collect();
-    let (beside, _) = lists::beside(&rows, &all_weekdays, [None, None]);
+    let said = lists::Said {
+        weekdays: &all_weekdays,
+        ..lists::Said::default()
+    };
+    let (beside, _) = lists::beside(&rows, &said);
     for (row, beside) in placed_rows.iter_mut().zip(beside) {
         row.beside = beside;
     }
     lists::count_halves(&mut placed_rows);
     placed_rows.sort_by_key(|row| (row.run, row.week));
-    for source in sources.values() {
-        let own = |row: &&mut ValidWeek| {
-            row.evidence.material_id == source.material_id && row.starts_on.is_some() && !row.beside
-        };
-        let rows: Vec<&mut ValidWeek> = placed_rows.iter_mut().filter(own).collect();
-        let days: Vec<NaiveDate> = rows.iter().filter_map(|row| row.starts_on).collect();
-        if forms::are_weeks(&days, &weekdays[&*source.material_id]) {
-            rows.into_iter().for_each(|row| row.week_of = true);
-        }
-    }
+    lists::mark_weeks(placed_rows.iter_mut(), |material| &weekdays[material]);
 
     let mut tables: BTreeMap<(String, u32), Vec<&mut ValidWeek>> = BTreeMap::new();
     for row in placed_rows.iter_mut().filter(|row| !row.beside) {
@@ -1302,9 +1307,11 @@ impl CheckedRow<'_> {
     }
 }
 
-/// V2–V4 for one row: the week number, and the row's own date when its words state it.
+/// V2–V4 for one row: the week number, and the row's own date when its words state it. The
+/// reader gave it `times` before.
 fn check_row<'a>(
     row: &'a ExtractedWeek,
+    times: usize,
     sources: &'a HashMap<String, SourceMaterial>,
 ) -> Result<CheckedRow<'a>, DropReason> {
     let source = sources.get(&row.source).ok_or(DropReason::UnknownSource)?;
@@ -1409,7 +1416,13 @@ fn check_row<'a>(
         days_off,
         two_days: has_two_days(&line),
         position,
-        place: position.map(|_| RowPlace::of(&before, &text, order)),
+        place: position.map(|_| {
+            let mut again = after.match_indices(&text).map(|(at, _)| at);
+            match times.checked_sub(1).and_then(|times| again.nth(times)) {
+                Some(at) => RowPlace::of(&[&before, &text, &after[..at]].concat(), &text, order),
+                None => RowPlace::of(&before, &text, order),
+            }
+        }),
         part,
     })
 }

@@ -272,7 +272,8 @@ pub struct CrossChecks {
     pub rows: Vec<ValidWeek>,
     /// What else their text shows: numbered weeks, days off, dates that can't be read.
     pub facts: Facts,
-    /// Two lists of rows may be the schedule (`lists::beside`).
+    /// The ends that the rows leave open: two lists may be the schedule, or something outside it
+    /// may have the class (`lists::beside`).
     pub unclear: Unclear,
 }
 
