@@ -291,10 +291,10 @@ On the main branch for the next pre-release; in no release yet.
   the first or the last class, also where the last class is on another day of the week ("Final
   session: Week 13 (Dec 3)"). A schedule with a table for each month or each part is read as one,
   and so are two tables for the class's two days. "Cells; no seminar" is no day off. A week that
-  becomes "Cancelled, instructor away" or "Cancelled: tutorial, lecture" is noticed, and one with
-  "Cancelled: quiz 2" is left as it is. Where it can't be sure it proposes nothing, or lists what to
-  compare. "Dec 14, 2 pm: Final exam" gives the exam's day, not so "Dec 14: Final exam, study
-  session", and an exam weeks before the last class is listed.
+  becomes "Cancelled, instructor away", "Cancelled: tutorial, lecture" or "Mammals cancelled" is
+  noticed, and one with "Cancelled: quiz 2" is left as it is. Where it can't be sure it proposes
+  nothing, or lists what to compare. "Dec 14, 2 pm: Final exam" gives the exam's day, not so "Dec 14:
+  Final exam, study session", and an exam weeks before the last class is listed.
 - A table in a Word file is stored with a line for each row, so the search, the notes and the AI
   features see which words belong together. Files that PageLamp has already read stay as they are
   until they change.
