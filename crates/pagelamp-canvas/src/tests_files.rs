@@ -988,6 +988,54 @@ async fn an_unread_copy_of_a_file_that_left_canvas_stays_unread() {
     assert_eq!(found(&f, "chlorophyll"), 0);
 }
 
+/// After an update a copy is read again for a better text (`read_again`), whether Canvas has a newer
+/// version or not: what the student wrote in it is still theirs.
+#[tokio::test]
+async fn a_copy_that_is_read_again_brings_in_nothing_of_the_students() {
+    let too_long = "x".repeat(2000); // more than `max_file_bytes`, though the list says 20
+    for (version, download) in [
+        ((501, "slides.txt", V1, "chlorophyll slides"), false),
+        ((501, "slides.txt", V2, "stomata instead"), false),
+        ((501, "slides.txt", V2, too_long.as_str()), true),
+    ] {
+        for changed in [false, true] {
+            let f = Fixture::new().await;
+            serve(&f, &[SLIDES]).await;
+            f.sync(&f.options(true)).await.unwrap();
+            let id = row(&f, 501).id;
+            let chunk = Chunk {
+                material_id: id.clone(),
+                ord: 0,
+                locator: None,
+                text: "an earlier version's text".into(),
+            };
+            f.store().replace_chunks(&id, &[chunk]).unwrap();
+            let listed = json!({ "version": 1, "materials": { id.as_str(): 0 } });
+            f.store().set_setting(READ_AGAIN_KEY, &listed).unwrap();
+            if changed {
+                std::fs::write(folder(&f).join("501-slides.txt"), "slides + handwritten").unwrap();
+            }
+            let before = on_disk(&f);
+
+            serve(&f, &[version]).await;
+            f.sync(&f.options(download)).await.unwrap();
+            assert_eq!(on_disk(&f), before);
+            assert_eq!(row(&f, 501).published_at, dated(V1));
+            let texts = ["chlorophyll", "earlier", "handwritten"].map(|word| found(&f, word));
+            let case = (version.2, download, changed);
+            assert_eq!(
+                texts,
+                if changed { [0, 1, 0] } else { [1, 0, 0] },
+                "{case:?}"
+            );
+            assert!(
+                f.store().text_to_read_again().unwrap().is_empty(),
+                "{case:?}"
+            );
+        }
+    }
+}
+
 /// The app shows only the first lines of a download's notes. Files over the size limit are
 /// named at every download; where the student's copy is now is said once.
 #[tokio::test]

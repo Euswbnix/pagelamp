@@ -490,14 +490,17 @@ fn save_extraction(
     extracted: Extracted,
     check: ContentCheck<'_>,
 ) -> Result<IndexOutcome> {
-    // A text that was to be read again and couldn't be stays as it is.
-    let failed = match &extracted {
-        Extracted::Done(Err(error)) => !matches!(error, ExtractError::Io(_)),
-        Extracted::Worker(_) => true,
-        _ => false,
+    // A text that was to be read again (`read_again`) stays as it is where the reader gives none.
+    let gives_none = || match &extracted {
+        Extracted::Done(Ok(segments)) => to_chunks(material_id, segments).is_empty(),
+        Extracted::Done(Err(ExtractError::Io(_))) | Extracted::Cancelled => false,
+        Extracted::Done(Err(_)) | Extracted::Worker(_) => true,
     };
-    if failed && has_text_of(&require_material(store, material_id)?, hash) {
-        store.was_read_again(material_id)?;
+    if has_text_of(&require_material(store, material_id)?, hash) && gives_none() {
+        // (One that couldn't run says nothing about the file: the next sync tries again.)
+        if !matches!(&extracted, Extracted::Worker(kind) if !kind.is_hard()) {
+            store.was_read_again(material_id)?;
+        }
         return Ok(IndexOutcome::Unchanged);
     }
     // Store text status/error, the content hash and the chunks (replacing all old chunks) in
@@ -690,14 +693,24 @@ mod tests {
         let stored = || store.chunk_text(MATERIAL, 0).unwrap().unwrap();
         read(text("Week\n1"));
         let list = serde_json::json!({ "version": 1, "materials": { MATERIAL: 0 } });
-        for failure in [
-            Extracted::Worker(TextErrorKind::SpawnFailed),
-            Extracted::Done(Err(ExtractError::Failed("damaged".to_string()))),
+        // A reader that couldn't run says nothing about the file: the next sync tries again.
+        for (failure, is_tried_again) in [
+            (Extracted::Worker(TextErrorKind::SpawnFailed), true),
+            (Extracted::Worker(TextErrorKind::ProtocolMismatch), true),
+            (Extracted::Worker(TextErrorKind::BadOutput), true),
+            (Extracted::Worker(TextErrorKind::Crashed), false),
+            (
+                Extracted::Done(Err(ExtractError::Failed("damaged".to_string()))),
+                false,
+            ),
+            (text(" \n"), false),
         ] {
             store.set_setting(READ_AGAIN_KEY, &list).unwrap();
-            assert_eq!(read(failure), IndexOutcome::Unchanged);
-            assert_eq!(stored(), "Week\n1");
-            assert!(!store.is_to_be_read_again(MATERIAL).unwrap());
+            let case = format!("{failure:?}");
+            assert_eq!(read(failure), IndexOutcome::Unchanged, "{case}");
+            assert_eq!(stored(), "Week\n1", "{case}");
+            let is_listed = store.is_to_be_read_again(MATERIAL).unwrap();
+            assert_eq!(is_listed, is_tried_again, "{case}");
         }
         store.set_setting(READ_AGAIN_KEY, &list).unwrap();
         assert_eq!(read(text("Week\t1")), IndexOutcome::Indexed { chunks: 1 });

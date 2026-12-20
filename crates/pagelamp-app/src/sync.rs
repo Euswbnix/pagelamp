@@ -332,7 +332,7 @@ impl App {
         if matches!(source.kind, SourceKind::Folder | SourceKind::Canvas) {
             self.relink_events();
             if let Ok(counts) = &outcome {
-                self.settle_text_to_read_again(source, counts);
+                self.settle_text_to_read_again(source, req, counts);
                 self.scan_after_sync(&source.id);
             }
         }
@@ -609,20 +609,19 @@ impl App {
         }
     }
 
-    /// What this sync should have read again and didn't is tried once more, then left alone. (A
-    /// light run asks for no course's content.)
-    fn settle_text_to_read_again(&self, source: &SourceRecord, counts: &Counts) {
+    /// What this sync should have read again and didn't is tried once more, then left alone, also
+    /// in a course that Canvas no longer lists. (A light run asks for no course's content, and one
+    /// limited to some courses for theirs only.)
+    fn settle_text_to_read_again(&self, source: &SourceRecord, req: &SyncRequest, counts: &Counts) {
+        let canvas = source.kind == SourceKind::Canvas;
         let settled = self.write_store().and_then(|store| {
-            let tried = match source.kind {
-                SourceKind::Canvas => {
-                    let courses = counts.read_courses.iter().chain(&counts.unread_courses);
-                    courses.cloned().collect()
-                }
-                _ => {
-                    let courses = store.list_courses(true)?.into_iter();
-                    let own = courses.filter(|course| course.source_id == source.id);
-                    own.map(|course| course.id).collect()
-                }
+            let tried = if canvas && (is_light(req) || !req.only_courses.is_empty()) {
+                let courses = counts.read_courses.iter().chain(&counts.unread_courses);
+                courses.cloned().collect()
+            } else {
+                let courses = store.list_courses(true)?.into_iter();
+                let own = courses.filter(|course| course.source_id == source.id);
+                own.map(|course| course.id).collect()
             };
             Ok(store.settle_text_to_read_again(&tried)?)
         });

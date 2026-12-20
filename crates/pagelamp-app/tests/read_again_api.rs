@@ -215,6 +215,9 @@ async fn a_page_of_the_calendar_is_read_once_more_when_the_student_is_there() {
     assert_eq!(pages_asked_for(&server).await, Vec::<String>::new());
     assert_eq!(text_of(&data, "Course schedule"), old_text());
     assert_eq!(proposed(&data), None);
+    let list: Value = store(&data).setting(READ_AGAIN_KEY).unwrap().unwrap();
+    let tries: Vec<&Value> = list["materials"].as_object().unwrap().values().collect();
+    assert_eq!(tries, [&json!(0)], "a light sync is no try");
 
     let attended = automatic(AutoSyncTrigger::Attended);
     let full = app.sync_all(attended.clone(), |_| {}).await.unwrap();
@@ -273,6 +276,47 @@ async fn a_page_that_cannot_be_read_again_leaves_the_list() {
     }
     assert_eq!(text_of(&data, "Course schedule"), old_text());
     assert_eq!(waits, [(1, 1, false), (1, 0, true), (0, 0, true)]);
+}
+
+/// A course that Canvas no longer lists doesn't wait for ever either. A sync that is limited to
+/// another course is no try.
+#[tokio::test]
+async fn a_course_that_left_canvas_is_scanned_with_the_text_it_has() {
+    let server = MockServer::start().await;
+    canvas(&server, readable()).await;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let app = open(&data);
+    app.add_canvas_source(&server.uri(), "demo-not-a-real-token")
+        .await
+        .unwrap();
+    let sync = async |only_courses: &[&str]| {
+        let request = SyncRequest {
+            only_courses: only_courses.iter().map(|code| code.to_string()).collect(),
+            ..SyncRequest::default()
+        };
+        let summary = app.sync_all(request, |_| {}).await.unwrap();
+        assert!(summary.ok, "{summary:?}");
+        let listed = store(&data).text_to_read_again().unwrap().len();
+        (listed, proposed(&data).is_some())
+    };
+    sync(&[]).await;
+    as_before_the_update(&data);
+
+    canvas(&server, readable()).await;
+    let others = json!([{"id": 102, "name": "Weaving", "course_code": "DEMO202"}]);
+    Mock::given(method("GET"))
+        .and(path("/api/v1/courses"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(others))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let mut waits = Vec::new();
+    for only in [&["DEMO202"][..], &["DEMO202"], &[], &[]] {
+        waits.push(sync(only).await);
+    }
+    assert_eq!(waits, [(1, false), (1, false), (1, false), (0, true)]);
+    assert_eq!(pages_asked_for(&server).await, Vec::<String>::new());
 }
 
 /// The files of a course folder are read with every sync, also when nobody is there.
