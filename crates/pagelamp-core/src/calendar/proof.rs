@@ -252,6 +252,10 @@ pub struct LooseRow {
     pub is_long: bool,
     /// The day of the numbered row above it; of the first one, where it stands above that.
     pub beside: NaiveDate,
+    /// It repeats the number above it ("5 | Sep 8 | Maps", "5 | Sep 10 | TA session").
+    pub numbered: bool,
+    /// What it says in its columns (`wording::says`) and the numbered row doesn't.
+    pub says: Vec<(usize, String)>,
     pub evidence: DateEvidence,
 }
 
@@ -365,22 +369,41 @@ fn heads_schedule(headings: &[String]) -> bool {
     wording::week_column(headings).is_some() && !wording::lists_work(headings)
 }
 
-/// The date of a row without a number, and its words.
-struct Unnumbered(DateMention, DateEvidence);
+/// The date of a row beside a numbered one, and its words.
+struct Unplaced {
+    date: DateMention,
+    says: Vec<(usize, String)>,
+    evidence: DateEvidence,
+}
 
-impl Unnumbered {
-    /// Its date is near the `day` of the numbered row beside it.
-    fn beside(self, day: NaiveDate) -> Option<LooseRow> {
-        let Unnumbered(date, evidence) = self;
+/// A row with a number: the number, its day, and what its cells say.
+struct Numbered {
+    week: u32,
+    day: NaiveDate,
+    says: Vec<(usize, String)>,
+}
+
+impl Unplaced {
+    /// Its date is near the day of the `numbered` row beside it.
+    fn beside(self, numbered: &Numbered, is_numbered: bool) -> Option<LooseRow> {
+        let Unplaced {
+            date,
+            mut says,
+            evidence,
+        } = self;
+        let day = numbered.day;
         let Placement::Date(on) = place_first(date.start, day) else {
             return None;
         };
+        says.retain(|(_, said)| numbered.says.iter().all(|(_, above)| above != said));
         Some(LooseRow {
             on,
             is_long: date
                 .end
                 .is_some_and(|end| place_end(end, on) != Placement::Date(on)),
             beside: day,
+            numbered: is_numbered,
+            says,
             evidence,
         })
     }
@@ -404,9 +427,9 @@ impl Place<'_> {
         let mut schedule: Vec<DatedClass> = Vec::new();
         let mut headings: Option<Vec<String>> = None;
         let mut title: Option<&str> = None;
-        // The day of the table's last row with a number, and the rows without one above the first.
-        let mut numbered: Option<NaiveDate> = None;
-        let mut above: Vec<Unnumbered> = Vec::new();
+        // The table's last row with a new number, and the rows without one above the first.
+        let mut numbered: Option<Numbered> = None;
+        let mut above: Vec<Unplaced> = Vec::new();
         let mut at = 0;
         while at < lines.len() {
             let row = wording::row_of(lines[at]);
@@ -438,17 +461,28 @@ impl Place<'_> {
                 continue;
             }
             let columns = headings.as_deref();
-            if wording::row_number(row, columns).is_some() {
+            if let Some(week) = wording::row_number(row, columns) {
                 let title = title.or_else(|| wording::title_at(&lines, at));
                 days.extend(self.read_row(row, columns, title, facts));
-                let own = wording::week_dates(row, columns, self.order).dates;
-                let own = own.first().and_then(|own| self.span(own));
-                if let Some(day) = own {
+                let again = numbered.as_ref().filter(|above| above.week == week);
+                if let Some(above) = again {
+                    let row = self.unplaced(row, columns);
+                    facts
+                        .loose
+                        .extend(row.and_then(|row| row.beside(above, true)));
+                } else if let Some(own) = self.unplaced(row, columns)
+                    && let Some(day) = self.span(&own.date)
+                {
+                    let row = Numbered {
+                        week,
+                        day: day.start,
+                        says: own.says,
+                    };
                     let rows = above.drain(..);
                     facts
                         .loose
-                        .extend(rows.filter_map(|row| row.beside(day.start)));
-                    numbered = Some(day.start);
+                        .extend(rows.filter_map(|above| above.beside(&row, false)));
+                    numbered = Some(row);
                 }
                 at += 1;
                 continue;
@@ -458,8 +492,10 @@ impl Place<'_> {
             });
             for line in &lines[at..at + count] {
                 let row = self.loose_row(wording::row_below(line), columns);
-                match numbered {
-                    Some(day) => facts.loose.extend(row.and_then(|row| row.beside(day))),
+                match &numbered {
+                    Some(numbered) => facts
+                        .loose
+                        .extend(row.and_then(|row| row.beside(numbered, false))),
                     None => above.extend(row),
                 }
             }
@@ -519,14 +555,23 @@ impl Place<'_> {
 
     /// A row of the schedule with a date and without a week's number. (Beside a schedule with a
     /// column for its weeks, a table without one lists something else: "Week 8: Peer review".)
-    fn loose_row(&self, row: &str, columns: Option<&[String]>) -> Option<Unnumbered> {
+    fn loose_row(&self, row: &str, columns: Option<&[String]>) -> Option<Unplaced> {
         if self.heads_weeks && !columns.is_some_and(heads_schedule)
             || !wording::is_dated_without_number(row, columns, self.order)
         {
             return None;
         }
+        self.unplaced(row, columns)
+    }
+
+    /// The date and the words of a row, where it has a date.
+    fn unplaced(&self, row: &str, columns: Option<&[String]>) -> Option<Unplaced> {
         let dates = wording::week_dates(row, columns, self.order).dates;
-        Some(Unnumbered(dates.into_iter().next()?, self.quote(row)))
+        Some(Unplaced {
+            date: dates.into_iter().next()?,
+            says: wording::says(row, columns, self.order),
+            evidence: self.quote(row),
+        })
     }
 
     /// The day of a line that opens with a date, the line, and its other words, which may stand
