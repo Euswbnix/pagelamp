@@ -660,8 +660,22 @@ pub fn as_the_materials_write(typed: &CourseCalendar, found: &CourseCalendar) ->
 }
 
 /// Whether the dates that the student `typed` have all that the materials give: the same classes
-/// and breaks, and at most a last class or exams that `found` doesn't have.
-pub fn has_all_of(typed: &CourseCalendar, found: &CourseCalendar) -> bool {
+/// and breaks, and at most a last class or exams that `found` doesn't have. A class of the schedule
+/// (`Assembled::class_days`) after the typed last one is something to tell.
+pub fn has_all_of(
+    typed: &CourseCalendar,
+    found: &CourseCalendar,
+    class_days: &[NaiveDate],
+) -> bool {
+    let goes_on = |day: &NaiveDate| {
+        let mut halves = typed.segments.iter().rev();
+        let half = halves.find(|half| half.first_class <= *day);
+        half.and_then(|half| half.last_class)
+            .is_some_and(|last| last < *day)
+    };
+    if class_days.iter().any(goes_on) {
+        return false;
+    }
     let mut typed = typed.clone();
     for (own, half) in typed.segments.iter_mut().zip(&found.segments) {
         own.last_class = own.last_class.filter(|_| half.last_class.is_some());
@@ -950,11 +964,19 @@ mod tests {
         ];
         for (at, (typed, materials, expected)) in cases.iter().enumerate() {
             assert_eq!(
-                has_all_of(&with(typed), &with(materials)),
+                has_all_of(&with(typed), &with(materials), &[]),
                 *expected,
                 "{at}"
             );
         }
+        // A class after the typed last one is something new. (None in the second half's winter.)
+        let has_all = |days: &[&str]| {
+            let days: Vec<NaiveDate> = days.iter().map(|on| day(on)).collect();
+            has_all_of(&with(&[last]), &with(&[]), &days)
+        };
+        assert!(has_all(&["2026-09-08", "2026-12-08"]));
+        assert!(!has_all(&["2026-12-08", "2026-12-15"]));
+        assert!(has_all_of(&with(&[]), &with(&[]), &[day("2026-12-15")]));
     }
 
     /// The last day of classes on the `d`th of December, as these materials say it.

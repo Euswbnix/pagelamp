@@ -269,7 +269,8 @@ static ROW_WEEK_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// A bare leading number.
-static ROW_NUMBER: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*(\d{1,2})(?:\s|$|[.)|:\t])"));
+static ROW_NUMBER: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"^[^\S\t]*(\d{1,2})(?:\s|$|[.)|:\t])"));
 
 /// A one-line header naming the week column, with other columns after a separator.
 static HEADER_LINE: LazyLock<Regex> = LazyLock::new(|| {
@@ -343,6 +344,7 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
             // Within a list of weeks, each with its date: a break's item has no number.
             let mut listed = false;
             let starts = block_starts(&lines);
+            let [tabs, bars] = ['\t', '|'].map(|border| goes_on_with(&lines, border));
             // The last block with a label, and whether its dates come first.
             let mut block = (usize::MAX, false);
             let mut rows = Rows {
@@ -352,7 +354,8 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                 claims: &mut claims,
             };
             while index < lines.len() {
-                let line = lines[index].trim();
+                let row = wording::row_of(lines[index]);
+                let line = row.trim_start();
                 // A one-cell-per-line table: "Week" among its other header cells.
                 if let Some((header_cells, cells)) = cell_table(&lines, index, order) {
                     index += header_cells.len();
@@ -376,20 +379,24 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                     || heads_rows(&lines, index, order)
                     || heads_table(&lines, index)
                 {
-                    header = Some(line.to_string());
+                    header = Some(row.to_string());
                 } else if is_week_row(line, listed, order) {
-                    rows.push(line, None);
+                    rows.push(row, None);
                     listed = true;
                 } else if header
                     .as_deref()
-                    .is_some_and(|header| row_number(line, header).is_some())
+                    .is_some_and(|header| row_number(row, header).is_some())
                 {
-                    rows.push(line, header.as_deref());
+                    rows.push(row, header.as_deref());
                 } else if (header.is_some() || listed && opens_with_date()) && names_break() {
-                    rows.push_break(line, header.as_deref());
+                    rows.push_break(row, header.as_deref());
                 } else {
-                    let rest = &lines[index..];
-                    header = header.filter(|header| goes_on_below(header, rest));
+                    // The week's second class ("", "Sept 10", "Ash") or a unit's name in a row of
+                    // its own: the table goes on while rows with its heading's borders follow.
+                    header = header.filter(|header| {
+                        let borders = if header.contains('|') { &bars } else { &tabs };
+                        borders[index] && !wording::heads_another_table(row, header)
+                    });
                     // "First lecture" / "Tuesday, September 8": a label and its date.
                     if let Some(date) = lines.get(index + 1).map(|next| next.trim())
                         && is_label(line, order)
@@ -764,13 +771,15 @@ fn heads_table(lines: &[&str], index: usize) -> bool {
         .is_some_and(|row| wording::week_cell(row, Some(&headings)).is_some())
 }
 
-/// Whether the table under `header` goes on in the first of `lines`, which is none of its weeks,
-/// or below it: the week's second class ("", "Sept 10", "Ash"), a unit's name in a row of its
-/// own. Its rows have the marks between cells that its heading has.
-fn goes_on_below(header: &str, lines: &[&str]) -> bool {
-    let border = if header.contains('|') { '|' } else { '\t' };
-    let mut block = lines.iter().take_while(|line| !line.trim().is_empty());
-    block.any(|line| line.contains(border))
+/// For each line, whether it or one below it in its block has this `border` between cells.
+fn goes_on_with(lines: &[&str], border: char) -> Vec<bool> {
+    let mut goes_on = vec![false; lines.len()];
+    let mut below = false;
+    for (at, line) in lines.iter().enumerate().rev() {
+        below = !line.trim().is_empty() && (below || line.contains(border));
+        goes_on[at] = below;
+    }
+    goes_on
 }
 
 /// The week's number that a table's row has in its column for it; a bare number at its start
@@ -973,8 +982,7 @@ struct Rows<'a> {
 impl Rows<'_> {
     /// One schedule row (and any keyword claims on it); a table's cells may be one a line.
     fn push(&mut self, cells: &str, header: Option<&str>) {
-        let cells = cells.trim();
-        let row = cells.replace('\n', " ");
+        let row = cells.trim().replace('\n', " ");
         let headings = header.and_then(wording::headings);
         if headings.as_deref().is_some_and(wording::lists_work) {
             self.claims
@@ -1018,14 +1026,14 @@ impl Rows<'_> {
     /// A break's row without a week number.
     fn push_break(&mut self, cells: &str, header: Option<&str>) {
         let row = cells.trim().replace('\n', " ");
-        if self.add(cells.trim(), 0, WeekKind::Break, header) {
+        if self.add(cells, 0, WeekKind::Break, header) {
             self.claims
                 .extend(line_claims(&row, self.order, self.source));
         }
     }
 
     fn add(&mut self, cells: &str, week: u32, kind: WeekKind, header: Option<&str>) -> bool {
-        let quote = first_words(&cells.replace('\n', " ")).to_string();
+        let quote = first_words(&cells.trim().replace('\n', " ")).to_string();
         if quote.chars().count() < MIN_QUOTE_CHARS {
             return false;
         }

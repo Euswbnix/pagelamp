@@ -1378,7 +1378,9 @@ fn scan_course(
             }
             // Typed dates came from no words. A sync finds nothing new next to them if they have
             // all of its dates, unless one is gone from the words of those accepted before.
-            let has_all = |found: &Assembled| has_all_of(&current.calendar, &found.calendar);
+            let has_all = |found: &Assembled| {
+                has_all_of(&current.calendar, &found.calendar, &found.class_days)
+            };
             typed_has_all = is_typed && !less && found.as_ref().is_some_and(has_all);
         }
     }

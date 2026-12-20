@@ -30,7 +30,7 @@
 //!
 //! V7 (consistency and conflicts), V8 (cross-checks), V9 (alternatives) and assembly follow.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use chrono::{Datelike, NaiveDate, Weekday};
@@ -227,6 +227,9 @@ pub struct ValidWeek {
     /// It stands in a list beside the schedule (`lists::beside`): its day is no first and no last
     /// class either, whatever it names.
     pub beside: bool,
+    /// Its line holds another day than its own, which a quote of a long line may not reach: "Week 12
+    /// (December 1 & 3)" may be two classes, two sections, or a class and a lab.
+    pub two_days: bool,
     /// Where it is in its material, when it is found there.
     pub place: Option<RowPlace>,
     pub topic: Option<String>,
@@ -1204,6 +1207,8 @@ struct CheckedRow<'a> {
     states: Option<Found>,
     /// The days it calls off in its week of classes.
     days_off: Vec<wording::DayOff>,
+    /// `ValidWeek::two_days`.
+    two_days: bool,
     /// Where the row is in its material (`quote_position`).
     position: Option<usize>,
     place: Option<RowPlace>,
@@ -1229,6 +1234,7 @@ impl CheckedRow<'_> {
             week_of: false,
             work: forms::work(&normalise(&self.row.quote)),
             beside: false,
+            two_days: self.two_days,
             place: self.place.clone(),
             topic: topic.map(|topic| clean(topic, MAX_TOPIC_CHARS)),
             evidence: self.evidence(false),
@@ -1327,7 +1333,18 @@ fn check_row<'a>(
         None => None,
     };
     let order = numeric_order(&material_text(source));
-    let OriginalWords { text, before, .. } = original_text(source, &row.quote);
+    let OriginalWords {
+        text,
+        before,
+        after,
+    } = original_text(source, &row.quote);
+    // (A quote ends with its line, or where it has no room for more.)
+    let cut = if text.contains('\n') {
+        ""
+    } else {
+        after.lines().next().unwrap_or_default()
+    };
+    let line = [&text[..], cut].concat();
     let given = row.header_quote.as_ref().filter(|_| header.is_some());
     let headings = given
         .and_then(|given| wording::heading_cells(&original_text(source, given).text))
@@ -1394,24 +1411,47 @@ fn check_row<'a>(
             .then(|| break_words(&text, headings.as_deref(), order))
             .flatten(),
         days_off,
+        two_days: has_two_days(&line),
         position,
         place: position.map(|_| RowPlace::of(&before, &text, order)),
         part,
     })
 }
 
+/// Whether a row's words hold more than one day.
+fn has_two_days(line: &str) -> bool {
+    // (The order of "12/1 & 12/3" is the material's; here they only have to be two.)
+    let orders = [
+        None,
+        Some(NumericOrder::MonthFirst),
+        Some(NumericOrder::DayFirst),
+    ];
+    orders.into_iter().any(|order| {
+        let dates = dates_in(line, order);
+        let days = dates.iter().flat_map(|date| [Some(date.start), date.end]);
+        let days: HashSet<(u32, u32)> = days.flatten().map(|day| (day.month, day.day)).collect();
+        days.len() > 1
+    })
+}
+
 /// Whether a line heads a week column: it starts with the word for week and has no number ("Week |
 /// Topic | Date", "Week  Date", "周次"). Between bars or tabs, its other cells may be long or have
-/// numbers ("Week | Date | Readings (2 a week)"), but not be numbers.
+/// numbers ("Week | Date | Readings (2 a week)"), but not be numbers or days ("Week | Oct 26–30 |
+/// Reading week"). The columns before it may have no heading.
 pub(super) fn heads_week_column(line: &str) -> bool {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^[\s|*#_]*(?:(?:week|wk|semaine|sem)(?-u:\b)|[周週])[^\d]*$")
             .expect("valid regex")
     });
-    let mut cells = line.trim_matches(['|', ' ']).split(['|', '\t']);
+    let cells = line.trim_matches(['|', ' ']).split(['|', '\t']);
+    let mut cells = cells.skip_while(|cell| cell.trim().is_empty());
     let first = cells.next().unwrap_or_default();
-    let is_number = |cell: &str| wording::cell_number(cell).is_some();
-    first.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(first) && !cells.any(is_number)
+    let is_day = |cell: &str| {
+        let day = dates_in(cell, None).into_iter().next();
+        day.is_some_and(|day| !cell[..day.range.start].contains(char::is_alphabetic))
+    };
+    let is_value = |cell: &str| wording::cell_number(cell).is_some() || is_day(cell);
+    first.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(first) && !cells.any(is_value)
 }
 
 /// The nearest line before `row` that heads a week column.
