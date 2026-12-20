@@ -1284,3 +1284,91 @@ fn a_date_before_an_underscore_stops_no_reading() {
         ));
     }
 }
+
+/// The only date with a year may be at the end of a course, seven months after its first class.
+#[test]
+fn an_end_with_a_year_comes_after_the_first_class() {
+    let term = |first: &str, weeks: i64, before: i64| {
+        rows(&[first], weeks, ("Maps", "Harbours"), &|week, on, topic| {
+            format!("Week {} ({on}): {topic}", before + week)
+        })
+    };
+    let found = |text: &str, today: &str| {
+        let text = format!("DEMO101 Demo\n{text}");
+        let found = inputs(&[("outline", &text)], today).scan(None);
+        let found = found.unwrap_or_else(|| panic!("no proposal: {text}"));
+        let halves = found.calendar.segments.iter();
+        let ends = halves.map(|half| {
+            format!(
+                "{}..{}",
+                half.first_class,
+                half.last_class.unwrap_or_default()
+            )
+        });
+        ends.collect::<Vec<_>>()
+    };
+    let (fall, winter) = (term("2026-09-09", 13, 0), term("2027-01-13", 13, 13));
+    let year = format!("{fall}\nWinter term\n{winter}");
+    let halves = ["2026-09-09..2026-12-02", "2027-01-13..2027-04-07"];
+    for end in [
+        "Final exam period: April 19 to April 30, 2027.",
+        "Final exam: April 21, 2027. Last class: April 7.",
+        "The last class is on April 7, 2027.",
+    ] {
+        assert_eq!(found(&format!("{end}\n\n{year}"), FALL), halves, "{end}");
+    }
+    // A course of one term ends three months after its first class.
+    let exams = "Final exam period: April 16 to April 30, 2027.";
+    let winter = term("2027-01-13", 13, 0);
+    assert_eq!(
+        found(&format!("{exams}\n\n{winter}"), "2027-01-25"),
+        halves[1..]
+    );
+    let exams = "Final exam period: January 25 to February 5, 2027.";
+    let october = term("2026-10-14", 14, 0);
+    let days = ["2026-10-14..2027-01-13"];
+    assert_eq!(found(&format!("{exams}\n\n{october}"), "2026-10-26"), days);
+}
+
+/// "9 Sept. (Week 1): Maps": a full stop after the month, or a bar, ends no row.
+#[test]
+fn a_row_may_start_with_a_day_and_a_short_month() {
+    let exams = "Final exam period: December 9 to 22, 2026.\n";
+    let german = "Vorlesung: mittwochs, 10–12 Uhr\nPrüfungszeitraum: 09.12.2026 - 22.12.2026\n";
+    type Line = dyn Fn(i64, chrono::NaiveDate) -> String;
+    let cases: [(&str, &Line); 8] = [
+        (exams, &|week, on| {
+            format!("- {} (Week {week})", on.format("%-d %b."))
+        }),
+        (exams, &|week, on| {
+            format!("{} | Week {week}", on.format("%-d %b."))
+        }),
+        (exams, &|week, on| {
+            format!("**{}** (Week {week})", on.format("%-d %b."))
+        }),
+        (exams, &|week, on| {
+            format!("{}, Week {week}", on.format("%a. %-d %b."))
+        }),
+        (german, &|week, on| {
+            format!("{} (Woche {week})", on.format("%-d.%-m."))
+        }),
+        (german, &|week, on| {
+            format!("- {} (Woche {week})", on.format("%d.%m."))
+        }),
+        (german, &|week, on| {
+            format!("**{}** | Woche {week}", on.format("%-d.%-m."))
+        }),
+        (german, &|week, on| {
+            format!("{}, Woche {week}", on.format("%d.%m."))
+        }),
+    ];
+    let first: chrono::NaiveDate = "2026-09-09".parse().unwrap();
+    for (head, line) in cases {
+        let rows = (1..=13).map(|week| {
+            let on = add_days(first, 7 * (week - 1));
+            format!("{}: Rivers {week}\n", line(week, on))
+        });
+        let text = format!("{head}\n{}", rows.collect::<String>());
+        assert_eq!(read(&text), super::list_texts::WEDNESDAYS, "{text}");
+    }
+}

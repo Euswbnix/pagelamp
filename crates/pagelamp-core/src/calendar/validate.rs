@@ -76,6 +76,8 @@ const FALLBACK_FRAME_DAYS: i64 = 240;
 const OLDER_TERM_DAYS: i64 = 120;
 /// A stated term further than this from the course's own session is another year's.
 const STATED_TERM_TOLERANCE_DAYS: i64 = 120;
+/// A course ends about this long after its first class: more in a full year, less in one term.
+const END_AFTER_DAYS: i64 = 120;
 /// Highest week a schedule row may name.
 const MAX_ROW_WEEK: i64 = 40;
 /// A table starts again (a second half) when its numbers fall back to 0 or 1 from here on.
@@ -397,21 +399,43 @@ pub fn validate(
     out.elsewhere = elsewhere.keys().map(|id| id.to_string()).collect();
     let of_this_year = |source: &SourceMaterial| !elsewhere.contains_key(&*source.material_id);
 
+    // The first class: the earliest first-class claim, else a dated week 0/1 row.
+    let first_of = |is_of: &dyn Fn(&SourceMaterial) -> bool, around: NaiveDate| {
+        let claims = claims.iter();
+        let stated = claims
+            .filter(|(claim, source, _)| claim.kind == ClaimKind::FirstClass && is_of(source))
+            .map(|(_, _, found)| found.start);
+        let first_rows = rows
+            .iter()
+            .filter(|(row, ..)| row.week <= 1 && is_of(row.source))
+            .filter_map(|(_, _, found)| found.as_ref().map(|f| f.start));
+        let placed = stated.chain(first_rows);
+        placed
+            .filter_map(|partial| match place_first(partial, around) {
+                Placement::Date(date) => Some(date),
+                _ => None,
+            })
+            .min()
+    };
+
     // V5: the anchor for the first class's year, not a date of another year's material.
-    let dates = claims
-        .iter()
-        .map(|(_, source, found)| (source, found.start));
+    let dates = claims.iter().map(|(claim, source, found)| {
+        use ClaimKind::{ExamPeriod, FinalExam, LastClass};
+        let is_end = matches!(claim.kind, LastClass | ExamPeriod | FinalExam);
+        (source, found.start, is_end)
+    });
     let row_dates = rows
         .iter()
-        .filter_map(|(row, _, found)| Some((&row.source, found.as_ref()?.start)));
+        .filter_map(|(row, _, found)| Some((&row.source, found.as_ref()?.start, false)));
     let explicit = dates
         .chain(row_dates)
-        .filter(|(source, _)| of_this_year(source))
-        .map(|(_, start)| start)
-        .find_map(|partial| {
-            partial
-                .year
-                .and_then(|y| NaiveDate::from_ymd_opt(y, partial.month, partial.day))
+        .filter(|(source, ..)| of_this_year(source))
+        .find_map(|(_, day, is_end)| {
+            let date = NaiveDate::from_ymd_opt(day.year?, day.month, day.day)?;
+            // Not where it ended before this course.
+            let before = Some(add_days(date, -END_AFTER_DAYS))
+                .filter(|around| is_end && first_of(&of_this_year, *around).is_some_and(in_frame));
+            Some(before.unwrap_or(date))
         });
     let stated = extraction
         .stated_term
@@ -441,24 +465,6 @@ pub fn validate(
         .or(ctx.today)
         .unwrap_or(NaiveDate::MIN);
 
-    // The first class: the earliest first-class claim, else a dated week 0/1 row.
-    let first_of = |is_of: &dyn Fn(&SourceMaterial) -> bool, around: NaiveDate| {
-        let claims = claims.iter();
-        let stated = claims
-            .filter(|(claim, source, _)| claim.kind == ClaimKind::FirstClass && is_of(source))
-            .map(|(_, _, found)| found.start);
-        let first_rows = rows
-            .iter()
-            .filter(|(row, ..)| row.week <= 1 && is_of(row.source))
-            .filter_map(|(_, _, found)| found.as_ref().map(|f| f.start));
-        let placed = stated.chain(first_rows);
-        placed
-            .filter_map(|partial| match place_first(partial, around) {
-                Placement::Date(date) => Some(date),
-                _ => None,
-            })
-            .min()
-    };
     let first_class = first_of(&of_this_year, anchor);
     // Another year's material has its own.
     let elsewhere: HashMap<&str, NaiveDate> = elsewhere

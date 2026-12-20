@@ -688,7 +688,7 @@ pub(super) fn is_before_number(row: &str, mention: &DateMention) -> bool {
         LazyLock::new(|| regex(r"^\s*(?:#{1,6}\s+|[-*+•·]\s+)?(?:\*\*|__)?\s*$"));
     static WEEK: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)^(?:\*\*|__)?[\s(（\[,:·–—-]{1,3}(?:(?:week|wk|semaine|woche)\s*\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])",
+            r"(?i)^\.?(?:\*\*|__)?[\s|(（\[,:·–—-]{1,3}(?:(?:week|wk|semaine|woche)\s*\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])",
         )
     });
     OPENING.is_match(&row[..mention.range.start]) && WEEK.is_match(&row[mention.range.end..])
@@ -2091,6 +2091,8 @@ mod tests {
                 &[(1, 8)],
             ),
             ("**Sept 8** – Week 1 – Maps", None, &[(9, 8)]),
+            ("9 Sept. (Week 1): Maps", None, &[(9, 9)]),
+            ("9 Sept. | Week 1 | Maps", None, &[(9, 9)]),
             ("9月21日（第3周）：测验", None, &[(9, 21)]),
             ("Quiz on January 11 (week 1)", None, &[]),
             ("January 11: quiz (week 1)", None, &[]),

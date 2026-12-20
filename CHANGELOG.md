@@ -276,7 +276,9 @@ On the main branch for the next pre-release; in no release yet.
 - The scan without AI (after every sync, or `--scan`) reads many more outlines: French, German and
   Chinese ones, Markdown tables, weeks given as headings or lists, tables whose week column isn't
   the first one, tables from web pages with empty cells or with their dates first, sentences such
-  as "we begin on … and finish on …" and sentences wrapped over several lines. It leaves out last
+  as "we begin on … and finish on …" and sentences wrapped over several lines. Rows may start with a
+  day and a short month ("9 Sept. (Week 1)", "9.9. (Woche 1)"), and a full-year course is read when
+  the only date with a year is at its end ("Final exam: April 21, 2027"). It leaves out last
   year's outline when this year's is there (its heading gives the old term, and nothing in it is of
   this year), and the university's dates where the course gives its own. The day of a registration,
   a resit or a revision class is no exam, and the end of a unit, a novel or the homework help isn't

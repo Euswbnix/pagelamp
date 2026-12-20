@@ -601,18 +601,25 @@ fn the_second_choice_has_halves_of_its_own() {
     let fall = fall.replace(" (Nov 18)", "").replace(" (Nov 25)", "");
     assert!(fall.contains("- Week 12: "), "{fall}");
     let winter = half("2027-01-13", "Week 6 ");
-    let text = format!(
-        "DEMO101 Demo, Fall/Winter 2026-27\nLast class: March 31, 2027\n\
-         Final exam period: April 12 to 23.\nReading week: February 15 to 19.\n\
-         {}\n{fall}{winter}",
-        lines.concat()
-    );
-    let mut inputs = inputs(&[("outline", &text)], FALL);
-    inputs.full_year = true;
-    let found = inputs.scan(None).unwrap();
-    let january = found.calendar.segments.last().unwrap();
-    assert_eq!(january.first_class.to_string(), "2027-01-13", "{text}");
-    assert_eq!(january.first_week_number, 1, "{text}");
+    let scan = |dates: &str| {
+        let text = format!(
+            "DEMO101 Demo, Fall/Winter 2026-27\n{dates}\n\
+             Final exam period: April 12 to 23.\nReading week: February 15 to 19.\n\
+             {}\n{fall}{winter}",
+            lines.concat()
+        );
+        let mut inputs = inputs(&[("outline", &text)], FALL);
+        inputs.full_year = true;
+        inputs.scan(None).unwrap().calendar.segments
+    };
+    // The course is the winter's.
+    let halves = scan("First class: January 13, 2027\nLast class: March 31, 2027");
+    let january = halves.last().unwrap();
+    assert_eq!(january.first_class.to_string(), "2027-01-13");
+    assert_eq!(january.first_week_number, 1);
+    // Both halves are the course's, and the year of its last class changes nothing.
+    let both = scan("Last class: March 31, 2027");
+    assert_eq!((both.len(), &both), (2, &scan("Last class: March 31")));
 }
 
 /// Mondays that stand for their weeks say no day of class, also where the stated last class and
