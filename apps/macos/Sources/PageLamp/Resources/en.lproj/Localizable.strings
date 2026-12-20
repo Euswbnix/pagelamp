@@ -1427,6 +1427,7 @@
 "proposals.card.phase.unknown" = "unknown";
 "proposals.card.revealFile" = "Show in folder";
 "proposals.card.revealFileLabel" = "Show %1$@ in its folder";
+"proposals.card.sameAsNow" = "Same as your dates now";
 "proposals.card.scanNote" = "Found by PageLamp without AI. Confidence is at most medium.";
 "proposals.card.secondPart" = "%1$@ (second part)";
 "proposals.card.source" = "%1$@";

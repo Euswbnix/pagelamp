@@ -1427,6 +1427,7 @@
 "proposals.card.phase.unknown" = "未知";
 "proposals.card.revealFile" = "在文件夹中显示";
 "proposals.card.revealFileLabel" = "在文件夹中显示 %1$@";
+"proposals.card.sameAsNow" = "和你现在的日期一样";
 "proposals.card.scanNote" = "由 PageLamp 在不使用 AI 的情况下找到，可信度最多为一般。";
 "proposals.card.secondPart" = "%1$@（第二部分）";
 "proposals.card.source" = "%1$@";

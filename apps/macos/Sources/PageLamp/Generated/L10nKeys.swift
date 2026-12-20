@@ -1484,6 +1484,7 @@ nonisolated enum L10nKeys {
         "proposals.card.phase.unknown",
         "proposals.card.revealFile",
         "proposals.card.revealFileLabel",
+        "proposals.card.sameAsNow",
         "proposals.card.scanNote",
         "proposals.card.secondPart",
         "proposals.card.source",
