@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
 use pagelamp_core::model::*;
+use pagelamp_core::read_again::READ_AGAIN_KEY;
 use pagelamp_core::source::{SyncProgress, no_progress};
 use pagelamp_core::store::Store;
 use pagelamp_core::views::AsOf;
@@ -2313,6 +2314,26 @@ async fn o_a_cached_copy_the_text_reader_could_not_read_is_read_again_without_do
     let report = f.sync(&f.options(true)).await.unwrap();
     assert_eq!(report.files_downloaded, 0);
     assert_eq!(f.store().search("stomata", None, 5).unwrap().len(), 1);
+
+    // A newer version makes a better text of unchanged files (`read_again`): of those listed.
+    let store = f.store();
+    for id in [&slides, &notes] {
+        let chunk = Chunk {
+            material_id: id.clone(),
+            ord: 0,
+            locator: None,
+            text: "an earlier version's text".into(),
+        };
+        store.replace_chunks(id, &[chunk]).unwrap();
+    }
+    let listed = json!({ "version": 1, "materials": { slides.as_str(): 0 } });
+    store.set_setting(READ_AGAIN_KEY, &listed).unwrap();
+    let report = f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(report.files_downloaded, 0);
+    let store = f.store();
+    assert_eq!(store.search("chlorophyll", None, 5).unwrap().len(), 1);
+    assert_eq!(store.search("stomata", None, 5).unwrap().len(), 0);
+    assert!(store.text_to_read_again().unwrap().is_empty());
 }
 
 #[tokio::test]

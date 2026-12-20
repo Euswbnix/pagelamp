@@ -113,6 +113,18 @@ pub fn extract_html(html: &str) -> Vec<Segment> {
     finish_segments(html::segments(html), Limits::DEFAULT.max_text_bytes)
 }
 
+/// Which version of the readers made a text. It goes up when unchanged content comes out better, so
+/// that what is stored is read once more (`pagelamp_core::read_again`).
+///
+/// 1: the tables of web pages and Word files have a line for each row (`has_tables`).
+pub const TEXT_VERSION: u32 = 1;
+
+/// Whether this file is of a format whose tables `TEXT_VERSION` 1 reads by rows.
+pub fn has_tables(path: &Path, mime_hint: Option<&str>) -> bool {
+    let format = FileFormat::detect(path, mime_hint);
+    matches!(format, Some(FileFormat::Docx | FileFormat::Html))
+}
+
 /// Whether a local file is a document the operating system's default app may open (a shell's
 /// "Open"): a format this crate reads that is not code, a script or HTML, whose MIME hint
 /// (if any) agrees with its extension.

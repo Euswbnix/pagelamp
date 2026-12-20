@@ -217,7 +217,7 @@ the "Last Activity" time shown for you in the course. We can't see Canvas's reco
 Paragraphs marked (v0.3) describe the pre-releases since v0.3.0-alpha.1. v0.1.0, the latest stable
 release, reads less of a course (only the pages its Pages list or its modules name: it follows no
 links, has no rule for pages a module asks you to view, and keeps no list of what it didn't read),
-and it never syncs by itself.
+and it never syncs by itself. What is marked (alpha.3) comes with v0.3.0-alpha.3.
 
 (v0.3) What PageLamp reads of a course: its modules, the pages and files its lists show, the page
 its Home shows, and the pages of the same course that those texts, the syllabus and announcements
@@ -229,6 +229,11 @@ date for (in a course that doesn't show its Pages list: the Home page, the pages
 and linked pages) is read again each time you press Sync or run `pagelamp sync`, and by an
 automatic sync at most once a day. PageLamp doesn't ask for a course's Pages list or Files list
 when the course doesn't show it. Assignments and quizzes stay title, due date and link.
+
+(alpha.3) After an update that reads tables better, the next full sync reads some unchanged pages
+once more: at most four of each course, those that its dates are read from. It may be an automatic
+sync while you are at the app (see below), also when the page was read less than a day ago. A page
+it can't get then is asked for once more by the full sync after it.
 
 (v0.3) PageLamp doesn't read a page that a module asks you to view until you have viewed it in
 Canvas: as far as we can tell, reading it for you could mark it as viewed. In two cases it can't
