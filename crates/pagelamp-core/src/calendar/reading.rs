@@ -16,10 +16,12 @@ use super::CourseCalendar;
 use super::assemble::{AssembleInput, Assembled, BadOutput, CrossChecks, assemble};
 use super::candidates::{CandidateSignals, ScoredCandidate, candidates_in};
 use super::extraction::{CalendarExtraction, ClaimKind, StatedTerm};
-use super::proof;
 use super::scan::{plain_statements, scan, without_earlier_years};
 use super::text::rebuild_parts;
-use super::validate::{SourceMaterial, ValidDate, Validated, ValidationContext, validate};
+use super::validate::{
+    SourceMaterial, ValidDate, ValidWeek, Validated, ValidationContext, validate,
+};
+use super::{lists, proof};
 use crate::ai_gate::{GatedContext, ManifestEntry};
 use crate::dates::course_date;
 use crate::diagnostics::expect_panics;
@@ -158,6 +160,11 @@ pub(crate) fn class_day(instant: Timestamp, resolved: &ResolvedTerm, at: AsOf) -
     }
 }
 
+/// What `f` gives, or none when it panics.
+fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(|| expect_panics(f))).ok()
+}
+
 impl ReadingInputs {
     /// The candidate set's fingerprint: the same materials with the same text give the same one.
     /// Without the name of a course's own folder, which starts the ids of its files: a new name
@@ -189,8 +196,18 @@ impl ReadingInputs {
     /// and assemble a proposal (V2–V11, §7.6); `BadOutput` when the run as a whole isn't
     /// usable (V10). `current` is the calendar in force, if any. The same materials are looked
     /// through again without the reader (`second_look`): what they state in plain words, and
-    /// what they show of the proposal.
+    /// what they show of the proposal. An answer that makes this panic may have been paid for: it
+    /// is a `BadOutput` too, so that its run is recorded.
     pub fn propose(
+        &self,
+        extraction: &CalendarExtraction,
+        sources: &HashMap<String, SourceMaterial>,
+        current: Option<&CourseCalendar>,
+    ) -> Result<Assembled, BadOutput> {
+        guarded(|| self.propose_unguarded(extraction, sources, current)).unwrap_or(Err(BadOutput))
+    }
+
+    fn propose_unguarded(
         &self,
         extraction: &CalendarExtraction,
         sources: &HashMap<String, SourceMaterial>,
@@ -211,17 +228,17 @@ impl ReadingInputs {
         })
     }
 
-    /// The answer may have been paid for: a second look that panics takes nothing from it. Then
-    /// nothing shows its dates either, so it doesn't pass.
+    /// A second look that panics takes nothing from the answer. Then nothing shows its dates
+    /// either, so it doesn't pass.
     fn assemble_after(
         &self,
         validated: &Validated,
         current: Option<&CourseCalendar>,
         second_look: impl FnOnce() -> CrossChecks,
     ) -> Result<Assembled, BadOutput> {
-        match catch_unwind(AssertUnwindSafe(|| expect_panics(second_look))) {
-            Ok(checks) => self.assemble(validated, checks, current),
-            Err(_) => {
+        match guarded(second_look) {
+            Some(checks) => self.assemble(validated, checks, current),
+            None => {
                 let assembled = self.assemble(validated, self.checks.clone(), current)?;
                 Ok(Assembled {
                     low_quality: true,
@@ -270,11 +287,22 @@ impl ReadingInputs {
     fn assemble(
         &self,
         validated: &Validated,
-        checks: CrossChecks,
+        mut checks: CrossChecks,
         current: Option<&CourseCalendar>,
     ) -> Result<Assembled, BadOutput> {
+        // Which list is the schedule, by the rows of both readers: the scan's say where the
+        // lists are in the text, whatever order another reader gives its rows in.
+        let mut validated = validated.clone();
+        let rows: Vec<&ValidWeek> = checks.rows.iter().chain(&validated.weeks).collect();
+        let stated = [false, true].map(|last| checks.facts.stated_class(last));
+        let (beside, unclear) = lists::beside(&rows, &checks.facts.weekdays, stated);
+        let rows = checks.rows.iter_mut().chain(&mut validated.weeks);
+        for (row, beside) in rows.zip(beside) {
+            row.beside = beside;
+        }
+        checks.unclear = unclear;
         assemble(&AssembleInput {
-            validated,
+            validated: &validated,
             checks,
             current,
             current_week: self.current_week,
@@ -2527,6 +2555,13 @@ pub(super) mod tests {
         let after = after.unwrap();
         assert_eq!(after.calendar, good.calendar);
         assert!(after.low_quality && !after.passing);
+    }
+
+    /// The last step too: such an answer is no proposal, and its run can still be recorded.
+    #[test]
+    fn a_panic_after_the_answer_is_a_bad_output() {
+        assert_eq!(guarded(|| 1), Some(1));
+        assert_eq!(guarded(|| -> i32 { panic!("demo") }), None);
     }
 
     #[test]
