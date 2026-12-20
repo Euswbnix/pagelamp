@@ -34,6 +34,7 @@ use super::numbering::{Numbering, Row, Said, Stated, Table};
 use super::proof::{
     Claimed, DatedClass, Facts, NotShown, NotShownCode, TO_EXAMS_DAYS, WeekMark, last_before_exams,
 };
+use super::schedule::OffWhenRead;
 use super::validate::{
     DateEvidence, DropCount, DropReason, MAX_TOPIC_CHARS, ValidDate, ValidWeek, Validated,
 };
@@ -308,6 +309,8 @@ pub struct Assembled {
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: CoursePhase,
     pub changes: Vec<CalendarChange>,
+    /// See `CalendarChecks::off_when_read`.
+    pub off_when_read: Vec<OffWhenRead>,
     /// What the calendar's numbers of the weeks come from.
     pub(super) said: Said,
 }
@@ -1271,6 +1274,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         dropped,
         low_quality,
         school_weeks_known: !input.checks.school_reading_weeks.is_empty(),
+        off_when_read: Vec::new(),
         not_shown,
         disagrees_with_notes: disagrees,
         resulting_week_today,

@@ -293,6 +293,15 @@ On the main branch for the next pre-release; in no release yet.
   Where it can't be sure it proposes nothing, or lists what to compare. "Dec 14, 2 pm: Final exam"
   gives the exam's day, not so "Dec 14: Final exam, study session", and an exam weeks before the last
   class is listed.
+- Announcements posted after the first class are read for a course's dates too, with or without AI.
+  "The last class is on December 4", posted in the second week, was never read. An announcement that
+  your dates or a waiting proposal quote now stays among those that are read, so newer ones no
+  longer bring up dates again that you have answered. Up to four announcements are read (it was
+  two), beside the other materials and not in place of one. And of outlines whose titles name an
+  earlier year, at most the latest two are read before other materials: four old ones could take all
+  the places of this year's. Beside this year's outline, an old one is left out by its file's name
+  too ("Syllabus_F25.pdf"), not only by "Fall 2025" in its title or above its text. A number that
+  may be something else, such as "HIST 2025" or "Sections 24-25", doesn't count as a year.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
