@@ -317,6 +317,11 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         if forms::says_no_final_exam(&text) {
             facts.no_final_exam.push(source.material_id.clone());
         }
+        let heads_weeks = |line: &str| {
+            let headings = wording::headings(line);
+            headings.is_some_and(|headings| heads_schedule(&headings))
+        };
+        let heads_weeks = text.lines().any(heads_weeks);
         let mut own = Facts::default();
         let mut days = Vec::new();
         for (index, text) in parts.iter().enumerate() {
@@ -326,6 +331,7 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
                 part: index,
                 order,
                 first_class,
+                heads_weeks,
             };
             days.extend(place.read(text, &mut own));
         }
@@ -352,6 +358,11 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         place.simple &= !forms::is_only_no_seminar(&place.evidence.words());
     }
     facts
+}
+
+/// Whether a table with these headings is a schedule with a column for its weeks.
+fn heads_schedule(headings: &[String]) -> bool {
+    wording::week_column(headings).is_some() && !wording::lists_work(headings)
 }
 
 /// The date of a row without a number, and its words.
@@ -381,6 +392,8 @@ struct Place<'a> {
     part: usize,
     order: Option<NumericOrder>,
     first_class: NaiveDate,
+    /// Whether the material has a schedule with a column for its weeks.
+    heads_weeks: bool,
 }
 
 impl Place<'_> {
@@ -504,9 +517,12 @@ impl Place<'_> {
         days
     }
 
-    /// A row of the schedule with a date and without a week's number.
+    /// A row of the schedule with a date and without a week's number. (Beside a schedule with a
+    /// column for its weeks, a table without one lists something else: "Week 8: Peer review".)
     fn loose_row(&self, row: &str, columns: Option<&[String]>) -> Option<Unnumbered> {
-        if !wording::is_dated_without_number(row, columns, self.order) {
+        if self.heads_weeks && !columns.is_some_and(heads_schedule)
+            || !wording::is_dated_without_number(row, columns, self.order)
+        {
             return None;
         }
         let dates = wording::week_dates(row, columns, self.order).dates;
