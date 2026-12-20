@@ -14,6 +14,8 @@
 //! - the ` (url)` suffix of a link is wrapped in another marker character, so a heading that
 //!   is a link gets a clean locator (`"§ Week 3 slides"`) while its text keeps the URL.
 //!
+//! The rows of a table are lines with tabs between their cells (`html_tables`).
+//!
 //! The markers and id digits are Unicode private-use characters (U+E000–U+E1FF) that never
 //! reach the output. Literal copies in the input are removed first; one written as an HTML
 //! entity (`&#xE000;`) could at worst cause an extra split.
