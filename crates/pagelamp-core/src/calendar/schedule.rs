@@ -13,7 +13,8 @@ use super::text::TextPart;
 use super::validate::{DateEvidence, MAX_QUOTE_CHARS, heads_week_column};
 use super::wording::{
     cell_number, heading_of, headings_at, heads_week, heads_work, is_about_work, is_before_number,
-    is_beside_classes, row_number, says_no_classes, statements_off, week_column, week_dates,
+    is_beside_classes, names_its_week, row_number, row_of, says_no_classes, statements_off,
+    week_column, week_dates,
 };
 use crate::dates::parse::{
     DateMention, NumericOrder, find_dates, leading_week_number, normalise, numeric_order,
@@ -97,10 +98,17 @@ impl Schedule {
         let mut last_week: Option<u32> = None;
         let mut lines: Vec<Line> = Vec::new();
         let mut after_blank = false;
+        // Below a heading with cells; whether rows follow it, and a blank line them (`has_ended`).
+        let (mut in_table, mut has_rows, mut has_ended) = (false, false, false);
         let mut at = 0;
         while at < texts.len() {
             let heading = headings_at(&texts, at);
             cells = cells.filter(|_| heading.is_none());
+            let is_below = heading.is_none();
+            if !is_below {
+                (in_table, has_rows) = (texts[at].contains(['|', '\t']), false);
+                has_ended = false;
+            }
             headings = heading.map(Rc::from).or(headings);
             // (The scan reads rows below a heading with a year in it, or a long one, too.)
             let heads_weeks = |line: &&str| {
@@ -127,12 +135,18 @@ impl Schedule {
                 continue;
             }
             // (No row that was quoted is longer.)
-            let line: String = texts[at].trim().chars().take(MAX_QUOTE_CHARS).collect();
+            let line = row_of(texts[at]).chars();
+            let line: String = line.take(MAX_QUOTE_CHARS).collect();
             at += 1;
             if line.is_empty() {
                 after_blank = true;
+                has_ended |= has_rows;
                 continue;
             }
+            has_rows |= in_table && is_below;
+            // ("Week 1", "Clay", "Sept 8" below a table of work that has ended.)
+            let is_its = !(has_ended && names_its_week(&line));
+            let headings = headings.clone().filter(|_| is_its);
             let line = Line::of(line, headings.as_deref(), week_column, order);
             let number = line.week.or(line.number);
             if number.is_some() {
@@ -142,7 +156,7 @@ impl Schedule {
                 is_weeks: line.is_weeks || number.is_some() && last_week.is_some(),
                 after_blank,
                 cells,
-                headings: headings.clone(),
+                headings,
                 ..line
             });
             after_blank = false;

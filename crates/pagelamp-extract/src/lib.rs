@@ -10,7 +10,7 @@
 //!   falling back to numeric order of `ppt/slides/slideN.xml`), locator "slide N";
 //!   speaker notes (`ppt/notesSlides`) appended to the slide's text as "Notes: …"
 //! - `.docx` → paragraphs from `word/document.xml`, grouped under headings, locator "§ Heading"
-//!   (or None before the first heading)
+//!   (or None before the first heading); a table row is one line, with tabs between its cells
 //! - `.ipynb`→ markdown + code cells, locator "cell N"
 //! - `.md`, `.markdown`, `.txt`, `.tex`, `.py`, `.java`, `.c`, `.cpp`, `.h`, `.hs`, `.rkt`,
 //!   `.r`, `.sql`, `.js`, `.ts` → text; markdown split by headings with locator "§ Heading"
