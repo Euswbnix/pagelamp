@@ -818,6 +818,9 @@ mod tests {
             // A Tuesday in French and a Thursday in German.
             ("MA", "DO"),
             ("", "Th"),
+            // Only one of them is its own row's day.
+            ("T", "W"),
+            ("M", "R"),
         ] {
             let mut rows = rows(|_| Some(CLASS));
             for (at, row) in rows.iter_mut().enumerate() {
@@ -838,13 +841,19 @@ mod tests {
             }
         }
         // Where the date has its weekday, a short name is no other one.
-        let mut named = rows(|_| Some(CLASS));
-        for (at, row) in named.iter_mut().enumerate() {
-            row[1] = format!("{}, {}", ["Tue", "Thu"][at % 2], row[1]);
-            row[3] = ["LE", "TH"][at % 2].into();
-        }
-        for text in tables(&type_column, &named) {
-            assert_eq!(ends(&text), asked, "{text}");
+        for in_date in [true, false] {
+            let mut named = rows(|_| Some(CLASS));
+            for (at, row) in named.iter_mut().enumerate() {
+                let kind = ["LE", "TH"][at % 2];
+                row[1] = format!("{}, {}", ["Tue", "Thu"][at % 2], row[1]);
+                match in_date {
+                    true => row[1] += &format!(" ({kind})"),
+                    false => row[3] = kind.into(),
+                }
+            }
+            for text in tables(&type_column, &named) {
+                assert_eq!(ends(&text), asked, "{text}");
+            }
         }
         // A letter behind other words counts for none, nor does the one of a few topics.
         let letters = rows(|week| Some(["Clay A", "Glazes A", "Kilns A"][week as usize % 3]));
