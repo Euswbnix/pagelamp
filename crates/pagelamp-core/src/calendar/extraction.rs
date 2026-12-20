@@ -103,6 +103,11 @@ pub struct ExtractedWeek {
     /// The table's header line when the row itself has only a bare number ("1  Basics").
     pub header_quote: Option<String>,
     pub source: String,
+    /// The number is the one above it, as the row has none (PageLamp's own scan; a reader says
+    /// nothing of the kind).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub carried: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
