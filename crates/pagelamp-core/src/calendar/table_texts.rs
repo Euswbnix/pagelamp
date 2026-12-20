@@ -739,10 +739,13 @@ fn a_table_of_tutorials_steps_back() {
             );
         }
     }
-    // A few numbered weeks are no other schedule.
+    // A few numbered weeks are no other schedule, with or without days.
     let table = rows("Week\tTutorial\tDate");
-    let few = without.lines().take(5).collect::<Vec<_>>().join("\n");
-    assert_eq!(read(&format!("{table}\n{few}\n")), read(&table));
+    for schedule in [&without, &in_topics] {
+        let few = schedule.lines().take(4).collect::<Vec<_>>().join("\n");
+        assert_eq!(read(&format!("{table}\n{few}\n")), read(&table), "{few}");
+        assert_eq!(read(&format!("{few}\n\n{table}")), read(&table), "{few}");
+    }
     // What the rows are about says that they are classes.
     for heading in [
         "Week\tTopic\tDate",
