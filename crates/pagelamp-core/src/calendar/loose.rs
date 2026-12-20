@@ -714,6 +714,7 @@ mod tests {
             ["Tu", "Th"],
             ["T", "Th"],
             ["T", "R"],
+            ["Tue", "Th"],
             ["mardi", "jeudi"],
             ["mar.", "jeu."],
             ["Ma", "Je"],
@@ -825,7 +826,7 @@ mod tests {
             for text in tables(&type_column, &rows) {
                 assert_eq!(ends(&text), asked, "{text}");
             }
-            for words in ["", ": Roads", " 5", " session"] {
+            for words in ["", ": Roads", " Roads", " 5", " session"] {
                 let mut topics = rows.clone();
                 for (at, row) in topics.iter_mut().enumerate() {
                     if at % 2 == 1 {
@@ -845,9 +846,14 @@ mod tests {
         for text in tables(&type_column, &named) {
             assert_eq!(ends(&text), asked, "{text}");
         }
-        // A letter beside other words counts for none.
+        // A letter behind other words counts for none, nor does the one of a few topics.
         let letters = rows(|week| Some(["Clay A", "Glazes A", "Kilns A"][week as usize % 3]));
         assert_ends("a letter", &letters, asked);
+        let mut few = rows(|_| Some(CLASS));
+        for row in few.iter_mut().skip(1).step_by(6) {
+            row[2] = format!("L'art des {}", row[2]);
+        }
+        assert_ends("an article", &few, ["09-08", "11-26"]);
         let mut letters = rows(|_| Some(CLASS));
         for row in letters.iter_mut().skip(1).step_by(2) {
             row[2] += " A";

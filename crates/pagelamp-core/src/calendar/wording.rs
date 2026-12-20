@@ -558,8 +558,8 @@ impl CellWords {
         words.any(|word| is_name_of(word, on, names))
     }
 
-    /// The words of its first part that has any. A letter counts where it is the name of the class
-    /// ("T", "T session"), not in "Lab A".
+    /// The words of its first part that has any. A letter counts where it comes first ("T", "T
+    /// session"), not in "Lab A".
     fn says(&self, is_day: impl Fn(&str) -> bool) -> Option<Vec<String>> {
         static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
             regex(concat!(
@@ -571,12 +571,10 @@ impl CellWords {
         let said = self.parts.iter().map(|part| {
             let words = part.iter().filter(|word| !is_day(word));
             let words = words.map(|word| NUMBER.replace_all(word, "").into_owned());
-            let mut words: Vec<String> = words.filter(|word| !word.is_empty()).collect();
-            let is_named = |rest: &[String]| rest.iter().all(|word| only_names_class(word));
-            if !words.get(1..).is_some_and(is_named) {
-                words.retain(|word| !matches!(word.as_bytes(), [b'a'..=b'z']));
-            }
-            words
+            let words = words.filter(|word| !word.is_empty()).enumerate();
+            let is_letter = |word: &str| matches!(word.as_bytes(), [b'a'..=b'z']);
+            let words = words.filter(|(at, word)| *at == 0 || !is_letter(word));
+            words.map(|(_, word)| word).collect::<Vec<String>>()
         });
         let mut said = said.filter(|part| !part.is_empty());
         said.next()
