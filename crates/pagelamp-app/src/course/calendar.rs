@@ -293,6 +293,10 @@ impl App {
             let mut courses = store.list_courses(true)?;
             courses.retain(|course| course.source_id == source_id);
             Ok(scan_each(&courses, |course| {
+                // (The text of an earlier version's reader: `read_again`.)
+                if store.course_waits(&course.id)? {
+                    return Ok(false);
+                }
                 Ok(scan_course(&store, course, at, true)?.is_some())
             }))
         })();

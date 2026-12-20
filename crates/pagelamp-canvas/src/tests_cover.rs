@@ -477,6 +477,24 @@ async fn linked_pages_stay_and_an_automatic_sync_leaves_them_alone_for_a_day() {
         (line.not_read, line.linked_pages, line.pages_hidden),
         (0, 0, false)
     );
+
+    // Pages whose stored text an earlier version made are read again all the same
+    // (`read_again`), but never when nobody is at the app.
+    let listed = [600, 611].map(|id| (format!("{}/page/{id}", f.source), json!(0)));
+    let listed: serde_json::Map<String, Value> = listed.into_iter().collect();
+    let listed = json!({ "version": 1, "materials": listed });
+    f.store().set_setting(READ_AGAIN_KEY, &listed).unwrap();
+    for (options, times) in [(light, [2, 2, 2]), (automatic, [3, 3, 2])] {
+        sync_with(&f.api_for(true), &f.db, &f.source, &options, &no_progress)
+            .await
+            .unwrap();
+        let paths = ["front_page", "pages/notes-1", "pages/notes-2"];
+        for (path, times) in paths.into_iter().zip(times) {
+            let path = format!("/courses/101/{path}");
+            assert_eq!(asked(&f, &path).await, times, "{path}");
+        }
+    }
+    assert_eq!(entries(&record(&f)), entries(&first));
 }
 
 #[tokio::test]

@@ -270,7 +270,8 @@ struct DownloadJob {
 }
 
 /// A copy on this computer to read (again): the text reader could not read it last time for a
-/// reason that may have gone away (`ingest::needs_retry`), or reading it was interrupted. Not
+/// reason that may have gone away (`ingest::needs_retry`), reading it was interrupted, or a newer
+/// version makes a better text of it (`pagelamp_core::read_again`). Not
 /// downloaded again: every download counts as a view.
 struct ReindexJob {
     material_id: String,
@@ -832,6 +833,12 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             None
         };
         let mut cover = Cover::new(self.now, previous);
+        // Unchanged pages and copies whose stored text an earlier version's reader made.
+        let read_again = if full {
+            with_store(self.db, |store| store.text_to_read_again()).await?
+        } else {
+            BTreeSet::new()
+        };
 
         // Tabs tell which areas the student can see (hidden tabs are usually omitted).
         let tabs = if full {
@@ -1237,8 +1244,11 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                 home_untouched = true;
                 home_slug = Some(slug.clone());
             } else if let Some((slug, _, state)) =
-                earlier_home.as_ref().filter(|(_, read_at, _)| {
-                    self.options.automatic && cover::within(*read_at, cover::REREAD_AFTER, self.now)
+                earlier_home.as_ref().filter(|(slug, read_at, _)| {
+                    let page = cover.earlier_page(slug);
+                    self.options.automatic
+                        && cover::within(*read_at, cover::REREAD_AFTER, self.now)
+                        && !page.is_some_and(|(id, _)| read_again.contains(&id))
                 })
             {
                 // An automatic sync that read the Home page less than a day ago leaves it alone
@@ -1326,15 +1336,22 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             });
             let guarded = cover.guarded.contains(slug);
             let locked = entry.locked_for_user == Some(true);
-            let unchanged = entry.page_id.as_ref().is_some_and(|id| {
-                existing.get(&ids.page(id)).is_some_and(|old| {
-                    old.text_status == TextStatus::Ok
-                        && entry.updated_at.is_some()
-                        && old.published_at == entry.updated_at
-                })
-            });
+            let listed_id = entry.page_id.as_ref().map(|id| ids.page(id));
+            let is_to_be_read = listed_id
+                .as_ref()
+                .or(earlier.as_ref().map(|(id, _)| id))
+                .is_some_and(|id| read_again.contains(id));
+            let unchanged = !is_to_be_read
+                && listed_id.is_some_and(|id| {
+                    existing.get(&id).is_some_and(|old| {
+                        old.text_status == TextStatus::Ok
+                            && entry.updated_at.is_some()
+                            && old.published_at == entry.updated_at
+                    })
+                });
             // No list dates this page: an automatic sync reads it again only after a day.
             let read_lately = self.options.automatic
+                && !is_to_be_read
                 && entry.updated_at.is_none()
                 && earlier.as_ref().is_some_and(|(_, read)| {
                     cover::within(read.read_at, cover::REREAD_AFTER, self.now)
@@ -1743,8 +1760,9 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                     continue;
                 }
                 let read_lately = self.options.automatic
-                    && earlier.as_ref().is_some_and(|(_, read)| {
+                    && earlier.as_ref().is_some_and(|(id, read)| {
                         cover::within(read.read_at, cover::REREAD_AFTER, self.now)
+                            && !read_again.contains(id)
                     });
                 let read: Option<PageRead> = if taken_pages >= cover::MAX_LINKED_PAGES {
                     cover.capped(CoverageArea::Pages, &address);
@@ -2141,8 +2159,13 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             let same_version = copy.is_some_and(|m| m.published_at == material.published_at);
             if same_version {
                 material.local_path = copy.and_then(|m| m.local_path.clone());
-                let read_again = unread.or(copy.filter(|m| ingest::needs_retry(m)));
-                reindex.extend(read_again.and_then(ReindexJob::of));
+                let is_to_be_read =
+                    |m: &&Material| ingest::needs_retry(m) || read_again.contains(&m.id);
+                reindex.extend(
+                    unread
+                        .or(copy.filter(is_to_be_read))
+                        .and_then(ReindexJob::of),
+                );
                 continue;
             }
             let asked = self.options.download_files
@@ -2260,7 +2283,7 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             let unread = kept.into_iter().filter_map(|id| {
                 existing.get(id).filter(|m| {
                     m.kind == MaterialKind::File
-                        && m.text_status == TextStatus::Pending
+                        && (m.text_status == TextStatus::Pending || read_again.contains(id))
                         && !file_objects.contains_key(id)
                 })
             });
