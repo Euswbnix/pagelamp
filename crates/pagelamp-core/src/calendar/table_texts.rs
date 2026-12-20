@@ -487,6 +487,66 @@ fn a_column_that_is_merged_downwards_moves_no_day() {
     }
 }
 
+/// What is due is no class. But where nothing else gives a day, the deadlines number the weeks, and
+/// the first and the last class are asked about.
+#[test]
+fn deadlines_date_the_weeks_where_nothing_else_does() {
+    let due: Vec<String> = TUESDAYS
+        .iter()
+        .map(|day| {
+            // The Friday of the week: "Sept 8" and "Sept 11".
+            let (month, day) = day.split_once(' ').unwrap();
+            let friday = day.parse::<u32>().unwrap() + 3;
+            match (month, friday) {
+                ("Sept", 31..) => format!("Oct {}", friday - 30),
+                ("Oct", 32..) => format!("Nov {}", friday - 31),
+                ("Nov", 31..) => format!("Dec {}", friday - 30),
+                _ => format!("{month} {friday}"),
+            }
+        })
+        .collect();
+    let table = |heading: &str| {
+        let rows = due.iter().zip(TOPICS).zip(1..);
+        let rows = rows.map(|((day, topic), week)| format!("{week}\t{day}\t{topic}\n"));
+        format!("Week\t{heading}\tTopic\n{}", rows.collect::<String>())
+    };
+    let undated = TOPICS.iter().zip(1..);
+    let undated = undated.map(|(topic, week)| format!("{week}\t{topic}\tChapter {week}\n"));
+    let undated = format!("Week\tTopic\tReadings\n{}", undated.collect::<String>());
+    let dated = format!("{HEADING}{}", schedule(plain));
+    let both = |text: &str| [text.to_string(), text.replace('\t', " | ")];
+    for heading in ["Due", "Assignment", "Abgabe"] {
+        let table = table(heading);
+        let off = "Reading week: October 26 to 30, 2026 (no classes).\n\n";
+        for said in [
+            off.to_string(),
+            format!("Lectures: Tuesdays, 2-4 pm.\n\n{off}"),
+        ] {
+            for text in [
+                table.clone(),
+                format!("{table}\n{undated}"),
+                format!("{undated}\n{table}"),
+            ] {
+                for text in both(&format!("{said}{text}")) {
+                    let found = read(&text);
+                    assert_eq!(found, "09-11..? FirstClass LastClass", "{text}");
+                }
+            }
+        }
+        // The class has a day of its own.
+        for text in [format!("{table}\n{dated}"), format!("{dated}\n{table}")] {
+            for text in both(&text) {
+                assert_eq!(read(&text), read(&dated), "{text}");
+            }
+        }
+        // ... or the text says when it begins: no deadline stands beside that day.
+        let stated = "First class: September 8, 2026. Last class: December 1, 2026.\n\n";
+        for text in both(&format!("{stated}{table}")) {
+            assert_eq!(read(&text), read(&format!("{stated}{undated}")), "{text}");
+        }
+    }
+}
+
 /// Lines below the schedule that begin with numbers: the schedule is over where another text
 /// begins.
 #[test]

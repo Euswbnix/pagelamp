@@ -348,6 +348,17 @@ pub fn validate(
         }
     }
 
+    // "Week | Due | Topic", and nothing else says when a week is: the deadlines do. They only stand
+    // for their weeks, so the student is asked about the first and the last class.
+    let gives_first = |(claim, ..): &(&ExtractedClaim, _, _)| claim.kind == ClaimKind::FirstClass;
+    let has_day = rows.iter().any(|(.., found)| found.is_some()) || claims.iter().any(gives_first);
+    if !has_day {
+        for (row, _, found) in &mut rows {
+            *found = row.due.take();
+            row.own_date = found.is_some();
+        }
+    }
+
     let frame = ctx.frame();
     let in_frame = |date: NaiveDate| frame.start <= date && date <= frame.end;
     // Last year's outline: its dates without a year are of its own year.
@@ -1214,8 +1225,10 @@ struct CheckedRow<'a> {
     days_off: Vec<wording::DayOff>,
     /// `ValidWeek::two_days`.
     two_days: bool,
-    /// The day by which something is due, where the row has no other one.
-    due: Option<PartialDate>,
+    /// The last day in its words, where none of them is the week's.
+    last: Option<PartialDate>,
+    /// By when something is due, where that stands right after the number (`WeekDates::due`).
+    due: Option<Found>,
     /// Where the row is in its material (`quote_position`).
     position: Option<usize>,
     place: Option<RowPlace>,
@@ -1378,9 +1391,9 @@ fn check_row<'a>(
         WeekKind::Teaching if wording::names_week_off(&text, order) => WeekKind::Break,
         kind => kind,
     };
-    let wording::WeekDates { dates, own } = week_dates;
-    let due = mentions.last().filter(|_| dates.is_empty());
-    let due = due.map(|mention| mention.start);
+    let wording::WeekDates { dates, own, due } = week_dates;
+    let last = mentions.last().filter(|_| dates.is_empty());
+    let last = last.map(|mention| mention.start);
     let of = |mention: &DateMention| Found {
         start: mention.start,
         end: mention.end,
@@ -1419,7 +1432,11 @@ fn check_row<'a>(
             .flatten(),
         days_off,
         two_days: has_two_days(&line),
-        due,
+        last,
+        due: due.map(|mention| Found {
+            week_of: true,
+            ..of(&mention)
+        }),
         position,
         place: position.map(|_| {
             let mut again = after.match_indices(&text).map(|(at, _)| at);
@@ -1670,7 +1687,7 @@ impl Tables {
             run += 1;
         }
         self.last.insert(row.source.clone(), (week, run));
-        if let Some(day) = day.or(checked.and_then(|checked| checked.due)) {
+        if let Some(day) = day.or(checked.and_then(|checked| checked.last)) {
             self.last_day.insert((row.source.clone(), run), day);
         }
         let week_off = match checked {
