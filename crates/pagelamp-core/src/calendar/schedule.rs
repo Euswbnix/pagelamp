@@ -13,8 +13,8 @@ use super::text::TextPart;
 use super::validate::{DateEvidence, MAX_QUOTE_CHARS, heads_week_column};
 use super::wording::{
     cell_number, heading_of, headings_at, heads_week, heads_work, is_about_work, is_before_number,
-    is_beside_classes, names_its_week, row_number, row_of, says_no_classes, statements_off,
-    week_column, week_dates,
+    is_beside_classes, names_its_week, row_number, row_of, says_no_classes, says_no_classes_now,
+    statements_off, week_column, week_dates,
 };
 use crate::dates::parse::{
     DateMention, NumericOrder, find_dates, leading_week_number, normalise, numeric_order,
@@ -217,7 +217,7 @@ impl Schedule {
         words: &DateEvidence,
     ) -> Option<OffWhenRead> {
         let rows = self.rows_of(week, day, words);
-        let (off, plainly) = self.statements_off(&rows, week, day);
+        let (off, plainly) = self.statements_off(&rows, words, week, day);
         (!rows.at.is_empty()).then(|| OffWhenRead {
             material_id: words.material_id.clone(),
             week,
@@ -238,12 +238,13 @@ impl Schedule {
         is_quoted: bool,
     ) -> bool {
         let rows = self.rows_of(read.week, read.day, words);
+        let quote = normalise(words.quote.as_deref().unwrap_or_default());
         let is_off = |at: &usize| {
             let row = self.row_with_its_cells(*at, rows.day_first);
             let has_another = || is_quoted && self.has_another_class(read.week, read.day, *at);
-            says_no_classes(&row, self.order) && !has_another()
+            says_no_classes_now(&row, &quote, self.order) && !has_another()
         };
-        let (off, _) = self.statements_off(&rows, read.week, read.day);
+        let (off, _) = self.statements_off(&rows, words, read.week, read.day);
         let has_others = || off.iter().any(|words| !read.words.contains(words));
         (off.len() > read.words.len() || !read.plainly && has_others())
             && rows.at.iter().all(is_off)
@@ -251,9 +252,17 @@ impl Schedule {
 
     /// What the rows of a week say of days off, and whether one does so plainly; with what the rows
     /// of its other classes say ("8 | Oct 29 | Whales - class cancelled").
-    fn statements_off(&self, rows: &WeekRows, week: u32, day: NaiveDate) -> (Vec<String>, bool) {
+    fn statements_off(
+        &self,
+        rows: &WeekRows,
+        words: &DateEvidence,
+        week: u32,
+        day: NaiveDate,
+    ) -> (Vec<String>, bool) {
+        let quote = normalise(words.quote.as_deref().unwrap_or_default());
         let of_row = |at: usize, row: &str| {
-            statements_off(row, self.lines[at].headings.as_deref(), day, self.order)
+            let headings = self.lines[at].headings.as_deref();
+            statements_off(row, &quote, headings, day, self.order)
         };
         let (mut off, mut plainly, mut others) = (Vec::new(), false, BTreeMap::new());
         for &at in &rows.at {
@@ -312,7 +321,7 @@ impl Schedule {
     /// Whether a row calls off its classes and the `quote` didn't. (A quote has the cells of a row in
     /// one line, so each of them is looked for in it.)
     fn says_now_that_it_is_off(&self, row: &str, quote: &str) -> bool {
-        let is_off = |words: &str| says_no_classes(words, self.order);
+        let is_off = |words: &str| says_no_classes_now(words, quote, self.order);
         let mut cells = row.split(['\n', '\t', '|']);
         !is_off(quote) && cells.any(|cell| is_off(cell) && !quote.contains(&normalise(cell)))
     }
@@ -1390,6 +1399,94 @@ mod tests {
             let now = schedule(&two("Class cancelled"));
             let is_off = now.calls_off_since(&read, &words, is_quoted);
             assert_eq!(is_off, is_news, "{other} {is_quoted}");
+        }
+    }
+
+    /// In small letters before it, the word calls off only the topic that stood there.
+    #[test]
+    fn a_topic_that_stood_there_is_called_off() {
+        for border in ["\t", " | "] {
+            let row = |topic: &str| ["8", "Oct 27", topic, "ch. 8"].join(border);
+            let table = |topic: &str| {
+                let heading = ["Week", "Date", "Topic", "Reading"].join(border);
+                let before = ["7", "Oct 20", "Birds", "ch. 7"].join(border);
+                let after = ["9", "Nov 3", "Fish", "ch. 9"].join(border);
+                format!("{heading}\n{before}\n{}\n{after}\n", row(topic))
+            };
+            let on = day("2026-10-27");
+            for (before, now, is_off) in [
+                ("Mammals", "Cancelled Mammals", true),
+                ("Mammals", "Cancelled flights", false),
+                ("Mammals", "Cancelled flights: a case study", false),
+                ("Cancelled flights", "Cancelled flights", false),
+                (
+                    "Cancelled flights",
+                    "Cancelled flights - class cancelled",
+                    true,
+                ),
+                ("Flights cancelled", "Flights cancelled", false),
+            ] {
+                let words = words(&row(before), false);
+                let read = schedule(&table(before)).off_when_read(8, on, &words);
+                let read = read.unwrap();
+                let later = schedule(&table(now));
+                for quoted in [true, false] {
+                    let is_news = later.calls_off_since(&read, &words, quoted);
+                    assert_eq!(is_news, is_off, "{border:?} {before:?} {now:?} {quoted}");
+                }
+                let says_so = later.calls_off(8, on, &words, false);
+                assert_eq!(says_so, is_off, "{border:?} {before:?} {now:?}");
+                let gives = later.gives_week(8, on, &words, false);
+                assert_eq!(gives, !is_off, "{border:?} {before:?} {now:?}");
+            }
+        }
+    }
+
+    /// The class can stand behind other parts of the course, and a remark on a quiz behind the word.
+    #[test]
+    fn a_cell_calls_off_the_class_among_other_things() {
+        for border in ["\t", " | "] {
+            let table = |topic: &str| {
+                [
+                    ["Week", "Date", "Topic", "Reading"],
+                    ["7", "Oct 20", "Birds", "ch. 7"],
+                    ["8", "Oct 27", topic, "ch. 8"],
+                    ["9", "Nov 3", "Fish", "ch. 9"],
+                ]
+                .map(|row| row.join(border) + "\n")
+                .concat()
+            };
+            let (day, words) = (day("2026-10-27"), words("8 October 27", false));
+            let read = schedule(&table("Mammals"))
+                .off_when_read(8, day, &words)
+                .unwrap();
+            for (topic, is_off) in [
+                ("Cancelled: tutorial, lecture", true),
+                ("Cancelled: tutorials and Tuesday lecture", true),
+                ("Cancelled - quiz 2 moved to November 3", true),
+                ("[CANCELLED] Mammals", true),
+                ("Clase cancelada por congreso", true),
+                ("Both classes this week are cancelled", true),
+                // The topic stays, and only the word is added.
+                ("Mammals cancelled", true),
+                ("Mammals CANCELLED", true),
+                ("Mammals *cancelled*", true),
+                ("CANCELLED Mammals", true),
+                ("CANCELED Mammals", true),
+                ("*CANCELLED* Mammals", true),
+                ("**Cancelled** Mammals", true),
+                ("Cancelled flights", false),
+                ("Mammals, quiz cancelled", false),
+                ("Cancelled: quiz 2", false),
+                ("Cancelled: tutorial, lecture as usual", false),
+                ("[Quiz 2 cancelled] Mammals", false),
+            ] {
+                let now = schedule(&table(topic));
+                for quoted in [true, false] {
+                    let is_news = now.calls_off_since(&read, &words, quoted);
+                    assert_eq!(is_news, is_off, "{border:?} {topic:?} {quoted}");
+                }
+            }
         }
     }
 
