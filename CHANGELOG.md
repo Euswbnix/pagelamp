@@ -3,9 +3,9 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
-## [Unreleased]
+## [0.3.0-alpha.3] — 2026-12-21
 
-On the branch for v0.3.0-alpha.3; in no release yet.
+The third pre-release of v0.3.
 
 ### Added
 - **Course dates from the syllabus.** On a course's *Timeline* tab, *Proposed dates* shows the first
