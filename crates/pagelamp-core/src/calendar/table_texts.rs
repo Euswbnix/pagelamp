@@ -622,6 +622,24 @@ fn a_cell_that_names_a_class_gives_it_no_day() {
     }
 }
 
+/// "Reading week" and "Essay" are two cells: the week off is one of the days to choose from, as
+/// between bars.
+#[test]
+fn work_beside_a_week_off_does_not_hide_it() {
+    let row = |number: usize, day: &str, topic: &str| match number {
+        10 => "\tNov 9 to 13\tReading week\tEssay\tOnline".to_string(),
+        _ => format!("{number}\t{day}\t{topic}\tNone\tDH 2060"),
+    };
+    let rows = schedule(row).replace(
+        "\tOct 27\tReading week \u{2013} no class",
+        "\tOct 26 to 30\tFall break \u{2013} no class\tNone",
+    );
+    let text = format!("Week\tDate\tTopic\tAssignment\tRoom\n{rows}");
+    let found = read(&text);
+    assert!(found.contains("BreakSpan?"), "{found}");
+    assert_eq!(read(&text.replace('\t', " | ")), found);
+}
+
 /// A few numbered rows without a day, above the schedule, are no first half of a year.
 #[test]
 fn work_above_the_schedule_starts_no_second_half() {
