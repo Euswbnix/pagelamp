@@ -596,7 +596,7 @@ impl OwnName {
     }
 
     /// (Only its own code is put together: "Contract Law 2026" ends in a year.)
-    fn title_words(&self, title: &str) -> Vec<String> {
+    pub(super) fn title_words(&self, title: &str) -> Vec<String> {
         title_words(title, |word| self.is_code(word))
     }
 
@@ -1186,29 +1186,36 @@ fn term_of(word: &str, joined: bool, year: i32, start: NaiveDate) -> Option<Titl
     Some(TitleYear::new(year, from, to))
 }
 
-/// Whether a four-digit number (or "25-26", `short`) after this word is a year beyond doubt:
-/// after an outline's name, a month, another number, the course's own name. "MATH 2025" may be
-/// another course, "Room 2025" a room.
-fn goes_before_a_year(word: &str, title: &str, own: &OwnName, short: bool) -> bool {
+/// Whether a number beside this word is a year of the outline: beside an outline's name, a month,
+/// another number, the course's own name. "MATH 2025" may be another course, "Room 2025" a room,
+/// and "Olympics 2024" is what the outline is about.
+fn stands_beside_a_year(word: &str, title: &str, own: &OwnName, joined: bool) -> bool {
     static MONTH_OR_VERSION: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
             r"^(?:jan(?:uary|uar|vier)?|feb(?:ruary|ruar)?|f[ée]v(?:rier)?|mar(?:ch|s)?|m[äa]rz|apr(?:il)?|avr(?:il)?|ma[iy]",
             r"|june?|juni|juin|jul[iy]?|juil(?:let)?|aug(?:ust)?|ao[uû]t|sept?(?:ember|embre)?|o[ck]t(?:ober|obre)?",
-            r"|nov(?:ember|embre)?|d[ée][cz](?:ember|embre)?|for|pour|für|final|rev|old|new|copy|plan|cours|dates|year|ay)$",
+            r"|nov(?:ember|embre)?|d[ée][cz](?:ember|embre)?|for|pour|für|final|rev|old|new|copy|plan|cours|dates|year|ay",
+            r"|version|archived?|previous|semestre|trimestre|ann[ée]e|jahr|studienjahr|[学學]?年.*)$",
         ))
     });
-    let names_outline = [&*TITLE_OUTLINE, &*TITLE_SCHEDULE, &*TITLE_INFO];
-    if word.contains(|c: char| c.is_ascii_digit())
-        || own.words.last().is_some_and(|last| last == word)
-        || [&*PLAIN_WORD, &*MONTH_OR_VERSION]
-            .iter()
-            .any(|known| known.is_match(word))
-        || names_outline.iter().any(|name| name.is_match(word))
+    let known = [
+        &*PLAIN_WORD,
+        &*MONTH_OR_VERSION,
+        &*TITLE_OUTLINE,
+        &*TITLE_SCHEDULE,
+        &*TITLE_INFO,
+    ];
+    if word.contains(|c: char| c.is_ascii_digit()) || known.iter().any(|known| known.is_match(word))
     {
         return true;
     }
-    // (A code has few letters, or capitals.)
-    !short && word.chars().count() > 5 && !title.contains(&word.to_uppercase())
+    // Of the course's own name, not its small words ("Olympics in 2024"), nor what may be a code
+    // there ("MATH 2025" in "Math for Life").
+    let letters = word.chars().count();
+    let capitals = word.to_uppercase();
+    let is_code = letters <= 6 && (joined || capitals != word && title.contains(&capitals));
+    let is_last = own.words.last().is_some_and(|last| last == word);
+    !is_code && (is_last || letters > 3 && own.words.iter().any(|own| own == word))
 }
 
 /// The last term or year that a title names. An outline of an earlier year is left out by it, so
@@ -1281,6 +1288,7 @@ fn latest_year(title: &str, own: &OwnName, start: NaiveDate) -> Option<TitleYear
             number_of(&digits) == (year + 1) % rest
         };
         let is_school_year = words.next_if(follows).is_some();
+        let after = words.peek().copied().unwrap_or_default();
         let joined = !letters.is_empty();
         let word_before = if joined { letters } else { before };
         let term = match joined {
@@ -1309,13 +1317,14 @@ fn latest_year(title: &str, own: &OwnName, start: NaiveDate) -> Option<TitleYear
             let is_code = word_before.chars().count() == 2 || !is_term && !is_school_year;
             own_number == number && (letters == word_before || is_code)
         });
+        let is_beside = |word: &str, joined: bool| {
+            word.is_empty() || stands_beside_a_year(word, title, own, joined)
+        };
         let is_sure = found.get(3).is_none()
             && !numbered
             && !NUMBERED.is_match(word_before)
             && !is_own
-            && (is_term
-                || word_before.is_empty()
-                || goes_before_a_year(word_before, title, own, is_short || joined));
+            && (is_term || is_beside(word_before, joined) && is_beside(after, false));
         let is_past = |named: &TitleYear| named.counts_as < start.year() || named.begins_by < start;
         let first = if is_short { 2020 } else { 2000 };
         let is_year = (first..=start.year() + 1).contains(&year);
@@ -3646,6 +3655,11 @@ pub(super) mod tests {
             "25-26 Outline.pdf",
             "Outline 2025-26v2.pdf",
             "Outline draft 2025.pdf",
+            "Course outline (2025 version).pdf",
+            "Syllabus World Politics 2025.pdf",
+            "2025 World Politics syllabus.pdf",
+            "2025_Syllabus.pdf",
+            "教学大纲2025年.pdf",
             "DEMO101 25-26 Syllabus.pdf",
             "Syllabus 2023, revised 2024",
             "教学大纲2025.pdf",
@@ -3654,6 +3668,7 @@ pub(super) mod tests {
             "Syllabus_F2025.pdf",
             "Syllabus2025.pdf",
             "SYLLABUS 2025.PDF",
+            "SYLLABUS WORLD POLITICS 2025.PDF",
             "DEMO101_2025_Outline.pdf",
             "Syllabus Sept 2025.pdf",
             "Syllabus 2025, Section 2.pdf",
@@ -3691,6 +3706,16 @@ pub(super) mod tests {
             "Course outline, weeks 10-11",
             // The course's own name.
             "World Politics since 2001 - Syllabus.pdf",
+            // What it is about, or somebody's name.
+            "Olympics 2024 outline.pdf",
+            "2024 Olympics outline.pdf",
+            "Syllabus 2024 Olympics.pdf",
+            "Budget 2025 Syllabus.pdf",
+            "Budget 2024-25 Syllabus.pdf",
+            "Census 2021 course outline.pdf",
+            "Syllabus Python 2024.pdf",
+            "Syllabus, WORLD 2025.pdf",
+            "Syllabus world2025.pdf",
         ] {
             assert_ne!(in_fall(title), "old", "{title}");
         }
@@ -3802,6 +3827,10 @@ pub(super) mod tests {
             let found = says_year(code, "Demo", title, "2026-09-08");
             assert_eq!(found, "old", "{code}: {title}");
         }
+        // A small word of the course's name says nothing.
+        let title = "Olympics in 2024 outline.pdf";
+        let found = says_year("DEMO101", "Film in Canada", title, "2026-09-08");
+        assert_ne!(found, "old");
         // The year that a course's name or code has itself.
         for (code, name, title) in [
             ("DEMO101", "Elections 2025", "Elections 2025 Syllabus.pdf"),
@@ -3813,6 +3842,9 @@ pub(super) mod tests {
         for (name, title) in [
             ("Elections 2025", "Syllabus Fall 2025.pdf"),
             ("Intro to Film", "Intro to Film 2025.pdf"),
+            ("Film in Canada", "Film 2025 Syllabus.pdf"),
+            ("Contract Law", "Contract Law 2025.pdf"),
+            ("景观设计", "景观设计2025.pdf"),
         ] {
             assert_eq!(
                 says_year("DEMO101", name, title, "2026-09-08"),

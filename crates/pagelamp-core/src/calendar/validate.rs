@@ -784,10 +784,17 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
     });
     static OF_SOMETHING_ELSE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)(?-u:\b)(?:taught|offered|approved|revised|updated|adapted|curriculum|requirements|template|text|textbook|book|edition|printing|press|exams?|award)(?-u:\b)|版|修[订訂]|制定|方案",
+            concat!(
+                r"(?i)(?-u:\b)(?:taught|offered|approved|revised|updated|adapted|curriculum|requirements|templates?|text|textbook|book|edition|printing|press|exams?|award",
+                r"|mod[èe]les?|gabarit|plantilla|muster\w*|ausgabe|edici[óo]n)(?-u:\b)",
+                // (Also "Kursvorlage"; "é" is no letter for that border.)
+                r"|(?:vorlage|édition)(?-u:\b)|版|修[订訂]|制定|方案|模板",
+            ),
         )
         .expect("valid regex")
     });
+    // ("Syllabus_textbook_2024.pdf": a border is there only between words.)
+    let title_words = ctx.own_name.title_words(&source.title).join(" ");
     static OFFERED_AGAIN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?i)\b(?:offered|given|taught|held|available|runs?|running)\b[\w\s]{0,20}\b(?:again|next)\b|\b(?:again|next)\s(?:\w+\s){0,2}(?:offered|given|taught|held|available|offering|runs?)\b|wieder\s+angeboten|(?:à|de)\s+nouveau\s+(?:offert|donné)|(?:offert|donné)\s+(?:à|de)\s+nouveau|(?:再次|下次|下一次)[开開]",
@@ -823,7 +830,7 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
         // of the fall before.)
         (Some(own), Some((year, _, _, true))) if !year.is_of(own) => None,
         (Some(own), _) => Some(own).filter(|own| *own < frame.start),
-        (None, Some((year, _, true, _))) if !OF_SOMETHING_ELSE.is_match(&source.title) => {
+        (None, Some((year, _, true, _))) if !OF_SOMETHING_ELSE.is_match(&title_words) => {
             Some(year.from)
         }
         (None, _) => None,
