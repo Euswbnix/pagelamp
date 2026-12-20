@@ -1,0 +1,188 @@
+# The dates are always the Monday of the week, the outline says so. Week 1 is the week of September 7, but the first class is
+# Wednesday, September 9 (September 7 has no class).
+# The reading weeks have only their Monday in the table; the text says they go from Monday to Friday, without the dates.
+# The gap from December 2 to January 11 is the gap between the two halves, not a [[break]].
+# Weeks 8 (fall) and 6 (winter) are listed here as breaks, not as [[week]]. The second [[week]] 1 and those after it are the winter's.
+about = "A full-year course in tabs; the week numbers start again at 1 in January, reading weeks have numbers"
+tags = ["week_table", "tabs", "full_year", "holiday", "reading_week_numbered", "weeks_restart"]
+folder = "DEM260Y5 Reading Old Weather"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+week_header = "Week\tMonday\tSubject\tSource book"
+stated_term = { text = "Fall 2026 and Winter 2027", quote = "Fall 2026 and Winter 2027 (full-year course, 1.0 credit)" }
+exam_period = { start = "2027-04-12", end = "2027-04-28", quote = "the April exam period, April 12 to April 28" }
+
+[[segment]]
+first_class = { date = "2026-09-09", quote = "Our first class is on Wednesday, September 9" }
+last_class = { date = "2026-12-02", quote = "The last one of the fall is on Wednesday, December 2" }
+first_week = 1
+
+[[segment]]
+first_class = { date = "2027-01-11", quote = "We\ncome back on Monday, January 11" }
+last_class = { date = "2027-04-07", quote = "finish on Wednesday, April 7" }
+first_week = 1
+
+[[break]]
+label = "Thanksgiving"
+start = "2026-10-12"
+end = "2026-10-12"
+quote = "6\tOct 12\tSaints' days and frost (Wednesday only, Monday is Thanksgiving)"
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = true
+quote = "8\tOct 26\tReading week, no classes"
+
+[[break]]
+label = "Reading week"
+start = "2027-02-15"
+end = "2027-02-19"
+numbered = true
+quote = "6\tFeb 15\tReading week, no classes"
+
+[[week]]
+week = 1
+date = "2026-09-07"
+topic = "Why old weather?"
+quote = "1\tSept 7\tWhy old weather?"
+
+[[week]]
+week = 2
+date = "2026-09-14"
+topic = "Ship's logs"
+quote = "2\tSept 14\tShip's logs"
+
+[[week]]
+week = 3
+date = "2026-09-21"
+topic = "Farm diaries"
+quote = "3\tSept 21\tFarm diaries"
+
+[[week]]
+week = 4
+date = "2026-09-28"
+topic = "Old handwriting, workshop"
+quote = "4\tSept 28\tOld handwriting, workshop"
+
+[[week]]
+week = 5
+date = "2026-10-05"
+topic = "Harvest dates"
+quote = "5\tOct 5\tHarvest dates"
+
+[[week]]
+week = 6
+date = "2026-10-12"
+topic = "Saints' days and frost"
+quote = "6\tOct 12\tSaints' days and frost"
+
+[[week]]
+week = 7
+date = "2026-10-19"
+topic = "Ice on rivers"
+quote = "7\tOct 19\tIce on rivers"
+
+[[week]]
+week = 9
+date = "2026-11-02"
+topic = "Letters home"
+quote = "9\tNov 2\tLetters home"
+
+[[week]]
+week = 10
+date = "2026-11-09"
+topic = "Paintings of winter"
+quote = "10\tNov 9\tPaintings of winter"
+
+[[week]]
+week = 11
+date = "2026-11-16"
+topic = "The year without a summer, 1816"
+quote = "11\tNov 16\tThe year without a summer, 1816"
+
+[[week]]
+week = 12
+date = "2026-11-23"
+topic = "Newspapers"
+quote = "12\tNov 23\tNewspapers"
+
+[[week]]
+week = 13
+date = "2026-11-30"
+topic = "Review Monday, fall test Wednesday"
+quote = "13\tNov 30\tReview Monday, fall test Wednesday"
+
+[[week]]
+week = 1
+date = "2027-01-11"
+topic = "From words to numbers"
+quote = "1\tJan 11\tFrom words to numbers"
+
+[[week]]
+week = 2
+date = "2027-01-18"
+topic = "Scales for wind and rain"
+quote = "2\tJan 18\tScales for wind and rain"
+
+[[week]]
+week = 3
+date = "2027-01-25"
+topic = "The first thermometers"
+quote = "3\tJan 25\tThe first thermometers"
+
+[[week]]
+week = 4
+date = "2027-02-01"
+topic = "Mistakes, honest and other"
+quote = "4\tFeb 1\tMistakes, honest and other"
+
+[[week]]
+week = 5
+date = "2027-02-08"
+topic = "Tree rings"
+quote = "5\tFeb 8\tTree rings"
+
+[[week]]
+week = 7
+date = "2027-02-22"
+topic = "Putting sources together"
+quote = "7\tFeb 22\tPutting sources together"
+
+[[week]]
+week = 8
+date = "2027-03-01"
+topic = "Gaps"
+quote = "8\tMar 1\tGaps"
+
+[[week]]
+week = 9
+date = "2027-03-08"
+topic = "Volcanoes"
+quote = "9\tMar 8\tVolcanoes"
+
+[[week]]
+week = 10
+date = "2027-03-15"
+topic = "Storms that sank fleets"
+quote = "10\tMar 15\tStorms that sank fleets"
+
+[[week]]
+week = 11
+date = "2027-03-22"
+topic = "Preparing the talks"
+quote = "11\tMar 22\tPreparing the talks"
+
+[[week]]
+week = 12
+date = "2027-03-29"
+topic = "Project talks, first half"
+quote = "12\tMar 29\tProject talks, first half"
+
+[[week]]
+week = 13
+date = "2027-04-05"
+topic = "Project talks, second half"
+quote = "13\tApr 5\tProject talks, second half"

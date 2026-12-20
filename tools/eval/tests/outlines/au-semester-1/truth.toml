@@ -1,0 +1,100 @@
+about = "Australian: Semester 1 from late February, day/month in figures, a mid-semester break without a number"
+tags = ["week_table", "australian", "numeric_dates", "last_year_mentioned"]
+folder = "DEM341 Water and Settlement"
+expected = "proposal"
+
+# Must not be proposed, or is easily taken wrong: 1/3 is 1 March, not 3 January. The census date and the enrolment dates are no class dates. The last offering (2025) had another break. The day of the exam isn't known.
+not_stated = ["final_exam"]
+week_header = "Week Monday Lecture topic Tutorial"
+stated_term = { text = "Semester 1, 2027", quote = "Unit Outline, Semester 1, 2027" }
+exam_period = { start = "2027-06-07", end = "2027-06-25", quote = "Formal examination period: 7/6 to 25/6" }
+
+[[segment]]
+first_class = { date = "2027-02-24", quote = "The first lecture is on Wednesday 24/2" }
+last_class = { date = "2027-05-26", quote = "the last on Wednesday 26/5" }
+first_week = 1
+
+[[break]]
+label = "Mid-semester break"
+start = "2027-03-29"
+end = "2027-04-02"
+numbered = false
+quote = "Mid-semester break, 29/3 to 2/4: no lectures or tutorials"
+
+[[week]]
+week = 1
+date = "2027-02-22"
+topic = "Reading a river"
+quote = "1 22/2 Reading a river"
+
+[[week]]
+week = 2
+date = "2027-03-01"
+topic = "Wells and who owns them"
+quote = "2 1/3 Wells and who owns them"
+
+[[week]]
+week = 3
+date = "2027-03-08"
+topic = "Songlines and waterholes"
+quote = "3 8/3 Songlines and waterholes"
+
+[[week]]
+week = 4
+date = "2027-03-15"
+topic = "The town pump"
+quote = "4 15/3 The town pump"
+
+[[week]]
+week = 5
+date = "2027-03-22"
+topic = "Sewers and respectability"
+quote = "5 22/3 Sewers and respectability"
+
+[[week]]
+week = 6
+date = "2027-04-05"
+topic = "Dams and drowned valleys"
+quote = "6 5/4 Dams and drowned valleys"
+
+[[week]]
+week = 7
+date = "2027-04-12"
+topic = "Irrigation dreams"
+quote = "7 12/4 Irrigation dreams"
+
+[[week]]
+week = 8
+date = "2027-04-19"
+topic = "Flood"
+quote = "8 19/4 Flood"
+
+[[week]]
+week = 9
+date = "2027-04-26"
+topic = "Drought"
+quote = "9 26/4 Drought"
+
+[[week]]
+week = 10
+date = "2027-05-03"
+topic = "Bottled water"
+quote = "10 3/5 Bottled water"
+
+[[week]]
+week = 11
+date = "2027-05-10"
+topic = "Desalination and its critics"
+quote = "11 10/5 Desalination and its critics"
+
+[[week]]
+week = 12
+date = "2027-05-17"
+topic = "Rivers as legal persons"
+quote = "12 17/5 Rivers as legal persons"
+
+[[week]]
+week = 13
+date = "2027-05-24"
+topic = "Review and exam advice"
+quote = "13 24/5 Review and exam advice"

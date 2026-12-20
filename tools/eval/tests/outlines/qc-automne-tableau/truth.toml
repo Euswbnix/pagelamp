@@ -1,0 +1,106 @@
+about = "French (Quebec): a table of weeks with class dates, a reading week without a number inside it"
+tags = ["week_table", "french", "quebec", "no_year"]
+folder = "DEM331 Sociologie du bruit"
+expected = "proposal"
+
+# Must not be proposed, or is easily taken wrong: The final exam's date isn't known yet. Administrative dates (15 septembre, 16 novembre) and the mid-term in week 7 are no breaks.
+not_stated = ["final_exam"]
+week_header = "Sem. Date Thème À lire / à remettre"
+stated_term = { text = "Automne 2026", quote = "Plan de cours — Automne 2026" }
+exam_period = { start = "2026-12-14", end = "2026-12-22", quote = "la période d'examens, du 14 au 22 décembre" }
+
+[[segment]]
+first_class = { date = "2026-09-02", quote = "La première séance a lieu le mercredi 2 septembre" }
+last_class = { date = "2026-12-09", quote = "14 9 déc. Synthèse et révision Dernière séance" }
+first_week = 1
+
+[[break]]
+label = "Semaine de lecture"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "– 28 oct. Semaine de lecture, du 26 au 30 octobre : pas de cours"
+
+[[week]]
+week = 1
+date = "2026-09-02"
+topic = "Qu'est-ce qu'un bruit ?"
+quote = "1 2 sept. Qu'est-ce qu'un bruit ?"
+
+[[week]]
+week = 2
+date = "2026-09-09"
+topic = "L'oreille et le classement social"
+quote = "2 9 sept. L'oreille et le classement social"
+
+[[week]]
+week = 3
+date = "2026-09-16"
+topic = "L'usine et le silence des patrons"
+quote = "3 16 sept. L'usine et le silence des patrons"
+
+[[week]]
+week = 4
+date = "2026-09-23"
+topic = "Mesurer : le décibel et ses limites"
+quote = "4 23 sept. Mesurer : le décibel et ses limites"
+
+[[week]]
+week = 5
+date = "2026-09-30"
+topic = "Voisins et cloisons"
+quote = "5 30 sept. Voisins et cloisons"
+
+[[week]]
+week = 6
+date = "2026-10-07"
+topic = "Le règlement municipal"
+quote = "6 7 oct. Le règlement municipal"
+
+[[week]]
+week = 7
+date = "2026-10-14"
+topic = "Examen de mi-session"
+quote = "7 14 oct. Examen de mi-session"
+
+[[week]]
+week = 8
+date = "2026-10-21"
+topic = "La fête et la police"
+quote = "8 21 oct. La fête et la police"
+
+[[week]]
+week = 9
+date = "2026-11-04"
+topic = "Le bruit des autres : migrations et stigmates"
+quote = "9 4 nov. Le bruit des autres : migrations et stigmates"
+
+[[week]]
+week = 10
+date = "2026-11-11"
+topic = "Avions, routes et mobilisations"
+quote = "10 11 nov. Avions, routes et mobilisations"
+
+[[week]]
+week = 11
+date = "2026-11-18"
+topic = "Le casque et la bulle"
+quote = "11 18 nov. Le casque et la bulle"
+
+[[week]]
+week = 12
+date = "2026-11-25"
+topic = "Le silence comme produit de luxe"
+quote = "12 25 nov. Le silence comme produit de luxe"
+
+[[week]]
+week = 13
+date = "2026-12-02"
+topic = "Présentations des enquêtes"
+quote = "13 2 déc. Présentations des enquêtes"
+
+[[week]]
+week = 14
+date = "2026-12-09"
+topic = "Synthèse et révision"
+quote = "14 9 déc. Synthèse et révision"
