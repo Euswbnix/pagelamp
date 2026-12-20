@@ -23,7 +23,7 @@ use super::extraction::{CalendarExtraction, ClaimKind, StatedTerm};
 use super::proof::NotShown;
 use super::scan::{plain_statements, scan, without_earlier_years};
 use super::schedule::{OffWhenRead, Schedule};
-use super::text::rebuild_parts;
+use super::text::calendar_parts;
 use super::validate::{
     SourceMaterial, ValidDate, ValidWeek, Validated, ValidationContext, validate,
 };
@@ -98,7 +98,7 @@ pub fn reading_inputs(
                 title: material.title.clone(),
                 url: material.url.clone(),
                 published_at: material.published_at,
-                parts: rebuild_parts(&chunks),
+                parts: calendar_parts(&chunks),
             },
         );
     }
@@ -235,6 +235,7 @@ impl ReadingInputs {
         sources: &HashMap<String, SourceMaterial>,
         current: Option<&CourseCalendar>,
     ) -> Result<Assembled, BadOutput> {
+        let extraction = &extraction.without_addresses();
         let validated = validate(extraction, sources, &self.validation);
         if validated.bad_output {
             return Err(BadOutput);
@@ -372,7 +373,7 @@ impl ReadingInputs {
                             title: material.title.clone(),
                             url: material.url.clone(),
                             published_at: material.published_at,
-                            parts: rebuild_parts(&store.get_chunks(id, 0, None)?),
+                            parts: calendar_parts(&store.get_chunks(id, 0, None)?),
                         };
                         extra.insert(id.clone(), source.clone());
                         source
@@ -543,6 +544,7 @@ pub(super) mod tests {
             quote: quote.into(),
             header_quote: None,
             source: "outline".into(),
+            carried: false,
         }
     }
 

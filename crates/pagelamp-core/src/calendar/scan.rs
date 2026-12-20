@@ -13,11 +13,12 @@
 //!   sentence (or the part of it around the keyword and the date, up to 300 characters).
 //! - Schedule rows give week/date pairs: a line starting with a week token ("Week 3 (Sept
 //!   21)"), as a heading or a list item too, or with a date and then the token; or a bare number
-//!   in the Week column of a table, whose cells may stand between bars. Tables from HTML pages
-//!   have one cell per line ("Week", "Topic", "Date", "1", "Demo basics", "Sept 8"); their cells
-//!   are joined back into rows by the header's column count and the next week number, since a row
-//!   may have fewer cells (quote matching treats line breaks as spaces). Week 0 is accepted; a
-//!   break's row needs no number, and may have the break's name in its place.
+//!   in the Week column of a table, whose cells may stand between bars or tabs. A table may have
+//!   one cell per line ("Week", "Topic", "Date", "1", "Demo basics", "Sept 8"), as those of web
+//!   pages did before alpha.3; its cells are joined back into rows by the header's column count
+//!   and the next week number, since a row may have fewer cells (quote matching treats line breaks
+//!   as spaces). Week 0 is accepted; a break's row needs no number, and may have the break's name
+//!   in its place.
 //! - The stated term: the first "Fall 2026"-style phrase.
 //! - Left out: the school's dates where the course states its own, the dates of one part of the
 //!   course, and an earlier year's outline beside this year's.
@@ -343,6 +344,8 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
             let mut header: Option<String> = None;
             // Within a list of weeks, each with its date: a break's item has no number.
             let mut listed = false;
+            // The number of the last row below `header`.
+            let mut above: Option<u32> = None;
             let starts = block_starts(&lines);
             let [tabs, bars] = ['\t', '|'].map(|border| goes_on_with(&lines, border));
             // The last block with a label, and whether its dates come first.
@@ -379,15 +382,15 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                     || heads_rows(&lines, index, order)
                     || heads_table(&lines, index)
                 {
-                    header = Some(row.to_string());
+                    (header, above) = (Some(row.to_string()), None);
                 } else if is_week_row(line, listed, order) {
-                    rows.push(row, None);
+                    above = rows.push(row, None).or(above);
                     listed = true;
                 } else if header
                     .as_deref()
                     .is_some_and(|header| row_number(row, header).is_some())
                 {
-                    rows.push(row, header.as_deref());
+                    above = rows.push(row, header.as_deref()).or(above);
                 } else if (header.is_some() || listed && opens_with_date()) && names_break() {
                     rows.push_break(row, header.as_deref());
                 } else {
@@ -423,6 +426,11 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                                 || ROW_WEEK_TOKEN.is_match(line))
                     };
                     let count = wording::wrapped(&lines[index..], starts_row);
+                    if let Some((header, week)) = header.as_deref().zip(above) {
+                        for line in &lines[index..index + count] {
+                            rows.push_second(wording::row_below(line), week, header);
+                        }
+                    }
                     let text: Vec<&str> = lines[index..index + count]
                         .iter()
                         .map(|l| l.trim())
@@ -1014,31 +1022,31 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
-    /// One schedule row (and any keyword claims on it); a table's cells may be one a line.
-    fn push(&mut self, cells: &str, header: Option<&str>) {
+    /// One schedule row (and any keyword claims on it); a table's cells may be one a line. The
+    /// number of its week, if it is a row of one.
+    fn push(&mut self, cells: &str, header: Option<&str>) -> Option<u32> {
         let row = cells.trim().replace('\n', " ");
         let headings = header.and_then(wording::headings);
         if headings.as_deref().is_some_and(wording::lists_work) {
             self.claims
                 .extend(line_claims(&row, self.order, self.source));
-            return;
+            return None;
         }
         let own = header.and_then(|header| row_number(cells, header));
         // "3 | Sept 22 | Quiz 1 (week 1)": a week named later in the row isn't its own.
         let opening = wording::row_number(&row, None);
         let token = opening.or_else(|| week_number(&row).filter(|_| own.is_none()));
         let Some(week) = token.or(own) else {
-            return self.push_break(cells, header);
+            self.push_break(cells, header);
+            return None;
         };
         let mut claims = line_claims(&row, self.order, self.source);
-        let exam =
-            |c: &ExtractedClaim| matches!(c.kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam);
         let own = wording::week_dates(cells, headings.as_deref(), self.order);
         let names_break = wording::names_break(cells) == Some(true)
             && !wording::calls_off_a_part(cells, headings.as_deref(), self.order);
         let kind = if names_break || wording::names_week_off(cells, self.order) {
             WeekKind::Break
-        } else if claims.iter().any(exam) {
+        } else if claims.iter().any(is_exam) {
             WeekKind::Exam
         } else {
             WeekKind::Teaching
@@ -1052,8 +1060,31 @@ impl Rows<'_> {
         claims.retain(|claim| {
             kind == WeekKind::Break || claim.kind != ClaimKind::Break || !own.contains(&claim.date)
         });
-        if week <= MAX_ROW_WEEK && self.add(cells, week, kind, header.filter(|_| token.is_none())) {
+        let header = header.filter(|_| token.is_none());
+        let is_added = week <= MAX_ROW_WEEK && self.add(cells, week, kind, header);
+        if is_added {
             self.claims.extend(claims);
+        }
+        is_added.then_some(week)
+    }
+
+    /// A dated row below one of `week` that has no number: the week's second class, perhaps
+    /// (`validate` looks whether it is in that week).
+    fn push_second(&mut self, cells: &str, week: u32, header: &str) {
+        let headings = wording::headings(header);
+        if !wording::is_dated_without_number(cells, headings.as_deref(), self.order) {
+            return;
+        }
+        let row = cells.trim().replace('\n', " ");
+        let claims = line_claims(&row, self.order, self.source);
+        let kind = match claims.iter().any(is_exam) {
+            true => WeekKind::Exam,
+            false => WeekKind::Teaching,
+        };
+        if self.add(cells, week, kind, Some(header))
+            && let Some(row) = self.weeks.last_mut()
+        {
+            row.carried = true;
         }
     }
 
@@ -1081,9 +1112,14 @@ impl Rows<'_> {
             quote,
             header_quote: header.map(|header| header.replace('\n', " ")),
             source: self.source.to_string(),
+            carried: false,
         });
         true
     }
+}
+
+fn is_exam(claim: &ExtractedClaim) -> bool {
+    matches!(claim.kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam)
 }
 
 /// A row as it is quoted: whole, or as many of its first words as a quote may have.
@@ -1532,6 +1568,43 @@ mod tests {
         }
     }
 
+    /// A dated row without a number has the one above it, in its own table.
+    #[test]
+    fn a_second_row_has_the_number_above_it() {
+        for border in ["\t", " | "] {
+            let text = [
+                ["Week", "Date", "Topic"],
+                ["", "Sep 3", "Orientation"],
+                ["1", "Sep 8", "Clay"],
+                ["", "Sep 10", "Kilns"],
+                ["2", "Sep 15", "Glaze"],
+                ["", "Sep 17", "No class"],
+                ["", "Dec 14", "Final exam"],
+                ["Week", "Date", "Guest"],
+                ["", "Sep 17", "A. Demo"],
+                ["1", "Sep 8", "B. Demo"],
+                ["", "Sep 10", "C. Demo"],
+                // (Below an empty line the table is over.)
+                ["\n", "Sep 24", "D. Demo"],
+            ]
+            .map(|row| row.join(border) + "\n")
+            .concat();
+            let locator = None;
+            let found = scan_text(&[TextPart { locator, text }]);
+            let rows: Vec<_> = found.weeks.iter().filter(|row| row.carried).collect();
+            let rows: Vec<_> = rows
+                .iter()
+                .map(|row| (row.week, row.starts_on.as_deref().unwrap_or("-"), row.kind))
+                .collect();
+            let expected = [
+                (1, "09-10", WeekKind::Teaching),
+                (2, "12-14", WeekKind::Exam),
+                (1, "09-10", WeekKind::Teaching),
+            ];
+            assert_eq!(rows, expected, "{border:?}");
+        }
+    }
+
     #[test]
     fn only_days_off_come_in_lists() {
         for (line, expected) in [
@@ -1727,8 +1800,8 @@ mod tests {
         }
     }
 
-    /// The cells of a web page's table come out one a line, those of a Word table with a blank
-    /// line between them.
+    /// In texts stored before alpha.3, the cells of a web page's table are one a line, those of a
+    /// Word table have a blank line between them.
     #[test]
     fn a_label_under_its_date_isnt_the_next_dates() {
         let rows = [
@@ -1740,10 +1813,10 @@ mod tests {
         ];
         let cells = |row: &[&str; 3]| format!("<tr><td>{}</td></tr>", row.join("</td><td>"));
         let table: String = rows.iter().map(cells).collect();
-        let page = pagelamp_extract::extract_html(&format!("<table>{table}</table>"));
+        let [page, lines] = web_page(&format!("<table>{table}</table>"));
         let in_word = rows.concat().join("\n\n");
         for text in [
-            page[0].text.as_str(),
+            lines[0].text.as_str(),
             &in_word,
             &rows[1..].concat().join("\n"),
         ] {
@@ -1752,6 +1825,9 @@ mod tests {
         // Lists and tables that start with the event.
         let first = claim(ClaimKind::FirstClass, "09-09");
         let last = claim(ClaimKind::LastClass, "12-02");
+        // In the row of a line, each label is beside its date.
+        let off = claim(ClaimKind::Break, "10-14");
+        assert_eq!(claims_in(&page[0].text), [off, last.clone()]);
         for text in [
             "First class\nSeptember 9\nLast class\nDecember 2",
             "Event\nDate\nPlace\nFirst class\nSeptember 9\nHall 3\nLast class\nDecember 2\n-",
@@ -2340,53 +2416,71 @@ mod tests {
         assert_eq!(a.resulting_phase, CoursePhase::Break);
     }
 
-    /// CAL-37 (the scan part): an HTML schedule table, one cell per line.
+    /// The text of a web page: as it is extracted, and as it was before a table's row was a line
+    /// (a line for each cell with text). That one is stored until the page is read again.
+    fn web_page(html: &str) -> [Vec<TextPart>; 2] {
+        let segments = pagelamp_extract::extract_html(html).into_iter();
+        let page: Vec<TextPart> = segments
+            .map(|segment| TextPart {
+                locator: segment.locator,
+                text: segment.text,
+            })
+            .collect();
+        let cells = |line: &str| {
+            let cells: Vec<&str> = line.split('\t').filter(|cell| !cell.is_empty()).collect();
+            cells.join("\n")
+        };
+        let mut earlier = page.clone();
+        for part in &mut earlier {
+            part.text = part.text.lines().map(cells).collect::<Vec<_>>().join("\n");
+        }
+        assert_ne!(page, earlier);
+        [page, earlier]
+    }
+
+    /// CAL-37 (the scan part): an HTML schedule table.
     #[test]
     fn an_html_schedule_table_gives_week_rows() {
-        let segments = pagelamp_extract::extract_html(
+        let pages = web_page(
             "<h2>Schedule</h2><table><tr><th>Week</th><th>Topic</th><th>Date</th></tr>\
              <tr><td>0</td><td>Orientation</td><td>Sept 8</td></tr>\
              <tr><td>1</td><td>Demo basics</td><td>Sept 15</td></tr>\
              <tr><td>2</td><td>Sampling</td><td>Sept 22</td></tr>\
              <tr><td>3</td><td>Methods</td><td>Sept 29</td></tr></table>",
         );
-        let parts: Vec<TextPart> = segments
+        for (parts, heading) in pages
             .into_iter()
-            .map(|s| TextPart {
-                locator: s.locator,
-                text: s.text,
-            })
-            .collect();
-        let sources = HashMap::from([
-            material("schedule", parts),
-            text(
-                "outline",
-                "Classes begin: Tuesday, September 8. Last day of classes: Dec 8.",
-            ),
-        ]);
-        let extraction = scan(&sources);
-        let rows: Vec<(i64, Option<&str>)> = extraction
-            .weeks
-            .iter()
-            .map(|w| (w.week, w.starts_on.as_deref()))
-            .collect();
-        assert_eq!(
-            rows,
-            [
-                (0, Some("09-08")),
-                (1, Some("09-15")),
-                (2, Some("09-22")),
-                (3, Some("09-29"))
-            ]
-        );
-        assert_eq!(
-            extraction.weeks[0].header_quote.as_deref(),
-            Some("Week Topic Date")
-        );
-        let a = calendar_of(&sources, date(2026, 9, 28));
-        assert_eq!(a.calendar.weeks.len(), 4);
-        assert_eq!(a.calendar.segments[0].first_week_number, 0);
-        assert_eq!(a.resulting_week_today, Some(3));
+            .zip(["Week\tTopic\tDate", "Week Topic Date"])
+        {
+            let sources = HashMap::from([
+                material("schedule", parts),
+                text(
+                    "outline",
+                    "Classes begin: Tuesday, September 8. Last day of classes: Dec 8.",
+                ),
+            ]);
+            let extraction = scan(&sources);
+            let rows: Vec<(i64, Option<&str>)> = extraction
+                .weeks
+                .iter()
+                .map(|w| (w.week, w.starts_on.as_deref()))
+                .collect();
+            assert_eq!(
+                rows,
+                [
+                    (0, Some("09-08")),
+                    (1, Some("09-15")),
+                    (2, Some("09-22")),
+                    (3, Some("09-29"))
+                ]
+            );
+            let quoted = extraction.weeks[0].header_quote.as_deref();
+            assert_eq!(quoted, Some(heading));
+            let a = calendar_of(&sources, date(2026, 9, 28));
+            assert_eq!(a.calendar.weeks.len(), 4);
+            assert_eq!(a.calendar.segments[0].first_week_number, 0);
+            assert_eq!(a.resulting_week_today, Some(3));
+        }
     }
 
     /// The same when a row begins with the name of its break: its date is the break's, and the week
@@ -2401,25 +2495,23 @@ mod tests {
             let rows = [(6, 13), (7, 20)].map(|(number, day)| {
                 format!("<tr><td>{week}{number}</td><td>October {day}</td><td>Fish</td></tr>")
             });
-            let segments = pagelamp_extract::extract_html(&format!(
+            let pages = web_page(&format!(
                 "<p>Fall 2026. First class: September 8. Last class: December 8.</p>\
                  <table><tr><th>Week</th><th>Date</th><th>Topic</th></tr>{}\
                  <tr><td>Reading week</td><td>October 27</td>{rest}</tr>\
                  <tr><td>{week}8</td><td>November 3</td><td>Birds</td></tr></table>",
                 rows.concat()
             ));
-            let parts = segments.into_iter().map(|s| TextPart {
-                locator: s.locator,
-                text: s.text,
-            });
-            let sources = HashMap::from([material("outline", parts.collect())]);
-            let a = calendar_of(&sources, date(2026, 10, 20));
-            let breaks = a.calendar.breaks.iter();
-            let breaks: Vec<_> = breaks
-                .map(|b| (b.span.start, b.span.end, b.numbered))
-                .collect();
-            let week_off = (date(2026, 10, 26), date(2026, 10, 30), false);
-            assert_eq!(breaks, [week_off], "{week} {rest}");
+            for parts in pages {
+                let sources = HashMap::from([material("outline", parts)]);
+                let a = calendar_of(&sources, date(2026, 10, 20));
+                let breaks = a.calendar.breaks.iter();
+                let breaks: Vec<_> = breaks
+                    .map(|b| (b.span.start, b.span.end, b.numbered))
+                    .collect();
+                let week_off = (date(2026, 10, 26), date(2026, 10, 30), false);
+                assert_eq!(breaks, [week_off], "{week} {rest}");
+            }
         }
     }
 
@@ -2475,7 +2567,7 @@ mod tests {
         let row = |days: &str, week: u32, topic: &str| {
             format!("<tr><td>{days}</td><td>{week}</td><td>{topic}</td></tr>")
         };
-        let segments = pagelamp_extract::extract_html(&format!(
+        let pages = web_page(&format!(
             "<p>Fall 2026. First class: September 7. Last class: November 30.</p>\
              <table><tr><th>Date</th><th>Semaine</th><th>Sujet</th></tr>\
              {}{}<tr><td colspan=\"3\">26–30 oct. : Semaine de lecture (aucun cours)</td></tr>{}</table>",
@@ -2483,15 +2575,13 @@ mod tests {
             row("19 oct.", 7, "Moulins"),
             row("2 nov.", 8, "Puits"),
         ));
-        let parts = segments.into_iter().map(|s| TextPart {
-            locator: s.locator,
-            text: s.text,
-        });
-        let sources = HashMap::from([material("outline", parts.collect())]);
-        let a = calendar_of(&sources, date(2026, 10, 20));
-        let breaks: Vec<_> = a.calendar.breaks.iter().map(|b| b.span).collect();
-        let days: Vec<_> = breaks.iter().map(|span| (span.start, span.end)).collect();
-        assert_eq!(days, [(date(2026, 10, 26), date(2026, 10, 30))]);
+        for parts in pages {
+            let sources = HashMap::from([material("outline", parts)]);
+            let a = calendar_of(&sources, date(2026, 10, 20));
+            let breaks: Vec<_> = a.calendar.breaks.iter().map(|b| b.span).collect();
+            let days: Vec<_> = breaks.iter().map(|span| (span.start, span.end)).collect();
+            assert_eq!(days, [(date(2026, 10, 26), date(2026, 10, 30))]);
+        }
     }
 
     #[test]

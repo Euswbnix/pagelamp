@@ -59,20 +59,22 @@ On the branch for v0.3.0-alpha.3; in no release yet.
   university's dates where the course gives its own. The day of a registration, a resit or a
   revision class is no exam, and the end of a unit, a novel or the homework help isn't the last
   class. The first and last class come from the schedule alone: a list of deadlines, labs or quizzes
-  beside it with weeks and dates of its own no longer moves them, whatever it names. Where two lists
-  may be the schedule, work is due on a day of class after the last topic, or a class on two days a
-  week has a date for only one of them, it asks. It also asks when a list that it left out, or a row
-  or a sentence beside the schedule ("In week 13 (December 2) we look back at the course"), may have
-  the first or the last class, also where the last class is on another day of the week ("Final
-  session: Week 13 (Dec 3)"). A schedule with a table for each month or each part is read as one,
-  and so are two tables for the class's two days. "Cells; no seminar" is no day off. A week that
-  becomes "Cancelled, instructor away", "Cancelled: tutorial, lecture" or "Mammals cancelled" is
-  noticed, and one with "Cancelled: quiz 2" is left as it is. Where it can't be sure it proposes
-  nothing, or lists what to compare. "Dec 14, 2 pm: Final exam" gives the exam's day, not so "Dec 14:
-  Final exam, study session", and an exam weeks before the last class is listed.
-- A table in a Word file is stored with a line for each row, so the search, the notes and the AI
-  features see which words belong together. Files that PageLamp has already read stay as they are
-  until they change.
+  beside it with weeks and dates of its own no longer moves them, whatever it names. The week's
+  second class may have a row without a number; it asks where only the last week has one, or where
+  its words may be something else than a class ("Essay 2 due", or "TA session" every week). Where
+  two lists may be the schedule, work is due on a day of class after the last topic, or a class on
+  two days a week has a date for only one of them, it asks. It also asks when a list that it left
+  out, or a row or a sentence beside the schedule ("In week 13 (December 2) we look back at the
+  course"), may have the first or the last class, also where the last class is on another day of the
+  week ("Final session: Week 13 (Dec 3)"). A schedule with a table for each month or each part is
+  read as one, and so are two tables for the class's two days. "Cells; no seminar" is no day off. A
+  week that becomes "Cancelled, instructor away", "Cancelled: tutorial, lecture" or "Mammals
+  cancelled" is noticed, and one with "Cancelled: quiz 2" is left as it is. Where it can't be sure
+  it proposes nothing, or lists what to compare. "Dec 14, 2 pm: Final exam" gives the exam's day,
+  not so "Dec 14: Final exam, study session", and an exam weeks before the last class is listed.
+- A table in a Word file or on a course page is stored with a line for each row, so the search, the
+  notes and the AI features see which words belong together. What PageLamp has already read stays as
+  it is until it changes.
 - Announcements posted after the first class are read for a course's dates too, with or without AI.
   "The last class is on December 4", posted in the second week, was never read. An announcement that
   your dates or a waiting proposal quote now stays among those that are read, so newer ones no
