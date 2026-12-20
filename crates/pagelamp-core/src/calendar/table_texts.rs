@@ -21,6 +21,10 @@ const TOPICS: [&str; 12] = [
     "Museums",
     "Review",
 ];
+
+/// Writes a row of its week, its day and its topic.
+type Row = fn(&str, &str, &str) -> String;
+
 const TUESDAYS: [&str; 12] = [
     "Sept 8", "Sept 15", "Sept 22", "Sept 29", "Oct 6", "Oct 13", "Oct 20", "Nov 3", "Nov 10",
     "Nov 17", "Nov 24", "Dec 1",
@@ -133,7 +137,7 @@ fn a_schedule_in_a_word_table_is_read_whole() {
 /// What stands between the heading and the first week hides no table, wherever its columns are.
 #[test]
 fn rows_before_the_first_week_belong_to_the_table() {
-    let orders: [(&str, fn(&str, &str, &str) -> String); 3] = [
+    let orders: [(&str, Row); 3] = [
         ("Date\tWeek\tTopic", |week, day, topic| {
             format!("{day}\t{week}\t{topic}")
         }),
@@ -184,7 +188,7 @@ fn rows_before_the_first_week_belong_to_the_table() {
 /// stands for its week, wherever its name is.
 #[test]
 fn a_breaks_row_is_the_same_with_tabs_and_bars() {
-    let orders: [(&str, fn(&str, &str, &str) -> String); 3] = [
+    let orders: [(&str, Row); 3] = [
         ("Date\tWeek\tTopic", |week, day, topic| {
             format!("{day}\t{week}\t{topic}")
         }),
