@@ -1480,6 +1480,7 @@ fn checks_of(assembled: &Assembled) -> CalendarChecks {
         resulting_week_today: assembled.resulting_week_today,
         resulting_phase: Some(assembled.resulting_phase),
         changes: assembled.changes.clone(),
+        off_when_read: assembled.off_when_read.clone(),
     }
 }
 
@@ -1586,6 +1587,9 @@ mod tests {
     use chrono::{NaiveDate, TimeDelta};
     use pagelamp_core::ai_gate::ManifestEntry;
     use pagelamp_core::calendar::assemble::{AlternativeDate, CalendarConflict};
+    use pagelamp_core::calendar::extraction::{
+        ClaimKind, ExtractedClaim, ExtractedWeek, StatedTerm, WeekKind,
+    };
     use pagelamp_core::calendar::proof::{NotShown, NotShownCode};
     use pagelamp_core::model::{
         Chunk, CourseUpsert, Event, EventKind, MaterialKind, MaterialUpsert, Module, SourceKind,
@@ -5513,6 +5517,80 @@ mod tests {
             outline(&store, &rows(tuesday, thursday));
             let asked = after_a_sync(&store, &course);
             assert_eq!(asked.len(), cards, "{tuesday} {thursday}");
+        }
+    }
+
+    /// An AI's reading quotes a row only up to its topic, and the row had no classes then already.
+    /// That is no news with the next topic, for dates in force and for dismissed ones. It is where
+    /// the row says so only later.
+    #[test]
+    fn a_row_that_was_off_when_an_ai_read_it_is_no_news() {
+        let rows = |eight: &str, nine: &str| {
+            let eight = format!("Week 8 (October 27, 2026): Mammals{eight}\n");
+            format!("{BARE}{eight}Week 9 (November 3, 2026): {nine}\n")
+        };
+        let off = " - class cancelled";
+        let cases = [(off, off, false), ("", off, true), ("", "", false)];
+        let decided = cases
+            .into_iter()
+            .flat_map(|case| [(case, true), (case, false)]);
+        for ((then, now, is_news), is_accepted) in decided {
+            let (store, course) = demo();
+            outline(&store, &rows(then, "Insects"));
+            let signals = store.calendar_signals(COURSE).unwrap();
+            let inputs = reading_inputs(&store, &course, at(), &signals).unwrap();
+            let source = material(OUTLINE);
+            let first = "Classes begin Tuesday, September 8, 2026.";
+            let week = |week: i64, on: &str, quote: &str| ExtractedWeek {
+                week,
+                starts_on: Some(on.into()),
+                kind: WeekKind::Teaching,
+                topic: None,
+                quote: quote.into(),
+                header_quote: None,
+                source: source.clone(),
+            };
+            let answer = CalendarExtraction {
+                stated_term: StatedTerm::default(),
+                claims: vec![ExtractedClaim {
+                    kind: ClaimKind::FirstClass,
+                    date: "2026-09-08".into(),
+                    end_date: None,
+                    label: String::new(),
+                    quote: first.into(),
+                    source: source.clone(),
+                }],
+                weeks: vec![
+                    week(8, "2026-10-27", "Week 8 (October 27, 2026): Mammals"),
+                    week(9, "2026-11-03", "Week 9 (November 3, 2026)"),
+                ],
+                not_found: Vec::new(),
+            };
+            let read = inputs.propose(&answer, &inputs.sources, None).unwrap();
+            let row = NewCalendarRow {
+                course_id: COURSE.into(),
+                origin: CalendarOrigin::Ai,
+                dates: read.dates.clone(),
+                checks: checks_of(&read),
+                calendar: read.calendar,
+                manifest: inputs.manifest.clone(),
+                fingerprint: inputs.fingerprint(),
+                provenance: None,
+            };
+            let id = store.insert_calendar_proposal(&row, later()).unwrap();
+            match is_accepted {
+                true => drop(accept(&store, id)),
+                false => dismiss(&store, id),
+            }
+            assert!(!is_accepted || after_a_sync(&store, &course).is_empty());
+            outline(&store, &rows(now, "Insects and spiders"));
+            let row = store.calendar_row(id).unwrap().unwrap();
+            let staleness = store.calendar_staleness(&row).unwrap();
+            assert_eq!(staleness.stale, is_news, "{then} {now} {is_accepted}");
+            if is_accepted {
+                let asked = after_a_sync(&store, &course);
+                assert_eq!(!asked.is_empty(), is_news, "{then} {now}");
+            }
         }
     }
 
