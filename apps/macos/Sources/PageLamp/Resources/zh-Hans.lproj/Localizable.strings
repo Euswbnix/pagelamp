@@ -1374,6 +1374,9 @@
 "proposals.card.change.break_removed" = "移除%1$@：%2$@ – %3$@";
 "proposals.card.change.exams_end_moved" = "考试结束：%1$@ → %2$@";
 "proposals.card.change.exams_end_moved_no_from" = "考试结束：%1$@";
+"proposals.card.change.exams_removed" = "移除考试期：%1$@ – %2$@";
+"proposals.card.change.final_exam_moved" = "期末考试：%1$@ → %2$@";
+"proposals.card.change.final_exam_removed" = "移除期末考试：%1$@";
 "proposals.card.change.first_class_moved" = "第一天上课：%1$@ → %2$@";
 "proposals.card.change.last_class_moved" = "最后一天上课：%1$@ → %2$@";
 "proposals.card.change.last_class_moved_no_from" = "最后一天上课：%1$@";

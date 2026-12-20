@@ -876,13 +876,21 @@ impl App {
                 serde_json::to_string(&extraction).ok(),
                 None,
             ))?;
+            let manifest = context.manifest().materials.clone();
+            let mut checks = checks_of(&assembled, &inputs);
+            // (It also reads the dated parts of materials that have no place.)
+            let is_read = |text: &pagelamp_core::ai_gate::ManifestEntry| {
+                let mut read = manifest.iter();
+                read.any(|read| read.material_id == text.material_id)
+            };
+            checks.passed_over.retain(|text| !is_read(text));
             let row = NewCalendarRow {
                 course_id: course.id.clone(),
                 origin: CalendarOrigin::Ai,
                 dates: assembled.dates.clone(),
-                checks: checks_of(&assembled, &inputs),
+                checks,
                 calendar: assembled.calendar,
-                manifest: context.manifest().materials.clone(),
+                manifest,
                 fingerprint: inputs.fingerprint(),
                 provenance: Some(CalendarProvenance {
                     generation_id: Some(generation_id.to_string()),
@@ -1190,12 +1198,17 @@ fn scan_course(
         None => Staleness::default(),
     };
     let inputs = reading_inputs(store, course, at, &signals)?;
-    let found = inputs.scan(current.as_ref().map(|row| &row.calendar));
+    let in_force = current.as_ref().map(|row| &row.calendar);
+    let found = inputs.scan(in_force);
+    // What a card shows: also the breaks and the exams in force that only aren't read.
+    let keeping = (!inputs.kept.is_empty()).then(|| inputs.scan_for_card(in_force));
+    let card = keeping.as_ref().unwrap_or(&found).as_ref();
     // The same teaching days are no news to a student who typed them.
     let typed = current.as_mut().filter(|row| row.is_students_own());
-    if let (Some(typed), Some(found)) = (typed.filter(|_| automatic), &found) {
-        typed.calendar = as_the_materials_write(&typed.calendar, &found.calendar);
+    if let (Some(typed), Some(card)) = (typed.filter(|_| automatic), card) {
+        typed.calendar = as_the_materials_write(&typed.calendar, &card.calendar);
     }
+    let calendar = current.as_ref().map(|row| &row.calendar);
     // After a sync, a day in force is no news next to what the student has answered, and a schedule
     // that fits the dates in force is none for their own scan either. (A copy isn't the course's
     // own answer, nor is the row made of 0.1's dates.)
@@ -1207,15 +1220,13 @@ fn scan_course(
     let answered = store.answered_calendars(&course.id)?;
     let again = found.as_ref().is_some_and(|found| {
         let (dates, conflicts) = (&found.dates, &found.conflicts);
-        let calendar = current.as_ref().map(|row| &row.calendar);
         let manifest = &inputs.manifest;
         says_a_day_again(dates, conflicts, manifest, calendar, &answered)
     });
     // A sync doesn't ask about the dates in force because a schedule counts other weeks.
     let counts_other_weeks = !automatic
-        && found
-            .as_ref()
-            .is_some_and(|found| counts_other_weeks(&found.not_shown, &inputs.manifest, &answered));
+        && card
+            .is_some_and(|card| counts_other_weeks(&card.not_shown, &inputs.manifest, &answered));
     // A first final exam is no news to a sync, unless the scan's proposal that waits has told one
     // (an AI's is asked about once it is accepted). The student's own scan says it.
     let is_exam = |date: &ProposedDate| date.kind == DateKind::FinalExam;
@@ -1265,16 +1276,16 @@ fn scan_course(
             let current = &current.calendar;
             // (Nor have they answered about the dates in force, when those have lost their words
             // and these are there again in others.)
-            let gives_new_words = |found: &Assembled| {
+            let gives_new_words = |card: &Assembled| {
                 staleness.lost_words
-                    && found.calendar.same_dates(current)
+                    && card.calendar.same_dates(current)
                     && !row.calendar.same_dates(current)
             };
             since.outline = store.calendar_staleness(row)?.stale
-                || found.as_ref().is_some_and(|found| {
-                    gives_new_words(found)
-                        || inputs.takes_over_a_day(row, found, current, says_exams)
-                });
+                || card.is_some_and(gives_new_words)
+                || found
+                    .as_ref()
+                    .is_some_and(|found| inputs.takes_over_a_day(row, found, current, says_exams));
         }
         since.news |= !waits && (since.exam && says_exams || again || counts_other_weeks);
         Ok(since)
@@ -1295,14 +1306,12 @@ fn scan_course(
         }
         // The same dates: the proposal the student may be looking at stays, with what is known
         // about it now.
-        if let Some(found) = found
-            .as_ref()
-            .filter(|found| is_the_same_proposal(row, found))
-        {
+        if let Some(card) = card.filter(|card| is_the_same_proposal(row, card)) {
             let mut row = row.clone();
-            if !finds_the_same(&row, found) || row.manifest != inputs.manifest {
-                (row.dates, row.checks) = (found.dates.clone(), checks_of(found, &inputs));
-                (row.manifest, row.fingerprint) = (inputs.manifest.clone(), inputs.fingerprint());
+            let made_from = inputs.made_from(card);
+            if !finds_the_same(&row, card) || row.manifest != made_from {
+                (row.dates, row.checks) = (card.dates.clone(), checks_of(card, &inputs));
+                (row.manifest, row.fingerprint) = (made_from, inputs.fingerprint());
                 store.renew_calendar_proposal(&row)?;
                 // (What it asked can be gone, and the dates in force answer it.)
                 if automatic {
@@ -1322,23 +1331,21 @@ fn scan_course(
     }
     let mut typed_has_all = false;
     if let Some(current) = current.as_ref().filter(|_| !goes_on) {
-        let same = |found: &&Assembled| found.calendar.same_dates(&current.calendar);
-        let same = found.as_ref().filter(same);
+        let same = card.filter(|card| card.calendar.same_dates(&current.calendar));
         // It has lost a quote: the dates in force get the new words, or what is left of them is
         // asked about. A date that the student corrected isn't, after a sync.
         let now = since(current)?;
         let settles = staleness.stale && (!automatic || now.less || same.is_some());
         // Accepting what the materials show now would end the estimate.
         let ends_estimate = current.in_doubt(&staleness)
-            && same.is_some_and(|found| found.passing)
+            && same.is_some_and(|card| card.passing)
             && !inputs.reads_the_same_as(current);
         if !settles && !ends_estimate {
             // A proposal of the scan that the student hasn't decided about, or one that went with
             // its words, which are back: the calendar that the AI read in these doesn't answer it.
             let back = |row: &CalendarRow| {
-                let found = found.as_ref();
                 row.is_withdrawn()
-                    && found.is_some_and(|found| found.calendar.same_dates(&row.calendar))
+                    && card.is_some_and(|card| card.calendar.same_dates(&row.calendar))
             };
             let undecided = scanned.is_some() || rows.first().is_some_and(back);
             // (The student's own scan says what it finds, if those are other dates than the AI's.)
@@ -1378,21 +1385,20 @@ fn scan_course(
             }
             // Typed dates came from no words. A sync finds nothing new next to them if they have
             // all of its dates, unless one is gone from the words of those accepted before.
-            let has_all = |found: &Assembled| {
-                has_all_of(&current.calendar, &found.calendar, &found.class_days)
-            };
-            typed_has_all = is_typed && !less && found.as_ref().is_some_and(has_all);
+            let has_all =
+                |card: &Assembled| has_all_of(&current.calendar, &card.calendar, &card.class_days);
+            typed_has_all = is_typed && !less && card.is_some_and(has_all);
         }
     }
     if let (Some(row), true, None) = (scanned, goes_on, &found) {
         return Ok((!automatic).then(|| proposal_of(row.clone())));
     }
-    let Some(assembled) = found.as_ref() else {
+    let Some(card) = card else {
         return nothing_to_ask();
     };
     let is_in_force = current.as_ref().is_some_and(|row| {
-        let (calendar, passing) = (&assembled.calendar, assembled.passing && !doubt_stays);
-        let (dates, conflicts) = (&assembled.dates, &assembled.conflicts);
+        let (calendar, passing) = (&card.calendar, card.passing && !doubt_stays);
+        let (dates, conflicts) = (&card.dates, &card.conflicts);
         let told = rows.iter().filter(|row| is_decided(row)).chain([row]);
         let asks = again
             || counts_other_weeks
@@ -1420,7 +1426,7 @@ fn scan_course(
         for row in decided.chain(scanned).chain(&current) {
             let waits = row.state == CalendarState::Proposed;
             if (waits || !again)
-                && is_part_of(assembled, row, waits)
+                && is_part_of(card, row, waits)
                 && quotes_unreadable(store, &signals, row)?
             {
                 return if goes_on { Ok(None) } else { nothing_to_ask() };
@@ -1430,10 +1436,10 @@ fn scan_course(
     let row = NewCalendarRow {
         course_id: course.id.clone(),
         origin: CalendarOrigin::Scan,
-        dates: assembled.dates.clone(),
-        checks: checks_of(assembled, &inputs),
-        calendar: assembled.calendar.clone(),
-        manifest: inputs.manifest.clone(),
+        dates: card.dates.clone(),
+        checks: checks_of(card, &inputs),
+        calendar: card.calendar.clone(),
+        manifest: inputs.made_from(card),
         fingerprint: inputs.fingerprint(),
         provenance: None,
     };
@@ -1514,7 +1520,7 @@ fn checks_of(assembled: &Assembled, inputs: &ReadingInputs) -> CalendarChecks {
         disagrees_with_notes: assembled.disagrees_with_notes,
         saved: false,
         school_weeks_known: assembled.school_weeks_known,
-        passed_over: inputs.passed_over(),
+        passed_over: inputs.passed_over(assembled),
         resulting_week_today: assembled.resulting_week_today,
         resulting_phase: Some(assembled.resulting_phase),
         changes: assembled.changes.clone(),
@@ -1620,11 +1626,12 @@ fn no_proposal(id: i64) -> AppError {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicI64, Ordering};
 
     use chrono::{NaiveDate, TimeDelta};
     use pagelamp_core::ai_gate::ManifestEntry;
-    use pagelamp_core::calendar::assemble::{AlternativeDate, CalendarConflict};
+    use pagelamp_core::calendar::assemble::{AlternativeDate, CalendarConflict, ChangeCode};
     use pagelamp_core::calendar::extraction::{
         ClaimKind, ExtractedClaim, ExtractedWeek, StatedTerm, WeekKind,
     };
@@ -2515,6 +2522,23 @@ mod tests {
         assert_eq!(own_scan(&store, &course), None);
     }
 
+    /// The same for one with a week in force that only isn't read.
+    #[test]
+    fn a_proposal_with_a_kept_week_comes_back_with_its_words() {
+        let (store, course) = demo();
+        announce(&store, "1", IN_FORCE[0].0, "2026-09-02");
+        let found = after_a_sync(&store, &course).remove(0);
+        let read = read_by_ai(&store, &found, corrected_to("2026-09-15", &found));
+        accept(&store, read);
+        two_take_its_place(&store, &course);
+        assert_eq!(after_a_sync(&store, &course)[0].calendar, found.calendar);
+        tick(&store, OUTLINE, false);
+        assert!(after_a_sync(&store, &course).is_empty());
+        tick(&store, OUTLINE, true);
+        let back = after_a_sync(&store, &course).remove(0);
+        assert_eq!(back.calendar, found.calendar);
+    }
+
     /// The same next to the student's own dates: the proposal went before they decided about it.
     #[test]
     fn a_withdrawn_proposal_isnt_an_answer() {
@@ -3147,6 +3171,835 @@ mod tests {
         assert!(after_a_sync(&store, &course).is_empty());
         let asked = own_scan(&store, &course).unwrap();
         assert_eq!(asked.calendar.final_exam_on, Some(date("2026-12-15")));
+    }
+
+    /// What accepting this card takes away or moves, as code and days.
+    fn losses(row: &CalendarRow) -> Vec<String> {
+        let changes = row.checks.changes.iter();
+        let lost = changes.filter(|change| {
+            use ChangeCode::{BreakRemoved, ExamsRemoved, FinalExamMoved, FinalExamRemoved};
+            matches!(
+                change.code,
+                BreakRemoved | ExamsRemoved | FinalExamMoved | FinalExamRemoved
+            )
+        });
+        lost.map(|change| {
+            let days = change.params.iter().filter(|param| param.key != "kind");
+            let days: Vec<&str> = days.map(|param| &*param.value).collect();
+            format!("{} {}", change.code.as_str(), days.join(" "))
+        })
+        .collect()
+    }
+
+    /// Dates in force from announcement 1 (`text`), which isn't read any more, as a newer one
+    /// moves the last class.
+    fn in_force_and_unread(text: &str, own: bool) -> (Store, Course) {
+        let (store, course) = demo();
+        announce(&store, "1", text, "2026-09-02");
+        let row = after_a_sync(&store, &course).remove(0);
+        accept(&store, row.id);
+        if own {
+            let saved = store.set_student_calendar(COURSE, Some(&row.calendar), later());
+            assert!(saved.unwrap().unwrap().dates.is_empty());
+        }
+        two_take_its_place(&store, &course);
+        assert!(after_a_sync(&store, &course).is_empty());
+        announce(
+            &store,
+            "5",
+            "The last class is on December 4.",
+            "2026-09-20",
+        );
+        (store, course)
+    }
+
+    const IN_FORCE: [(&str, &str); 4] = [
+        (
+            "Reading week: October 26-30, 2026 (no classes).",
+            "break_removed 2026-10-26 2026-10-30",
+        ),
+        (
+            "No class on Monday, October 12, 2026.",
+            "break_removed 2026-10-12 2026-10-12",
+        ),
+        (
+            "Final exam: December 15, 2026.",
+            "final_exam_removed 2026-12-15",
+        ),
+        (
+            "The final exam period is December 10-22, 2026.",
+            "exams_removed 2026-12-10 2026-12-22",
+        ),
+    ];
+
+    /// The announcement that gave the reading week or the exam has no place any more, and a card
+    /// asks about another date. What is in force stays on it, with its words, also once the
+    /// student has saved the dates as their own; accepting it loses nothing.
+    #[test]
+    fn a_card_keeps_what_is_in_force_while_its_announcement_isnt_read() {
+        for (text, _) in IN_FORCE {
+            for own in [false, true] {
+                let (store, course) = in_force_and_unread(text, own);
+                let before = store.accepted_calendar(COURSE).unwrap().unwrap().calendar;
+                let asked = after_a_sync(&store, &course);
+                let card = &asked[0];
+                assert_eq!(losses(card), [""; 0], "{text} {own}");
+                assert_eq!(card.calendar.breaks, before.breaks, "{text} {own}");
+                assert_eq!(card.calendar.exam_period, before.exam_period, "{text}");
+                assert_eq!(card.calendar.final_exam_on, before.final_exam_on, "{text}");
+                let id = material("announcement/1");
+                let mut words = card.dates.iter().flat_map(|date| &date.evidence);
+                assert!(words.any(|words| words.material_id == id), "{text} {own}");
+                assert!(card.manifest.iter().any(|entry| entry.material_id == id));
+                assert!(!store.calendar_staleness(card).unwrap().stale);
+                // The next sync and the student's own scan find the same.
+                assert_eq!(after_a_sync(&store, &course), asked, "{text} {own}");
+                assert_eq!(own_scan(&store, &course).unwrap().id, card.id);
+                let accepted = accept(&store, card.id);
+                assert_eq!(accepted.calendar.final_exam_on, before.final_exam_on);
+                assert!(after_a_sync(&store, &course).is_empty(), "{text} {own}");
+            }
+        }
+    }
+
+    /// Each day off is a date of its own. The first one's announcement has no place any more beside
+    /// a newer one and three with main dates of the course.
+    #[test]
+    fn a_day_off_stays_beside_a_newer_one() {
+        let (store, course) = demo();
+        let first = "No class on Monday, October 12, 2026.";
+        announce(&store, "1", first, "2026-09-10");
+        let row = after_a_sync(&store, &course).remove(0);
+        accept(&store, row.id);
+        for (id, text) in [
+            ("2", "Reading week: October 26-30, 2026 (no classes)."),
+            ("3", "The last class is on December 4."),
+            ("4", "The final exam period is December 10-22, 2026."),
+            ("5", "No class on Wednesday, November 18, 2026."),
+        ] {
+            announce(&store, id, text, "2026-09-20");
+        }
+        assert!(!reads_note(&store, &course, "1"));
+        let card = after_a_sync(&store, &course).remove(0);
+        assert_eq!(losses(&card), [""; 0]);
+        let accepted = accept(&store, card.id).calendar;
+        let off: Vec<NaiveDate> = accepted.breaks.iter().map(|off| off.span.start).collect();
+        let days = ["2026-10-12", "2026-10-26", "2026-11-18"].map(date);
+        assert_eq!(off, days);
+        assert!(after_a_sync(&store, &course).is_empty());
+    }
+
+    /// It goes once the announcement is gone, or says something else, or the student has taken it
+    /// out of the readings. Then the card says in a line what accepting it takes away.
+    #[test]
+    fn a_card_says_what_it_takes_away_once_the_words_are_gone() {
+        for (text, lost) in IN_FORCE {
+            for own in [false, true] {
+                for how in ["gone", "edited", "taken out"] {
+                    let (store, course) = in_force_and_unread(text, own);
+                    assert_eq!(losses(&after_a_sync(&store, &course)[0]), [""; 0]);
+                    let kind = MaterialKind::Announcement;
+                    let (id, news) = ("announcement/1", "The room has changed.");
+                    match how {
+                        "gone" => remove(&store, id),
+                        "edited" => put(&store, id, kind, "Midterm", news, "2026-09-02"),
+                        _ => tick(&store, id, false),
+                    }
+                    let card = after_a_sync(&store, &course).remove(0);
+                    assert_eq!(losses(&card), [lost], "{text} {own} {how}");
+                }
+            }
+        }
+    }
+
+    /// A day that the student has taken out of the dates doesn't come back for its words.
+    #[test]
+    fn a_card_brings_no_day_back_that_the_student_took_out() {
+        for (text, _) in IN_FORCE {
+            let (store, course) = in_force_and_unread(text, false);
+            let row = store.accepted_calendar(COURSE).unwrap().unwrap();
+            let mut own = row.calendar;
+            own.breaks.clear();
+            (own.exam_period, own.final_exam_on) = (None, None);
+            let saved = store.set_student_calendar(COURSE, Some(&own), later());
+            saved.unwrap();
+            let card = after_a_sync(&store, &course).remove(0).calendar;
+            assert!(card.breaks.is_empty(), "{text}");
+            assert_eq!((card.exam_period, card.final_exam_on), (None, None));
+        }
+    }
+
+    /// Next to dates in force that an AI read, the student's own scan says what else it finds. What
+    /// only isn't read is nothing else.
+    #[test]
+    fn the_own_scan_takes_nothing_off_an_ais_dates_that_only_isnt_read() {
+        for (text, _) in IN_FORCE {
+            let (store, course) = demo();
+            announce(&store, "1", text, "2026-09-02");
+            let row = after_a_sync(&store, &course).remove(0);
+            let read = read_by_ai(&store, &row, row.calendar.clone());
+            accept(&store, read);
+            two_take_its_place(&store, &course);
+            assert_eq!(own_scan(&store, &course), None, "{text}");
+            remove(&store, "announcement/1");
+            assert!(own_scan(&store, &course).is_some(), "{text}");
+        }
+    }
+
+    /// A card that an earlier version made without the day in force, and that still waits, gets it.
+    #[test]
+    fn a_waiting_card_without_the_day_in_force_gets_it() {
+        for (text, _) in IN_FORCE {
+            let (store, course) = in_force_and_unread(text, false);
+            let card = after_a_sync(&store, &course).remove(0);
+            let id = material("announcement/1");
+            let mut old = card.clone();
+            old.calendar.breaks.clear();
+            (old.calendar.exam_period, old.calendar.final_exam_on) = (None, None);
+            let is_other = |date: &ProposedDate| date.evidence.iter().all(|e| e.material_id != id);
+            old.dates.retain(is_other);
+            old.manifest.retain(|entry| entry.material_id != id);
+            let old = NewCalendarRow {
+                course_id: old.course_id,
+                origin: old.origin,
+                calendar: old.calendar,
+                dates: old.dates,
+                checks: old.checks,
+                manifest: old.manifest,
+                fingerprint: old.fingerprint,
+                provenance: None,
+            };
+            store.insert_calendar_proposal(&old, later()).unwrap();
+            let waiting = after_a_sync(&store, &course).remove(0);
+            assert_eq!(waiting.calendar, card.calendar, "{text}");
+            assert_eq!(waiting.dates, card.dates, "{text}");
+        }
+    }
+
+    /// One of two announcements that gave a day can't be read for now. The card has all its days
+    /// nevertheless, the one in force that isn't read among them, so it takes what is new.
+    #[test]
+    fn a_card_with_dates_in_force_takes_news_while_a_text_cant_be_read() {
+        let (store, course) = in_force_and_unread(IN_FORCE[0].0, false);
+        let last = "The last class is on December 4. No class after it.";
+        announce(&store, "6", last, "2026-09-21");
+        let card = after_a_sync(&store, &course).remove(0);
+        let quoted = quoted_materials(&card.dates, &card.checks.conflicts);
+        assert!(quoted.contains(&*material("announcement/6")));
+        unreadable(&store, "announcement/6", "another text");
+        let exams = "The final exam period is December 10-22, 2026.";
+        announce(&store, "7", exams, "2026-09-22");
+        let next = after_a_sync(&store, &course).remove(0);
+        assert!(next.id != card.id);
+        assert!(next.calendar.exam_period.is_some());
+        assert_eq!(next.calendar.breaks.len(), 1);
+    }
+
+    /// A newer announcement takes the place of what isn't read: the card shows the new week or
+    /// the new day of the exam only, and says in a line what moved.
+    #[test]
+    fn a_newer_announcement_moves_the_day_in_force() {
+        for (n, moved, lost) in [
+            (
+                0,
+                "Reading week is November 9-13, 2026, no classes.",
+                IN_FORCE[0].1,
+            ),
+            (
+                2,
+                "Final exam: December 17, 2026.",
+                "final_exam_moved 2026-12-15 2026-12-17",
+            ),
+            (3, "The final exam period is December 11-23, 2026.", ""),
+        ] {
+            for own in [false, true] {
+                let (store, course) = in_force_and_unread(IN_FORCE[n].0, own);
+                announce(&store, "5", moved, "2026-09-20");
+                assert!(!reads_note(&store, &course, "1"));
+                let card = after_a_sync(&store, &course).remove(0);
+                assert_eq!(losses(&card).join(""), lost, "{own}");
+                assert!(card.checks.conflicts.is_empty(), "{moved} {own}");
+                let mut dates = card.dates.iter();
+                assert!(
+                    dates.all(|date| date.alternatives.is_empty()),
+                    "{moved} {own}"
+                );
+                let calendar = accept(&store, card.id).calendar;
+                let weeks: Vec<_> = calendar.breaks.iter().map(|off| off.span.start).collect();
+                assert_eq!(weeks, [date("2026-11-09")][..usize::from(n == 0)], "{own}");
+                assert!(after_a_sync(&store, &course).is_empty(), "{moved} {own}");
+            }
+        }
+    }
+
+    /// An older text says another day: the one in force is the newer one, so both are there to
+    /// choose from, as with both read, and accepting the card as it is loses nothing. The same for
+    /// an announcement next to one that has no time of posting: nobody knows which is newer.
+    #[test]
+    fn an_older_text_takes_nothing_from_the_dates_in_force() {
+        let cases = [
+            (
+                "Reading week: October 26-30, 2026 (no classes).",
+                "Reading week is November 9-13, 2026, no classes.",
+                "2026-11-09",
+            ),
+            (
+                "Final exam: December 15, 2026.",
+                "Final exam: December 17, 2026.",
+                "2026-12-17",
+            ),
+        ];
+        let others = [
+            "in the outline",
+            "in a file posted later",
+            "posted before",
+            "one has no time",
+        ];
+        let cases = cases.into_iter().flat_map(|case| others.map(|o| (case, o)));
+        for ((older, text, day), other) in cases {
+            let (store, course) = demo();
+            match other {
+                "in the outline" => outline(&store, &format!("{DATES}\n{older}")),
+                "posted before" => announce(&store, "2", older, "2026-09-01"),
+                "in a file posted later" => put(
+                    &store,
+                    "file/sched",
+                    MaterialKind::File,
+                    "Course schedule.pdf",
+                    older,
+                    "2026-09-10",
+                ),
+                _ => {}
+            }
+            announce(&store, "1", text, "2026-09-02");
+            let signals = store.calendar_signals(COURSE).unwrap();
+            let inputs = reading_inputs(&store, &course, at(), &signals).unwrap();
+            let found = inputs.scan(None).unwrap();
+            let newer = date(day);
+            // The student takes the announcement's day.
+            let mut own = found.calendar.clone();
+            match own.breaks.first_mut() {
+                Some(week) => {
+                    let end = newer + chrono::Duration::days(4);
+                    week.span = DateSpan { start: newer, end };
+                }
+                None => own.final_exam_on = Some(newer),
+            }
+            let card = own_scan(&store, &course).unwrap();
+            let edited = Some((own, found.dates));
+            let chosen = store.accept_calendar_proposal(card.id, edited, later());
+            let chosen = chosen.unwrap();
+            let has = |row: &CalendarRow| {
+                let mut weeks = row.calendar.breaks.iter();
+                row.calendar.final_exam_on == Some(newer)
+                    || weeks.any(|off| off.span.start == newer)
+            };
+            assert!(has(&chosen), "{text} {other}");
+            not_read_any_more(&store, "1");
+            let last = "The last class is on December 4.";
+            let mut note = last.to_string();
+            if other == "one has no time" {
+                let sql = "UPDATE materials SET published_at = NULL WHERE id = ?1";
+                let id = material("announcement/1");
+                assert_eq!(store.conn().execute(sql, [id]).unwrap(), 1);
+                note = format!("{last} {older}");
+            }
+            announce(&store, "5", &note, "2026-09-20");
+            assert!(!reads_note(&store, &course, "1"));
+            let card = after_a_sync(&store, &course).remove(0);
+            assert!(has(&card), "{text} {other}: {:?}", card.calendar);
+            assert_eq!(losses(&card), [""; 0], "{text} {other}");
+            let is_choice = |row: &CalendarRow| {
+                let mut dates = row.dates.iter();
+                dates.any(|date| !date.alternatives.is_empty()) || !row.checks.conflicts.is_empty()
+            };
+            assert!(is_choice(&card), "{text} {other}");
+            assert!(has(&accept(&store, card.id)), "{text} {other}");
+        }
+    }
+
+    /// "There is no final exam" ends the one in force.
+    #[test]
+    fn no_final_exam_ends_the_one_in_force() {
+        let exam = IN_FORCE[2].0;
+        let (store, course) = in_force_and_unread(exam, false);
+        let none = "The last class is on December 4. There is no final exam in this course.";
+        announce(&store, "5", none, "2026-09-20");
+        let card = after_a_sync(&store, &course).remove(0);
+        assert_eq!(losses(&card), [IN_FORCE[2].1]);
+    }
+
+    /// Four newer announcements with the other main dates of the course take every place, with
+    /// `exam` as the day of the final exam.
+    fn four_take_the_places(store: &Store, exam: &str) {
+        for (id, text, day) in [
+            (
+                "2",
+                "First class is Tuesday, September 8, 2026.",
+                "2026-09-10",
+            ),
+            (
+                "3",
+                "The final exam period is December 14-22, 2026.",
+                "2026-09-12",
+            ),
+            ("4", exam, "2026-09-14"),
+            ("5", "The last class is on December 4, 2026.", "2026-09-16"),
+        ] {
+            announce(store, id, text, day);
+        }
+    }
+
+    /// A card keeps the week of an announcement that isn't read, and what else its new text says
+    /// hasn't been told: it is news once the announcement is read again.
+    #[test]
+    fn a_kept_announcement_that_was_edited_has_news_once_it_is_read() {
+        let (store, course) = demo();
+        announce(&store, "1", IN_FORCE[0].0, "2026-09-02");
+        accept(&store, after_a_sync(&store, &course).remove(0).id);
+        four_take_the_places(&store, "Final exam: December 15, 2026.");
+        let more = format!("{} No class on Monday, November 16, 2026.", IN_FORCE[0].0);
+        announce(&store, "1", &more, "2026-09-02");
+        assert!(!reads_note(&store, &course, "1"));
+        let card = after_a_sync(&store, &course).remove(0);
+        assert_eq!(card.calendar.breaks.len(), 1);
+        accept(&store, card.id);
+        assert!(after_a_sync(&store, &course).is_empty());
+        remove(&store, "announcement/2");
+        assert!(reads_note(&store, &course, "1"));
+        let card = after_a_sync(&store, &course).remove(0);
+        assert_eq!(card.calendar.breaks.len(), 2);
+        dismiss(&store, card.id);
+        assert!(after_a_sync(&store, &course).is_empty());
+    }
+
+    /// The week of an announcement that isn't read is in force. Once the announcement is deleted or
+    /// says another thing, the week is asked about, though nothing else has changed. That the
+    /// student took it out is their own answer, and their own scan says what is left.
+    #[test]
+    fn a_kept_week_goes_with_its_words() {
+        for how in ["deleted", "edited", "taken out"] {
+            let (store, course) = demo();
+            announce(&store, "1", IN_FORCE[0].0, "2026-09-02");
+            accept(&store, after_a_sync(&store, &course).remove(0).id);
+            four_take_the_places(&store, "Final exam: December 15, 2026.");
+            let card = after_a_sync(&store, &course).remove(0);
+            assert_eq!(losses(&card), [""; 0], "{how}");
+            accept(&store, card.id);
+            assert!(after_a_sync(&store, &course).is_empty(), "{how}");
+            assert!(!reads_note(&store, &course, "1"));
+            match how {
+                "deleted" => remove(&store, "announcement/1"),
+                "edited" => announce(&store, "1", "Welcome to the course.", "2026-09-02"),
+                _ => tick(&store, "announcement/1", false),
+            }
+            let asked = after_a_sync(&store, &course);
+            assert_eq!(asked.is_empty(), how == "taken out", "{how}");
+            assert!(own_scan(&store, &course).is_some(), "{how}");
+            let card = store.calendar_proposals(COURSE).unwrap().remove(0);
+            assert_eq!(losses(&card), [IN_FORCE[0].1], "{how}");
+        }
+    }
+
+    /// The announcement that gave the reading week is edited to another one, while four newer ones
+    /// with other dates have the places. The card doesn't only take the week away: it has the new one.
+    #[test]
+    fn an_announcement_that_was_edited_is_read_for_its_new_date() {
+        let (store, course) = demo();
+        announce(&store, "1", IN_FORCE[0].0, "2026-09-02");
+        accept(&store, after_a_sync(&store, &course).remove(0).id);
+        four_take_the_places(&store, "Final exam: December 15, 2026.");
+        accept(&store, after_a_sync(&store, &course).remove(0).id);
+        assert!(!reads_note(&store, &course, "1"));
+        let new = "Reading week: October 19-23, 2026 (no classes).";
+        announce(&store, "1", new, "2026-09-02");
+        for _ in 0..2 {
+            let card = after_a_sync(&store, &course).remove(0);
+            assert!(reads_note(&store, &course, "1"));
+            assert_eq!(card.calendar.breaks[0].span.start, date("2026-10-19"));
+            assert_eq!(losses(&card), [IN_FORCE[0].1]);
+        }
+        let card = store.calendar_proposals(COURSE).unwrap().remove(0);
+        let row = accept(&store, card.id);
+        assert!(row.calendar.exam_period.is_some());
+        assert!(row.dates.iter().any(|d| d.kind == DateKind::FinalExam));
+        assert!(after_a_sync(&store, &course).is_empty());
+    }
+
+    /// The student has saved the dates as their own, so the calendar quotes nothing. The card that
+    /// keeps the reading week quotes its announcement, which has no place: it doesn't get one by
+    /// that, and the next sync makes the same card.
+    #[test]
+    fn a_waiting_card_gives_no_place_to_what_it_keeps() {
+        let (store, course) = demo();
+        announce(&store, "0", "Welcome to the course!", "2026-09-07");
+        let week = "Fall break: October 26-30, 2026 (no classes).";
+        announce(&store, "1", week, "2026-09-15");
+        let row = accept(&store, after_a_sync(&store, &course).remove(0).id);
+        let own = Some(&row.calendar);
+        store.set_student_calendar(COURSE, own, later()).unwrap();
+        for (id, text, day) in [
+            (
+                "2",
+                "Classes begin Tuesday, September 8, 2026.",
+                "2026-09-10",
+            ),
+            ("3", "The last class is on December 4, 2026.", "2026-09-11"),
+            ("4", "Reading week: October 26-29, 2026.", "2026-09-18"),
+        ] {
+            announce(&store, id, text, day);
+        }
+        let first = after_a_sync(&store, &course).remove(0);
+        assert!(!reads_note(&store, &course, "1") && reads_note(&store, &course, "0"));
+        assert!(
+            first
+                .manifest
+                .iter()
+                .any(|e| e.material_id == material("announcement/1"))
+        );
+        for _ in 0..2 {
+            let next = after_a_sync(&store, &course).remove(0);
+            assert_eq!((next.id, &next.dates), (first.id, &first.dates));
+        }
+        // The same once it is in force.
+        accept(&store, first.id);
+        assert!(after_a_sync(&store, &course).is_empty());
+        assert!(!reads_note(&store, &course, "1"));
+    }
+
+    /// The announcement of the reading week also says something that the dates don't have. A card
+    /// that keeps the week has the doubt too, and accepting it doesn't settle that.
+    #[test]
+    fn a_kept_week_comes_with_the_doubt_of_its_announcement() {
+        let (store, course) = demo();
+        let text = format!("{} There is no class in Week 5.", IN_FORCE[0].0);
+        announce(&store, "1", &text, "2026-09-02");
+        let row = accept(&store, after_a_sync(&store, &course).remove(0).id);
+        let doubts = |row: &CalendarRow| {
+            let open = row.checks.not_shown.iter();
+            let open = open.filter(|what| what.code == NotShownCode::DaysOff);
+            open.cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(doubts(&row).len(), 1);
+        four_take_the_places(&store, "Final exam: December 15, 2026.");
+        let card = after_a_sync(&store, &course).remove(0);
+        assert!(!reads_note(&store, &course, "1"));
+        assert_eq!(doubts(&card), doubts(&row));
+        assert!(!card.checks.passing);
+        accept(&store, card.id);
+        assert!(after_a_sync(&store, &course).is_empty());
+        // It goes with the week.
+        let moved = "Reading week: November 2-6, 2026 (no classes).";
+        announce(&store, "6", moved, "2026-09-18");
+        let card = after_a_sync(&store, &course).remove(0);
+        assert_eq!(losses(&card), [IN_FORCE[0].1]);
+        assert_eq!(doubts(&card), []);
+    }
+
+    /// The announcement gave a day off too, and a newer one moves the week. The card keeps the day
+    /// off, without what was open about the week that is gone.
+    #[test]
+    fn a_day_off_is_kept_without_the_doubt_about_another_break() {
+        let (store, course) = demo();
+        let text = format!("{} {}", IN_FORCE[0].0, IN_FORCE[1].0);
+        announce(&store, "1", &text, "2026-09-02");
+        let open = |row: &CalendarRow| {
+            let mut words = row.checks.not_shown.iter().flat_map(|what| &what.evidence);
+            words.any(|words| words.material_id == material("announcement/1"))
+        };
+        let row = accept(&store, after_a_sync(&store, &course).remove(0).id);
+        assert!(open(&row));
+        four_take_the_places(
+            &store,
+            "Reading week: November 2-6, 2026 (no classes). Final exam: December 15, 2026.",
+        );
+        let card = after_a_sync(&store, &course).remove(0);
+        assert!(!reads_note(&store, &course, "1"));
+        let starts = card.calendar.breaks.iter().map(|off| off.span.start);
+        assert!(starts.eq([date("2026-10-12"), date("2026-11-02")]));
+        assert!(!open(&card), "{:?}", card.checks.not_shown);
+    }
+
+    /// Only the oldest of five announcements says when the classes begin, and no outline does. It
+    /// is read, also when the student starts in the middle of the term: there is no calendar
+    /// without that day.
+    #[test]
+    fn the_first_class_of_an_old_announcement_is_read() {
+        for at_once in [false, true] {
+            let (store, course) = demo();
+            outline(&store, "Welcome to the course.");
+            let first = "The first class is on Tuesday, September 8, 2026.";
+            let last = "The last class is on December 4, 2026.";
+            let notes = [first, IN_FORCE[0].0, IN_FORCE[2].0, last, IN_FORCE[3].0];
+            for (n, text) in notes.into_iter().enumerate() {
+                announce(
+                    &store,
+                    &format!("{n}"),
+                    text,
+                    &format!("2026-09-{}", 10 + n),
+                );
+                if at_once {
+                    continue;
+                }
+                // (A sync doesn't ask about the day of the exam alone.)
+                let card = after_a_sync(&store, &course).pop();
+                assert_eq!(card.is_none(), text == IN_FORCE[2].0, "{text}");
+                if let Some(card) = card {
+                    assert_eq!(losses(&card), [""; 0], "{text}");
+                    accept(&store, card.id);
+                }
+            }
+            assert!(reads_note(&store, &course, "0"), "{at_once}");
+            if at_once {
+                let card = own_scan(&store, &course).unwrap();
+                accept(&store, card.id);
+            }
+            let calendar = store.accepted_calendar(COURSE).unwrap().unwrap().calendar;
+            assert_eq!(calendar.segments[0].first_class, date("2026-09-08"));
+            assert_eq!(calendar.segments[0].last_class, Some(date("2026-12-04")));
+            assert_eq!(calendar.final_exam_on, Some(date("2026-12-15")));
+            // (Four are read: the week is the oldest of the other three.)
+            assert_eq!(calendar.breaks.len(), usize::from(!at_once));
+        }
+    }
+
+    /// The student dismissed another first day of the exams. The announcement that said it isn't
+    /// read any more: what it said isn't in force, and the days of the outline are.
+    #[test]
+    fn a_dismissed_first_day_of_the_exams_doesnt_come_back() {
+        let (store, course) = demo();
+        outline(&store, &format!("{DATES}{}", IN_FORCE[3].0));
+        let row = accept(&store, after_a_sync(&store, &course).remove(0).id);
+        let other = "The last class is on December 7. Final exam period: December 14-22, 2026.";
+        announce(&store, "1", other, "2026-09-02");
+        dismiss(&store, after_a_sync(&store, &course).remove(0).id);
+        two_take_its_place(&store, &course);
+        announce(
+            &store,
+            "5",
+            "The last class is on December 4.",
+            "2026-09-20",
+        );
+        let card = after_a_sync(&store, &course).remove(0);
+        assert_eq!(card.calendar.exam_period, row.calendar.exam_period);
+        let mut dates = card.dates.iter();
+        let exams = dates.find(|said| said.kind == DateKind::ExamPeriod);
+        assert!(exams.unwrap().alternatives.is_empty());
+    }
+
+    /// What an older outline says takes nothing from the day of an announcement: that there is no
+    /// final exam, or that the reading week has fewer days.
+    #[test]
+    fn an_older_outline_ends_no_date_in_force() {
+        for (older, text) in [
+            ("There is no final exam in this course.", IN_FORCE[2].0),
+            (
+                "Reading week: October 26-28, 2026 (no classes).",
+                IN_FORCE[0].0,
+            ),
+        ] {
+            let (store, course) = demo();
+            outline(&store, &format!("{DATES}{older}"));
+            announce(&store, "1", text, "2026-09-02");
+            let before = accept(&store, after_a_sync(&store, &course).remove(0).id);
+            let exams = "The final exam period is December 14-22, 2026.";
+            two_take_its_place(&store, &course);
+            announce(&store, "5", exams, "2026-09-20");
+            announce(
+                &store,
+                "6",
+                "The last class is on December 4.",
+                "2026-09-21",
+            );
+            assert!(!reads_note(&store, &course, "1"));
+            let card = after_a_sync(&store, &course).remove(0);
+            let (then, now) = (before.calendar, card.calendar);
+            assert_eq!(now.final_exam_on, then.final_exam_on, "{older}");
+            assert_eq!(now.breaks, then.breaks, "{older}");
+        }
+    }
+
+    /// Two announcements gave the exams another first day. The one in force stays, whichever the
+    /// student has taken. With one of their own, the exams stay with a day that was told.
+    #[test]
+    fn the_exams_in_force_keep_their_first_day() {
+        for start in ["2026-12-14", "2026-12-10", "2026-12-11"] {
+            let (store, course) = demo();
+            let older = "The final exam period is December 10-22, 2026.";
+            announce(&store, "0", older, "2026-09-02");
+            let exams = "The final exam period is December 14-22, 2026.";
+            announce(&store, "1", exams, "2026-09-03");
+            let row = after_a_sync(&store, &course).remove(0);
+            let mut chosen = row.calendar.clone();
+            chosen.exam_period.as_mut().unwrap().start = date(start);
+            let edited = Some((chosen, row.dates));
+            let in_force = store.accept_calendar_proposal(row.id, edited, later());
+            let period = in_force.unwrap().calendar.exam_period;
+            assert_eq!(period.unwrap().start, date(start));
+            not_read_any_more(&store, "0");
+            two_take_its_place(&store, &course);
+            announce(
+                &store,
+                "5",
+                "The last class is on December 4.",
+                "2026-09-20",
+            );
+            assert!(!reads_note(&store, &course, "0"));
+            let card = after_a_sync(&store, &course).remove(0);
+            let kept = card.calendar.exam_period;
+            assert_eq!(kept.map(|exams| exams.end), period.map(|exams| exams.end));
+            assert_eq!(kept == period, start != "2026-12-11", "{kept:?}");
+        }
+    }
+
+    /// The outline says the dates in force in other words, which the calendar hasn't: a card
+    /// brings them, also while the words of another date in force aren't read.
+    #[test]
+    fn new_words_of_the_outline_are_asked_about_next_to_what_isnt_read() {
+        for unread in [false, true] {
+            let (store, course) = demo();
+            announce(&store, "1", IN_FORCE[0].0, "2026-09-02");
+            let row = accept(&store, after_a_sync(&store, &course).remove(0).id);
+            if unread {
+                two_take_its_place(&store, &course);
+            }
+            assert!(after_a_sync(&store, &course).is_empty());
+            let words = DATES.replace("Classes begin", "First lecture:");
+            outline(
+                &store,
+                &words.replace("last day of classes is", "last class is on"),
+            );
+            assert_eq!(reads_note(&store, &course, "1"), !unread);
+            let in_force = store.accepted_calendar(COURSE).unwrap().unwrap();
+            assert!(store.calendar_staleness(&in_force).unwrap().stale);
+            let card = after_a_sync(&store, &course).remove(0);
+            assert!(card.calendar.same_dates(&row.calendar), "{unread}");
+            accept(&store, card.id);
+            assert!(after_a_sync(&store, &course).is_empty(), "{unread}");
+        }
+    }
+
+    /// The student turned down another last class, and the note that gave it isn't read any more.
+    /// That is no answer about the dates in force, once they have lost their words and the outline
+    /// has them in others.
+    #[test]
+    fn a_dismissal_doesnt_answer_new_words_for_the_dates_in_force() {
+        for unread in [false, true] {
+            let (store, course) = demo();
+            announce(&store, "1", IN_FORCE[0].0, "2026-09-02");
+            let row = accept(&store, after_a_sync(&store, &course).remove(0).id);
+            if unread {
+                two_take_its_place(&store, &course);
+            }
+            let last = "The last class is on December 4.";
+            announce(&store, "5", last, "2026-09-20");
+            dismiss(&store, after_a_sync(&store, &course).remove(0).id);
+            not_read_any_more(&store, "5");
+            assert!(after_a_sync(&store, &course).is_empty());
+            outline(
+                &store,
+                &DATES.replace("The last day of classes", "Our last class"),
+            );
+            let card = after_a_sync(&store, &course).remove(0);
+            assert!(card.calendar.same_dates(&row.calendar), "{unread}");
+        }
+    }
+
+    /// The announcement that gave the exam in force is gone, and an older one has the same text: a
+    /// card quotes that one. And a newer one that moves the exam is newer than the words that are
+    /// left.
+    #[test]
+    fn a_day_in_force_has_the_words_of_the_announcement_that_is_left() {
+        let exam = IN_FORCE[2].0;
+        for (newer, lost) in [
+            (
+                "Final exam: December 17, 2026.",
+                "final_exam_moved 2026-12-15 2026-12-17",
+            ),
+            (IN_FORCE[0].0, ""),
+        ] {
+            let (store, course) = demo();
+            announce(&store, "0", exam, "2026-09-01");
+            announce(&store, "1", exam, "2026-09-02");
+            announce(&store, "a", "Welcome!", "2026-09-06");
+            announce(&store, "b", "Office hours.", "2026-09-07");
+            let row = after_a_sync(&store, &course).remove(0);
+            let left = material("announcement/0");
+            assert!(!quoted_materials(&row.dates, &row.checks.conflicts).contains(&*left));
+            accept(&store, row.id);
+            four_take_the_places(&store, newer);
+            remove(&store, "announcement/1");
+            assert!(!reads_note(&store, &course, "0"));
+            let card = after_a_sync(&store, &course).remove(0);
+            assert_eq!(losses(&card).join(""), lost);
+            let quoted = quoted_materials(&card.dates, &card.checks.conflicts);
+            assert_eq!(quoted.contains(&*left), lost.is_empty());
+            assert!(!store.calendar_staleness(&card).unwrap().stale);
+            assert_eq!(after_a_sync(&store, &course), [card]);
+        }
+    }
+
+    /// The teacher goes back to a day that the student has answered about: in a new announcement,
+    /// in the words of an older one or in others, or by changing the same one back.
+    #[test]
+    fn a_teacher_goes_back_to_an_earlier_day() {
+        let (tenth, fourth) = (
+            "Our last class is December 10.",
+            "The last class is on December 4.",
+        );
+        for (second, third, text) in [
+            ("2", "3", tenth),
+            ("2", "3", "Our last class is December 10 after all."),
+            ("1", "1", tenth),
+            ("1", "1", "Update: our last class is December 10 after all."),
+        ] {
+            for dismissed in [false, true] {
+                let (store, course) = demo();
+                accept(&store, after_a_sync(&store, &course).remove(0).id);
+                announce(&store, "1", tenth, "2026-09-15");
+                let card = after_a_sync(&store, &course).remove(0);
+                match dismissed {
+                    true => dismiss(&store, card.id),
+                    false => _ = accept(&store, card.id),
+                }
+                announce(&store, second, fourth, "2026-10-01");
+                accept(&store, after_a_sync(&store, &course).remove(0).id);
+                announce(&store, third, text, "2026-10-20");
+                let asked = after_a_sync(&store, &course);
+                assert_eq!(asked.len(), 1, "{third} {text} {dismissed}");
+                let last = asked[0].calendar.segments[0].last_class;
+                assert_eq!(last, Some(date("2026-12-10")), "{third} {text}");
+                // One answer is enough.
+                dismiss(&store, asked[0].id);
+                assert!(after_a_sync(&store, &course).is_empty(), "{third} {text}");
+            }
+        }
+    }
+
+    /// An AI's proposal with another first class waits beside the scan's, and the outline gets other
+    /// words in between. The student answers both, and nothing says the scan's day anew.
+    #[test]
+    fn an_ais_proposal_doesnt_open_what_the_scans_answered() {
+        for accepted in [false, true] {
+            let (store, course) = demo();
+            let row = after_a_sync(&store, &course).remove(0);
+            let ai = read_by_ai(&store, &row, corrected_to("2026-09-22", &row));
+            outline(&store, &format!("{DATES}Bring a pencil."));
+            let waiting = after_a_sync(&store, &course);
+            assert!(waiting.iter().any(|card| card.id == row.id));
+            let scans = store.calendar_row(row.id).unwrap().unwrap();
+            match accepted {
+                true => {
+                    accept(&store, ai);
+                    correct(&store, &scans, row.id, "2026-09-21");
+                }
+                false => {
+                    dismiss(&store, row.id);
+                    dismiss(&store, ai);
+                }
+            }
+            assert!(after_a_sync(&store, &course).is_empty(), "{accepted}");
+        }
     }
 
     /// An announcement says the exam days that the student's own dates have, next to a first
@@ -4054,6 +4907,41 @@ mod tests {
                     if last.is_some() || week == with_weekends {
                         assert!(own_scan(&store, &course).is_some());
                     }
+                }
+            }
+        }
+    }
+
+    /// The typed dates have the reading week of an announcement that isn't read any more, with its
+    /// weekends or without, and more than the schedule, which is new: nothing is new to the student.
+    /// They are asked once its words are gone.
+    #[test]
+    fn a_typed_week_whose_announcement_is_not_read_is_no_news() {
+        let rows = ROWS.replace("\tOct 26–30\tReading week – no class\n", "");
+        for week in [("2026-10-26", "2026-10-30"), ("2026-10-24", "2026-11-01")] {
+            for is_gone in [false, true] {
+                let (store, course) = demo();
+                outline(&store, BARE);
+                announce(&store, "1", IN_FORCE[0].0, "2026-09-02");
+                accept(&store, after_a_sync(&store, &course).remove(0).id);
+                typed(&store, "2026-09-08", Some(week), |calendar| {
+                    calendar.segments[0].last_class = Some(date("2026-12-08"));
+                    calendar.exam_period = Some(DateSpan {
+                        start: date("2026-12-09"),
+                        end: date("2026-12-22"),
+                    });
+                });
+                two_take_its_place(&store, &course);
+                if is_gone {
+                    remove(&store, "announcement/1");
+                }
+                outline(&store, &format!("{BARE}\n{rows}"));
+                let asked = after_a_sync(&store, &course);
+                assert_eq!(asked.len(), usize::from(is_gone), "{week:?}");
+                if let [card] = &asked[..] {
+                    let (start, end) = week;
+                    let removed = format!("break_removed {start} {end}");
+                    assert!(losses(card).contains(&removed), "{week:?}");
                 }
             }
         }
@@ -5186,6 +6074,28 @@ mod tests {
             outline(&store, &DATES.replace("Classes begin", "Classes start"));
             assert_eq!(after_a_sync(&store, &course).len(), 1, "{how}");
         }
+    }
+
+    /// The week in force explains the numbers of a schedule, and its words aren't read any more: the
+    /// own scan says nothing about the schedule, as the card has the week.
+    #[test]
+    fn a_schedule_fits_a_week_that_only_isnt_read() {
+        let (store, course) = demo();
+        let table = |topic: &str| {
+            format!(
+                "{BARE}Week 1 (September 8, 2026): Part 1\nWeek 7 (October 20, 2026): Part 7\n\
+                 Week 8 (November 3, 2026): {topic}\nWeek 13 (December 8, 2026): Part 13\n"
+            )
+        };
+        outline(&store, &table("Part 8"));
+        announce(&store, "1", IN_FORCE[0].0, "2026-09-02");
+        accept(&store, after_a_sync(&store, &course).remove(0).id);
+        four_take_the_places(&store, "Final exam: December 15, 2026.");
+        accept(&store, after_a_sync(&store, &course).remove(0).id);
+        assert!(!reads_note(&store, &course, "1"));
+        outline(&store, &table("Review"));
+        assert!(after_a_sync(&store, &course).is_empty());
+        assert_eq!(own_scan(&store, &course), None);
     }
 
     /// A schedule leaves out a week without a word, so its numbers contradict the dates in force.
@@ -7271,8 +8181,8 @@ mod tests {
         }
     }
 
-    /// The newest place is for a date of the course. A note without one that the scan finds gets it
-    /// only if there is no other.
+    /// A note without a date that the scan finds gets a place only if one is free, and then the same
+    /// before and after a card quotes another.
     #[test]
     fn a_weekly_note_takes_no_place_from_a_date_of_the_course() {
         let (store, course) = demo();
@@ -7310,14 +8220,16 @@ mod tests {
             "The last class is on December 4.",
             "2026-09-16",
         );
-        read(&["1", "2", "3"]);
-        // It comes back beside one that a card quotes: the scan finds nothing in it.
+        read(&["1", "2", "3", "4"]);
         let row = after_a_sync(&store, &course).remove(0);
         assert!(row.dates.iter().any(|d| d.date == date("2026-12-04")));
         read(&["1", "2", "3", "4"]);
         let waits = after_a_sync(&store, &course);
         assert_eq!(waits.len(), 1);
         assert_eq!((waits[0].id, &waits[0].dates), (row.id, &row.dates));
+        let week = "Reading week: October 26-30, 2026 (no classes).";
+        announce(&store, "0", week, "2026-09-15");
+        read(&["0", "1", "2", "3"]);
     }
 
     /// After an answer, places go to announcements that weren't read before. What an older one
@@ -7561,17 +8473,29 @@ mod tests {
         assert!(!["2", "4"].iter().all(|id| reads_note(&store, &course, id)));
     }
 
-    /// A document that loses its place to a better one takes its doubt with it.
+    /// A document that loses its place to a better one takes its doubt with it, unless a card
+    /// keeps the reading week that it gave.
     #[test]
     fn a_doubt_of_a_document_ends_with_its_place() {
+        let numbered = "Week 7 (October 20, 2026): Part 7\nWeek 8 (November 3, 2026): Part 8\n";
+        for (rows, week) in [("", ""), (numbered, IN_FORCE[0].0)] {
+            let doubt = format!("There is no class in Week 5. {week}");
+            a_document_loses_its_place(rows, &doubt, week.is_empty());
+        }
+    }
+
+    fn a_document_loses_its_place(rows: &str, doubt: &str, ends: bool) {
         let (store, course) = demo();
+        if !rows.is_empty() {
+            outline(&store, &format!("{BARE}{rows}"));
+        }
         let file = |title: &str, text: &str| {
             let id = format!("file/{title}");
             put(&store, &id, MaterialKind::File, title, text, "2026-09-01");
         };
         file("Module guide.pdf", "Bring your books.");
         file("Module guide 2.pdf", "Bring your books.");
-        file("Course information.pdf", "There is no class in Week 8.");
+        file("Course information.pdf", doubt);
         let row = after_a_sync(&store, &course).remove(0);
         let has_notes = |row: &CalendarRow| {
             let mut read = row.manifest.iter();
@@ -7582,12 +8506,18 @@ mod tests {
         accept(&store, row.id);
         assert!(after_a_sync(&store, &course).is_empty());
         file("Course schedule.pdf", "Bring your books.");
-        let row = after_a_sync(&store, &course).remove(0);
-        assert!(row.checks.passing && !has_notes(&row));
+        let asked = after_a_sync(&store, &course);
+        assert_eq!(!asked.is_empty(), ends, "{doubt}");
+        assert!(
+            asked
+                .iter()
+                .all(|row| row.checks.passing && !has_notes(row))
+        );
     }
 
     /// Four documents and four announcements: the list on the screen, the scan and an AI reading
-    /// have the same eight. (An estimate counts the tokens of the same context.)
+    /// have the same eight. (An estimate counts the tokens of the same context. An AI can also get a
+    /// passage with a date from an announcement past the four.)
     #[test]
     fn four_documents_and_four_announcements_are_read() {
         let (store, course) = demo();

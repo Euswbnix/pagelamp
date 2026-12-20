@@ -207,6 +207,12 @@ function changesOf(
     moved("first_class_moved", now.segments[0]?.first_class, then.segments[0]?.first_class);
     moved("last_class_moved", now.segments.at(-1)?.last_class, then.segments.at(-1)?.last_class);
     moved("exams_end_moved", now.exam_period?.end, then.exam_period?.end);
+    if (now.exam_period && !then.exam_period)
+      add("exams_removed", { start: now.exam_period.start, end: now.exam_period.end });
+    if (now.final_exam_on) {
+      if (then.final_exam_on) moved("final_exam_moved", now.final_exam_on, then.final_exam_on);
+      else add("final_exam_removed", { from: now.final_exam_on });
+    }
     const onlyIn = (a: CourseCalendar, b: CourseCalendar) =>
       a.breaks.filter(
         (x) => !b.breaks.some((y) => y.span.start === x.span.start && y.span.end === x.span.end),

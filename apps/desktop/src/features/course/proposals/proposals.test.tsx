@@ -6,6 +6,7 @@ import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
 import type {
   CalendarCandidate,
+  CalendarChange,
   CalendarProposal,
   NotShown,
   ProposedDate,
@@ -74,6 +75,28 @@ describe("calendar proposal cards", () => {
     expect(
       screen.getByText("Found in the syllabus by PageLamp, confirmed by you"),
     ).toBeInTheDocument();
+  });
+
+  it("says in a line that accepting moves an exam, or takes one away", async () => {
+    const day = (iso: string) => formatIsoDate(iso, "en");
+    const change = (code: CalendarChange["code"], params: Record<string, string>) => ({
+      code,
+      params: Object.entries(params).map(([key, value]) => ({ key, value })),
+    });
+    const changes = [
+      change("final_exam_moved", { from: "2026-12-15", to: "2026-12-17" }),
+      change("final_exam_removed", { from: "2026-12-15" }),
+      change("exams_removed", { start: "2026-12-10", end: "2026-12-22" }),
+    ];
+    const api = apiWith((proposal) => ({ ...proposal, changes }));
+    const { section } = await openProposals(UNLABELLED, api);
+    const c = within(section);
+    const lines = [
+      `Final exam: ${day("2026-12-15")} → ${day("2026-12-17")}`,
+      `Final exam removed: ${day("2026-12-15")}`,
+      `Exam period removed: ${day("2026-12-10")} – ${day("2026-12-22")}`,
+    ];
+    for (const line of lines) expect(c.getByText(line)).toBeInTheDocument();
   });
 
   it("takes away a card that was decided elsewhere, and says so", async () => {
