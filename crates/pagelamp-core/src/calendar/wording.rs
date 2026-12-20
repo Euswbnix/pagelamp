@@ -231,7 +231,8 @@ fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
     if row.contains('|') {
         // The bar after an empty first cell looks like one that opens the row.
         let opens = row.trim_start().starts_with('|') && cells.len() < headings.len();
-        let with_first = [&[0..0], &cells[..]].concat();
+        let empty = 0..0;
+        let with_first = [&[empty], &cells[..]].concat();
         if opens && (has_its_number(&with_first) || !row.trim_end().ends_with('|')) {
             return with_first;
         }
@@ -803,13 +804,14 @@ pub(super) fn may_list_work(headings: &[String]) -> bool {
     let says = |h: &String| TOPIC.is_match(h) || CLASS.is_match(h);
     let is_open = |h: &String| h.contains(char::is_alphabetic) && !is_date_heading(h);
     let dated = headings.iter().position(|h| is_date_heading(h));
-    let names_work = dated > Some(week + 1) && headings.get(week + 1).is_some_and(names_item);
+    let names_work =
+        dated > Some(week + 1) && headings.get(week + 1).is_some_and(|h| names_item(h));
     (names_work || headings[..week].iter().any(is_open)) && !headings.iter().any(says)
 }
 
 /// Whether a column's heading says that its cells are pieces of work or a part of the course:
 /// "Assessment", "Tutorial", "Quiz".
-fn names_item(heading: &String) -> bool {
+fn names_item(heading: &str) -> bool {
     static ITEM: LazyLock<Regex> = LazyLock::new(|| {
         regex(&format!(
             r"(?i)^[\s*_]*(?:(?:assessments?|assignments?|components?|items?|activit(?:y|ies)|requirements?|tasks?|deliverables?|coursework|homework|labs?|tutorials?|leistung(?:en)?|aufgaben?|übung(?:en)?|[ée]valuations?|travaux)(?-u:\b)|作业|作業|考核|(?:{GERMAN_WORK}|praktikum|[习習][题題]|[练練][习習]|[报報]告|[测測][验驗]|[实實][验驗])[\s*_]*$)"
@@ -830,7 +832,7 @@ pub(super) fn lists_work(headings: &[String]) -> bool {
         && !headings
             .iter()
             .any(|h| is_date_heading(h) || TOPIC.is_match(h));
-    headings[..week].iter().any(names_item) || only_due
+    headings[..week].iter().any(|h| names_item(h)) || only_due
 }
 
 fn holds(cell: &Range<usize>, mention: &DateMention) -> bool {

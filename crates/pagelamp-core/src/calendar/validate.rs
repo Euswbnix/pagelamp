@@ -2460,7 +2460,7 @@ mod tests {
     #[test]
     fn numbers_start_again_after_dated_rows() {
         let runs = |dated: bool| {
-            let day = |date: &'static str| Some(date).filter(|_| dated);
+            let day = |date: &'static str| dated.then_some(date);
             let first = match dated {
                 true => ["Week 1 (Sept 8)", "Week 12 (Dec 1)"],
                 false => ["Week 1: Sampling", "Week 12: Review"],
