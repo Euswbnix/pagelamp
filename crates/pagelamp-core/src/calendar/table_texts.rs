@@ -1,0 +1,270 @@
+//! The tables of Word files, whose rows are a line each with a tab between two cells: the shapes of
+//! a schedule, and the tables beside it, whose cells say nothing about the classes.
+
+use super::close_texts::read;
+use super::extraction::{CalendarExtraction, WeekKind};
+use super::reading::tests::{FALL, inputs};
+use super::scan;
+
+const HEADING: &str = "Week\tDate\tTopic\tRoom\n";
+const TOPICS: [&str; 12] = [
+    "Clay",
+    "Kilns",
+    "Slips",
+    "Throwing",
+    "Glazes",
+    "Firing",
+    "Porcelain",
+    "Stoneware",
+    "Raku",
+    "Glass",
+    "Museums",
+    "Review",
+];
+const TUESDAYS: [&str; 12] = [
+    "Sept 8", "Sept 15", "Sept 22", "Sept 29", "Oct 6", "Oct 13", "Oct 20", "Nov 3", "Nov 10",
+    "Nov 17", "Nov 24", "Dec 1",
+];
+const THURSDAYS: [&str; 12] = [
+    "Sept 10", "Sept 17", "Sept 24", "Oct 1", "Oct 8", "Oct 15", "Oct 22", "Nov 5", "Nov 12",
+    "Nov 19", "Nov 26", "Dec 3",
+];
+/// What such a schedule gives: no row says that its class is the last one.
+const FOUND: &str = "09-08..? LastClass";
+
+/// Twelve weeks, each as `row` writes its number, day and topic, and the week without classes.
+fn schedule(row: impl Fn(usize, &str, &str) -> String) -> String {
+    let weeks = TUESDAYS.iter().zip(TOPICS).enumerate();
+    let rows = weeks.map(|(at, (day, topic))| {
+        let off = match at {
+            7 => "\tOct 27\tReading week \u{2013} no class\n",
+            _ => "",
+        };
+        format!("{off}{}\n", row(at + 1, day, topic))
+    });
+    rows.collect()
+}
+
+fn plain(number: usize, day: &str, topic: &str) -> String {
+    format!("{number}\t{day}\t{topic}\tDH 2060")
+}
+
+fn scanned(text: &str) -> CalendarExtraction {
+    let text = format!("DEMO101 Demo, Fall 2026\n{text}");
+    scan::scan(&inputs(&[("outline", &text)], FALL).sources)
+}
+
+/// All twelve weeks, each with its own day, and the reading week.
+fn assert_whole(text: &str) {
+    let found = scanned(text);
+    let weeks = found.weeks.iter();
+    let weeks = weeks.filter(|week| week.kind == WeekKind::Teaching);
+    let mut weeks: Vec<(i64, &str)> = weeks
+        .map(|week| (week.week, week.starts_on.as_deref().unwrap_or("-")))
+        .collect();
+    weeks.dedup();
+    let days = [
+        "09-08", "09-15", "09-22", "09-29", "10-06", "10-13", "10-20", "11-03", "11-10", "11-17",
+        "11-24", "12-01",
+    ];
+    let expected: Vec<(i64, &str)> = (1..).zip(days).collect();
+    assert_eq!(weeks, expected, "{text}");
+    assert_eq!(read(text), FOUND, "{text}");
+    for week in &found.weeks {
+        assert!(week.quote.chars().count() <= 300, "{}", week.quote);
+        // (A quote is a piece of the material.)
+        assert!(text.contains(&week.quote), "{}", week.quote);
+    }
+}
+
+#[test]
+fn a_schedule_in_a_word_table_is_read_whole() {
+    assert_whole(&format!("{HEADING}{}", schedule(plain)));
+    // The week's second class has no number of its own.
+    let two_days = |number: usize, day: &str, topic: &str| {
+        let second = THURSDAYS[number - 1];
+        format!("{number}\t{day}\t{topic}\n\t{second}\tStudio {number}")
+    };
+    assert_whole(&format!("Week\tDate\tTopic\n{}", schedule(two_days)));
+    // A unit's name in a row of its own, also two such rows.
+    for unit in ["Unit 1: Materials", "Unit 1: Materials\nFrom the pit"] {
+        let units = |number: usize, day: &str, topic: &str| {
+            let row = plain(number, day, topic);
+            match number {
+                1 | 5 | 9 => format!("{unit}\n{row}"),
+                _ => row,
+            }
+        };
+        assert_whole(&format!("{HEADING}{}", schedule(units)));
+    }
+    // The same between bars.
+    let bars = |text: &str| {
+        let rows = text.lines().map(|line| match line.contains('\t') {
+            true => format!("| {} |\n", line.replace('\t', " | ")),
+            false => format!("| {line} | | |\n"),
+        });
+        rows.collect::<String>()
+    };
+    assert_whole(&bars(&format!("Week\tDate\tTopic\n{}", schedule(two_days))));
+}
+
+/// A long list of readings in a row: the quote has its first words.
+#[test]
+fn a_long_row_of_a_schedule_is_read_and_quoted_in_part() {
+    let readings = "A. Example, An invented introduction to studio practice, pages 10 to 24; "
+        .repeat(6)
+        .trim_end()
+        .to_string();
+    let long =
+        |number: usize, day: &str, topic: &str| format!("{number}\t{day}\t{topic}\t{readings}");
+    let text = format!("Week\tDate\tTopic\tReadings\n{}", schedule(long));
+    assert_whole(&text);
+    // What calls the class off can stand after the quote.
+    let off = text.replace("\tRaku\t", "\tRaku\tNo class. ");
+    assert_eq!(scanned(&off).weeks.len(), scanned(&text).weeks.len());
+}
+
+/// Word leaves out the empty cells at a row's end: what is due in a week is in its own column
+/// all the same, and no day of class.
+#[test]
+fn a_row_without_its_last_cells_keeps_its_columns() {
+    let heading = "Week\tTopic\tDue\tRoom\n";
+    let rows = |full: bool| {
+        let weeks = TOPICS.iter().enumerate().map(|(at, topic)| match at {
+            2 => format!("3\t{topic}\tSept 27{}\n", if full { "\tDH 1" } else { "" }),
+            9 => format!("10\t{topic}\tNov 22{}\n", if full { "\tDH 1" } else { "" }),
+            _ => format!("{}\t{topic}\n", at + 1),
+        });
+        format!(
+            "First class: September 8, 2026.\n\n{heading}{}",
+            weeks.collect::<String>()
+        )
+    };
+    assert_eq!(read(&rows(false)), read(&rows(true)));
+    let dated = scanned(&rows(false)).weeks;
+    assert!(dated.iter().all(|week| week.starts_on.is_none()));
+}
+
+/// Tables of work, grades and dates below (or above) the schedule.
+#[test]
+fn the_cells_of_another_table_date_no_class() {
+    for (table, found) in [
+        // "December" and "30%" are two cells.
+        (
+            "Assessment\tDate\tWeight\nEssay\tNovember\t25%\nFinal exam\tDecember\t30%",
+            FOUND,
+        ),
+        (
+            "Assessment\tWeight (%)\tDate\nEssay\t25\tNovember\nFinal exam\t30\tDecember",
+            FOUND,
+        ),
+        (
+            "Assessment\tWeight\tMonth\tRoom\nFinal exam\t35%\tDecember\t18 DH",
+            FOUND,
+        ),
+        // Work that is named after a class, or dated by one.
+        (
+            "Assessment\tWeight\tWhen\tDate\nFinal paper\t35%\tone week after the last class\tDec 8",
+            FOUND,
+        ),
+        (
+            "Task\tWhen\tWeight\tDate\nSafety survey\tafter the first class\t2%\tSept 18",
+            FOUND,
+        ),
+        // ... or after the reading week.
+        (
+            "Assessment\tWeight\tDate\nReading week reflection\t5%\tNov 6\nPortfolio\t20%\tDec 4",
+            FOUND,
+        ),
+        (
+            "Assessment\tWeight\tDate\nReading week journal\t5%\tNov 20\nPortfolio\t20%\tDec 4",
+            FOUND,
+        ),
+        (
+            "Assessment\tWeight\tDate\nDraft, before reading week\t5%\tOct 23\nFinal version, after reading week\t15%\tNov 6",
+            FOUND,
+        ),
+        // "Every week" and "10%".
+        (
+            "Component\tWeight\tDate\nOne post every week\t10%\tfrom Sept 14\nEssay 1\t20%\tOct 13",
+            FOUND,
+        ),
+        // The review sheet's day isn't the exam's.
+        (
+            "Assessment\tWeight\tDate\nReview sheet for the final exam\t5%\tNov 24\nFinal exam\t40%\tTo be announced",
+            FOUND,
+        ),
+        (
+            "Component\tWeight\tNotes\nFinal exam\t0%\tNo final exam in this course\nQuizzes\t40%\tin class, Oct 13 and Nov 10",
+            FOUND,
+        ),
+        // A table of its own below the schedule isn't read with the schedule's columns.
+        (
+            "Lab\tHeld on\tTopic\n1\tSept 17\tCones\n2\tSept 24\tAsh\n3\tOct 1\tSalt\n4\tOct 8\tSmoke",
+            FOUND,
+        ),
+        (
+            "#\tDate\tLab\n1\tSept 17\tCones\n2\tSept 24\tAsh\n3\tOct 1\tSalt\n4\tOct 8\tSmoke",
+            FOUND,
+        ),
+        (
+            "Group\tPresentation\tDate\n1\tRaku\tNov 10\n2\tGlass\tNov 17\n3\tMuseums\tNov 24",
+            FOUND,
+        ),
+        // What such a table does say about the classes is found.
+        (
+            "Assessment\tWeight\tDate\nEssay 1\t25%\tOct 13\nFinal exam\t40%\tDec 14",
+            "09-08..? exam 12-14 LastClass",
+        ),
+        (
+            "Event\tDate\nFirst class\tSept 8\nReading week\tOct 26\u{2013}30\nLast class\tDec 1\nExam period\tDec 9\u{2013}22",
+            "09-08..12-01 exams 12-09..12-22",
+        ),
+        (
+            "Component\tWeek\tDate\tWeight\nPortfolio review\t13\tDec 8\t20%\nFinal exams\t\u{2013}\tDec 10\u{2013}21\t35%",
+            "09-08..12-01 exams 12-10..12-21",
+        ),
+    ] {
+        let schedule = format!("{HEADING}{}", schedule(plain));
+        assert_eq!(
+            read(&format!("{schedule}\n{table}\n")),
+            found,
+            "below: {table}"
+        );
+        assert_eq!(
+            read(&format!("{table}\n\n{schedule}")),
+            found,
+            "above: {table}"
+        );
+    }
+}
+
+/// The day for every course comes before the course's own first class, which is offered with a
+/// question. A first class in words goes on being the course's.
+#[test]
+fn the_schedules_first_row_goes_before_the_first_day_for_every_course() {
+    let schedule = format!("{HEADING}{}", schedule(plain));
+    for school in [
+        "University date\tDay\nFirst day of classes\tSept 3",
+        "First day of classes: September 3, 2026.",
+    ] {
+        for text in [
+            format!("{school}\n\n{schedule}"),
+            format!("{schedule}\n{school}\n"),
+        ] {
+            let found = read(&text);
+            assert!(found.starts_with("09-08..? FirstClass"), "{text}{found}");
+        }
+    }
+    let own = read(&format!(
+        "Our first class is on September 3, 2026.\n\n{schedule}"
+    ));
+    assert!(own.starts_with("09-03"), "{own}");
+    // Without such a row, or with one much later, the stated day stands.
+    assert!(read("First day of classes: September 3, 2026.").starts_with("09-03"));
+    let late = schedule.lines().skip(4).collect::<Vec<_>>().join("\n");
+    let late = read(&format!(
+        "First day of classes: September 3, 2026.\n\n{late}"
+    ));
+    assert!(late.starts_with("09-03"), "{late}");
+}

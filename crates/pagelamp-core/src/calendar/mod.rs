@@ -25,6 +25,8 @@ pub mod proposal;
 pub mod reading;
 pub mod scan;
 pub mod schedule;
+#[cfg(test)]
+mod table_texts;
 pub mod text;
 pub mod validate;
 mod wording;

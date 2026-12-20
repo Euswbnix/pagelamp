@@ -915,6 +915,8 @@ fn has_schedule(parts: &[TextPart], start: Option<NaiveDate>) -> bool {
                 continue;
             };
             let before = line.get(..date.range.start).unwrap_or(line);
+            // (A row's other cells don't count: "Week", "A long topic", "Sept 15".)
+            let before = before.rsplit('\t').next().unwrap_or_default();
             let after = YEAR_AFTER.captures(line.get(date.range.end..).unwrap_or_default());
             let written = after.and_then(|found| found[1].parse().ok());
             let near = date.start.year.or(written).is_none_or(is_near);
@@ -1819,6 +1821,9 @@ mod tests {
         let lines = dated_lines();
         assert!(has(&lines, start) && has(&lines, None));
         assert!(has(&lines.replace(',', " (Di, 10-12 Uhr),"), start));
+        // A row's other cells don't count, however long they are.
+        let cells = lines.replace(". Sitzung, ", ". An essay about an object you chose\t10%\t");
+        assert!(has(&cells, start) && !has(&cells.replace('\t', " "), start));
         // Weeks are read by the scan; four are enough.
         let weeks = |last: u32| -> String {
             let week = |n: u32| format!("Week {n} (Sept {}): topic\n", 7 * n - 6);

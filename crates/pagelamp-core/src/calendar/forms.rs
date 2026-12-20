@@ -12,7 +12,7 @@ use chrono::{Datelike, NaiveDate, Weekday};
 use regex::{Captures, Regex};
 
 use super::wording::{self, NamedDaysOff};
-use crate::dates::parse::{DateMention, NumericOrder, PartialDate, dates_in};
+use crate::dates::parse::{DateMention, NumericOrder, PartialDate, dates_in, with_bars};
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("valid form regex")
@@ -92,6 +92,13 @@ static BESIDE_CLASS: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)(?-u:\b)(?:after|before|by|until|since|following|apr[eè]s|avant)\s+(?:(?:the|our|your|this|la|le|les)\s+)?$",
     )
 });
+
+/// Whether the words for a class end a table's cell that only dates something else: "one week after
+/// the last class", "December 8".
+pub(super) fn only_dates_a_cell(text: &str, name: &Range<usize>) -> bool {
+    let rest = text[name.end..].trim_start_matches([' ', '.', ')']);
+    rest.starts_with(['\t', '|']) && BESIDE_CLASS.is_match(&text[..name.start])
+}
 
 /// Of a part of the course.
 static PART: LazyLock<Regex> = LazyLock::new(|| {
@@ -438,12 +445,13 @@ fn stands_alone(text: &str, name: &Range<usize>, date: &Range<usize>) -> bool {
 /// What a date says about the exam that `name` names. Only the words right beside the two count:
 /// "Final exam: February 9 (registration by January 15)" gives both days their own.
 pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) -> ExamDate {
+    let text = &*with_bars(text);
     // "Deferred exams", "no exams", "register for the final exam", "Einsicht in die …".
     static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
             r"(?i)(?:\b(?:deferred|make-?\s?up|supplement(?:al|ary)|special|alternat(?:e|ive)|lab(?:oratory)?|placement|language|unit|no|two|three|four|five|both|second|mock|practice|past|mid-?\s?terms?|mid-?semester",
             r"|aucune?|sans|deuxi[èe]me|seconde|partiels?|keine?|ohne|zweite[nrs]?)(?:\s+and\s+(?:deferred|make-?\s?up|supplement(?:al|ary)|special|alternat(?:e|ive)|practical|placement|other))?[\s*_]+",
-            r"|\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|appl(?:y|ications?)|reviews?|revision|prepar(?:e|ing|ation)|viewing|look\s+at|conflicts?|questions?|resits?|retakes?|rewrites?|make-?\s?up|(?:deferred|alternat(?:e|ive)|supplementary)\s+sitting|instead|in\s+(?:lieu|place)|replac(?:es?|ing)|marks?|grades?|results?",
+            r"|\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|appl(?:y|ications?)|reviews?|revision|prepar(?:e|ing|ation)|viewing|look\s+at|conflicts?|questions?|resits?|retakes?|rewrites?|make-?\s?up|(?:deferred|alternat(?:e|ive)|supplementary)\s+sitting|instead|in\s+(?:lieu|place)|replac(?:es?|ing)|marks?|grades?|results?|(?:sheets?|guides?|notes|outlines?|topics)\s+(?:for|of|on|about)",
             r"|inscriptions?|consultation|r[ée]visions?|reprise|rattrapage|pr[ée]paration|documents?|questions?|r[ée]sultats|au\s+lieu|[àa]\s+la\s+place|remplace|pas",
             r"|anmeldung|abmeldung|einsicht(?:nahme)?|wiederholung|(?:nachhol|nachschreib|ersatz|wiederholungs|zweit)(?:termin|klausur|pr[üu]fung)|nach(?:klausur|pr[üu]fung)|vorbereitung|probeklausur|fragen|ergebnisse|(?:an)?statt|anstelle)\b",
             r"(?:[\s*_]+(?:for|of|to|about|the|an?|your|our|this|session|class|deadline|form|pour|de|du|la|le|les|[àa]|un|zur|zum|für|auf|in|die|der|das|den|eine[rs]?|von)\b|[\s*_]+[dl]['’](?:une?\b)?)*[\s*_]*",
@@ -686,7 +694,7 @@ pub(super) fn says_no_final_exam(text: &str) -> bool {
             r"|(?:^|[^\p{Han}]|[课課]程?|[学學]期)(?:没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行)期末考[试試]\s*(?:$|[^\p{Han}\s]))",
         ))
     });
-    NONE.is_match(text)
+    NONE.is_match(&with_bars(text))
 }
 
 /// Whether words name the exams after the classes, and not those in the middle or later ones.

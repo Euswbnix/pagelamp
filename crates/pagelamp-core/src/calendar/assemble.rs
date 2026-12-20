@@ -28,7 +28,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::extraction::{ClaimKind, WeekKind};
-use super::forms::Work;
+use super::forms::{self, Work};
 use super::lists::Unclear;
 use super::numbering::{Numbering, Row, Said, Stated, Table};
 use super::proof::{
@@ -50,6 +50,9 @@ use crate::term::{
 
 /// First-class dates further apart than this start a second segment.
 pub(super) const SEGMENT_GAP_DAYS: i64 = 21;
+/// A course that meets once a week has its first class at most this long after the first day of
+/// classes (a week, and one more where that is a holiday).
+const MAX_DAYS_TO_OWN_CLASS: i64 = 13;
 /// Dated rows this far apart leave a winter break between two halves.
 const HALVES_APART_DAYS: i64 = 28;
 /// V7 limits.
@@ -541,6 +544,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
 
     // Segments: first classes, clustered (dates within 3 weeks are one field, V9).
     let mut firsts = of_kind(ClaimKind::FirstClass);
+    firsts.retain(|first| !is_before_the_first_row(first, &validated.weeks));
     let by_row = firsts.is_empty();
     if by_row {
         firsts = stated_in_first_week(&stated_of(ClaimKind::FirstClass), &validated.weeks);
@@ -1368,6 +1372,15 @@ fn stated_in_first_week<'a>(stated: &[&'a ValidDate], weeks: &[ValidWeek]) -> Ve
     let same_week = first_of_rows(weeks)
         .is_none_or(|(row, _)| week_one_monday(row.date) == week_one_monday(earliest));
     stated.iter().copied().filter(|_| same_week).collect()
+}
+
+/// "First day of classes: September 3" is the day for every course: where the schedule's own first
+/// row comes soon after it, the row is the course's. (`ask_about_statements` shows both.)
+fn is_before_the_first_row(first: &ValidDate, weeks: &[ValidWeek]) -> bool {
+    let soon =
+        |row: &Field| (1..=MAX_DAYS_TO_OWN_CLASS).contains(&days_between(first.date, row.date));
+    forms::is_for_every_course(&first.evidence.words())
+        && first_of_rows(weeks).is_some_and(|(row, _)| soon(&row))
 }
 
 /// The weeks that the text numbers right beside a date, and the scan's rows, for `numbering`.

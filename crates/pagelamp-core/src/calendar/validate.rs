@@ -1374,13 +1374,17 @@ fn check_row<'a>(
 }
 
 /// Whether a line heads a week column: it starts with the word for week and has no number ("Week |
-/// Topic | Date", "Week  Date", "周次").
+/// Topic | Date", "Week  Date", "周次"). Between bars or tabs, its other cells may be long or have
+/// numbers ("Week | Date | Readings (2 a week)"), but not be numbers.
 pub(super) fn heads_week_column(line: &str) -> bool {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^[\s|*#_]*(?:(?:week|wk|semaine|sem)(?-u:\b)|[周週])[^\d]*$")
             .expect("valid regex")
     });
-    line.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(line)
+    let mut cells = line.trim_matches(['|', ' ']).split(['|', '\t']);
+    let first = cells.next().unwrap_or_default();
+    let is_number = |cell: &str| wording::cell_number(cell).is_some();
+    first.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(first) && !cells.any(is_number)
 }
 
 /// The nearest line before `row` that heads a week column.
@@ -2196,6 +2200,28 @@ mod tests {
     fn starts(result: &Validated) -> Vec<(u32, Option<NaiveDate>)> {
         let weeks = result.weeks.iter();
         weeks.map(|w| (w.week, w.starts_on)).collect()
+    }
+
+    /// Only the first cell says that a column has the weeks' numbers.
+    #[test]
+    fn the_other_headings_may_be_long_or_have_numbers() {
+        for heading in [
+            "Week\tDate\tTopic\tReadings (2 a week)",
+            "| Week | Date | Topic | What to read, and what to bring to the studio, for the class of this day |",
+            "Week  Date",
+            "\u{5468}\u{6b21}\t\u{65e5}\u{671f}",
+        ] {
+            assert!(heads_week_column(heading), "{heading}");
+        }
+        for line in [
+            "Week 3\tDate\tTopic",
+            "Week\t1\t2\t3",
+            "| Week | 1 | 2 |",
+            "Topic\tWeek",
+            "Week by week, the course goes from the pit to the kiln and from there to the museum shelf",
+        ] {
+            assert!(!heads_week_column(line), "{line}");
+        }
     }
 
     /// The reader left the header out, or the table is written in Markdown: the text itself

@@ -356,6 +356,10 @@ impl Place<'_> {
         let mut at = 0;
         while at < lines.len() {
             let line = lines[at].trim();
+            // A blank line ends the table.
+            if line.is_empty() {
+                headings = None;
+            }
             facts.other_years.extend(self.another_year(line));
             // A table with one cell a line.
             if let Some((heading, rows)) = scan::cell_table(&lines, at, self.order) {

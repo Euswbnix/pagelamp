@@ -206,7 +206,7 @@ static THEN_ZH: LazyLock<Regex> =
 /// space the next column begins ("Last class  Presentations").
 static GOES_ON: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)^['’]?s?[ \u{a0}](?:presentations?|papers?|essays?|reports?|reflections?|responses?|readings?|notes|assignments?|homework|discussions?|projects?|problems?|posts?|talks?|workshops?|reviews?)(?-u:\b)",
+        r"(?i)^['’]?s?[ \u{a0}](?:presentations?|papers?|essays?|reports?|reflections?|responses?|readings?|notes|assignments?|homework|discussions?|projects?|problems?|posts?|talks?|workshops?|reviews?|quiz(?:zes)?|tests?|surveys?|exercises?|journals?)(?-u:\b)",
     )
 });
 
@@ -388,7 +388,8 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                 } else if (header.is_some() || listed && opens_with_date()) && names_break() {
                     rows.push_break(line, header.as_deref());
                 } else {
-                    header = None;
+                    let rest = &lines[index..];
+                    header = header.filter(|header| goes_on_below(header, rest));
                     // "First lecture" / "Tuesday, September 8": a label and its date.
                     if let Some(date) = lines.get(index + 1).map(|next| next.trim())
                         && is_label(line, order)
@@ -749,6 +750,15 @@ fn heads_table(lines: &[&str], index: usize) -> bool {
         .is_some_and(|row| wording::week_cell(row, Some(&headings)).is_some())
 }
 
+/// Whether the table under `header` goes on in the first of `lines`, which is none of its weeks,
+/// or below it: the week's second class ("", "Sept 10", "Ash"), a unit's name in a row of its
+/// own. Its rows have the marks between cells that its heading has.
+fn goes_on_below(header: &str, lines: &[&str]) -> bool {
+    let border = if header.contains('|') { '|' } else { '\t' };
+    let mut block = lines.iter().take_while(|line| !line.trim().is_empty());
+    header.contains(border) && block.any(|line| line.contains(border))
+}
+
 /// The week's number that a table's row has in its column for it; a bare number at its start
 /// where that column is the first one.
 fn row_number(row: &str, header: &str) -> Option<u32> {
@@ -991,8 +1001,8 @@ impl Rows<'_> {
     }
 
     fn add(&mut self, cells: &str, week: u32, kind: WeekKind, header: Option<&str>) -> bool {
-        let quote = cells.replace('\n', " ");
-        if !(MIN_QUOTE_CHARS..=MAX_QUOTE_CHARS).contains(&quote.chars().count()) {
+        let quote = first_words(&cells.replace('\n', " ")).to_string();
+        if quote.chars().count() < MIN_QUOTE_CHARS {
             return false;
         }
         let headings = header.and_then(wording::headings);
@@ -1008,6 +1018,15 @@ impl Rows<'_> {
         });
         true
     }
+}
+
+/// A row as it is quoted: whole, or as many of its first words as a quote may have.
+fn first_words(row: &str) -> &str {
+    let Some((most, _)) = row.char_indices().nth(MAX_QUOTE_CHARS) else {
+        return row;
+    };
+    let end = row[..most].rfind(char::is_whitespace).unwrap_or(most);
+    row[..end].trim_end()
 }
 
 /// The breaks of a week or more that a sentence states.
@@ -1075,6 +1094,7 @@ fn claims_after(
             let of_another = || {
                 GOES_ON.is_match(&line[found.end()..])
                     || forms::is_of_something_else(line, &found.range())
+                    || forms::only_dates_a_cell(line, &found.range())
             };
             if !covered && !(is_class && of_another()) {
                 keywords.push((keyword.kind, found.range(), keyword.near));

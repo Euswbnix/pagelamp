@@ -33,6 +33,7 @@
 //! Week tokens for schedule tables (`week_number`, `leading_week_number`) accept Week 0,
 //! unlike `timeline::parse_week_hint` (material titles, 1-based).
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -432,9 +433,21 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
     dates_in(&normalise(text), order)
 }
 
+/// `text` with a bar for each tab, the border between two cells of a row: "Final exam", "December",
+/// "30%" name no day. Only a weekday may have its own cell. (Positions stay.)
+pub(crate) fn with_bars(text: &str) -> Cow<'_, str> {
+    static TAB: LazyLock<Regex> =
+        LazyLock::new(|| regex(&format!(r"(?i)(?P<day>(?-u:\b){WEEKDAY})?\t")));
+    TAB.replace_all(text, |found: &Captures<'_>| match found.name("day") {
+        Some(_) => found[0].to_string(),
+        None => "|".to_string(),
+    })
+}
+
 /// `find_dates` in normalised text, or in a piece cut out of it: the ranges point into `text`
 /// itself. (A piece need not be normalised any more: "_Course" of "Nov 9_Course".)
 pub(crate) fn dates_in(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
+    let text = &*with_bars(text);
     let month_first = order.and_then(NumericOrder::month_first);
     let mut found: Vec<DateMention> = Vec::new();
     for pattern in [
@@ -2364,6 +2377,32 @@ mod tests {
         assert_eq!(full.start.weekday, Some(Weekday::Tue));
         assert_eq!(full.form, DateForm::Chinese);
         assert_eq!(found("１０月２６日", None), [((10, 26), None)]);
+    }
+
+    /// A tab is the border between two cells: a month and a number in two of them are no date. A
+    /// weekday may have a cell of its own.
+    #[test]
+    fn no_date_is_made_of_two_cells() {
+        for text in [
+            "Final exam\tDecember\t30%",
+            "Final exam\t30\tDecember",
+            "Final exam\t35%\tDecember\t18 DH",
+            "Essay 2\tOctober",
+            "May\t10%",
+        ] {
+            assert!(found(text, None).is_empty(), "{text}");
+        }
+        for (text, expected) in [
+            ("Final exam\t40%\tDec 14", ((12, 14), None)),
+            ("Reading week\tOct 26-30", ((10, 26), Some((10, 30)))),
+            ("3\tTue\tSept 22\tSlips", ((9, 22), None)),
+            ("Sept 8\t2026 edition", ((9, 8), None)),
+            ("Sept 22\t24 pages", ((9, 22), None)),
+        ] {
+            assert_eq!(found(text, None), [expected], "{text}");
+        }
+        let weekday = find_dates("3\tWed\tSept 22\tSlips", None);
+        assert_eq!(weekday[0].start.weekday, Some(Weekday::Wed));
     }
 
     /// A number joined to a date is read as a day of it, or the date isn't read at all.

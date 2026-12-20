@@ -19,7 +19,7 @@ use super::scan::break_phrase;
 use crate::dates::add_days;
 use crate::dates::parse::{
     DateMention, NumericOrder, Placement, dates_in, normalise, numeric_order, place_after,
-    place_end, week_number,
+    place_end, week_number, with_bars,
 };
 
 /// A heading line longer than this is no table's.
@@ -84,6 +84,14 @@ static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?:weeks?|breaks?|recess|vacations?|holidays?|half[-\s]term|thanksgiving|easter|christmas|semaines?\s+de\s+(?:lecture|cong[ée]s?|rel[âa]che)|vacances|rel[âa]che)(?-u:\b)",
         r"|(?:阅读周|閱讀週|假期|放假)\s*(?:之?[前后後])",
     ))
+});
+
+/// A cell that names a piece of work after a break: "Reading week reflection", "5%". (Without its
+/// cell, "Reading week" and "Assignment 1" may be two columns.)
+static WORK_IN_A_BREAK: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:(?:fall|autumn|winter|spring|mid-?\s?term|reading|study)\s+)*(?:weeks?|breaks?|recess|holidays?)\s+(?:reflections?|journals?|quiz(?:zes)?|tests?|papers?|essays?|reports?|posts?|responses?|exercises?|surveys?|assignments?|homework) *[\t|]",
+    )
 });
 
 /// Any word for days without class. Wider than the scan's keywords: what it finds may also be
@@ -192,10 +200,20 @@ fn is_any_date_cell(cell: &str) -> bool {
 fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
     let one_a_line = headings.is_some_and(|headings| headings.len() == row.lines().count());
     if one_a_line {
-        cells_by(row, true)
-    } else {
-        cells(row)
+        return cells_by(row, true);
     }
+    let mut cells = cells(row);
+    // A Word table's row leaves out the empty cells at its end. (With its number in its place,
+    // it has the ones at its start.)
+    if let Some(headings) = headings
+        && row.contains('\t')
+        && let Some(week) = week_column(headings).and_then(|at| cells.get(at))
+        && cell_number(&row[week.clone()]).is_some()
+        && cells.len() < headings.len()
+    {
+        cells.resize(headings.len(), row.len()..row.len());
+    }
+    cells
 }
 
 /// Whether a row calls off only a part of the course beside its classes: it says "No meeting" below
@@ -626,7 +644,7 @@ pub(super) fn may_list_work(headings: &[String]) -> bool {
 pub(super) fn lists_work(headings: &[String]) -> bool {
     static ITEM: LazyLock<Regex> = LazyLock::new(|| {
         regex(&format!(
-            r"(?i)^[\s*_]*(?:(?:assessments?|assignments?|tasks?|deliverables?|coursework|homework|labs?|tutorials?|leistung(?:en)?|aufgaben?|übung(?:en)?|[ée]valuations?|travaux)(?-u:\b)|作业|作業|考核|(?:{GERMAN_WORK}|praktikum|[习習][题題]|[练練][习習]|[报報]告|[测測][验驗]|[实實][验驗])[\s*_]*$)"
+            r"(?i)^[\s*_]*(?:(?:assessments?|assignments?|components?|items?|activit(?:y|ies)|requirements?|tasks?|deliverables?|coursework|homework|labs?|tutorials?|leistung(?:en)?|aufgaben?|übung(?:en)?|[ée]valuations?|travaux)(?-u:\b)|作业|作業|考核|(?:{GERMAN_WORK}|praktikum|[习習][题題]|[练練][习習]|[报報]告|[测測][验驗]|[实實][验驗])[\s*_]*$)"
         ))
     });
     let Some(week @ 1..) = week_column(headings) else {
@@ -1017,13 +1035,16 @@ pub(super) fn says_restarts(text: &str) -> bool {
     RESTARTS.is_match(&joined)
 }
 
-/// `text` with the break names that only date something else blanked (positions stay).
+/// `text` with the break names that only date something else, or name a piece of work, blanked
+/// (positions stay).
 pub(super) fn without_references(text: &str) -> String {
-    REFERENCE
-        .replace_all(text, |found: &regex::Captures<'_>| {
-            " ".repeat(found[0].len())
-        })
-        .into_owned()
+    let blank = |found: &regex::Captures<'_>| {
+        // (Not the border of the cell.)
+        let words = found[0].trim_end_matches(['\t', '|']);
+        format!("{}{}", " ".repeat(words.len()), &found[0][words.len()..])
+    };
+    let text = REFERENCE.replace_all(text, blank);
+    WORK_IN_A_BREAK.replace_all(&text, blank).into_owned()
 }
 
 /// Where a break that takes a whole week is named.
@@ -1239,6 +1260,8 @@ pub(super) fn week_tokens(text: &str, dates: &[DateMention]) -> Vec<(u32, Range<
         regex(r"(?i)^\s*(?:[-–—/&,、]|to|and|et|à|至|到)\s*(?P<n>\d{1,2})(?:\D|$)")
     });
     let in_date = |at: usize| dates.iter().any(|date| date.range.contains(&at));
+    // ("One post every week" and "10%" are two cells.)
+    let text = &*with_bars(text);
     let tokens = WEEK_TOKEN.captures_iter(text).filter_map(|found| {
         let whole = found.get(0)?.range();
         if let Some(word) = found.name("word") {
@@ -1940,6 +1963,17 @@ mod tests {
 
     fn heading(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn a_week_and_its_number_stand_in_one_cell() {
+        let weeks = |text: &str| -> Vec<u32> {
+            let tokens = week_tokens(text, &dates_in(text, None));
+            tokens.into_iter().map(|(number, _)| number).collect()
+        };
+        assert!(weeks("One post every week\t10%\tfrom Sept 14").is_empty());
+        assert!(weeks("Draft, before reading week\t5%\tOct 23").is_empty());
+        assert_eq!(weeks("Week 5\tOct 6"), [5]);
     }
 
     fn days(mentions: &[DateMention]) -> Vec<(u32, u32)> {
