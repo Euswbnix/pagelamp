@@ -1304,7 +1304,7 @@ fn check_row<'a>(
     let given = row.header_quote.as_ref().filter(|_| header.is_some());
     let headings = given
         .and_then(|given| wording::heading_cells(&original_text(source, given).text))
-        .or_else(|| wording::headings(&before));
+        .or_else(|| wording::headings_of(&text, &before));
     let title = wording::title(&before);
     let mentions = dates_in(&text, order);
     let opens_with_date = mentions

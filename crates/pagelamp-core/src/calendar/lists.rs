@@ -169,6 +169,10 @@ impl<'a> List<'a> {
         self.place().is_some_and(RowPlace::is_side_form)
     }
 
+    fn may_be_work(&self) -> bool {
+        self.place().is_some_and(RowPlace::may_be_work)
+    }
+
     /// Whether its days are the class's days of the week, but for a few.
     fn is_on(&self, weekdays: &[Weekday]) -> bool {
         let others = |day: &NaiveDate| !weekdays.contains(&day.weekday());
@@ -367,13 +371,19 @@ pub(super) fn beside(
     let (mut dated, undated): (Vec<&List<'_>>, Vec<&List<'_>>) =
         lists.iter().partition(|list| list.first_day().is_some());
     let mut leave = |list: &List<'_>| list.at.iter().for_each(|at| beside[*at] = true);
-    // Points with a number and a day, but too few of them.
+    // Points with a number and a day, but too few of them. And the tutorials of some weeks, where
+    // the schedule itself has no days.
+    let has_more_weeks = |list: &List<'_>| {
+        let mut others = undated.iter().filter(|other| !other.may_be_work());
+        others.any(|other| other.weeks() >= list.weeks().max(MIN_WEEKS))
+    };
     dated.retain(|list| {
-        let is_small = list.is_side_form() && list.weeks() < MIN_WEEKS;
-        if is_small {
+        let is_beside = list.is_side_form() && list.weeks() < MIN_WEEKS
+            || list.may_be_work() && has_more_weeks(list);
+        if is_beside {
             leave(list);
         }
-        !is_small
+        !is_beside
     });
     // The longest list is the schedule: first among those with classes, or with exercises every
     // week where the others are much shorter.
@@ -410,7 +420,7 @@ pub(super) fn beside(
     let main = dated.remove(main);
     let mut schedule: Vec<&List<'_>> = vec![main];
     let mut unclear = Unclear::default();
-    if main.place().is_some_and(RowPlace::may_be_work) {
+    if main.may_be_work() {
         unclear.first = true;
         unclear.last = true;
     }

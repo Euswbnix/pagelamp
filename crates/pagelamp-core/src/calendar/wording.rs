@@ -476,6 +476,18 @@ pub(super) fn headings(before: &str) -> Option<Vec<String>> {
         .find_map(|at| headings_at(&lines, at))
 }
 
+/// `headings` for this `row`: a line without cells ("Week 1: Clay (Sept 8)") has none from a table
+/// that a blank line has ended.
+pub(super) fn headings_of(row: &str, before: &str) -> Option<Vec<String>> {
+    let lines: Vec<&str> = before.lines().collect();
+    let found = |at: usize| headings_at(&lines, at).map(|headings| (at, headings));
+    let (at, headings) = (0..lines.len()).rev().find_map(found)?;
+    let has_cells = |text: &str| text.contains(['|', '\t']);
+    let is_line = !has_cells(row) && !row.trim().contains('\n');
+    let has_ended = || lines[at..].iter().any(|line| line.trim().is_empty());
+    (!is_line || !has_cells(lines[at]) || !has_ended()).then_some(headings)
+}
+
 /// The line above a schedule in the text before one of its rows ("Lab schedule"): above its
 /// heading, or above its first row.
 pub(super) fn title(before: &str) -> Option<&str> {
@@ -621,20 +633,34 @@ static TOPIC: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Whether a table may list something else than classes: a column before the one of the weeks'
-/// numbers has a heading that isn't known ("Component | Week | Date"), and none says that the rows
-/// are classes or what they are about.
+/// numbers has a heading that isn't known ("Component | Week | Date"), or the one right after it
+/// names work or a part of the course and is dated ("Week | Tutorial | Date"; the date of "Week |
+/// Date | Lab" is the week's). And none says that the rows are classes or what they are about.
 pub(super) fn may_list_work(headings: &[String]) -> bool {
     static CLASS: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?-u:\b)(?:class(?:es)?|lectures?|sessions?|meetings?|seminars?|units?|modules?|months?|days?|cours|s[ée]ances?|unit[ée]s?|mois|jours?|vorlesung(?:en)?|sitzung(?:en)?|einheit(?:en)?|monat|tag)(?-u:\b)|[课課]|单元|單元|月",
         )
     });
-    let Some(week @ 1..) = week_column(headings) else {
+    let Some(week) = week_column(headings) else {
         return false;
     };
     let says = |h: &String| TOPIC.is_match(h) || CLASS.is_match(h);
     let is_open = |h: &String| h.contains(char::is_alphabetic) && !is_date_heading(h);
-    headings[..week].iter().any(is_open) && !headings.iter().any(says)
+    let dated = headings.iter().position(|h| is_date_heading(h));
+    let names_work = dated > Some(week + 1) && headings.get(week + 1).is_some_and(names_item);
+    (names_work || headings[..week].iter().any(is_open)) && !headings.iter().any(says)
+}
+
+/// Whether a column's heading says that its cells are pieces of work or a part of the course:
+/// "Assessment", "Tutorial", "Quiz".
+fn names_item(heading: &String) -> bool {
+    static ITEM: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            r"(?i)^[\s*_]*(?:(?:assessments?|assignments?|components?|items?|activit(?:y|ies)|requirements?|tasks?|deliverables?|coursework|homework|labs?|tutorials?|leistung(?:en)?|aufgaben?|übung(?:en)?|[ée]valuations?|travaux)(?-u:\b)|作业|作業|考核|(?:{GERMAN_WORK}|praktikum|[习習][题題]|[练練][习習]|[报報]告|[测測][验驗]|[实實][验驗])[\s*_]*$)"
+        ))
+    });
+    ITEM.is_match(heading) || super::forms::is_name_of_work(heading)
 }
 
 /// Whether a table with a column of week numbers lists work or groups, not the course's weeks:
@@ -642,11 +668,6 @@ pub(super) fn may_list_work(headings: &[String]) -> bool {
 ///
 /// (One under a heading that isn't known: `may_list_work`.)
 pub(super) fn lists_work(headings: &[String]) -> bool {
-    static ITEM: LazyLock<Regex> = LazyLock::new(|| {
-        regex(&format!(
-            r"(?i)^[\s*_]*(?:(?:assessments?|assignments?|components?|items?|activit(?:y|ies)|requirements?|tasks?|deliverables?|coursework|homework|labs?|tutorials?|leistung(?:en)?|aufgaben?|übung(?:en)?|[ée]valuations?|travaux)(?-u:\b)|作业|作業|考核|(?:{GERMAN_WORK}|praktikum|[习習][题題]|[练練][习習]|[报報]告|[测測][验驗]|[实實][验驗])[\s*_]*$)"
-        ))
-    });
     let Some(week @ 1..) = week_column(headings) else {
         return false;
     };
@@ -654,8 +675,7 @@ pub(super) fn lists_work(headings: &[String]) -> bool {
         && !headings
             .iter()
             .any(|h| is_date_heading(h) || TOPIC.is_match(h));
-    let is_item = |h: &String| ITEM.is_match(h) || super::forms::is_name_of_work(h);
-    headings[..week].iter().any(is_item) || only_due
+    headings[..week].iter().any(names_item) || only_due
 }
 
 fn holds(cell: &Range<usize>, mention: &DateMention) -> bool {
