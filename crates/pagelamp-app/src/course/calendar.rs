@@ -3262,6 +3262,46 @@ mod tests {
         }
     }
 
+    /// The same where a link stands between the words that gave the date, also once something else
+    /// in the announcement has changed: they are looked up in the text without its addresses, as
+    /// they were read.
+    #[test]
+    fn a_card_keeps_what_is_in_force_with_a_link_between_its_words() {
+        let link = "(https://example.edu/2025/11/09/week-7-no-class)";
+        let card_of = |text: &str, own: bool, edited: bool| {
+            let (store, course) = in_force_and_unread(text, own);
+            if edited {
+                let text = format!("{text} The room has changed.");
+                announce(&store, "1", &text, "2026-09-02");
+                not_read_any_more(&store, "1");
+            }
+            assert!(!reads_note(&store, &course, "1"));
+            let card = after_a_sync(&store, &course).remove(0);
+            let words = card.dates.iter().flat_map(|date| &date.evidence);
+            let quotes: Vec<_> = words.map(|words| words.quote.clone()).collect();
+            assert_eq!(losses(&card), [""; 0], "{text} {own} {edited}");
+            (card.calendar, card.checks.not_shown, quotes)
+        };
+        for (text, _) in IN_FORCE {
+            for words in [
+                "Reading week",
+                "No class",
+                "Final exam",
+                "exam period",
+                "2026",
+            ] {
+                let Some(at) = text.find(words).map(|at| at + words.len()) else {
+                    continue;
+                };
+                let with_link = format!("{} {link}{}", &text[..at], &text[at..]);
+                for (own, edited) in [(false, false), (false, true), (true, true)] {
+                    let card = card_of(&with_link, own, edited);
+                    assert_eq!(card, card_of(text, own, edited), "{with_link} {own}");
+                }
+            }
+        }
+    }
+
     /// Each day off is a date of its own. The first one's announcement has no place any more beside
     /// a newer one and three with main dates of the course.
     #[test]
