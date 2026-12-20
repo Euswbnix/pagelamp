@@ -1339,12 +1339,8 @@ fn check_row<'a>(
         after,
     } = original_text(source, &row.quote);
     // (A quote ends with its line, or where it has no room for more.)
-    let cut = if text.contains('\n') {
-        ""
-    } else {
-        after.lines().next().unwrap_or_default()
-    };
-    let line = [&text[..], cut].concat();
+    let rest = after.lines().next().filter(|_| !text.contains('\n'));
+    let line = [&text[..], rest.unwrap_or_default()].concat();
     let given = row.header_quote.as_ref().filter(|_| header.is_some());
     let headings = given
         .and_then(|given| wording::heading_cells(&original_text(source, given).text))
@@ -2283,6 +2279,9 @@ mod tests {
             "| Week | Date | Topic | What to read, and what to bring to the studio, for the class of this day |",
             "Week  Date",
             "\u{5468}\u{6b21}\t\u{65e5}\u{671f}",
+            // Nothing heads the column of the units.
+            "\tWeek\tDate\tTopic",
+            "| | Week | Date | Topic |",
         ] {
             assert!(heads_week_column(heading), "{heading}");
         }
@@ -2291,6 +2290,8 @@ mod tests {
             "Week\t1\t2\t3",
             "| Week | 1 | 2 |",
             "Topic\tWeek",
+            "Week\tOct 26\u{2013}30\tReading week",
+            "Week | Oct 26\u{2013}30 | Reading week",
             "Week by week, the course goes from the pit to the kiln and from there to the museum shelf",
         ] {
             assert!(!heads_week_column(line), "{line}");

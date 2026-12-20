@@ -1888,6 +1888,11 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
     });
     // "Cancelled: quiz 2"
     static CALLED_OFF: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)cancel|postpone|annul|取消"));
+    static AS_USUAL: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:(?:as\s+(?:usual|scheduled|planned|normal)|still|comme\s+d['’]habitude|wie\s+gewohnt)(?-u:\b)|go(?:es)?\s+(?:on|ahead)(?-u:\b))|照常",
+        )
+    });
     let blank = |found: &regex::Captures<'_>| " ".repeat(found[0].len());
     let own = without_references(&without_other_breaks(statement));
     let own = without_dates(REASON.replace_all(&own, blank).into_owned(), order);
@@ -2006,7 +2011,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
         }
         // Behind a colon stands what is off: what is named first ("Cancelled: lab 3, class as usual"),
         // and what it is joined to. Behind a dash it can be a remark ("CANCELLED - watch the lecture
-        // recording").
+        // recording", "Cancelled - tutorials run as usual").
         let is_of_other = || {
             let what = rest
                 .split(&['(', '（', '–', '—'][..])
@@ -2026,9 +2031,11 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
                         (names_other(what) || names_class)
                             && !ANY_CLASS.find_iter(what).any(is_the_class)
                     }
-                    false => names_other(what) && !names_class,
+                    false => names_other(what) && !names_class && !AS_USUAL.is_match(what),
                 }
         };
+        // ("Cancelled, instructor away", and not "Holidays, feasts and glazes")
+        let is_whole = !is_comma || CALLED_OFF.is_match(part);
         // (The colon of "2:15" ends a part too.)
         let later = LATER_THAT_DAY.find(&own[start..]);
         if later.is_some_and(|later| later.start() < part.len()) {
@@ -2036,7 +2043,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
         }
         if NOT_HELD.find_iter(part).any(is_not_held)
             || NOT_IN_CLASS.find_iter(part).any(is_not_in_class)
-            || !is_comma && is_name(part) && !is_other(start) && !is_of_other()
+            || is_whole && is_name(part) && !is_other(start) && !is_of_other()
         {
             return true;
         }
@@ -2517,6 +2524,10 @@ mod tests {
             "CANCELLED - watch the lecture recording",
             "We do not meet (I am in my office until 3 pm)",
             "Cancelled (lecture slides on Canvas)",
+            "Cancelled, instructor away",
+            "CANCELLED, I am at a conference",
+            "Cancelled - tutorials run as usual",
+            "Cancelled (the lab still meets)",
             "Cancelled: both lab and lecture",
             "Cancelled: lab + lecture",
             "No class this week, on Thursday office hours as usual",
@@ -2658,6 +2669,9 @@ mod tests {
             "辅导课和实验课取消",
             "辅导课程和实验课取消",
             "Cancelled (quiz 2)",
+            "Cancelled, quiz 2",
+            "Quiz 2: cancelled, see the forum",
+            "Glaze; lab session cancelled, class as usual",
             "课程照常，实验课取消",
             "No class, Monday, labs as usual",
         ] {
