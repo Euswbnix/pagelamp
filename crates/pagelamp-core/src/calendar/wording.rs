@@ -1032,11 +1032,6 @@ pub(super) fn mentions_break(text: &str) -> bool {
     BREAK_WORD.is_match(&own) || break_phrase(&own).is_some()
 }
 
-/// Whether words say that a day has no class, or name a break of a week: not "break statements".
-pub(super) fn says_day_off(words: &str) -> bool {
-    says_no_classes(words, None) || break_week(words).is_some()
-}
-
 /// The name of a break that takes a whole week.
 pub(super) fn break_week(text: &str) -> Option<&str> {
     let name = week_names(text).into_iter().next()?;

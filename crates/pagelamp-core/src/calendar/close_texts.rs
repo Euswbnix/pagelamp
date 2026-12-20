@@ -1328,6 +1328,10 @@ fn an_end_with_a_year_comes_after_the_first_class() {
     let october = term("2026-10-14", 14, 0);
     let days = ["2026-10-14..2027-01-13"];
     assert_eq!(found(&format!("{exams}\n\n{october}"), "2026-10-26"), days);
+    // The year of a first class is its own.
+    let first = "The first class is on September 9, 2026. The spring half begins on January 13.";
+    let both = found(&format!("{first}\n\n{fall}"), FALL);
+    assert!(both[0].starts_with("2026-09-09"), "{both:?}");
 }
 
 /// "9 Sept. (Week 1): Maps": a full stop after the month, or a bar, ends no row.

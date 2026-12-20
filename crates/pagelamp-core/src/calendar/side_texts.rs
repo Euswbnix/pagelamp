@@ -306,12 +306,15 @@ fn two_days_in_two_tables_are_one_schedule() {
         format!("{thursday}\n{tuesday}"),
         format!("Tuesdays\n{one}\nThursdays\n{two}"),
         format!("Lectures\n{tuesday}\nThursday lectures\n{thursday}"),
+        // (With a cell in each line, the last topic stands right above the second table.)
+        format!("{tuesday}\n{thursday}").replace(" | ", "\n"),
     ] {
         assert_eq!(read(&format!("{EXAMS}{text}")), both, "{text}");
     }
     // Two groups have the same topics, something else has a name of its own, and without the days'
     // names nothing says that the class has two.
     let same = named(&part("2026-09-10", 1..=13, 1), "Thursday");
+    let same = same.replace("Maps", "Open evening");
     for text in [
         format!("LEC 01\n{tuesday}\nLEC 02\n{same}"),
         format!("{tuesday}\n{same}"),
@@ -428,11 +431,16 @@ fn guests_are_no_schedule_beside_a_longer_list() {
         for title in ["Class Schedule\n", "Lectures\n", ""] {
             is_open(&format!("{EXAMS}{title}{rows}\n{nine}"));
         }
+        // Where the guests have no heading, the longer list is called the classes.
+        let nine = nine.replace("Speaker", "Topic");
+        let nine = nine.trim_start_matches("Guest Speakers\n");
+        is_open(&format!("{EXAMS}Class Schedule\n{rows}\n{nine}"));
     }
 }
 
 /// The last class on another day of the week than the others, below them: as the only row of its
-/// week or as one more, and under any title. Not what is due there, and no day off.
+/// week or as one more, and under any title. So is the first one. Not what is due there, and no day
+/// off.
 #[test]
 fn a_last_class_on_another_weekday_is_asked_about() {
     let said = "Lectures: Wednesdays, 10:00-12:00\n";
@@ -452,11 +460,25 @@ fn a_last_class_on_another_weekday_is_asked_about() {
         }
     }
     for row in [
+        "- Week 1 (Sep 8): Introduction",
+        "- Week 0 (Sep 3): Welcome",
+    ] {
+        let found = found(13, "First meeting\n", row);
+        assert!(found.contains("FirstClass"), "{row} {found}");
+    }
+    let last = "Last class: December 2\n";
+    let stated = |row: &str| {
+        let table = part("2026-09-09", 1..=13, 1);
+        read(&format!("{said}{last}{EXAMS}{table}\n{row}\n"))
+    };
+    assert_ne!(stated("- Week 13 (Dec 4): Make-up class"), WEDNESDAYS);
+    for row in [
         "- Week 13 (Dec 4): Essay 2 due",
         "- Week 13 (Dec 4): Grelbin 2 due",
-        "- Week 14 (Dec 8): Study day, no class",
+        "- Week 13 (Dec 4): No class",
     ] {
         assert_eq!(found(13, "", row), WEDNESDAYS, "{row}");
+        assert_eq!(stated(row), WEDNESDAYS, "{row}");
     }
 }
 
@@ -632,7 +654,7 @@ fn a_class_in_a_sentence_beside_the_table_is_no_secret() {
         "Week 12 (Nov 25) is for presentations.",
         "Our last guest lecture is on November 18.",
         "There is no class in week 13 (December 2).",
-        "In week 13 (December 2) the exercises for the final exam are due.",
+        "In week 13 (December 2) the review questions for the final exam are due.",
     ] {
         let found = read(&format!("{EXAMS}{table}\n{sentence}\n"));
         assert_eq!(found, "09-09..11-25 exams 12-09..12-22", "{sentence}");
@@ -701,10 +723,10 @@ fn rows_beyond_the_schedule_make_no_second_day() {
     assert_eq!(found, "09-11..11-20 exams 12-09..12-22");
 }
 
-/// The halves are counted again for the list that the stated last class chooses: it begins with
-/// week 1 again in January, and the lines, which were chosen first, go on with week 13.
+/// Points that begin with week 1 again in January, beside lines that go on with week 13: the stated
+/// days say which half is the course's, or that both are.
 #[test]
-fn the_second_choice_has_halves_of_its_own() {
+fn stated_days_choose_the_halves_of_a_year() {
     let lines = [("2026-09-10", 1..=12), ("2026-10-22", 13..=24)]
         .map(|(first, weeks)| list(first, &weeks.collect::<Vec<i64>>(), "Grelbin {n}", FORMS[0]));
     let half = |first: &str, off: &str| {

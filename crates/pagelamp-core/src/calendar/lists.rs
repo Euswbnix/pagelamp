@@ -152,8 +152,8 @@ pub(super) struct Said<'a> {
     pub weekdays: &'a [Weekday],
     /// The days of the first and the last class.
     pub stated: [Option<NaiveDate>; 2],
-    /// The days on which exams begin.
-    pub exams: &'a [NaiveDate],
+    /// The day on which the final exams begin.
+    pub exams: Option<NaiveDate>,
     pub marks: &'a [WeekMark],
 }
 
@@ -505,12 +505,9 @@ fn names_something_else(row: &ValidWeek) -> bool {
     wording::names_something_else(&start.join(" "))
 }
 
-/// Whether a row may have a class by its own words: nothing is only due in it, and it is no day
-/// off.
+/// Whether a row may have a class by its own words: nothing is due in it, and it is no day off.
 fn may_have_class(row: &ValidWeek) -> bool {
-    row.work == Work::No
-        && row.kind != WeekKind::Break
-        && !wording::says_day_off(&row.evidence.words())
+    row.work == Work::No && !wording::says_no_classes(&row.evidence.words(), None)
 }
 
 /// The series in which a row is an item: of its name, and of those with the name that say they are
@@ -837,20 +834,17 @@ fn look_outside(
         let is_row = |row: &&ValidWeek| row.week == mark.week && own_day(row) == Some(mark.on);
         !rows.iter().any(is_row)
             && (!wording::is_about_work(&words) || forms::prepares_for_exam(&words))
-            && !wording::says_day_off(&words)
+            && !wording::says_no_classes(&words, None)
     });
     let marks: Vec<&WeekMark> = marks.collect();
+    let is_exam_time = |day: NaiveDate| said.exams.is_some_and(|from| from <= day);
+    let may_be = |list: &List<'_>, row: &ValidWeek| {
+        is_on(list) || may_have_class(row) && !own_day(row).is_some_and(is_exam_time)
+    };
     for (at, half) in halves(schedule).iter().enumerate() {
         for list in sides.iter().chain(open) {
-            let is_exam_time = |day: NaiveDate| {
-                let mut exams = said.exams.iter();
-                exams.any(|from| half.last < *from && *from <= day)
-            };
-            let may_be = |row: &&&ValidWeek| {
-                is_on(list) || may_have_class(row) && !own_day(row).is_some_and(is_exam_time)
-            };
             let days = || {
-                let rows = list.rows.iter().filter(may_be);
+                let rows = list.rows.iter().filter(|row| may_be(list, row));
                 rows.filter_map(|row| own_day(row).filter(|day| half.has(*day)))
             };
             let Some((first, last)) = days().min().zip(days().max()) else {
@@ -858,8 +852,7 @@ fn look_outside(
             };
             let in_half = |row: &ValidWeek| own_day(row).is_some_and(|day| half.has(day));
             let is_long = list.weeks_where(in_half) >= MIN_WEEKS;
-            unclear.first[at] |=
-                is_on(list) && (first < half.first || is_long && first != half.first);
+            unclear.first[at] |= first < half.first || is_long && first != half.first;
             let is_other = last > half.last || is_long && last != half.last;
             unclear.last |= half.until.is_none() && is_other;
         }
@@ -870,12 +863,14 @@ fn look_outside(
         }
         // What the text calls the last class isn't, if a row after it may be one.
         let [first, last] = said.stated.map(|day| day.filter(|day| half.has(*day)));
-        let sides = sides.iter().filter(|list| is_on(list));
-        for (row, at) in sides.flat_map(|list| list.rows.iter().zip(&list.at)) {
-            let day = own_day(row).filter(|day| half.has(*day));
-            beside[*at] &= !day.is_some_and(|day| {
-                first.is_some_and(|first| day < first) || last.is_some_and(|last| last < day)
-            });
+        for list in &sides {
+            let rows = list.rows.iter().zip(&list.at);
+            for (row, at) in rows.filter(|(row, _)| may_be(list, row)) {
+                let day = own_day(row).filter(|day| half.has(*day));
+                beside[*at] &= !day.is_some_and(|day| {
+                    first.is_some_and(|first| day < first) || last.is_some_and(|last| last < day)
+                });
+            }
         }
     }
 }
