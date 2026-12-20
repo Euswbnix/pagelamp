@@ -79,6 +79,13 @@ fn a_day_before_the_exams_name_may_be_another_ones() {
         "Dec 4, 5 pm: Final exam registration closes",
         "Dec 7, 10-12: Final exam office hours",
         "Dec 14, 2 pm: Final exam (date to be confirmed)",
+        "Dec 14, 2-5 pm: Final exam \u{2014} study session and Q&A",
+        "December 14: Final exam: office hours",
+        "Dec 14: Final exam (review session)",
+        "Dec 14, 2 pm: Final exam - questions and answers",
+        "Dec 14, 2 pm: Final exam, day set by the registrar",
+        "Dec 4, Lab 10: Final exam",
+        "Dec 4, Quiz 10: Final exam",
     ] {
         assert_eq!(with_line(ENGLISH, line), "", "{line}");
     }

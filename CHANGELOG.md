@@ -283,9 +283,13 @@ On the main branch for the next pre-release; in no release yet.
   the last class. The first and last class come from the schedule alone: a list of deadlines, labs or
   quizzes beside it with weeks and dates of its own no longer moves them, whatever it names. Where
   two lists may be the schedule, work is due on a day of class after the last topic, or a class on
-  two days a week has a date for only one of them, it asks. "Cells; no seminar" is no day off.
+  two days a week has a date for only one of them, it asks. It also asks when a list that it left out,
+  or a row or a sentence beside the schedule ("In week 13 (December 2) we look back at the course"),
+  may have the first or the last class. A schedule with a table for each month or each part is read as
+  one, and so are two tables for the class's two days. "Cells; no seminar" is no day off.
   Where it can't be sure it proposes nothing, or lists what to compare. "Dec 14, 2 pm: Final exam"
-  gives the exam's day, and an exam weeks before the last class is listed.
+  gives the exam's day, not so "Dec 14: Final exam, study session", and an exam weeks before the last
+  class is listed.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the

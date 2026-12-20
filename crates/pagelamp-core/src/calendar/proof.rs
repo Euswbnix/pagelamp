@@ -898,7 +898,7 @@ impl Claimed<'_> {
             .dated()
             .filter(opens)
             .any(|(on, _, row)| on < date && is_on_day_of_class(row, &self.rows, &perhaps, date));
-        if may_be_earlier || self.unclear.first {
+        if may_be_earlier || self.unclear.first.get(half) == Some(&true) {
             return false;
         }
         let mut firsts: HashMap<&str, (NaiveDate, bool)> = HashMap::new();

@@ -302,8 +302,12 @@ pub fn validate(
     let mut break_rows: Vec<CheckedRow<'_>> = Vec::new();
     let mut tables = Tables::default();
     let (mut rows_total, mut rows_dropped) = (0usize, 0usize);
+    // A row given twice may stand in two lists.
+    let mut given: HashMap<(&str, &str), usize> = HashMap::new();
     for row in &extraction.weeks {
-        let checked = check_row(row, sources);
+        let before = given.entry((&row.source, &row.quote)).or_default();
+        let checked = check_row(row, *before, sources);
+        *before += 1;
         // A break row without a number of its own states a break; it isn't a week.
         if let Ok(checked) = &checked
             && checked.kind == WeekKind::Break
@@ -680,22 +684,17 @@ pub fn validate(
         .collect();
     let all_weekdays: Vec<Weekday> = weekdays.values().flatten().copied().collect();
     let rows: Vec<&ValidWeek> = placed_rows.iter().collect();
-    let (beside, _) = lists::beside(&rows, &all_weekdays, [None, None]);
+    let said = lists::Said {
+        weekdays: &all_weekdays,
+        ..lists::Said::default()
+    };
+    let (beside, _) = lists::beside(&rows, &said);
     for (row, beside) in placed_rows.iter_mut().zip(beside) {
         row.beside = beside;
     }
     lists::count_halves(&mut placed_rows);
     placed_rows.sort_by_key(|row| (row.run, row.week));
-    for source in sources.values() {
-        let own = |row: &&mut ValidWeek| {
-            row.evidence.material_id == source.material_id && row.starts_on.is_some() && !row.beside
-        };
-        let rows: Vec<&mut ValidWeek> = placed_rows.iter_mut().filter(own).collect();
-        let days: Vec<NaiveDate> = rows.iter().filter_map(|row| row.starts_on).collect();
-        if forms::are_weeks(&days, &weekdays[&*source.material_id]) {
-            rows.into_iter().for_each(|row| row.week_of = true);
-        }
-    }
+    lists::mark_weeks(placed_rows.iter_mut(), |material| &weekdays[material]);
 
     let mut tables: BTreeMap<(String, u32), Vec<&mut ValidWeek>> = BTreeMap::new();
     for row in placed_rows.iter_mut().filter(|row| !row.beside) {
@@ -1269,9 +1268,11 @@ impl CheckedRow<'_> {
     }
 }
 
-/// V2–V4 for one row: the week number, and the row's own date when its words state it.
+/// V2–V4 for one row: the week number, and the row's own date when its words state it. The
+/// reader gave it `times` before.
 fn check_row<'a>(
     row: &'a ExtractedWeek,
+    times: usize,
     sources: &'a HashMap<String, SourceMaterial>,
 ) -> Result<CheckedRow<'a>, DropReason> {
     let source = sources.get(&row.source).ok_or(DropReason::UnknownSource)?;
@@ -1300,7 +1301,11 @@ fn check_row<'a>(
         None => None,
     };
     let order = numeric_order(&material_text(source));
-    let OriginalWords { text, before, .. } = original_text(source, &row.quote);
+    let OriginalWords {
+        text,
+        before,
+        after,
+    } = original_text(source, &row.quote);
     let given = row.header_quote.as_ref().filter(|_| header.is_some());
     let headings = given
         .and_then(|given| wording::heading_cells(&original_text(source, given).text))
@@ -1368,7 +1373,13 @@ fn check_row<'a>(
             .flatten(),
         days_off,
         position,
-        place: position.map(|_| RowPlace::of(&before, &text, order)),
+        place: position.map(|_| {
+            let mut again = after.match_indices(&text).map(|(at, _)| at);
+            match times.checked_sub(1).and_then(|times| again.nth(times)) {
+                Some(at) => RowPlace::of(&[&before, &text, &after[..at]].concat(), &text, order),
+                None => RowPlace::of(&before, &text, order),
+            }
+        }),
         part,
     })
 }

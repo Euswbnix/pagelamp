@@ -41,20 +41,26 @@ pub enum TermWords {
     Runs,
 }
 
+pub(super) const WEEKDAY: &str = r"(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|(?:lun|mar|mercre|jeu|vendre|same)di|dimanche)";
 const CLASS: &str = r"(?:class(?:es)?|lectures?|meeting|session|seminar)";
 const COURSE: &str = r"(?:(?:we|(?:course|class|seminar|module|unit|workshop|(?:fall|autumn|winter|spring|second)\s+half))(?:\s+will)?|lectures?|classes|teaching|instruction)";
+
+/// What may stand before the name of a class and says nothing of which one it is: "our final
+/// regular lecture".
+pub(super) const USUAL: &str =
+    r"(?:(?:regular(?:ly)?|scheduled|in-person|official|formal)(?-u:\b)\s+){0,2}";
 
 /// "Our first class", "the course begins", "开课".
 static FIRST: LazyLock<Regex> = LazyLock::new(|| {
     regex(&format!(
-        r"(?i)(?-u:\b)(?:first\s+(?:day\s+of\s+)?{CLASS}|{COURSE}\s+(?:(?:begins?|starts?|meets?)\s+again|resumes?|first\s+meets?|meets?\s+for\s+the\s+first\s+time|begins?|starts?)|premi[eè]re?\s+(?:s[ée]ance|cours|rencontre|classe)|(?:cours|s[ée]minaire|atelier)\s+(?:commence|d[ée]bute)(?:nt)?|(?:d[ée]but|reprise)\s+des\s+cours|vorlesungsbeginn|(?:seminar|kurs)\s+beginnt|erste[rns]?\s+(?:sitzung|vorlesung|veranstaltung|termin))(?-u:\b)|开课|開課|(?:第一次|首次|第一堂|第一[节節])上?[课課]"
+        r"(?i)(?-u:\b)(?:first\s+(?:day\s+of\s+)?{USUAL}{CLASS}|{COURSE}\s+(?:(?:begins?|starts?|meets?)\s+again|resumes?|first\s+meets?|meets?\s+for\s+the\s+first\s+time|begins?|starts?)|premi[eè]re?\s+(?:s[ée]ance|cours|rencontre|classe)|(?:cours|s[ée]minaire|atelier)\s+(?:commence|d[ée]bute)(?:nt)?|(?:d[ée]but|reprise)\s+des\s+cours|vorlesungsbeginn|(?:seminar|kurs)\s+beginnt|erste[rns]?\s+(?:regul[äa]re[rns]?\s+)?(?:sitzung|vorlesung|veranstaltung|termin))(?-u:\b)|开课|開課|(?:第一次|首次|第一堂|第一[节節])(?:正式)?[上授]?[课課]"
     ))
 });
 
 /// "The last class", "lectures end", "结课".
 static LAST: LazyLock<Regex> = LazyLock::new(|| {
     regex(&format!(
-        r"(?i)(?-u:\b)(?:(?:last|final)\s+(?:day\s+of\s+)?(?:(?:fall|autumn|winter|spring|summer)\s+)?{CLASS}|{COURSE}\s+(?:ends?|finish(?:es)?|stops?)|derni[eè]re?\s+(?:s[ée]ance|cours|rencontre|classe)|fin\s+des\s+cours|(?:cours|s[ée]minaire|atelier)\s+(?:se\s+termine(?:nt)?|fini(?:t|ssent)|pren(?:d|nent)\s+fin)|vorlesungsende|letzte[rns]?\s+(?:sitzung|vorlesung|veranstaltung|termin))(?-u:\b)|[结結][课課]|最[后後]一(?:次|[节節]|堂)上?[课課]"
+        r"(?i)(?-u:\b)(?:(?:last|final)\s+(?:day\s+of\s+)?(?:(?:fall|autumn|winter|spring|summer)\s+)?{USUAL}{CLASS}|{COURSE}\s+(?:ends?|finish(?:es)?|stops?)|derni[eè]re?\s+(?:s[ée]ance|cours|rencontre|classe)|fin\s+des\s+cours|(?:cours|s[ée]minaire|atelier)\s+(?:se\s+termine(?:nt)?|fini(?:t|ssent)|pren(?:d|nent)\s+fin)|vorlesungsende|letzte[rns]?\s+(?:regul[äa]re[rns]?\s+)?(?:sitzung|vorlesung|veranstaltung|termin))(?-u:\b)|[结結][课課]|最[后後]一(?:次|[节節]|堂)(?:正式)?[上授]?[课課]"
     ))
 });
 
@@ -510,6 +516,7 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
     if BEFORE.is_match(before)
         || ORAL.is_match(before) && !is_one
         || AFTER.is_match(&text[name.end..])
+        || is_about_an_exam(&text[name.end..])
         || TO_DATE.is_match(between)
         || TO_DATE_ZH.is_match(between)
         || CLOSES.is_match(&text[date.end..])
@@ -535,13 +542,23 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
     }
 }
 
+/// Whether the words right after an exam's name make it what another hour is for: "Final exam —
+/// study session and Q&A", "Final exam (office hours)".
+fn is_about_an_exam(after: &str) -> bool {
+    static ABOUT_IT: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^[\s*_,:;.(（–—-]*(?:[\p{L}-]+\s+){0,2}(?:reviews?|revision|study|office\s+hours?|q\s*(?:&|and)\s*a|questions\s+(?:and|&)\s+answers)(?-u:\b)",
+        )
+    });
+    ABOUT_IT.is_match(after)
+}
+
 /// Whether a statement or a row says that the final exam that `name` names is on the `date`
 /// before it: "Dec 14, 2-5 pm: Final exam", "Final | Dec 14 | 9:00 | Final exam". Only a week's
 /// number or a label like "Finals" stands before the date, only a time and a room between the
 /// two, and the name ends what is said: not "Midterm: Oct 21, 2 pm, final exam TBA", "Dec 7, 2
-/// pm: final exam review".
+/// pm: final exam review", "Dec 8, Lab 10: Final exam", "Dec 8: Final exam — office hours".
 pub(super) fn is_exams_day(text: &str, name: &Range<usize>, date: &Range<usize>) -> bool {
-    const WEEKDAY: &str = r"(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|(?:lun|mar|mercre|jeu|vendre|same)di|dimanche)";
     static LABEL: LazyLock<Regex> = LazyLock::new(|| {
         regex(&format!(
             r"(?i)^[\s*_#>|•·+-]*(?:(?:(?:week|wk|semaine|woche)\s*)?\d{{1,2}}(?-u:\b)|第\s*\d{{1,2}}\s*[周週]|finals?(?:\s+week)?(?-u:\b)|exam(?:ination)?s?(?-u:\b))?[\s*_|:,(（–—-]*(?:on\s+)?(?:{WEEKDAY}(?-u:\b)[\s.,|]*)?$"
@@ -561,14 +578,17 @@ pub(super) fn is_exams_day(text: &str, name: &Range<usize>, date: &Range<usize>)
     });
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)(?-u:\b)(?:tb[acd]|to\s+be\s+(?:announced|confirmed|determined|scheduled)|not)(?-u:\b)",
+            r"(?i)(?-u:\b)(?:tb[acd]|to\s+be\s+(?:announced|confirmed|determined|scheduled)|not|registrar)(?-u:\b)",
         )
     });
+    static NO_ROOM: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:labs?|quiz|week|wk)\s?\d"));
     let between = text.get(date.end..name.start);
     // (The sentence ends with the next full stop: "… Final exam. The time is TBA.")
     let after = &text[name.end..];
     let after = &after[..after.find(". ").unwrap_or(after.len())];
-    between.is_some_and(|between| BETWEEN.is_match(between))
+    between.is_some_and(|between| BETWEEN.is_match(between) && !NO_ROOM.is_match(between))
+        && !is_about_an_exam(after)
         && LABEL.is_match(&text[..date.start])
         && ENDS.is_match(after)
         && !OPEN.is_match(after)

@@ -295,12 +295,24 @@ impl ReadingInputs {
         let mut validated = validated.clone();
         let rows: Vec<&ValidWeek> = checks.rows.iter().chain(&validated.weeks).collect();
         let stated = [false, true].map(|last| checks.facts.stated_class(last));
-        let (beside, unclear) = lists::beside(&rows, &checks.facts.weekdays, stated);
+        let said = lists::Said {
+            weekdays: &checks.facts.weekdays,
+            stated,
+            marks: &checks.facts.marks,
+        };
+        let (beside, unclear) = lists::beside(&rows, &said);
         let rows = checks.rows.iter_mut().chain(&mut validated.weeks);
         for (row, beside) in rows.zip(beside) {
             row.beside = beside;
         }
         checks.unclear = unclear;
+        // What `validate` worked out from its own choice.
+        for rows in [&mut checks.rows, &mut validated.weeks] {
+            lists::count_halves(rows);
+            rows.sort_by_key(|row| (row.run, row.week));
+        }
+        let rows = checks.rows.iter_mut().chain(&mut validated.weeks);
+        lists::mark_weeks(rows, |_| &checks.facts.weekdays);
         assemble(&AssembleInput {
             validated: &validated,
             checks,
