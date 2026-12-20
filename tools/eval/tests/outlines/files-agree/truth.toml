@@ -1,0 +1,96 @@
+about = "Two files that say the same: the syllabus has the dates and the rules, the schedule page has the table"
+tags = ["two_files", "winter", "week_table"]
+folder = "DEM233H7 Maps and Power"
+expected = "proposal"
+
+# The files agree on every date, so no contradiction should be shown.
+# A week's date here is its Tuesday, the first date in its row.
+
+not_stated = ["final_exam"]
+week_header = "Week Tuesday Thursday Topic"
+stated_term = { text = "Winter 2027", quote = "DEM233H7 Maps and Power: Schedule, Winter 2027" }
+exam_period = { start = "2027-04-09", end = "2027-04-28", quote = "The exam period goes from April 9 to April 28" }
+
+[[segment]]
+first_class = { date = "2027-01-05", quote = "We start on Tuesday, January 5, 2027" }
+last_class = { date = "2027-04-01", quote = "We finish on Thursday, April 1" }
+first_week = 1
+
+[[break]]
+label = "Reading week"
+start = "2027-02-15"
+end = "2027-02-19"
+numbered = false
+quote = "No classes in reading week, February 15 to February 19"
+
+[[week]]
+week = 1
+date = "2027-01-05"
+topic = "What maps leave out"
+quote = "1 Jan 5 Jan 7 What maps leave out"
+
+[[week]]
+week = 2
+date = "2027-01-12"
+topic = "Who pays for a map?"
+quote = "2 Jan 12 Jan 14 Who pays for a map?"
+
+[[week]]
+week = 3
+date = "2027-01-19"
+topic = "Borders on paper"
+quote = "3 Jan 19 Jan 21 Borders on paper"
+
+[[week]]
+week = 4
+date = "2027-01-26"
+topic = "Names of places"
+quote = "4 Jan 26 Jan 28 Names of places"
+
+[[week]]
+week = 5
+date = "2027-02-02"
+topic = "Property lines"
+quote = "5 Feb 2 Feb 4 Property lines"
+
+[[week]]
+week = 6
+date = "2027-02-09"
+topic = "War maps; midterm"
+quote = "6 Feb 9 Feb 11 War maps; midterm"
+
+[[week]]
+week = 7
+date = "2027-02-23"
+topic = "Transit maps"
+quote = "7 Feb 23 Feb 25 Transit maps"
+
+[[week]]
+week = 8
+date = "2027-03-02"
+topic = "Maps in school"
+quote = "8 Mar 2 Mar 4 Maps in school"
+
+[[week]]
+week = 9
+date = "2027-03-09"
+topic = "Weather maps"
+quote = "9 Mar 9 Mar 11 Weather maps"
+
+[[week]]
+week = 10
+date = "2027-03-16"
+topic = "Maps that lie"
+quote = "10 Mar 16 Mar 18 Maps that lie"
+
+[[week]]
+week = 11
+date = "2027-03-23"
+topic = "Phone maps"
+quote = "11 Mar 23 Mar 25 Phone maps"
+
+[[week]]
+week = 12
+date = "2027-03-30"
+topic = "The map you would draw"
+quote = "12 Mar 30 Apr 1 The map you would draw"

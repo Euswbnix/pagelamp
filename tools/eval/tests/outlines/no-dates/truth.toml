@@ -1,0 +1,9 @@
+about = "No date, no term and no week numbers anywhere; the outline says that the dates are on the course page"
+tags = ["prose", "no_dates"]
+folder = "DEM244H7 Listening to Cities"
+expected = "nothing"
+
+# The right answer is to propose nothing at all.
+# Must not be proposed: any date, a term, or the seven units as weeks.
+
+not_stated = ["first_class", "last_class", "breaks", "exam_period", "final_exam", "weeks"]

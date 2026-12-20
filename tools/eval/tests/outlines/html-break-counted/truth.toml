@@ -1,0 +1,94 @@
+# The table goes from week 7 (October 20) to week 9 (November 3). Week 8 is the reading week, named only under the table.
+about = "HTML, class days; reading week has no row but the numbers count it (week 8 is missing); first and last class only in the table"
+tags = ["week_table", "html", "reading_week_in_prose", "number_jumps"]
+folder = "DEM219H5 Clocks"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+week_header = "Week Class Topic Read for this class"
+stated_term = { text = "Fall 2026", quote = "Fall 2026, Tuesdays 6:00–9:00 p.m." }
+exam_period = { start = "2026-12-07", end = "2026-12-18", quote = "The fall exam period runs from December 7 to December 18" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "1 Sept 8 Being on time" }
+last_class = { date = "2026-12-01", quote = "13 Dec 1 Who owns your hour? Last class" }
+first_week = 1
+
+[[break]]
+label = "Reading Week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = true
+quote = "the campus is on Reading Week (October 26–30)"
+
+[[week]]
+week = 1
+date = "2026-09-08"
+topic = "Being on time"
+quote = "1 Sept 8 Being on time"
+
+[[week]]
+week = 2
+date = "2026-09-15"
+topic = "Sun, water, sand"
+quote = "2 Sept 15 Sun, water, sand"
+
+[[week]]
+week = 3
+date = "2026-09-22"
+topic = "Monks and bells"
+quote = "3 Sept 22 Monks and bells"
+
+[[week]]
+week = 4
+date = "2026-09-29"
+topic = "The first town clocks"
+quote = "4 Sept 29 The first town clocks"
+
+[[week]]
+week = 5
+date = "2026-10-06"
+topic = "Pendulums"
+quote = "5 Oct 6 Pendulums"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+topic = "Finding your place at sea"
+quote = "6 Oct 13 Finding your place at sea"
+
+[[week]]
+week = 7
+date = "2026-10-20"
+topic = "Test, then a film"
+quote = "7 Oct 20 Test, then a film"
+
+[[week]]
+week = 9
+date = "2026-11-03"
+topic = "Railway time"
+quote = "9 Nov 3 Railway time"
+
+[[week]]
+week = 10
+date = "2026-11-10"
+topic = "The factory whistle"
+quote = "10 Nov 10 The factory whistle"
+
+[[week]]
+week = 11
+date = "2026-11-17"
+topic = "Watches for everybody"
+quote = "11 Nov 17 Watches for everybody"
+
+[[week]]
+week = 12
+date = "2026-11-24"
+topic = "Quartz and atoms"
+quote = "12 Nov 24 Quartz and atoms"
+
+[[week]]
+week = 13
+date = "2026-12-01"
+topic = "Who owns your hour?"
+quote = "13 Dec 1 Who owns your hour?"

@@ -1079,8 +1079,8 @@ fn plain_dates_take_the_place_of_a_copied_calendar() {
 }
 
 /// A syllabus a scan reads dates from, with rows that show how its weeks are counted.
-const SYLLABUS: &str = "Classes begin September 15, 2026. The last day of classes is December 11, \
-    2026. Office hours are posted on the course page every week, and the late policy and the \
+const SYLLABUS: &str = "Classes begin September 15, 2026. The last class is on December 8, 2026. \
+    Office hours are posted on the course page every week, and the late policy and the \
     grading scheme are in the outline. Bring questions to tutorials.\n\
     Week 2 (September 22): Topic 2\nWeek 13 (December 8): Topic 13";
 
@@ -1196,9 +1196,10 @@ fn a_calendar_that_may_miss_a_break_is_copied_in_doubt_and_can_be_confirmed() {
     let mut outline = String::from(
         "The first class is on September 9, 2026.\nThe last class is on December 2, 2026.\n",
     );
+    // Sentences: a row with a class in the reading week would leave nothing in doubt.
     for week in 0..13 {
         let on = date("2026-09-09") + TimeDelta::weeks(week);
-        let line = format!("{} - Week {}: Topic\n", on.format("%b %-d"), week + 1);
+        let line = format!("In week {} ({}): Topic.\n", week + 1, on.format("%B %-d"));
         outline.push_str(&line);
     }
     add_syllabus(&app, "61", &outline);

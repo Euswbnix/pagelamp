@@ -271,10 +271,21 @@ On the main branch for the next pre-release; in no release yet.
   were read correctly. It now knows French and German dates, ranges that name the month once at the end
   ("the 26th to the 30th of October"), dates broken at the end of a line, weeks in Markdown tables, in
   tables whose week column isn't the first one and in tables with two lectures a week, and uses a
-  break that only the schedule table names. The scan without AI gains from part of this (English
-  text with such dates, tables from web pages with empty cells, sentences wrapped over several
-  lines); it still doesn't read French or German outlines, or Markdown tables with bars. Two winter
-  dates side by side ("Feb 11 and Mar 25") no longer stop the scan of a sync.
+  break that only the schedule table names. Two winter dates side by side ("Feb 11 and Mar 25") no
+  longer stop the scan of a sync.
+- The scan without AI (after every sync, or `--scan`) reads many more outlines: French, German and
+  Chinese ones, Markdown tables, weeks given as headings or lists, tables whose week column isn't
+  the first one, tables from web pages with empty cells or with their dates first, sentences such
+  as "we begin on … and finish on …" and sentences wrapped over several lines. It leaves out last
+  year's outline when this year's is there (its heading gives the old term, and nothing in it is of
+  this year), and the university's dates where the course gives its own. The day of a registration,
+  a resit or a revision class is no exam, and the end of a unit, a novel or the homework help isn't
+  the last class. The first and last class come from the schedule alone: a list of deadlines, labs or
+  quizzes beside it with weeks and dates of its own no longer moves them, whatever it names. Where
+  two lists may be the schedule, work is due on a day of class after the last topic, or a class on
+  two days a week has a date for only one of them, it asks. "Cells; no seminar" is no day off.
+  Where it can't be sure it proposes nothing, or lists what to compare. "Dec 14, 2 pm: Final exam"
+  gives the exam's day, and an exam weeks before the last class is listed.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
@@ -299,12 +310,13 @@ On the main branch for the next pre-release; in no release yet.
   or a first or last class. Week numbers that are worked out skip a reading week the schedule
   doesn't number, also in the second half of a full-year course.
 - When your outline names no reading week, accepting its dates no longer takes away the one of the
-  university's calendar, which made every later week one too high. It comes with the proposal, marked
-  as the university calendar's, and you can take it out with *Edit…*. If your outline has a class or
-  a test in that week, the week stays out and PageLamp shows you the place. A full-year outline that
-  names only the fall's reading week is no longer asked about the winter's. A course whose dates you
-  accepted before, without any break, says that breaks aren't known; saving its dates as they are
-  ends that.
+  university's calendar, which made every later week one too high. It comes with the proposal,
+  marked as the university calendar's, and you can take it out with *Edit…*. If your outline has a
+  class or a test in that week, the week stays out and PageLamp shows you the place. If the
+  outline's week numbers leave out one week and don't show which, PageLamp asks you to compare. A
+  full-year outline that names only the fall's reading week is no longer asked about the winter's. A
+  course whose dates you accepted before, without any break, says that breaks aren't known; saving
+  its dates as they are ends that.
 - A list of only some weeks ("Week 4: Quiz 1", "Week 9: Quiz 2") no longer gives a reading week a
   number, which made the weeks after it one too high. When the last row of a schedule names two
   days, PageLamp asks you to compare the last day of classes instead of taking the first of them.
