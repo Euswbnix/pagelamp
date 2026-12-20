@@ -254,8 +254,8 @@ pub struct LooseRow {
     pub beside: NaiveDate,
     /// It repeats the number above it ("5 | Sep 8 | Maps", "5 | Sep 10 | TA session").
     pub numbered: bool,
-    /// What it says in its columns (`wording::says`) and the numbered row doesn't.
-    pub says: Vec<(usize, String)>,
+    /// What it says (`wording::says`) and the numbered row doesn't.
+    pub says: Vec<String>,
     pub evidence: DateEvidence,
 }
 
@@ -372,7 +372,7 @@ fn heads_schedule(headings: &[String]) -> bool {
 /// The date of a row beside a numbered one, and its words.
 struct Unplaced {
     date: DateMention,
-    says: Vec<(usize, String)>,
+    says: Vec<String>,
     evidence: DateEvidence,
 }
 
@@ -380,7 +380,7 @@ struct Unplaced {
 struct Numbered {
     week: u32,
     day: NaiveDate,
-    says: Vec<(usize, String)>,
+    says: Vec<String>,
 }
 
 impl Unplaced {
@@ -395,7 +395,7 @@ impl Unplaced {
         let Placement::Date(on) = place_first(date.start, day) else {
             return None;
         };
-        says.retain(|(_, said)| numbered.says.iter().all(|(_, above)| above != said));
+        says.retain(|said| !numbered.says.contains(said));
         Some(LooseRow {
             on,
             is_long: date
