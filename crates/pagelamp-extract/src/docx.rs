@@ -11,7 +11,7 @@
 //!   and tabs become a space. Cells without text, and the rest of merged cells, stay empty, so
 //!   every cell keeps its column (but none at the end of a row). Rows without text are dropped, and
 //!   so are the rows and cells that a tracked change deletes. Tables that only lay out the page
-//!   give one paragraph for each paragraph in their cells (see `Table::has_rows_to_read`).
+//!   give one paragraph for each paragraph in their cells (see `table::has_rows_to_read`).
 //! - `<mc:Fallback>` content is skipped: it is a second copy of text boxes for old readers.
 //!   So are `<w:pPrChange>`, `<w:trPrChange>` and `<w:tcPrChange>` (tracked changes): they hold
 //!   the *old* style of a paragraph and the old shape of a row or cell.
@@ -24,7 +24,7 @@
 //!   Markdown and HTML. A heading style in a table with rows starts no section: it would cut the
 //!   table in two.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{Read, Seek};
 use std::iter;
 
@@ -33,6 +33,7 @@ use quick_xml::events::{BytesStart, Event};
 use crate::ooxml::{
     Package, attr, end_local_name, event_text, for_each_event, local_name, related_part,
 };
+use crate::table::{self, MAX_COLUMNS, Place};
 use crate::util::{failed, heading_locator};
 use crate::{ExtractError, Segment};
 
@@ -90,9 +91,6 @@ struct Cell {
     paragraphs: Vec<Paragraph>,
 }
 
-/// Word's own limit. Files may claim any number, and every column costs a tab.
-const MAX_COLUMNS: usize = 63;
-
 impl Table {
     fn start_row(&mut self) {
         self.row += 1;
@@ -147,29 +145,21 @@ impl Table {
         self.cells.pop_if(|cell| cell.paragraphs.is_empty());
     }
 
-    /// Whether the table has rows that say something together. Others lay out the page: those of
-    /// one row or column, those around another table with rows, and those of two columns with
-    /// several lines in a cell ("Important dates" beside a list of them), where each line is a
-    /// statement. (A row whose border is moved gives such a form no third column.)
+    /// Whether the table has rows that say something together. (One around another such table lays
+    /// out the page.)
     fn has_rows_to_read(&self) -> bool {
-        let count = |place: fn(&Cell) -> usize| {
-            let places: HashSet<usize> = self.cells.iter().map(place).collect();
-            places.len()
-        };
-        let wide = self.widths.iter().filter(|width| **width > 2).count();
-        let columns = match count(|cell| cell.column) {
-            3.. if wide * 2 <= self.widths.len() => 2,
-            columns => columns,
-        };
         let has_lines = |cell: &Cell| {
             let [only] = &cell.paragraphs[..] else {
                 return true;
             };
             only.text.trim().contains('\n')
         };
-        !self.holds_a_table
-            && count(|cell| cell.row) > 1
-            && (columns > 2 || columns == 2 && !self.cells.iter().any(has_lines))
+        let places = self.cells.iter().map(|cell| Place {
+            row: cell.row,
+            column: cell.column,
+            has_lines: has_lines(cell),
+        });
+        !self.holds_a_table && table::has_rows_to_read(places, &self.widths)
     }
 
     fn into_paragraphs(self) -> Vec<Paragraph> {

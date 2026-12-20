@@ -95,7 +95,7 @@ pub struct SourceMaterial {
     pub title: String,
     pub url: Option<String>,
     pub published_at: Option<Timestamp>,
-    /// The text rebuilt from its chunks (`text::rebuild_parts`).
+    /// The text rebuilt from its chunks (`text::calendar_parts`).
     pub parts: Vec<TextPart>,
 }
 
@@ -326,7 +326,9 @@ pub fn validate(
                 continue;
             }
         }
-        rows_total += 1;
+        // (The number above a row that has none is no reading of it: where it doesn't fit, nothing
+        // was read wrong.)
+        rows_total += usize::from(!row.carried);
         // A dropped row's number is still taken.
         let run = tables.list(row, checked.as_ref().ok());
         match checked {
@@ -336,11 +338,13 @@ pub fn validate(
             }
             Ok(mut checked) => match checked.found.take() {
                 Some(found) => unnumbered.push((checked, run, found)),
+                None if row.carried => {}
                 None => {
                     drop(DropReason::DateNotInQuote);
                     rows_dropped += 1;
                 }
             },
+            Err(_) if row.carried => {}
             Err(reason) => {
                 drop(reason);
                 rows_dropped += 1;
@@ -641,6 +645,7 @@ pub fn validate(
             Placement::Date(date) if in_frame(date) && tables.has_week_of(&row, run, date) => {
                 placed_rows.push(row.dated(run, date, &found));
             }
+            _ if row.row.carried => {}
             _ => {
                 drop(DropReason::DateNotInQuote);
                 rows_dropped += 1;
@@ -2217,6 +2222,7 @@ mod tests {
             quote: quote.into(),
             header_quote: header.map(Into::into),
             source: "m2".into(),
+            carried: false,
         }
     }
 
@@ -2273,11 +2279,51 @@ mod tests {
             row(3, None, "3 Methods", None),
             row(4, Some("09-29"), "Week 4: Review (Sept 29)", None),
         ];
-        let result = validate(&extraction(good_claims(), weeks), &sources, &context());
+        let result = validate(
+            &extraction(good_claims(), weeks.clone()),
+            &sources,
+            &context(),
+        );
         assert!(result.table_dropped);
         assert!(result.weeks.is_empty());
         assert_eq!(dropped(&result, DropReason::TableDropped), 1);
         assert!(!result.bad_output, "the claims still give the first class");
+
+        // Rows that the scan gave the number above them don't outweigh the lost ones.
+        let mut more = weeks;
+        more.extend((0..4).map(|_| ExtractedWeek {
+            carried: true,
+            ..row(4, Some("09-29"), "Week 4: Review (Sept 29)", None)
+        }));
+        let result = validate(&extraction(good_claims(), more), &sources, &context());
+        assert!(result.table_dropped);
+    }
+
+    /// The scan gave a row the number above it: where that doesn't fit, nothing was read wrong.
+    #[test]
+    fn a_number_from_above_that_does_not_fit_loses_nothing() {
+        let header = Some("Week | Topic | Date");
+        let mut sources = sources();
+        let text = &mut sources.get_mut("m2").unwrap().parts[0].text;
+        text.push_str("\n| Guest talk | Oct 29\n| Open studio |\n");
+        for (day, quote) in [
+            (Some("10-29"), "| Guest talk | Oct 29"),
+            (None, "| Open studio |"),
+            (Some("09-29"), "| In no text | Sept 29"),
+        ] {
+            let mut weeks = vec![
+                row(1, Some("09-08"), "1 Demo basics Sept 8", header),
+                row(2, Some("09-15"), "2 Sampling Sept 15", header),
+            ];
+            weeks.extend((0..5).map(|_| ExtractedWeek {
+                carried: true,
+                ..row(2, day, quote, header)
+            }));
+            let result = validate(&extraction(good_claims(), weeks), &sources, &context());
+            assert!(!result.table_dropped, "{quote}");
+            assert_eq!(result.weeks.len(), 2, "{quote}");
+            assert!(result.dropped.is_empty(), "{quote} {:?}", result.dropped);
+        }
     }
 
     #[test]

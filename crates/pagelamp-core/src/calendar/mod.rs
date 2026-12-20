@@ -17,6 +17,7 @@ mod forms;
 #[cfg(test)]
 mod list_texts;
 mod lists;
+mod loose;
 #[cfg(test)]
 mod no_wrong_pass;
 mod numbering;

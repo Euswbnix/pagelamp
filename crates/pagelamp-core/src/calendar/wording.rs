@@ -212,6 +212,14 @@ pub(super) fn row_of(line: &str) -> &str {
     }
 }
 
+/// A line below the heading of a table: one date behind empty cells is a row of it, too.
+pub(super) fn row_below(line: &str) -> &str {
+    match row_of(line) {
+        row if line.starts_with('\t') && !row.is_empty() && !row.contains('\t') => line.trim_end(),
+        row => row,
+    }
+}
+
 /// The cells of a row of the table with these `headings`: also one a line.
 fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
     let one_a_line = headings.is_some_and(|headings| headings.len() == row.lines().count());
@@ -242,8 +250,20 @@ fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
         if cells.len() < headings.len() && (row.starts_with('\t') || has_its_number(&cells)) {
             cells.resize(headings.len(), row.len()..row.len());
         } else if row.starts_with('\t') && cells.len() > headings.len() {
-            // A table that is indented below its heading.
-            cells.remove(0);
+            // A table that is indented below its heading. Not where the dates are in place without
+            // that: a column further on has no heading.
+            let is_date = |at: usize| {
+                let cell = cells.get(at).map(|cell| &row[cell.clone()]);
+                cell.is_some_and(is_any_date_cell)
+            };
+            let dated = |by: usize| {
+                let columns = headings.iter().enumerate();
+                let dated = columns.filter(|(at, h)| DATE_HEADING.is_match(h) && is_date(at + by));
+                dated.count()
+            };
+            if dated(1) >= dated(0) {
+                cells.remove(0);
+            }
         }
     }
     cells
@@ -376,6 +396,87 @@ pub(super) fn comes_before_weeks(row: &str, headings: &[String]) -> bool {
     let is_filled = |cell: &&Range<usize>| row[(*cell).clone()].contains(char::is_alphanumeric);
     let week = week_column(headings).and_then(|at| cells.get(at));
     cells.iter().filter(is_filled).count() == 1 || week.is_some_and(|week| !is_filled(&week))
+}
+
+/// Whether a row of the schedule with these `headings` has a date of its own and no number of a
+/// week: the week's second class ("", "Sept 10", "Ash"), or a row that lost its first cell. Not one
+/// that says there is no class. In a table without headings only an empty first cell shows a row.
+pub(super) fn is_dated_without_number(
+    row: &str,
+    headings: Option<&[String]>,
+    order: Option<NumericOrder>,
+) -> bool {
+    if !headings.map_or(row.starts_with('\t'), |columns| !lists_work(columns))
+        || row_number(row, headings).is_some()
+        || says_no_classes(row, order)
+        || names_days_off(row).is_some_and(|named| named.own)
+    {
+        return false;
+    }
+    // (Of a row whose other cells are empty the file has the date alone, in the first column.)
+    let is_first = || headings.is_some_and(|columns| DATE_HEADING.is_match(&columns[0]));
+    let found = week_dates(row, headings, order);
+    !found.dates.is_empty() && (found.own || is_first() && is_date_cell(row, order))
+}
+
+/// What the cells of a schedule's row say, to find rows that say the same: the words of each one up to a colon, a comma, a dash or a bracket, without dates and numbers. Nothing for a cell that
+/// only names the class ("Lecture 5", "Seminar: Maps", "continued") or is about its readings, its
+/// place or its teacher. A cell about work counts where the others are empty.
+pub(super) fn says(
+    row: &str,
+    headings: Option<&[String]>,
+    order: Option<NumericOrder>,
+) -> Vec<String> {
+    static PART: LazyLock<Regex> = LazyLock::new(|| regex(r"[:：,，;；(（\[–—]|\s-\s"));
+    static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)^(?:\d+[a-z]{0,2}|[ivx]+|[a-z]|am|pm|uhr|weeks?|wk|woche|semaine",
+            r"|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?s?|(?:lun|mar|mercre|jeu|vendre|same)di|dimanche",
+            r"|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch)$|第|[周週星]期?[一二三四五六日天]|[\d一二三四五六七八九十]+[次回]?",
+        ))
+    });
+    static DETAILS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?-u:\b)(?:rooms?|locations?|places?|where|buildings?|times?|instructors?|lecturers?|teachers?|prof(?:essor)?s?|speakers?|staff|who",
+            r"|salles?|local|lieu|heures?|enseignante?s?|raum|ort|uhrzeit|zeit|dozent(?:in)?)(?-u:\b)|教室|地[点點]|[时時][间間]|教[师師]|老[师師]|主[讲講]",
+        ))
+    });
+    let cells = row_cells(row, headings);
+    let columns = headings.filter(|headings| headings.len() == cells.len());
+    let is_about = |at: usize, what: fn(&str) -> bool| columns.is_some_and(|all| what(&all[at]));
+    let said = cells.into_iter().enumerate().filter_map(|(at, cell)| {
+        let text = without_dates(row[cell].to_lowercase(), order);
+        let words = |part: &str| -> Vec<String> {
+            part.split(|c: char| !c.is_alphanumeric())
+                .map(|word| NUMBER.replace_all(word, "").into_owned())
+                .filter(|word| !word.is_empty())
+                .collect()
+        };
+        let said = PART.split(&text).map(words).find(|part| !part.is_empty())?;
+        Some((at, said))
+    });
+    let is_detail = |heading: &str| names_readings(heading) || DETAILS.is_match(heading);
+    let said = said.filter(|(at, _)| !is_about(*at, is_detail));
+    let (work, others): (Vec<_>, Vec<_>) = said.partition(|(at, _)| is_about(*at, heads_work));
+    let said = if others.is_empty() { work } else { others };
+    said.into_iter()
+        .map(|(_, said)| said)
+        .filter(|said| !said.iter().all(|word| only_names_class(word)))
+        .map(|said| said.join(" "))
+        .collect()
+}
+
+/// Whether a word says no more than that there is a class, or that it goes on: "lecture", "part",
+/// "continued". ("习题课" is a class of its own kind.)
+pub(super) fn only_names_class(word: &str) -> bool {
+    static CLASS: LazyLock<Regex> = LazyLock::new(|| {
+        let more = concat!(
+            "parts?|chapters?|lessons?|topics?|s[ée]minaires?|chapitres?|le[çc]ons?|kapitel|lektion|thema|teil",
+            "|continued|cont|contd|suite|fortsetzung|[讲講章续續]|[上讲講授][课課]",
+        );
+        regex(&format!("(?i)^(?:{CLASS_NAMES}|{more})$"))
+    });
+    CLASS.is_match(word)
 }
 
 /// The column of the weeks' numbers.
@@ -3256,6 +3357,39 @@ mod tests {
             ("", false),
         ] {
             assert_eq!(comes_before_weeks(row, &headings), expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn a_dated_row_without_a_number_may_be_the_weeks_second_class() {
+        let weeks = Some("Week | Date | Topic");
+        for (heading, row, expected) in [
+            (weeks, "| | Sept 10 | Kilns |", true),
+            (weeks, "\tSept 10\tKilns", true),
+            (weeks, "\tSept 10", true),
+            (weeks, "1 | Sept 10 | Kilns", false),
+            (weeks, "| | Sept 10 | No class |", false),
+            (weeks, "| | Sept 10 | Thanksgiving |", false),
+            // (The date of something else.)
+            (weeks, "| | Essay 1 due Sept 10 | Kilns |", false),
+            (Some("Week | Topic"), "| | Kilns (Sept 10) |", false),
+            (Some("Week | Topic"), "Sept 10", false),
+            (weeks, "| | | Kilns |", false),
+            (Some("Date | Week | Topic"), "Sept 10", true),
+            // A list of what is due has no classes, whatever its weeks.
+            (
+                Some("Assignment | Week | Date"),
+                "Essay 1 | | Sept 10",
+                false,
+            ),
+            (Some("Class | Date | Topic"), "| | Sept 10 | Kilns |", true),
+            (None, "\tSept 10\tKilns", true),
+            (None, "Sept 10\tKilns", false),
+            (None, "Sept 10: Kilns", false),
+        ] {
+            let headings = heading.map(|heading| headings(heading).unwrap());
+            let found = is_dated_without_number(row, headings.as_deref(), None);
+            assert_eq!(found, expected, "{heading:?} {row:?}");
         }
     }
 

@@ -47,6 +47,7 @@
 //! The syllabus links, the front page and the student's choices come from schema v4
 //! (`CandidateSignals`); before that they are empty.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
@@ -60,7 +61,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::answered::quoted_materials;
 use super::scan::{self, FoundDate};
-use super::text::{TextPart, rebuild_parts};
+use super::text::{TextPart, calendar_parts, without_addresses};
 use crate::ai_gate::looks_like_assessment;
 use crate::dates::parse::{PartialDate, find_dates, numeric_order};
 use crate::dates::{Tz, course_date, days_between};
@@ -1560,20 +1561,18 @@ pub fn course_may_download(store: &Store, course: &Course, at: AsOf) -> crate::R
 /// One that only an AI reads may be any date in a text with a calendar word, or a week off by its
 /// number ("There is no class in Week 8").
 fn gives_date(chunks: &[Chunk]) -> (bool, BTreeSet<FoundDate>) {
-    let scanned = scan::found_dates(&rebuild_parts(chunks));
+    let scanned = scan::found_dates(&calendar_parts(chunks));
     if !scanned.is_empty() {
         return (true, scanned);
     }
-    let has_date = |chunk: &Chunk| {
-        let order = numeric_order(&chunk.text);
-        !find_dates(&chunk.text, order).is_empty()
-    };
-    let has_word = |chunk: &Chunk| calendar_words(&chunk.text) > 0;
-    let has_week_off = |chunk: &Chunk| {
-        PART_NUMBER.is_match(&chunk.text) && scan::break_phrase(&chunk.text).is_some()
-    };
-    let gives = chunks.iter().any(has_word) && chunks.iter().any(has_date)
-        || chunks.iter().any(has_week_off);
+    let texts = chunks.iter().map(|chunk| without_addresses(&chunk.text));
+    let texts: Vec<Cow<'_, str>> = texts.collect();
+    let has_date = |text: &Cow<'_, str>| !find_dates(text, numeric_order(text)).is_empty();
+    let has_word = |text: &Cow<'_, str>| calendar_words(text) > 0;
+    let has_week_off =
+        |text: &Cow<'_, str>| PART_NUMBER.is_match(text) && scan::break_phrase(text).is_some();
+    let gives =
+        texts.iter().any(has_word) && texts.iter().any(has_date) || texts.iter().any(has_week_off);
     (gives, scanned)
 }
 
@@ -1643,7 +1642,7 @@ pub(crate) fn candidates_in(
                 let chunks = store.get_chunks(&material.id, 0, None)?;
                 // Lecture notes and readers are named like the course too.
                 needs == NeedsDates::Any && !extra_chunks(&chunks).is_empty()
-                    || has_schedule(&rebuild_parts(&chunks), teaching_start)
+                    || has_schedule(&calendar_parts(&chunks), teaching_start)
             }
             None => false,
         };
@@ -1686,7 +1685,8 @@ pub(crate) fn candidates_in(
 
 /// How much a chunk says about the calendar: its dates and calendar words.
 fn chunk_score(chunk: &Chunk) -> usize {
-    find_dates(&chunk.text, None).len() + 2 * calendar_words(&chunk.text)
+    let text = without_addresses(&chunk.text);
+    find_dates(&text, None).len() + 2 * calendar_words(&text)
 }
 
 /// Which chunks of one candidate fit its share of `share_chars` characters: the best by
@@ -1831,11 +1831,12 @@ pub fn extra_chunks<'a>(chunks: impl IntoIterator<Item = &'a Chunk>) -> Vec<&'a 
     let mut found: Vec<(usize, &Chunk)> = chunks
         .into_iter()
         .filter_map(|chunk| {
-            let words = calendar_words(&chunk.text);
+            let text = without_addresses(&chunk.text);
+            let words = calendar_words(&text);
             if words == 0 {
                 return None;
             }
-            let dates = find_dates(&chunk.text, None).len();
+            let dates = find_dates(&text, None).len();
             (dates > 0).then_some((dates + 2 * words, chunk))
         })
         .collect();
@@ -3411,6 +3412,14 @@ pub(super) mod tests {
         // A week off that nobody can place, and a week with classes.
         assert_eq!(of("Enjoy the reading week!"), (false, nothing()));
         assert_eq!(of("The quiz is in week 7."), (false, nothing()));
+        // Only the address of a link has them.
+        for text in [
+            "The quiz is online (https://example.edu/2026/10/20/quiz).",
+            "Read this (https://example.edu/week-8-no-class).",
+            "Read this (https://example.edu/last-day-of-classes-december-4-2026).",
+        ] {
+            assert_eq!(of(text), (false, nothing()), "{text}");
+        }
     }
 
     #[test]
@@ -4246,12 +4255,14 @@ pub(super) mod tests {
             chunk(0, "Today we cover stomata (see page 3)."),
             chunk(1, "Midterm on October 14 in class."),
             chunk(2, "Office hours move to Tuesday."),
+            chunk(3, "Midterm (https://example.edu/2026/10/14/)"),
         ];
-        for ord in 3..15 {
+        for ord in 4..16 {
             chunks.push(chunk(ord, "Week 5 starts October 5."));
         }
         let extra = extra_chunks(&chunks);
         assert_eq!(extra.len(), MAX_EXTRA_CHUNKS);
-        assert!(extra.iter().all(|chunk| chunk.ord != 0 && chunk.ord != 2));
+        assert!(extra.iter().all(|chunk| ![0, 2, 3].contains(&chunk.ord)));
+        assert!(extra_chunks(&chunks[3..4]).is_empty());
     }
 }

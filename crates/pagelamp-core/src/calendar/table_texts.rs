@@ -71,10 +71,16 @@ fn days_off(text: &str) -> String {
 
 /// All twelve weeks, each with its own day, and the reading week.
 fn assert_whole(text: &str) {
+    assert_weeks(text);
+    assert_eq!(read(text), FOUND, "{text}");
+}
+
+fn assert_weeks(text: &str) {
     let found = scanned(text);
     let weeks = found.weeks.iter();
     let weeks = weeks.filter(|week| week.kind == WeekKind::Teaching);
     let mut weeks: Vec<(i64, &str)> = weeks
+        .filter(|week| !week.carried)
         .map(|week| (week.week, week.starts_on.as_deref().unwrap_or("-")))
         .collect();
     weeks.dedup();
@@ -84,7 +90,6 @@ fn assert_whole(text: &str) {
     ];
     let expected: Vec<(i64, &str)> = (1..).zip(days).collect();
     assert_eq!(weeks, expected, "{text}");
-    assert_eq!(read(text), FOUND, "{text}");
     for week in &found.weeks {
         assert!(week.quote.chars().count() <= 300, "{}", week.quote);
         let goes_on = |rest: &str| rest.starts_with(char::is_alphanumeric);
@@ -171,8 +176,15 @@ fn rows_before_the_first_week_belong_to_the_table() {
             &row("\u{2013}", "Sept 1", "Orientation"),
         ] {
             let table = format!("{heading}\n{before}\n{weeks}");
-            assert_whole(&table);
-            assert_whole(&bars(&table));
+            for table in [bars(&table), table] {
+                assert_weeks(&table);
+                // (An orientation may be the first class.)
+                let asked = match before.contains("Sept 1") {
+                    true => " FirstClass?",
+                    false => "",
+                };
+                assert_eq!(read(&table), format!("{FOUND}{asked}"), "{table}");
+            }
         }
     }
     // Rows that say something else: no schedule of weeks.

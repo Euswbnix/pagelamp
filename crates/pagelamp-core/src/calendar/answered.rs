@@ -17,7 +17,7 @@ use super::assemble::{
 };
 use super::proof::{NotShown, NotShownCode};
 use super::reading::ReadingInputs;
-use super::text::{find_quote, rebuild_parts};
+use super::text::{calendar_parts, find_quote};
 use super::validate::{DateEvidence, SourceMaterial};
 use crate::Result;
 use crate::ai_gate::ManifestEntry;
@@ -556,7 +556,7 @@ impl ReadingInputs {
                     title: material.title,
                     url: material.url,
                     published_at: material.published_at,
-                    parts: rebuild_parts(&store.get_chunks(id, 0, None)?),
+                    parts: calendar_parts(&store.get_chunks(id, 0, None)?),
                 };
                 sources.insert(id.clone(), source);
             }
@@ -689,7 +689,7 @@ impl ReadingInputs {
             return Ok(false);
         }
         // Another text, which can still have them.
-        let parts = rebuild_parts(&store.get_chunks(id, 0, None)?);
+        let parts = calendar_parts(&store.get_chunks(id, 0, None)?);
         Ok(find_quote(&parts, words.quote.as_deref().unwrap_or_default()).is_some())
     }
 }

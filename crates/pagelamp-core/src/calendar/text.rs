@@ -64,6 +64,39 @@ pub fn rebuild_parts(chunks: &[Chunk]) -> Vec<TextPart> {
     parts
 }
 
+/// The text that the calendar is read from: [`rebuild_parts`], without the addresses of links.
+pub fn calendar_parts(chunks: &[Chunk]) -> Vec<TextPart> {
+    let mut parts = rebuild_parts(chunks);
+    for part in &mut parts {
+        if let Cow::Owned(text) = without_addresses(&part.text) {
+            part.text = text;
+        }
+    }
+    parts
+}
+
+/// `text` without the addresses of its links, whose numbers and words are no dates or weeks of the
+/// course: "Glass (https://example.edu/2025/10/12/no-class.html)" is "Glass". An address without
+/// words of its own keeps its first part, so that its line or cell isn't empty.
+pub fn without_addresses(text: &str) -> Cow<'_, str> {
+    static OF_WORDS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(\S)(?: \((?:https?://|mailto:|tel:|/|\.\.?/)[^\s()]*(?:\([^\s()]*\)[^\s()]*)*\))+",
+        )
+        .expect("valid regex")
+    });
+    static ALONE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?i)((?:https?://|(?-u:\b)www\.)[^\s/?#()|<>"]+)[/?#](?:[!-~&&[^|<>"]]*[a-z0-9/_=&#%+~$*@-])?"#,
+        )
+        .expect("valid regex")
+    });
+    match OF_WORDS.replace_all(text, "$1") {
+        Cow::Borrowed(text) => ALONE.replace_all(text, "$1"),
+        Cow::Owned(text) => Cow::Owned(ALONE.replace_all(&text, "$1").into_owned()),
+    }
+}
+
 /// The length in characters of the longest prefix of `next` that `built` ends with, within
 /// `MIN_OVERLAP_CHARS..=MAX_OVERLAP_CHARS`.
 fn overlap_chars(built: &str, next: &str) -> Option<usize> {
@@ -265,6 +298,74 @@ mod tests {
         Segment {
             locator: Some(locator.into()),
             text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_link_is_its_words() {
+        for (text, expected) in [
+            (
+                "3\tGlass (https://example.edu/f/12?wrap=1)\tCh. 3",
+                "3\tGlass\tCh. 3",
+            ),
+            ("Glass (/courses/1/files/12), then ash", "Glass, then ash"),
+            (
+                "Slides (https://a.example/1) (https://a.example/2).",
+                "Slides.",
+            ),
+            (
+                "Clay (https://example.edu/Clay_(pot)) on Oct 6",
+                "Clay on Oct 6",
+            ),
+            ("Write to us (mailto:demo@example.edu).", "Write to us."),
+            // Without words of its own.
+            (
+                "3\t(https://example.edu/2026/10/12)\tCh. 3",
+                "3\t(https://example.edu)\tCh. 3",
+            ),
+            (
+                "See https://example.edu/2026/10/12. No class today.",
+                "See https://example.edu. No class today.",
+            ),
+            (
+                "https://example.edu?week=3|Oct 6",
+                "https://example.edu|Oct 6",
+            ),
+            (
+                "www.example.edu/dates/2026-27/, www.example.edu",
+                "www.example.edu, www.example.edu",
+            ),
+            (
+                "见https://example.edu/10/12，10月14日停课",
+                "见https://example.edu，10月14日停课",
+            ),
+        ] {
+            assert_eq!(without_addresses(text), expected, "{text}");
+        }
+        for text in [
+            "Reading week (October 26-30)",
+            "Essay (and/or quiz) due Oct 6",
+            "Lab 3 (DH 2060/65)",
+            "Write to https://example.edu. Thank you",
+        ] {
+            assert!(
+                matches!(without_addresses(text), Cow::Borrowed(_)),
+                "{text}"
+            );
+        }
+    }
+
+    /// An address may be cut by a chunk's end; the stored text keeps it.
+    #[test]
+    fn addresses_go_after_the_chunks_are_put_together() {
+        let link = format!(" (https://example.edu/{}2026/10/12)", "a/".repeat(60));
+        for before in (DEFAULT_CHUNK_CHARS - 200..DEFAULT_CHUNK_CHARS + 20).step_by(7) {
+            let page: String = long_page(40).chars().take(before).collect();
+            let page = format!("{}x{link} {}", page.trim_end(), long_page(60));
+            let chunks = stored(&[segment("p. 1", &page)]);
+            assert_eq!(rebuild_parts(&chunks)[0].text, page);
+            let parts = calendar_parts(&chunks);
+            assert_eq!(parts[0].text, page.replace(&link, ""));
         }
     }
 

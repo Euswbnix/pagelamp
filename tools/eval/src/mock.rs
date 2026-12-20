@@ -347,6 +347,7 @@ pub fn perfect(fixture: &Fixture, materials: &Materials) -> CalendarExtraction {
             quote: row.quote.clone(),
             header_quote: truth.week_header.clone(),
             source: materials.holding(&row.quote),
+            carried: false,
         })
         .collect();
     CalendarExtraction {

@@ -32,7 +32,7 @@ use crate::calendar::assemble::{CalendarChange, CalendarConflict, DateKind, Prop
 use crate::calendar::candidates::{CandidateSignals, content_key, is_content_key};
 use crate::calendar::proof::NotShown;
 use crate::calendar::schedule::{OffWhenRead, Schedule};
-use crate::calendar::text::{find_quote, rebuild_parts};
+use crate::calendar::text::{calendar_parts, find_quote};
 use crate::calendar::validate::{DateEvidence, DropCount};
 use crate::calendar::{CalendarInForce, CourseCalendar};
 use crate::model::Timestamp;
@@ -446,7 +446,7 @@ impl Store {
                 continue;
             };
             let parts = match &current {
-                Some(_) => rebuild_parts(&self.get_chunks(&entry.material_id, 0, None)?),
+                Some(_) => calendar_parts(&self.get_chunks(&entry.material_id, 0, None)?),
                 None => Vec::new(),
             };
             let schedule = LazyCell::new(|| Schedule::of(&parts));
