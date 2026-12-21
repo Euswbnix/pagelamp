@@ -9,8 +9,9 @@
 //! - without a final exam day, its exam period until it ends, unless the student accepted that
 //!   the course has no final exam (then nothing);
 //! - an exam period that the dates form made from the end of exams alone (the student's dates,
-//!   starting the day after the last class) is shown by that end only, `ExamsEnd`: its first day
-//!   is PageLamp's guess, its end is the student's.
+//!   or a proposal accepted with an end of exams the student changed: it starts the day after the
+//!   last class) is shown by that end only, `ExamsEnd`: its first day is PageLamp's guess, its end
+//!   is the student's.
 
 use chrono::{Days, NaiveDate};
 use schemars::JsonSchema;
@@ -20,8 +21,9 @@ use super::{AsOf, calendar_in_force, list_courses};
 use crate::Result;
 use crate::calendar::CalendarInForce;
 use crate::calendar::answered::told_no_exam;
+use crate::calendar::assemble::DateKind;
 use crate::lifecycle::LifecycleState;
-use crate::model::{CalendarOrigin, Course};
+use crate::model::{CalendarOrigin, Course, DateSpan};
 use crate::store::Store;
 
 /// What a row of exams ahead is. (In this order on the same day.)
@@ -148,12 +150,18 @@ fn exam_of(
     if told_no_final_exam(store, &course.id)? {
         return Ok(None);
     }
-    // The dates form's period for an end of exams alone: from the day after the last class.
+    // The dates form's period for an end of exams alone: from the day after the last class. The
+    // form makes it so for the student's own dates, and for a proposal accepted with a changed end
+    // of exams (`calendar_from_choices`; the calendar keeps the proposal's origin, and is saved);
+    // one accepted with the end it was read with keeps the period it was read with.
     let last_class = calendar.segments.last().and_then(|s| s.last_class);
     let guessed_start = last_class
         .and_then(|last| last.checked_add_days(Days::new(1)))
         .map(|next| next.min(period.end));
-    if in_force.origin == CalendarOrigin::User && guessed_start == Some(period.start) {
+    if guessed_start == Some(period.start)
+        && (in_force.origin == CalendarOrigin::User
+            || (in_force.saved && !read_as_it_is(store, &course.id, period)?))
+    {
         return Ok(Some(row(ExamAheadKind::ExamsEnd, period.end, period.end)));
     }
     // (One that runs keeps its first day: `days_left` is 0.)
@@ -162,6 +170,20 @@ fn exam_of(
         period.start,
         period.end,
     )))
+}
+
+/// Whether the course's calendar in force has the exam period its proposal was read with (its
+/// dates' `ExamPeriod`): accepted with the end of exams it was read with, the period may start the
+/// day after the last class because the materials say so.
+fn read_as_it_is(store: &Store, course_id: &str, period: DateSpan) -> Result<bool> {
+    let Some(in_force) = store.accepted_calendar(course_id)? else {
+        return Ok(false);
+    };
+    let mut read = in_force
+        .dates
+        .iter()
+        .filter(|date| date.kind == DateKind::ExamPeriod);
+    Ok(read.any(|date| date.date == period.start && date.end.unwrap_or(date.date) == period.end))
 }
 
 /// Whether the student accepted that the course has no final exam: the calendar in force, or the

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AcceptedCalendar, Course, CourseCalendar } from "../types";
+import type { AcceptedCalendar, Course, CourseCalendar, ExamAheadKind } from "../types";
 import { createMockApi } from ".";
 import { byExamOrder, examOf } from "./exams";
 
@@ -69,22 +69,31 @@ describe("exams ahead in the mock", () => {
     expect(examOf(course, { ...read, stale: true }, false, "2026-12-10")?.in_doubt).toBe(true);
   });
 
-  it("sorts by days left, then final exam first, then by code", () => {
+  it("sorts by days left, then final exam, exam period and end of exams, then by code", () => {
     const base = examOf(course, accepted({ final_exam_on: "2026-12-16" }), false, "2026-12-10");
     if (!base) throw new Error("a final exam ahead");
-    const row = (code: string, kind: "final_exam" | "exam_period", days_left: number) => ({
+    const row = (code: string, kind: ExamAheadKind, days_left: number) => ({
       ...base,
       course_code: code,
       kind,
       days_left,
     });
     const rows = [
+      row("DEMO099", "exams_end", 4),
       row("DEMO103", "final_exam", 4),
       row("DEMO102", "exam_period", 4),
       row("DEMO101", "final_exam", 4),
+      row("DEMO104", "exams_end", 2),
       row("DEMO100", "exam_period", 2),
     ].sort(byExamOrder);
-    expect(rows.map((r) => r.course_code)).toEqual(["DEMO100", "DEMO101", "DEMO103", "DEMO102"]);
+    expect(rows.map((r) => r.course_code)).toEqual([
+      "DEMO100",
+      "DEMO104",
+      "DEMO101",
+      "DEMO103",
+      "DEMO102",
+      "DEMO099",
+    ]);
   });
 
   it("lists a course once its dates are saved, within the days asked for", async () => {

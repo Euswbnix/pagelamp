@@ -1432,20 +1432,51 @@ fn deadlines_start_with_the_exams_ahead() {
         .set_student_calendar(&course.id, Some(&calendar), chrono::Utc::now())
         .unwrap();
 
-    let listed = ok(&pagelamp(&home, &["deadlines"]));
-    let line = format!(
-        "Exams ahead: DEMO101 final exam {}, in 3 days",
-        exam.format("%a %b %-d")
+    // A run counts from its own day: the day before it started or after it ended, which differ
+    // only when it crosses midnight.
+    let run = |args: &[&str]| {
+        let before = Local::now().date_naive();
+        let out = ok(&pagelamp(&home, args));
+        (out, [before, Local::now().date_naive()])
+    };
+    let line_on = |day: chrono::NaiveDate| {
+        let when = match (exam - day).num_days() {
+            1 => "tomorrow".to_string(),
+            n => format!("in {n} days"),
+        };
+        format!(
+            "Exams ahead: DEMO101 final exam {}, {when}",
+            exam.format("%a %b %-d")
+        )
+    };
+    assert_eq!(
+        line_on(today),
+        format!(
+            "Exams ahead: DEMO101 final exam {}, in 3 days",
+            exam.format("%a %b %-d")
+        )
     );
-    assert!(listed.starts_with(&line), "{listed}");
+    let (listed, days) = run(&["deadlines"]);
+    assert!(
+        days.iter().any(|day| listed.starts_with(&line_on(*day))),
+        "{listed}"
+    );
     assert!(listed.contains("Nothing open is due."), "{listed}");
     // Not beyond the days asked for, nor for another course.
-    let sooner = ok(&pagelamp(&home, &["deadlines", "--days", "2"]));
-    assert!(!sooner.contains("Exams ahead"), "{sooner}");
+    let (sooner, days) = run(&["deadlines", "--days", "2"]);
+    let ahead = |day: &chrono::NaiveDate| (exam - *day).num_days() <= 2;
+    assert!(
+        days.iter()
+            .any(|day| sooner.contains("Exams ahead") == ahead(day)),
+        "{sooner}"
+    );
     let other = ok(&pagelamp(&home, &["deadlines", "--course", "DEMO202"]));
     assert!(!other.contains("Exams ahead"), "{other}");
-    let own = ok(&pagelamp(&home, &["deadlines", "--course", "DEMO101"]));
-    assert!(own.starts_with(&line), "{own}");
+    let (own, days) = run(&["deadlines", "--course", "DEMO101"]);
+    assert!(
+        days.iter().any(|day| own.starts_with(&line_on(*day))),
+        "{own}"
+    );
     // --json lists the deadlines only.
     assert_eq!(
         json_out(&pagelamp(&home, &["deadlines", "--json"])),

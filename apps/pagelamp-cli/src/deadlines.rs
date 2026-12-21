@@ -71,7 +71,9 @@ fn listing(app: &App, args: &DeadlineArgs, all: bool) -> anyhow::Result<Vec<Dead
 /// The exams ahead in the same window (of the one course with `--course`).
 fn exams(app: &App, args: &DeadlineArgs) -> anyhow::Result<Vec<ExamAhead>> {
     let mut rows = app.exams_ahead(args.days)?;
-    if let Some(course) = &args.course {
+    if let Some(course) = &args.course
+        && !rows.is_empty()
+    {
         let id = app.course_overview(course)?.course.id;
         rows.retain(|row| row.course_id == id);
     }
