@@ -1581,6 +1581,18 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             }
             materials.insert(material_id, material);
         }
+        // S4 without a Pages list: when no Pages list was read, the Home page is the front page,
+        // as far as PageLamp has its text (read now, or kept from an earlier sync). Not a Home
+        // page that couldn't be read, nor one a module asks the student to view that was never
+        // read. A Pages list that was read decides alone, as before: it names the front page or
+        // says there is none.
+        if full
+            && !pages_list_read
+            && cover.record.home.state == CourseHomeState::Read
+            && let Some(home) = &cover.record.home.material_id
+        {
+            front_page = Some(Some(home.clone()));
+        }
         for announcement in &announcements {
             let material = map::announcement(ids, &api.base, &course_id, announcement);
             if let Some(message) = &announcement.message {
