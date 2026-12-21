@@ -1061,6 +1061,28 @@ fn a_custom_server_here_is_ready_once_its_note_is_accepted() {
     ));
     let ready = line(&ok(&pagelamp(&home, &["ai"])));
     assert!(ready.contains("ready"), "{ready}");
+
+    // An update changes the note: what was accepted is an earlier wording of it.
+    let store = Store::open(&home.join("pagelamp.db")).unwrap();
+    let mut acks: Value = store.setting("ai.disclosures").unwrap().unwrap();
+    for ack in acks.as_object_mut().unwrap().values_mut() {
+        let version = ack["version"].as_u64().unwrap();
+        ack["version"] = (version ^ 1).into();
+    }
+    store.set_setting("ai.disclosures", &acks).unwrap();
+    drop(store);
+    let changed = line(&ok(&pagelamp(&home, &["ai"])));
+    assert!(
+        changed.contains("the note changed since you accepted it"),
+        "{changed}"
+    );
+    assert!(!changed.contains("not accepted yet"), "{changed}");
+    ok(&pagelamp(
+        &home,
+        &["ai", "use", "course-calendar", &id, "local-model", "--yes"],
+    ));
+    let ready = line(&ok(&pagelamp(&home, &["ai"])));
+    assert!(ready.contains("ready"), "{ready}");
 }
 
 /// Unchecked, an Ollama model may turn out to run here or in the cloud: `ai use --no-check`

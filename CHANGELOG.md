@@ -10,6 +10,8 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
   *Materials to read dates from* (as *Course home page*), once PageLamp has read it. Before, only
   the *Pages* list could say which page that is. A Home page PageLamp couldn't read, or one that a
   module asks you to view and that it never read, can't.
+- `pagelamp ai status` says "the note changed since you accepted it" for a provider whose note
+  changed after you accepted it, instead of "not accepted yet".
 
 ### Fixed
 - After an update that reads calendar feeds differently, a feed read by the older version no
