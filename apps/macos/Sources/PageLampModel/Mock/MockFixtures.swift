@@ -248,7 +248,8 @@ struct MockFixtures {
     }
 
     private func timeline(_ spec: CourseSpec, moduleIds: [String]) -> CourseTimeline {
-        CourseTimeline(
+        let term = MockCalendar.term(for: course(spec), calendar: calendar)
+        return CourseTimeline(
             asOf: dateOnly(0),
             currentWeek: spec.week,
             confidence: spec.confidence,
@@ -263,10 +264,25 @@ struct MockFixtures {
             lastTeachingWeek: nil,
             currentBreakKind: nil,
             notesWeek: nil,
-            term: MockCalendar.unresolvedTerm,
+            term: term,
             calendar: .noCalendar,
-            evidenceItems: []
+            evidenceItems: evidenceItems(spec, term: term)
         )
+    }
+
+    /// The clues as the core gives them (codes and params; the desktop and the Mac word them).
+    private func evidenceItems(_ spec: CourseSpec, term: TermResolution) -> [EvidenceItem] {
+        func item(_ code: String, _ params: KeyValuePairs<String, String>) -> EvidenceItem {
+            EvidenceItem(code: code, params: params.map { EvidenceParam(key: $0.key, value: $0.value) })
+        }
+        guard let monday = term.weekOneMonday, let week = spec.week else {
+            return MockCalendar.evidence([item("no_week_signal", [:])], for: term)
+        }
+        var items = [item("week_from_dates", ["monday": monday, "week": String(week)])]
+        if spec.confidence == .high {
+            items.append(item("signal_agrees", ["signal": "module_unlock", "week": String(week)]))
+        }
+        return MockCalendar.evidence(items, for: term)
     }
 
     private struct MaterialOptions {

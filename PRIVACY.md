@@ -19,7 +19,7 @@ who build PageLamp never receive your data.
 | **(alpha.2)** For each file PageLamp downloaded: a checksum (SHA-256) of it as it came from Canvas, where it was saved, and its name and folder number in Canvas | the same database; deleted when you remove the source, or with a removed course's data | to see whether you changed the copy and which file a new upload replaces, so that a sync never replaces your changes |
 | Canvas access token, calendar-feed link | your operating system's keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service) — never in the database, logs or AI output | to sync on your behalf |
 | **(v0.3)** Your update settings, the result of the last update check, and the version you last ran | the same database | to know when the next check is due and to show "What's new" once |
-| **(v0.3)** Your automatic sync setting, and when PageLamp last synced or tried to | the same database | to know when the next sync is due |
+| **(v0.3)** Your automatic sync setting, and when PageLamp last synced or tried to; **(next)** for each calendar feed, which version of PageLamp's feed reader last read it and when, and for which version and when an automatic sync last tried to read it again | the same database; a feed's entry is deleted when you remove the feed | to know when the next sync is due, and which feeds to read again after an update |
 | **(v0.3)** For each Canvas course, a list of what PageLamp didn't read and why: the title Canvas shows for the item (a tab, a module item, a page or a file), its link and a reason; and which pages and files the texts it read link to (addresses only, never a link's words) | the same database; deleted when you remove the source or, **(alpha.2)**, with a removed course's data | to tell you and your AI app what isn't in PageLamp, and to avoid reading a page again just to follow its links |
 | **(alpha.2)** For a course of your course folder that your AI app may not read, or whose folder is missing: a checksum (SHA-256) of each of its files, also of files it doesn't have any more | the same database; deleted when your AI app may read the course and a sync has read its folder, when you remove the source, or with the course | to know the text again if it turns up in another folder, so that text your AI app may not read stays closed |
 | **(alpha.2)** For a course of your course folder that holds files of such a course: the folder name and ID of the course for whose files PageLamp turned AI access off here (only the ID, which has the folder's name in it, once you turned it on again); and checksums (SHA-256) of the files the two courses share and, once the other course's data is deleted, of those that came from it | the same database; deleted with the course that holds the files, or when you remove the source. The checksums also go when you turn the course's AI access on | to show you why AI access is off, to know that text again in other folders, and not to turn AI access off again for the same course after you turned it on |
@@ -75,7 +75,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
 - **(v0.3) Automatic sync:** while the PageLamp app is running, it also syncs by itself, twice a
   day unless you choose once a day or off (see below). A sync that fails is tried again later. It
   never downloads files. Course folders and calendar feeds are read in full by every automatic
-  sync.
+  sync. **(next)** After an update that reads calendar feeds differently, the next automatic sync
+  reads each feed once more right away, whatever the interval (with automatic sync off, Sources
+  asks you to sync instead).
   - When nobody is at the app, PageLamp checks your token and asks Canvas only for your course
     list (with each course's syllabus), your deadlines and your courses' announcements. It makes
     no request for a course's modules, pages, file list or assignments. Canvas keeps its own

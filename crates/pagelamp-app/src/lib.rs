@@ -274,6 +274,11 @@ pub struct AppStatus {
     /// The pre-update backup was to go with a removed course, and deleting it failed: it is
     /// still in the data folder. Tried again at each start and each sync.
     pub backup_deletion_failed: bool,
+    /// Ids of the calendar feeds last read by an older version of PageLamp's feed reader, whose
+    /// last sync didn't fail: Sources says "Read with an older version. Sync to read it again."
+    /// With automatic sync on, the next automatic run reads them by itself.
+    #[serde(default)]
+    pub read_with_older_version: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -673,6 +678,11 @@ impl App {
             auto_sync: pagelamp_core::auto_sync::auto_sync(&store)?,
             deadlines_synced_at: pagelamp_core::auto_sync::light_sync(&store)?
                 .later_than_full(&sources),
+            read_with_older_version: {
+                let reads = pagelamp_core::auto_sync::feed_reads(&store)?;
+                let older = sources.iter().filter(|s| reads.says_read_with_older(s));
+                older.map(|source| source.id.clone()).collect()
+            },
             // (Unless it is gone by now: deleted by hand, say.)
             backup_deletion_failed: store.backup_deletion()?.is_some_and(|request| {
                 request.failed

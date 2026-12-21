@@ -20,6 +20,11 @@
     "sourceAlert": {
       "expiredBody": "This course isn't updating. Replace the token in Sources & Sync to get new materials and deadlines.",
       "failedBody": "What you see here may be out of date. Sources & Sync has the details."
+    },
+    "dates": {
+      "edit": "Edit Dates…",
+      "undoApply_one": "Apply Dates to {{count}} Course",
+      "undoApply_other": "Apply Dates to {{count}} Courses"
     }
   }
 }
