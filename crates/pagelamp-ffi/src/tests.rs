@@ -997,7 +997,7 @@ fn the_dates_form_rules_cross_and_fill_the_form_from_the_saved_dates() {
         ..timeline
     };
     let status = dates_form_status(doubted, None, saved.clone(), saved.clone(), none);
-    assert_eq!(status.doubt, Some(DatesFormDoubt::InDoubt));
+    assert_eq!(status.doubt, Some(pagelamp_app::DatesFormDoubt::InDoubt));
     assert!(status.can_save && status.saves_dates);
     assert_eq!(round_trip(status.clone()).unwrap(), status);
     assert_eq!(dates_form_week_zero(saved.clone(), true), 0);
