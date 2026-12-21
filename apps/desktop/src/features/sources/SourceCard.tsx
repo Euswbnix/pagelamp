@@ -158,6 +158,8 @@ function SourceDetails({ source }: { source: SourceRecord }) {
     source.last_synced_at,
     status.data?.deadlines_synced_at[source.id],
   );
+  // A calendar feed an older PageLamp read: a sync reads its entries anew.
+  const readWithOlder = status.data?.read_with_older_version?.includes(source.id) ?? false;
 
   return (
     <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">
@@ -187,6 +189,11 @@ function SourceDetails({ source }: { source: SourceRecord }) {
         {deadlinesAt ? (
           <span className="block text-xs text-muted-foreground">
             <SentenceWithTime text={t("card.deadlinesChecked", { when: WHEN })} iso={deadlinesAt} />
+          </span>
+        ) : null}
+        {readWithOlder ? (
+          <span className="block text-xs text-muted-foreground">
+            {t("card.readWithOlderVersion")}
           </span>
         ) : null}
       </Row>

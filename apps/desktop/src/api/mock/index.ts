@@ -645,6 +645,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       auto_sync: autoSync.mode,
       // The mock's backup always goes when asked.
       backup_deletion_failed: false,
+      // The mock's feeds are read by this version.
+      read_with_older_version: [],
     };
   }
 
