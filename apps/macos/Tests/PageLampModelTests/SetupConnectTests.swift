@@ -2,6 +2,7 @@
 // Tauri snippet.test.ts), the quarantine command, the steps per client, notes and preselection.
 
 import Foundation
+import Observation
 import PageLamp
 import PageLampKit
 @testable import PageLampModel
@@ -309,6 +310,31 @@ struct SetupConnectTests {
         await connect.load(service: mock, binary: MockService.binaryPath, temporaryLocation: .diskImage)
         #expect(connect.selectedClient == .codex)
         #expect(connect.data?.temporaryLocation == .diskImage)
+    }
+
+    @Test("coming back to Connect shows what was read at once, and the same answer changes nothing")
+    func comingBack() async throws {
+        let (model, _) = makeModel(scenario: .demo)
+        await model.refresh()
+        // The app keeps the page's data (one per app, not one per visit).
+        let connect = model.connect
+        #expect(model.connect === connect)
+        await connect.load(service: model.service, binary: MockService.binaryPath, dataMode: model.dataMode)
+        let read = try #require(connect.data)
+
+        // The page shows again: it reads behind what it shows, and nothing changes.
+        final class Changes: @unchecked Sendable { var count = 0 }  // main actor only
+        let changes = Changes()
+        withObservationTracking {
+            _ = connect.phase
+            _ = connect.selectedClient
+            _ = connect.reloadFailure
+        } onChange: {
+            changes.count += 1
+        }
+        await connect.load(service: model.service, binary: MockService.binaryPath, dataMode: model.dataMode)
+        #expect(changes.count == 0)
+        #expect(connect.data == read)
     }
 
     @Test("a failing core shows the error state; a failed reload keeps the page and says so")

@@ -199,6 +199,10 @@ public final class AppModel {
     /// The course page on screen (its view sets it): a refresh reads the page's parts with the
     /// course list and lands both in one change, so a sync or a Save draws the page once.
     @ObservationIgnored public weak var shownCourse: CourseDetailModel?
+    /// The Connect page's data, kept while the app runs: coming back to the page shows what was
+    /// read (one build), and the page reads it again behind it (an AI app set up meanwhile gets
+    /// its mark). A switch of the data source starts it over (`ConnectModel.load`).
+    public let connect = ConnectModel()
 
     /// The detail column caught up with `destination`.
     public func showDestinationPage() {
