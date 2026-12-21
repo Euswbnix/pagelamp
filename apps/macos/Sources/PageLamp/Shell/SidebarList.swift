@@ -28,7 +28,10 @@ struct SidebarList: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityShowBorders) private var showBorders
     @Environment(\.appearsActive) private var appearsActive
-    @AppStorage(DebugPreferences.sidebarCapsuleLeads) private var capsuleLeads = false
+    /// Debug: the capsule leads the page. Read from `DebugSwitches`, not `@AppStorage`: that one
+    /// re-runs the body on every write to the app's defaults, and a write came with each sync's
+    /// first frame, so the sidebar was drawn twice in it.
+    private var capsuleLeads: Bool { DebugSwitches.shared.sidebarCapsuleLeads }
 
     /// The navigation and the capsule handle, outside the view graph: a type-select keystroke
     /// or a drawn frame renders nothing unless the highlight or the focus ring changes.

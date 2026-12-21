@@ -15,11 +15,12 @@ enum DebugPreferences {
     static let systemSectionPicker = "debug.systemSectionPicker"
 }
 
-/// The Debug menu's switches, kept in the app's defaults under `DebugPreferences` (the views read
-/// them with `@AppStorage`). Not `@AppStorage` in the menu itself: in a `Commands` it re-evaluates
-/// the menus on every write to the app's defaults, and the menu bar extra's status item writes
-/// there each time it updates, which updated the scenes, which updated the status item again: a
-/// loop that kept the main thread busy for good (the app's start never ran).
+/// The Debug menu's switches, kept in the app's defaults under `DebugPreferences`; the menu and the
+/// views read them here. Not `@AppStorage`, which updates on every write to the app's defaults: in
+/// a view that re-runs its body (a sync's first frame drew the sidebar twice); in a `Commands` it
+/// re-evaluates the menus, and the menu bar extra's status item writes there each time it updates,
+/// which updated the scenes, which updated the status item again: a loop that kept the main thread
+/// busy for good (the app's start never ran).
 @MainActor @Observable
 final class DebugSwitches {
     static let shared = DebugSwitches()

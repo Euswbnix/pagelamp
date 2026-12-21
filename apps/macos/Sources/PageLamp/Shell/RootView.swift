@@ -12,8 +12,10 @@ public struct RootView: View {
     /// Restored per window (spec §2.4): the destination and whether the inspector is open.
     @SceneStorage("destination") private var storedDestination = ""
     @SceneStorage("inspectorShown") private var storedInspector = false
-    /// The inspector opens by itself only on the first course visit, on a wide window.
-    @AppStorage("inspector.firstCourseVisitDone") private var firstCourseVisitDone = false
+    /// The inspector opens by itself only on the first course visit, on a wide window. Read from
+    /// the defaults when the destination changes, not with `@AppStorage`: that re-runs the root
+    /// body on every write to the app's defaults.
+    private static let firstCourseVisitDoneKey = "inspector.firstCourseVisitDone"
 
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var width: CGFloat = PLSize.windowMainWidth
@@ -63,8 +65,8 @@ public struct RootView: View {
         .onChange(of: model.destination) { _, destination in
             guard restored else { return }
             storedDestination = Self.encode(destination)
-            if case .course = destination, !firstCourseVisitDone {
-                firstCourseVisitDone = true
+            if case .course = destination, !UserDefaults.standard.bool(forKey: Self.firstCourseVisitDoneKey) {
+                UserDefaults.standard.set(true, forKey: Self.firstCourseVisitDoneKey)
                 if width >= PLSize.inspectorOpenAt { model.inspectorShown = true }
             }
         }
@@ -112,7 +114,8 @@ struct DetailColumn: View {
     /// share them; going back to a course shows its data at once).
     @State private var details = CourseDetailStore()
     @State private var nextFrame = NextFrame()
-    @AppStorage(DebugPreferences.sidebarCapsuleLeads) private var capsuleLeads = false
+    /// Debug: the capsule leads the page (see `SidebarList`; read from `DebugSwitches` for the same reason).
+    private var capsuleLeads: Bool { DebugSwitches.shared.sidebarCapsuleLeads }
 
     var body: some View {
         let _ = PerfProbe.bodyRan("detailColumn")  // the perf probe's body counter: does nothing unless it runs
