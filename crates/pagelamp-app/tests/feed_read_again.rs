@@ -145,26 +145,41 @@ fn app_with_a_course_and(dir: &Path, secrets: Arc<MemorySecrets>) -> App {
     app
 }
 
-/// A feed with one entry a week before the first class: a lab that is due. A reader that took it
-/// for a class (as before v0.3.0-alpha.3) has the course start a week early.
+/// A feed with one entry a week before the first class, `minutes` long.
 fn feed_body(uid: &str, title: &str, minutes: i64) -> String {
+    feed_with(uid, title, "", minutes)
+}
+
+fn feed_with(uid: &str, title: &str, description: &str, minutes: i64) -> String {
     let stamp = |at: DateTime<Utc>| at.format("%Y%m%dT%H%M%SZ").to_string();
     let (start, end) = (stamp(at(-20)), stamp(at(-20) + TimeDelta::minutes(minutes)));
+    let description = match description {
+        "" => String::new(),
+        words => format!("DESCRIPTION:{words}\r\n"),
+    };
     format!(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Demo//EN\r\nBEGIN:VEVENT\r\n\
          UID:{uid}\r\nDTSTART:{start}\r\nDTEND:{end}\r\n\
-         SUMMARY:{title}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+         SUMMARY:{title}\r\n{description}END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+/// The feed of a lab that is due: one moment, which only its description says is work to hand
+/// in (a calendar that isn't Canvas's, so neither its UID nor its title says so). A reader that
+/// took it for a class (as before v0.3.0-alpha.3) has the course start a week early; the deadline
+/// lists can't tell it from a class either.
+fn lab_feed() -> String {
+    feed_with(
+        "lab-1@example.edu",
+        "Lab 1 [DEMO101]",
+        "Submit it online",
+        0,
     )
 }
 
 /// The feed server, answering `status` (200: the feed of the lab).
 async fn serve(server: &MockServer, status: u16) {
-    serve_body(
-        server,
-        status,
-        feed_body("event-assignment-1", "Lab 1 [DEMO101]", 0),
-    )
-    .await;
+    serve_body(server, status, lab_feed()).await;
 }
 
 async fn serve_body(server: &MockServer, status: u16, body: String) {
@@ -203,8 +218,8 @@ fn reads(app: &App) -> FeedReads {
         .unwrap_or_default()
 }
 
-/// The feed as an older PageLamp left it: its entries of the kinds that reader gave them, and no
-/// record of the reader.
+/// The feed as an older PageLamp left it: its entries of the kinds that reader gave them (the lab a
+/// class, which starts then and is due at no time), and no record of the reader.
 fn as_an_older_reader_left_it(app: &App, feed: &str) {
     let store = store(app);
     let mut events = store
@@ -215,6 +230,7 @@ fn as_an_older_reader_left_it(app: &App, feed: &str) {
     assert_eq!(events[0].kind, EventKind::AssignmentDue);
     for event in &mut events {
         event.kind = EventKind::ClassEvent;
+        event.starts_at = event.due_at.take();
     }
     store.replace_events(feed, &events).unwrap();
     store.remove_setting(FEED_READS_KEY).unwrap();
@@ -386,7 +402,7 @@ async fn a_run_refused_while_whats_new_waits_leaves_the_feed_its_try() {
 /// The feed server, answering with the lab's feed after a second and a half.
 async fn serve_slowly(server: &MockServer) {
     server.reset().await;
-    let body = feed_body("event-assignment-1", "Lab 1 [DEMO101]", 0);
+    let body = lab_feed();
     let answer = ResponseTemplate::new(200)
         .set_body_string(body)
         .set_delay(Duration::from_millis(1500));
