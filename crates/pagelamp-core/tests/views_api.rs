@@ -1418,6 +1418,7 @@ fn a_calendar_in_force_lends_without_confirmed_dates() {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: Some(date("2026-12-22")),
+        final_exam_on: None,
         breaks: vec![],
         second_segment: None,
     })
@@ -1448,6 +1449,7 @@ fn a_calendar_from_week_zero_lends_nothing() {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: vec![],
         second_segment: None,
     })
@@ -1484,6 +1486,7 @@ fn session_calendar(
             first_week_number: 1,
             last_class: last_class.map(date),
             exams_end: None,
+            final_exam_on: None,
             breaks,
             second_segment: None,
         })
@@ -1646,6 +1649,7 @@ fn a_calendar_in_force_lends_its_own_ends_of_classes_and_exams() {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: Some(date("2026-12-22")),
+        final_exam_on: None,
         breaks: vec![],
         second_segment: None,
     })

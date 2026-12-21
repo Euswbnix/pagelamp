@@ -71,6 +71,8 @@ impl PhaseState {
 }
 
 /// The phase of a course on `today`. `confidence` is the anchor's (after cross-checks);
+/// `full_year` is evidence that the course runs from September to spring, which counts only while
+/// its calendar has one segment;
 /// `end_clipped` (an end replaced by the session window) makes the phase Low. `end_only` is a
 /// last day of classes known without any start (the student's): Unknown up to it, then the
 /// exam period (Low) for 21 days, then Ended.
@@ -113,6 +115,9 @@ pub(crate) fn phase_on(
         return state;
     }
     let segments = &term.teaching;
+    // A course known by its start in September alone may go on until spring. Where the second half
+    // has a start of its own, each half is as long as any other course.
+    let full_year = full_year && segments.len() == 1;
     for (index, segment) in segments.iter().enumerate() {
         let next = segments.get(index + 1);
         let in_segment = match (segment.last_class, next) {
@@ -267,9 +272,13 @@ fn last_teaching_week_before(
 /// one Monday-to-Friday week. Only such a break, unnumbered, skips a week number; a shorter
 /// one changes neither the weeks nor the phase.
 pub fn skips_a_week(b: &CalendarBreak) -> bool {
-    let mut monday = monday_of(b.span.start);
-    while monday <= b.span.end {
-        if break_of_week(std::slice::from_ref(b), monday).is_some() {
+    makes_some_break_week(&b.span)
+}
+
+pub(crate) fn makes_some_break_week(span: &DateSpan) -> bool {
+    let mut monday = monday_of(span.start);
+    while monday <= span.end {
+        if makes_break_week(span, monday) {
             return true;
         }
         monday = add_days(monday, 7);

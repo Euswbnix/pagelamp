@@ -310,6 +310,10 @@ enum CourseCommand {
         /// With --accept: you compared the dates with the outline.
         #[arg(long, requires = "accept")]
         yes: bool,
+        /// With --accept: the day of the final exam (YYYY-MM-DD), or "none". A proposal whose
+        /// materials give several days needs it.
+        #[arg(long, requires = "accept", value_name = "DAY", value_parser = course::exam_day)]
+        final_exam: Option<course::ExamDay>,
         /// Dismiss this proposal (its number).
         #[arg(long)]
         dismiss: Option<i64>,
@@ -836,13 +840,18 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     over_budget,
                     accept,
                     yes,
+                    final_exam,
                     dismiss,
                     confirm,
                 } => {
                     let action = match (scan, read, accept, dismiss) {
                         (true, ..) => course::CalendarAction::Scan,
                         (_, true, ..) => course::CalendarAction::Read { over_budget },
-                        (_, _, Some(id), _) => course::CalendarAction::Accept { id, yes },
+                        (_, _, Some(id), _) => course::CalendarAction::Accept {
+                            id,
+                            yes,
+                            final_exam,
+                        },
                         (_, _, _, Some(id)) => course::CalendarAction::Dismiss(id),
                         _ if confirm => course::CalendarAction::Confirm,
                         _ => course::CalendarAction::Show,

@@ -23,7 +23,7 @@
 //!   failed run that says which, never an answer.
 //! - The store is only opened before and after a model call, never across it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
@@ -68,6 +68,8 @@ struct Running {
     destination: Option<Destination>,
     /// It reads the materials the student picked for the course's calendar.
     calendar_sources: bool,
+    /// The courses whose syllabus it reads now or will read (`Runs::claim_calendars`).
+    calendars: BTreeSet<String>,
 }
 
 impl Runs {
@@ -96,6 +98,7 @@ impl Runs {
                 course: None,
                 destination: None,
                 calendar_sources: false,
+                calendars: BTreeSet::new(),
             },
         );
         Ok((
@@ -141,6 +144,35 @@ impl Runs {
         let mut running = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(run) = running.get_mut(id) {
             run.calendar_sources = true;
+        }
+    }
+
+    /// Run `id` reads these courses' syllabi, now or one after another (a batch): until it ends,
+    /// or gives one back (`release_calendar`), no other run of this process reads them. The same
+    /// text would be sent, and billed, twice, and the second answer would replace the proposal
+    /// the student may be looking at. Returns the courses another run has already.
+    pub(crate) fn claim_calendars(&self, id: &str, courses: &[&str]) -> BTreeSet<String> {
+        let mut running = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut free, mut taken) = (BTreeSet::new(), BTreeSet::new());
+        for course in courses {
+            let mut others = running.iter().filter(|(other, _)| *other != id);
+            if others.any(|(_, run)| run.calendars.contains(*course)) {
+                taken.insert(course.to_string());
+            } else {
+                free.insert(course.to_string());
+            }
+        }
+        if let Some(run) = running.get_mut(id) {
+            run.calendars.extend(free);
+        }
+        taken
+    }
+
+    /// Run `id` has read `course_id`: another may.
+    pub(crate) fn release_calendar(&self, id: &str, course_id: &str) {
+        let mut running = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(run) = running.get_mut(id) {
+            run.calendars.remove(course_id);
         }
     }
 
@@ -680,6 +712,29 @@ mod tests {
         assert_eq!(runs.cancel_calendar_readings("A"), 1);
         assert!(reading.is_cancelled());
         assert!(!other.is_cancelled() && !explaining.is_cancelled());
+    }
+
+    #[test]
+    fn a_course_s_syllabus_is_read_by_one_run_at_a_time() {
+        let runs = Runs::default();
+        let (batch, _) = runs.register("batch", None).unwrap();
+        assert!(runs.claim_calendars("batch", &["A", "B"]).is_empty());
+        let (single, _) = runs.register("single", None).unwrap();
+        assert_eq!(runs.claim_calendars("single", &["A"]), ["A".into()].into());
+        // A second batch takes what is free, and says what isn't.
+        let (second, _) = runs.register("second", None).unwrap();
+        let taken = runs.claim_calendars("second", &["B", "C"]);
+        assert_eq!(taken, ["B".into()].into());
+        assert_eq!(runs.claim_calendars("single", &["C"]), ["C".into()].into());
+        // Read: free again, while the batch goes on with the rest.
+        runs.release_calendar("batch", "A");
+        assert!(runs.claim_calendars("single", &["A"]).is_empty());
+        assert_eq!(runs.claim_calendars("single", &["B"]), ["B".into()].into());
+        // However a run ends, what it had is free.
+        drop(batch);
+        assert!(runs.claim_calendars("single", &["B"]).is_empty());
+        drop((single, second));
+        assert!(runs.0.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { Section } from "@/features/courses/parts/Section";
-import { AI_SETUP_ENABLED } from "@/lib/features";
+import { AI_WRITING_ENABLED } from "@/lib/features";
 import { formatDateTime, formatIsoDate, todayIso } from "@/lib/format";
 import { paths } from "@/lib/routes";
 import { useFocusOnMount } from "@/lib/useFocusOnMount";
@@ -47,7 +47,7 @@ function daysOf(note: WeeklyNote, language: string): { from: string; to: string 
  * the AI-generated line, Copy and Delete; the earlier notes. Only where the AI screens are built.
  */
 export function WeeklyNoteCard() {
-  if (!AI_SETUP_ENABLED) return null;
+  if (!AI_WRITING_ENABLED) return null;
   return <NoteCard />;
 }
 

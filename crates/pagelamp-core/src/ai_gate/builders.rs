@@ -1257,6 +1257,31 @@ pub(crate) fn looks_like_assessment(title: &str) -> bool {
     text.names_graded_work() && !for_study && !text.is_for_study()
 }
 
+/// The rule by which a calendar reading tells graded work from an outline in a material's title
+/// (`calendar::candidates`): an assessment word and no study word, in whole words of any case;
+/// "hw" may have its number right behind it ("hw3"). Unlike `looks_like_assessment`, a word glued
+/// to its number is no assessment word ("TEST101" is a course's code), and other languages are
+/// left to the candidates' own rules, which know an outline that names the work it lists
+/// ("课程信息及作业", "Seminarplan und Klausur") and a course named like graded work.
+pub(crate) fn has_an_assessment_word(title: &str) -> bool {
+    let words: Vec<String> = title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let joined = format!(" {} ", words.join(" "));
+    let has = |phrase: &&str| {
+        joined.contains(&format!(" {phrase} "))
+            || (*phrase == "hw"
+                && words.iter().any(|w| {
+                    w.strip_prefix("hw").is_some_and(|rest| {
+                        !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+                    })
+                }))
+    };
+    ASSESSMENT_WORDS.iter().any(&has) && !STUDY_WORDS.iter().any(&has)
+}
+
 /// Most week-numbered material titles in a calendar reading's structure block.
 const CALENDAR_STRUCTURE_TITLES: usize = 40;
 /// Most class events in a calendar reading's structure block.
@@ -1300,7 +1325,7 @@ pub fn calendar_context(
         let lend = data.session_lend(store, &course, at, false)?;
         let (resolved, _, lifecycle) = data.state(&course, at, lend.as_ref(), false);
         let candidates = candidates_in(store, &course, &data, &resolved, &lifecycle, signals)?;
-        let parts = dated_parts(store, &data, &candidates, signals)?;
+        let parts = dated_parts(store, &course, &data, &candidates, signals)?;
         // From here on the student's removed materials don't exist, nor do copies of them that
         // nothing lists: everything below that names or reads a material takes it from `data`.
         let listed: BTreeSet<&str> = candidates

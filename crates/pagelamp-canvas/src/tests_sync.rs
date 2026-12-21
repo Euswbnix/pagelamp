@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
 use pagelamp_core::model::*;
+use pagelamp_core::read_again::READ_AGAIN_KEY;
 use pagelamp_core::source::{SyncProgress, no_progress};
 use pagelamp_core::store::Store;
 use pagelamp_core::views::AsOf;
@@ -557,7 +558,8 @@ async fn the_syllabus_links_and_the_front_page_mark_calendar_candidates() {
 
 /// A file the syllabus links to, in a course that doesn't show its Files list, is found
 /// through that link. It stays a calendar candidate in a sync that doesn't ask about it again
-/// (it was asked about less than a week ago, and the coverage record keeps it).
+/// (it was asked about less than a week ago, and the coverage record keeps it), nor in a
+/// user-level one, which asks about no file.
 #[tokio::test]
 async fn a_file_the_syllabus_links_to_stays_marked_when_it_is_not_asked_about_again() {
     let f = Fixture::new().await;
@@ -600,6 +602,16 @@ async fn a_file_the_syllabus_links_to_stays_marked_when_it_is_not_asked_about_ag
             "sync {sync}"
         );
     }
+    let light = SyncOptions {
+        user_level_only: true,
+        ..f.options(false)
+    };
+    f.sync(&light).await.unwrap();
+    let signals = f.store().calendar_signals(&course).unwrap();
+    assert_eq!(
+        signals.linked_from_syllabus,
+        [format!("{}/file/701", f.source)].into()
+    );
 }
 
 #[tokio::test]
@@ -2302,6 +2314,26 @@ async fn o_a_cached_copy_the_text_reader_could_not_read_is_read_again_without_do
     let report = f.sync(&f.options(true)).await.unwrap();
     assert_eq!(report.files_downloaded, 0);
     assert_eq!(f.store().search("stomata", None, 5).unwrap().len(), 1);
+
+    // A newer version makes a better text of unchanged files (`read_again`): of those listed.
+    let store = f.store();
+    for id in [&slides, &notes] {
+        let chunk = Chunk {
+            material_id: id.clone(),
+            ord: 0,
+            locator: None,
+            text: "an earlier version's text".into(),
+        };
+        store.replace_chunks(id, &[chunk]).unwrap();
+    }
+    let listed = json!({ "version": 1, "materials": { slides.as_str(): 0 } });
+    store.set_setting(READ_AGAIN_KEY, &listed).unwrap();
+    let report = f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(report.files_downloaded, 0);
+    let store = f.store();
+    assert_eq!(store.search("chlorophyll", None, 5).unwrap().len(), 1);
+    assert_eq!(store.search("stomata", None, 5).unwrap().len(), 0);
+    assert!(store.text_to_read_again().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -2341,17 +2373,19 @@ async fn n_old_announcements_outside_the_window_are_kept() {
         .rev()
         .find(|request| request.url.path() == "/api/v1/announcements")
         .unwrap();
-    let start = asked
-        .url
-        .query_pairs()
-        .find(|(name, _)| name == "start_date")
-        .unwrap()
-        .1
-        .to_string();
-    assert_eq!(
-        start,
-        (Utc::now().date_naive() - TimeDelta::days(365)).to_string()
-    );
+    let start = |asked: &wiremock::Request| {
+        let mut asked = asked.url.query_pairs();
+        let (_, start) = asked.find(|(name, _)| name == "start_date").unwrap();
+        start.to_string()
+    };
+    let before = |days| (Utc::now().date_naive() - TimeDelta::days(days)).to_string();
+    assert_eq!(start(&asked), before(365));
+    // And class events a week back, also in an evening that is tomorrow already in UTC.
+    let requests = f.canvas.received_requests().await.unwrap();
+    let planner = requests
+        .iter()
+        .find(|request| request.url.path() == "/api/v1/planner/items");
+    assert_eq!(start(planner.unwrap()), before(8));
 }
 
 // ----- diagnostics never leak (pagelamp sync -v) -------------------------------------------

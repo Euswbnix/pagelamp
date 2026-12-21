@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AlternativeDate, CourseCalendar, CourseDatesInput, DateKind } from "@/api/types";
-import { applyChoice, calendarToInput } from "./calendarInput";
+import { applyChoice, breaksClash, calendarToInput } from "./calendarInput";
 
 const reading = { kind: "reading_week", numbered: true, label: "Reading Week" } as const;
 const input: CourseDatesInput = {
@@ -22,6 +22,25 @@ const option = (date: string, end: string | null = null): AlternativeDate => ({
 
 describe("the student's choice between dates", () => {
   const ask = { kind: "break_span" as const, segment: 0 };
+
+  it("saves the day chosen for the final exam, and keeps the calendar's own else", () => {
+    const options = [option("2026-12-14"), option("2026-12-16")];
+    const exam = { kind: "final_exam" as const, segment: 0, options };
+    expect(applyChoice(input, exam, options[1] ?? null)).toEqual({
+      ...input,
+      final_exam_on: "2026-12-16",
+      no_final_exam: false,
+    });
+    const segments = [
+      { first_class: "2026-09-08", last_class: "2026-12-01", first_week_number: 1 },
+    ];
+    const calendar = { segments, breaks: [], weeks: [], exam_period: null };
+    for (const final_exam_on of ["2026-12-14", null])
+      expect(calendarToInput({ ...calendar, final_exam_on })).toMatchObject({
+        final_exam_on,
+        no_final_exam: final_exam_on === null,
+      });
+  });
 
   it("replaces the break that the question is about", () => {
     const options = [option("2026-10-26", "2026-10-30"), option("2026-11-02", "2026-11-06")];
@@ -177,5 +196,35 @@ describe("a student's choice on a full-year proposal", () => {
       ...input,
       last_class: "2026-12-08",
     });
+  });
+});
+
+/** The same cases as core's `breaks_that_take_out_the_same_week_are_refused`. */
+describe("two breaks", () => {
+  const readingWeek = { start: "2026-10-26", end: "2026-10-30" };
+
+  it.each([
+    ["2026-10-26", "2026-10-30"],
+    ["2026-10-28", "2026-11-04"],
+    ["2026-10-19", "2026-11-06"],
+    ["2026-10-12", "2026-10-28"],
+  ])("can't both take out one week (%s to %s)", (start, end) => {
+    expect(breaksClash(readingWeek, { start, end })).toBe(true);
+    expect(breaksClash({ start, end }, readingWeek)).toBe(true);
+  });
+
+  it.each([
+    ["2026-10-31", "2026-11-03"],
+    ["2026-10-12", "2026-10-12"],
+    ["2026-10-26", "2026-10-26"],
+    ["2026-10-28", "2026-10-29"],
+    ["2026-10-30", "2026-11-02"],
+  ])("can have a holiday beside or in them (%s to %s)", (start, end) => {
+    expect(breaksClash(readingWeek, { start, end })).toBe(false);
+  });
+
+  it("can't be the same holiday twice", () => {
+    const holiday = { start: "2026-10-12", end: "2026-10-12" };
+    expect(breaksClash(holiday, { ...holiday })).toBe(true);
   });
 });

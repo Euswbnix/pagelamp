@@ -1,11 +1,12 @@
 import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type BackendRef, backendKey, providerOf } from "@/api/ai";
+import { type BackendRef, backendKey, providerOf, sameBackend } from "@/api/ai";
 import { useAiStatus } from "@/api/ai-queries";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SettingsSection } from "@/features/settings/SettingsSection";
+import { AI_WRITING_ENABLED } from "@/lib/features";
 import { settingsSections } from "@/lib/routes";
 import { ApiKeyDialog, type ApiKeyDialogMode } from "./ApiKeyDialog";
 import { type BackendNote, BackendRow, hasOwnNote } from "./BackendRow";
@@ -14,6 +15,7 @@ import { ChatGptCard } from "./codex/ChatGptCard";
 import { DisclosureDialog, ModelDisclosureDialog, noteChanged } from "./DisclosureDialog";
 import { FeatureModels } from "./FeatureModels";
 import { LocalServers } from "./LocalServers";
+import { hasApiKey } from "./lib/backend";
 import { RemoveAllAiData } from "./RemoveAllAiData";
 import { useAiErrorText } from "./useAiErrorText";
 
@@ -59,7 +61,7 @@ export function AiModelsSection() {
     <SettingsSection
       id={settingsSections.aiModels}
       title={t("settings.title")}
-      description={t("settings.description")}
+      description={t(AI_WRITING_ENABLED ? "settings.descriptionWriting" : "settings.description")}
     >
       {status.isPending ? (
         <Skeleton className="h-24 w-full" />
@@ -97,6 +99,9 @@ export function AiModelsSection() {
                   key={backendKey(backend.backend)}
                   status={backend}
                   provider={providerOf(status.data, backend)}
+                  chosen={status.data.features.some(
+                    ({ choice }) => !!choice && sameBackend(choice.backend, backend.backend),
+                  )}
                   onShowDisclosure={(note) => showDisclosure(backend.backend, false, note)}
                   onReplaceKey={(provider) => setKeyDialog({ kind: "replace", provider })}
                 />
@@ -111,11 +116,13 @@ export function AiModelsSection() {
           <LocalServers onAdded={(record) => showAdded(record.provider_id)} />
 
           {backends.length > 0 ? (
-            <FeatureModels backends={backends} features={status.data.features} />
+            <FeatureModels
+              backends={backends}
+              providers={status.data.providers}
+              features={status.data.features}
+            />
           ) : null}
-          {backends.some((b) => b.kind === "api_key") ? (
-            <BudgetField budget={status.data.budget} />
-          ) : null}
+          {hasApiKey(backends) ? <BudgetField budget={status.data.budget} /> : null}
           <RemoveAllAiData />
         </div>
       )}

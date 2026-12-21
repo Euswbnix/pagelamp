@@ -1,0 +1,24 @@
+# What must not be proposed, or is easy to get wrong:
+# - the ranges of the blocks (5 May – 2 June, 9 June – 14 July, 21 July – 4 August) as breaks or exam periods
+# - 21 to 30 June as the break: that is when the instructor is away; the break ends on 2 July
+# - 10 and 24 July (Saturdays, the walk) as classes or term dates
+# - a date for the final exam: the timetable comes out in July
+
+about = "Three blocks with date ranges over two months, and a two-week break from June into July"
+tags = ["prose", "summer", "no_year", "evening", "day_first", "two_months"]
+folder = "DEM372H7 Tides"
+expected = "proposal"
+
+not_stated = ["final_exam", "weeks"]
+stated_term = { text = "Summer session 2027", quote = "Summer session 2027, May to August" }
+exam_period = { start = "2027-08-09", end = "2027-08-20", quote = "the examination period, 9–20 August" }
+
+[[segment]]
+first_class = { date = "2027-05-05", quote = "The course begins on Wednesday 5 May" }
+last_class = { date = "2027-08-04", quote = "Our last class is on Wednesday 4 August" }
+
+[[break]]
+label = "Summer break"
+start = "2027-06-21"
+end = "2027-07-02"
+quote = "the summer break runs from 21 June to 2 July"

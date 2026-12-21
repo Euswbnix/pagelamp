@@ -20,8 +20,8 @@
 
 use chrono::{Datelike, NaiveDate, Weekday};
 
-use super::number_after;
 use super::validate::NotedBreak;
+use super::{CourseCalendar, number_after};
 use crate::dates::{add_days, days_between, monday_of, week_one_monday};
 use crate::term::phase::{makes_break_week, teaching_week_on};
 use crate::term::{CalendarBreak, DateSpan, TeachingSegment, TermResolution};
@@ -53,6 +53,54 @@ pub(super) struct Stated {
     pub monday: NaiveDate,
 }
 
+/// What the materials say about the numbers of the weeks (the parts of a `Table` beside the dates).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Said {
+    pub rows: Vec<Row>,
+    pub noted: Vec<NotedBreak>,
+    pub restarts: bool,
+}
+
+impl Said {
+    /// Whether it speaks more against the numbers of `other` than against those of `calendar`.
+    /// Both have a half.
+    pub(super) fn prefers(&self, calendar: &CourseCalendar, other: &CourseCalendar) -> bool {
+        let against = |calendar: &CourseCalendar| {
+            let table = Table {
+                halves: &calendar.segments,
+                breaks: &calendar.breaks,
+                schools: &[],
+                rows: &self.rows,
+                noted: &self.noted,
+                restarts: self.restarts,
+            };
+            let first = calendar.segments.iter().map(|half| half.first_week_number);
+            let first: Vec<u32> = first.collect();
+            let starts_again = !self.restarts || first.get(1).is_none_or(|first| *first == 1);
+            let deciding: Vec<usize> = (0..calendar.breaks.len())
+                .filter(|index| table.takes_week(&calendar.breaks[*index].span))
+                .collect();
+            let tried = table.judge(Try {
+                numbered: calendar.breaks.iter().map(|b| b.numbered).collect(),
+                first,
+                wrong: 0,
+                jumps: false,
+                beyond: 0,
+                incomplete: 0,
+            });
+            // (As `solve` weighs it, without what is only usual.)
+            (
+                tried.wrong,
+                !table.fits_noted(&tried, &deciding),
+                tried.incomplete,
+                tried.beyond,
+                !starts_again,
+            )
+        };
+        against(other) > against(calendar)
+    }
+}
+
 /// What `solve` found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Numbering {
@@ -75,8 +123,9 @@ struct Try {
     jumps: bool,
     /// Rows whose number comes after the last class.
     beyond: usize,
-    /// Weeks of classes whose number the table leaves out, between two that it lists.
-    left_out: usize,
+    /// Halves whose table leaves out the number of a week of classes, between two that it lists.
+    /// (How many weeks says nothing: a list of some weeks would give every break a number.)
+    incomplete: usize,
 }
 
 /// The course's halves and breaks, and the rows to fit them to.
@@ -85,6 +134,8 @@ pub(super) struct Table<'a> {
     pub halves: &'a [TeachingSegment],
     /// The breaks; `numbered` is what is looked for.
     pub breaks: &'a [CalendarBreak],
+    /// The breaks that only the school's calendar gives.
+    pub schools: &'a [DateSpan],
     pub rows: &'a [Row],
     /// Break rows without a number.
     pub noted: &'a [NotedBreak],
@@ -193,7 +244,7 @@ impl Table<'_> {
             wrong: 0,
             jumps: false,
             beyond: 0,
-            left_out: 0,
+            incomplete: 0,
         };
         teaching_week_on(&self.term(&from_zero, index), monday)
     }
@@ -320,10 +371,10 @@ impl Table<'_> {
             let (Some(from), Some(to)) = (listed.iter().min(), listed.iter().max()) else {
                 continue;
             };
-            let missing = weeks.iter().filter(|(number, is_break)| {
+            let is_missing = |(number, is_break): &(u32, bool)| {
                 !is_break && (from..=to).contains(&number) && !listed.contains(number)
-            });
-            tried.left_out += missing.count();
+            };
+            tried.incomplete += usize::from(weeks.iter().any(is_missing));
         }
         tried
     }
@@ -358,7 +409,7 @@ impl Table<'_> {
             wrong: 0,
             jumps: false,
             beyond: 0,
-            left_out: 0,
+            incomplete: 0,
         };
         teaching_week_on(&self.term(&tried, index), monday)
     }
@@ -402,7 +453,7 @@ impl Table<'_> {
             wrong: 0,
             jumps: false,
             beyond: 0,
-            left_out: 0,
+            incomplete: 0,
         };
         let no_rows = self.rows.is_empty();
         let tried_breaks = if no_rows || deciding.len() > MAX_BREAKS {
@@ -458,9 +509,15 @@ impl Table<'_> {
             let restarts = self.restarts && t.first.get(1).is_some_and(|first| *first != 1);
             (restarts, breaks.filter(|(own, usual)| own != usual).count())
         };
+        // A number that is skipped is the week off that the outline names, and not the school's.
+        let own_with_number = |t: &Try| {
+            let own = self.breaks.iter().zip(&t.numbered);
+            own.filter(|(b, numbered)| **numbered && !self.schools.contains(&b.span))
+                .count()
+        };
         let chosen = all
             .iter()
-            .min_by_key(|t| (t.left_out, t.beyond, unusual(t)))
+            .min_by_key(|t| (t.incomplete, t.beyond, unusual(t), own_with_number(t)))
             .unwrap_or(&plain);
         Numbering {
             first: chosen.first.clone(),
@@ -566,6 +623,7 @@ mod tests {
                 span,
                 ..weeks_off("2026-10-26", "2026-10-30")
             }],
+            schools: &[],
             rows,
             noted,
             restarts: false,
@@ -580,6 +638,65 @@ mod tests {
     /// The first number, and whether the break takes one.
     fn found(numbering: &Numbering) -> (u32, bool) {
         (numbering.first[0], numbering.numbered[0])
+    }
+
+    /// What the rows say for or against the numbers of a calendar, and what they leave open.
+    #[test]
+    fn the_rows_say_which_of_two_numberings_is_wrong() {
+        let calendar = |halves: &[(u32, TeachingSegment)], numbered| CourseCalendar {
+            segments: halves
+                .iter()
+                .map(|(first_week_number, half)| TeachingSegment {
+                    first_week_number: *first_week_number,
+                    ..half.clone()
+                })
+                .collect(),
+            breaks: vec![CalendarBreak {
+                numbered,
+                ..weeks_off("2026-10-26", "2026-10-30")
+            }],
+            exam_period: None,
+            final_exam_on: None,
+            weeks: Vec::new(),
+        };
+        let fall = [(1, half(FALL.0, FALL.1))];
+        let (counted, not_counted) = (calendar(&fall, true), calendar(&fall, false));
+        let list = |numbers: &[u32]| Said {
+            rows: numbers.iter().map(|number| row(*number, None)).collect(),
+            ..Said::default()
+        };
+        // (The break would be week 8. Counted, the last class is in week 13, else in week 12.)
+        let dated = Said {
+            rows: vec![row(9, Some("2026-11-03"))],
+            ..Said::default()
+        };
+        let noted = Said {
+            noted: vec![NotedBreak {
+                span: None,
+                numbered: true,
+            }],
+            ..Said::default()
+        };
+        for says_counted in [dated, noted, list(&[7, 9]), list(&[13])] {
+            assert!(says_counted.prefers(&counted, &not_counted));
+            assert!(!says_counted.prefers(&not_counted, &counted));
+        }
+        assert!(list(&[8]).prefers(&not_counted, &counted));
+        // Some weeks of many, and nothing at all.
+        for open in [list(&[3, 6, 11]), list(&[]), list(&[2, 3])] {
+            assert!(!open.prefers(&counted, &not_counted));
+            assert!(!open.prefers(&not_counted, &counted));
+        }
+        // "The winter starts again at week 1."
+        let winter = || half("2027-01-11", Some("2027-04-09"));
+        let year = |second| calendar(&[fall[0].clone(), (second, winter())], false);
+        let again = |restarts| Said {
+            restarts,
+            ..Said::default()
+        };
+        assert!(again(true).prefers(&year(1), &year(13)));
+        assert!(!again(true).prefers(&year(13), &year(1)));
+        assert!(!again(false).prefers(&year(1), &year(13)));
     }
 
     #[test]
@@ -654,6 +771,7 @@ mod tests {
         let table = Table {
             halves: &halves,
             breaks: &[],
+            schools: &[],
             rows: &rows,
             noted: &[],
             restarts: false,
@@ -688,6 +806,7 @@ mod tests {
             let table = Table {
                 halves: &[half(FALL.0, FALL.1)],
                 breaks: &[weeks_off("2026-10-13", "2026-10-13")],
+                schools: &[],
                 rows: &[off(row(6, Some(on)))],
                 noted: &[],
                 restarts: false,
@@ -729,6 +848,7 @@ mod tests {
             let table = Table {
                 halves: &halves,
                 breaks: &breaks,
+                schools: &[],
                 rows,
                 noted: &[],
                 restarts,
@@ -763,6 +883,7 @@ mod tests {
         let table = Table {
             halves: &[half("2026-09-12", Some("2026-11-14"))],
             breaks: &[],
+            schools: &[],
             rows: &[row(1, Some("2026-09-12")), row(2, Some("2026-09-19"))],
             noted: &[],
             restarts: false,

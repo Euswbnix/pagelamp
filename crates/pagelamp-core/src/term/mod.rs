@@ -311,6 +311,9 @@ pub struct TermResolution {
     pub teaching: Vec<TeachingSegment>,
     pub breaks: Vec<CalendarBreak>,
     pub exams_end: Option<NaiveDate>,
+    /// The day of the final exam in the calendar in force. The dates form prefills it.
+    #[serde(default)]
+    pub final_exam_on: Option<NaiveDate>,
     pub anchor: TermAnchorSource,
     /// Low when `anchor` is `NoAnchor`.
     pub anchor_confidence: Confidence,
@@ -353,6 +356,7 @@ impl Default for TermResolution {
             teaching: Vec::new(),
             breaks: Vec::new(),
             exams_end: None,
+            final_exam_on: None,
             anchor: TermAnchorSource::NoAnchor,
             anchor_confidence: Confidence::Low,
             anchor_origin: None,
