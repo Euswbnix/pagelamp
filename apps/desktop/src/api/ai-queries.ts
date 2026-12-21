@@ -111,7 +111,9 @@ export function useLocalServers() {
 export function useModels(backend: BackendRef | null) {
   const api = useApi();
   return useQuery({
-    queryKey: backend ? aiKeys.models(backend) : [...aiKeys.modelLists, null],
+    // Nothing to ask: not under the lists, which "Remove all AI data" and a removed provider
+    // clear (a screen still waiting for a choice, like the weekly note's settings, keeps it).
+    queryKey: backend ? aiKeys.models(backend) : [...aiKeys.all, "no-model-list"],
     queryFn: () => api.listModels(backend as BackendRef),
     enabled: backend !== null,
     retry: false,

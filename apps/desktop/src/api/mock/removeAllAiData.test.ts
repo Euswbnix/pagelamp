@@ -131,7 +131,16 @@ describe("mock “Remove all AI data”, as the facade's store does it", () => {
     await started;
     await all.removeAllAiData();
     expect(await batch).toEqual([
-      { course_id: UNLABELLED, passing: false, blocked: null, error: "cancelled" },
+      {
+        course_id: UNLABELLED,
+        passing: false,
+        blocked: null,
+        error: "cancelled",
+        model_error: null,
+        not_tried: false,
+        proposal_id: null,
+        retry_after_secs: null,
+      },
     ]);
     expect(await proposals(all)).toEqual(["scan"]);
   });

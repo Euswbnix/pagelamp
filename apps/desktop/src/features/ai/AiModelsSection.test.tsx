@@ -592,6 +592,13 @@ describe("asking a provider for its models, which contacts it with the key", () 
     return { ...rendered, section, list };
   }
 
+  /** The Test button of the calendar reading's row: the other features have rows of their own. */
+  async function calendarTest(section: HTMLElement) {
+    const row = (await within(section).findByRole("combobox", PICKER)).closest("li");
+    if (!row) throw new Error("no row of the calendar reading");
+    return within(row).getByRole("button", { name: "Test" });
+  }
+
   async function rowOf(section: HTMLElement, name: string) {
     const row = (await within(section).findByRole("heading", { level: 3, name })).closest("li");
     if (!row) throw new Error(`no ${name} row`);
@@ -689,7 +696,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     const probe = vi.spyOn(api, "testModel");
     const { user, queryClient } = renderRoute("/settings", { api });
     const section = await aiSection();
-    const test = await within(section).findByRole("button", { name: "Test" });
+    const test = await calendarTest(section);
     // It can still be reached, so the reason is heard with it.
     expect(test).toHaveAttribute("aria-disabled", "true");
     expect(test).toBeEnabled();
@@ -723,7 +730,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     const probe = vi.spyOn(api, "testModel");
     const { user, queryClient } = renderRoute("/settings", { api });
     const section = await aiSection();
-    const test = await within(section).findByRole("button", { name: "Test" });
+    const test = await calendarTest(section);
     expect(test).toHaveAttribute("aria-disabled", "true");
     // Ollama's own note is accepted: not that one.
     expect(test).toHaveAccessibleDescription(
@@ -753,7 +760,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     const probe = vi.spyOn(api, "testModel");
     const { user } = renderRoute("/settings", { api });
     const section = await aiSection();
-    const test = await within(section).findByRole("button", { name: "Test" });
+    const test = await calendarTest(section);
     // Nothing says yet where the model runs, so nothing says which of the two it needs.
     expect(test).toHaveAttribute("aria-disabled", "true");
     expect(test).toHaveAccessibleDescription(
@@ -792,9 +799,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     });
     renderRoute("/settings", { api });
     const section = await aiSection();
-    expect(
-      await within(section).findByRole("button", { name: "Test" }),
-    ).toHaveAccessibleDescription(
+    expect(await calendarTest(section)).toHaveAccessibleDescription(
       /You can test this model once you have read and accepted Ollama's note above\.\s*$/,
     );
   });
@@ -810,7 +815,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     const row = await rowOf(section, "Other (OpenAI-compatible)");
     expect(within(row).getByRole("button", { name: "Allow its cloud models" })).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: "Review and turn on" })).toBeNull();
-    expect(within(section).getByRole("button", { name: "Test" })).toHaveAccessibleDescription(
+    expect(await calendarTest(section)).toHaveAccessibleDescription(
       /accepted the note about Other \(OpenAI-compatible\)'s cloud models above\.\s*$/,
     );
   });
@@ -843,7 +848,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     const probe = vi.spyOn(api, "testModel");
     const { user, queryClient } = renderRoute("/settings", { api });
     const section = await aiSection();
-    const test = await within(section).findByRole("button", { name: "Test" });
+    const test = await calendarTest(section);
     expect(test).toHaveAttribute("aria-disabled", "true");
     expect(test).toHaveAccessibleDescription(
       /You can test this model once Anthropic is set up\. See above what is missing\.\s*$/,

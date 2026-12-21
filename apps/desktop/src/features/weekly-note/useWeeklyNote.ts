@@ -7,16 +7,20 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { create } from "zustand";
-import { backendKey, type GenStage } from "@/api/ai";
+import { backendKey } from "@/api/ai";
 import { aiKeys } from "@/api/ai-queries";
 import type { PageLampApi } from "@/api/client";
 import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import { queryKeys, useStartupTasks } from "@/api/queries";
-import type { WeeklyNote } from "@/api/weeklyNote";
 import { useAfterAutoSync } from "@/features/sources/useAutoSync";
-import { AI_SETUP_ENABLED } from "@/lib/features";
+import { AI_WRITING_ENABLED } from "@/lib/features";
+import {
+  type NoteProblem,
+  type NoteRunState,
+  noteRunInFlight,
+  useNoteRunStore,
+} from "@/stores/noteRun";
 
 export const weeklyNoteKeys = {
   notes: () => [...queryKeys.all, "weekly-notes"] as const,
@@ -24,57 +28,12 @@ export const weeklyNoteKeys = {
   settings: () => [...aiKeys.all, "weekly-note-settings"] as const,
 };
 
-export type NoteRunState =
-  | { phase: "idle" }
-  | {
-      phase: "running";
-      id: string;
-      /** Monday's note, started by the app (no focus moves, no alert). */
-      automatic: boolean;
-      backend: string | null;
-      model: string | null;
-      stage: GenStage | null;
-      stopping: boolean;
-    }
-  | { phase: "done"; note: WeeklyNote; automatic: boolean }
-  | { phase: "stopped"; automatic: boolean }
-  | ({ phase: "failed" } & NoteProblem);
-
-/** Why a run failed or was blocked. */
-export interface NoteProblem {
-  error: unknown;
-  /**
-   * The model server on this computer the run went to (its name), when it didn't answer: not
-   * reachable, or too slow to say where its model runs before the run started. Asked as the run
-   * started, so a change of the note's model meanwhile or later doesn't change what is said.
-   */
-  server: string | null;
-}
-
-interface NoteRunStore {
-  run: NoteRunState;
-  /** Monday's note wasn't prepared (blocked or failed): the card says why, until the next run. */
-  automaticProblem: NoteProblem | null;
-  setRun: (run: NoteRunState | ((run: NoteRunState) => NoteRunState)) => void;
-  setAutomaticProblem: (problem: NoteProblem | null) => void;
-}
-
-/**
- * The one weekly note run of the app, started by a click or by Monday's opt-in: the card shows
- * either, with its stages and Stop, wherever it's mounted. Leaving the page doesn't stop it (the
- * note is saved when it ends); only Stop does.
- */
-export const useNoteRunStore = create<NoteRunStore>((set) => ({
-  run: { phase: "idle" },
-  automaticProblem: null,
-  setRun: (run) => set((s) => ({ run: typeof run === "function" ? run(s.run) : run })),
-  setAutomaticProblem: (automaticProblem) => set({ automaticProblem }),
-}));
-
-/** A note run is going (a click's or Monday's). */
-export function noteRunInFlight(): boolean {
-  return useNoteRunStore.getState().run.phase === "running";
-}
+export {
+  type NoteProblem,
+  type NoteRunState,
+  noteRunInFlight,
+  useNoteRunStore,
+} from "@/stores/noteRun";
 
 /**
  * What a run changes, however it ends (a stopped or failed one can cost something too): the notes,
@@ -218,7 +177,7 @@ async function noteServerHere(api: PageLampApi, client: QueryClient): Promise<st
  * answer brings the weekend's deadlines and announcements, and the note is written once a
  * Monday, so it is written from what that sync leaves.
  */
-export function useWeeklyNotePreparation(enabled: boolean = AI_SETUP_ENABLED) {
+export function useWeeklyNotePreparation(enabled: boolean = AI_WRITING_ENABLED) {
   const tasks = useStartupTasks();
   const { start } = useWeeklyNoteRun();
   const { i18n } = useTranslation();

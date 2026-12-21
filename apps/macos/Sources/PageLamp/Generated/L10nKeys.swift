@@ -330,6 +330,7 @@ nonisolated enum L10nKeys {
         "ai.settings.addKey",
         "ai.settings.backendsLabel",
         "ai.settings.description",
+        "ai.settings.descriptionWriting",
         "ai.settings.empty",
         "ai.settings.loadFailed",
         "ai.settings.title",

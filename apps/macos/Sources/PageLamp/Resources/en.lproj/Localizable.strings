@@ -315,7 +315,8 @@
 "ai.replaceKey.title" = "Replace the key for %1$@";
 "ai.settings.addKey" = "Add an API key";
 "ai.settings.backendsLabel" = "Your models";
-"ai.settings.description" = "Let PageLamp read course dates from your syllabi, write study plans and weekly notes, and explain a week's materials with a model you choose. PageLamp sends no course data to an AI service until you set one up and accept the note about what it receives.";
+"ai.settings.description" = "Let PageLamp read course dates from your syllabi with a model you choose. PageLamp sends no course data to an AI service until you set one up and accept the note about what it receives.";
+"ai.settings.descriptionWriting" = "Let PageLamp read course dates from your syllabi, write study plans and weekly notes, and explain a week's materials with a model you choose. PageLamp sends no course data to an AI service until you set one up and accept the note about what it receives.";
 "ai.settings.empty" = "No model set up yet. Add an API key, or use a model on this computer.";
 "ai.settings.loadFailed" = "Couldn't load the AI settings.";
 "ai.settings.title" = "AI models";
@@ -1440,7 +1441,7 @@
 "mac.weeklyNote.showFrom" = "Show the note from %1$@";
 "mac.weeklyNote.write" = "Write My Weekly Note";
 "mac.weeklyNote.writeAgain" = "Write a New Note";
-"onboarding.aiOffer.body" = "With a model you choose, PageLamp can plan your study week and explain a week's materials, citing the pages it read. PageLamp sends nothing to an AI service until you set one up and read what it receives.";
+"onboarding.aiOffer.body" = "With a model you choose, PageLamp can plan your study week and explain a week's materials, citing the pages it read. PageLamp sends no course data to an AI service until you set one up and accept the note about what it receives.";
 "onboarding.aiOffer.later" = "You can set one up any time in Settings → AI models.";
 "onboarding.aiOffer.notNow" = "Not now";
 "onboarding.aiOffer.setUp" = "Set up a model";

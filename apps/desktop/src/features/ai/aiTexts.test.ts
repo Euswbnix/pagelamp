@@ -371,13 +371,21 @@ describe("what the other screens say is sent", () => {
   it("is said of PageLamp, not of every app, in the offer too", () => {
     // The student's own AI app has its own switch: "nothing is sent" would speak for it as well.
     const sentence = {
-      en: "{{product}} sends nothing to an AI service until you set one up and read what it receives.",
-      zh: "在你设置好一个模型、并看过它会收到哪些内容之前，{{product}} 不会把任何内容发给 AI 服务。",
+      en: "{{product}} sends no course data to an AI service until you set one up and accept the note about what it receives.",
+      zh: "在你设置好一个模型，并接受关于它会收到哪些内容的说明之前，{{product}} 不会把任何课程内容发给 AI 服务。",
     };
-    for (const text of [en.settings.description, enOnboarding.aiOffer.body]) {
+    for (const text of [
+      en.settings.description,
+      en.settings.descriptionWriting,
+      enOnboarding.aiOffer.body,
+    ]) {
       expect(text.endsWith(sentence.en), text).toBe(true);
     }
-    for (const text of [zh.settings.description, zhOnboarding.aiOffer.body]) {
+    for (const text of [
+      zh.settings.description,
+      zh.settings.descriptionWriting,
+      zhOnboarding.aiOffer.body,
+    ]) {
       expect(text.endsWith(sentence.zh), text).toBe(true);
     }
   });

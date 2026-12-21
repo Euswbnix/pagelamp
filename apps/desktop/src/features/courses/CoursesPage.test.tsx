@@ -6,7 +6,7 @@ import { createMockApi } from "@/api/mock";
 import { SOURCE_CANVAS } from "@/api/mock/fixtures";
 import { brand } from "@/brand";
 import i18n from "@/i18n";
-import { AI_SETUP_ENABLED } from "@/lib/features";
+import { AI_WRITING_ENABLED } from "@/lib/features";
 import { paths } from "@/lib/routes";
 import { useSyncStore } from "@/stores/sync";
 import { useUiStore } from "@/stores/ui";
@@ -272,7 +272,7 @@ describe("CoursesPage — study plan", () => {
     const doneRow = within(plan).getByText("Skim Week 4 slides").closest("li") as HTMLElement;
     expect(within(doneRow).getByText("Done")).toBeInTheDocument();
     expect(within(plan).getByText("Midterm review: weeks 1–2")).toBeInTheDocument();
-    if (AI_SETUP_ENABLED) {
+    if (AI_WRITING_ENABLED) {
       // M3: items are ticked off here, each checkbox named after its task.
       expect(within(doneRow).getByRole("checkbox", { name: /Skim Week 4 slides$/ })).toBeChecked();
     } else {

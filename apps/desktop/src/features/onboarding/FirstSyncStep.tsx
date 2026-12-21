@@ -10,7 +10,7 @@ import { REMINDERS_UI } from "@/features/reminders/availability";
 import { RemindMeCard } from "@/features/reminders/RemindMeCard";
 import { SyncProgressPanel } from "@/features/sources/SyncProgressPanel";
 import { useSyncOutcome } from "@/features/sources/useSyncOutcome";
-import { AI_SETUP_ENABLED } from "@/lib/features";
+import { AI_WRITING_ENABLED } from "@/lib/features";
 import { paths } from "@/lib/routes";
 import { useStartSync, useSyncStore } from "@/stores/sync";
 import { AiOfferCard } from "./AiOfferCard";
@@ -75,7 +75,7 @@ export function FirstSyncStep({ onBack }: { onBack: () => void }) {
         {REMINDERS_UI ? <RemindMeCard /> : null}
 
         {/* Once the courses are in: what PageLamp could write about them. */}
-        {AI_SETUP_ENABLED && (view === "done" || view === "doneWithErrors") ? (
+        {AI_WRITING_ENABLED && (view === "done" || view === "doneWithErrors") ? (
           <AiOfferCard />
         ) : null}
 
