@@ -215,7 +215,13 @@ public final class AppModel {
     public private(set) var syncProgress: SyncProgress?
     /// The last run's results, shown on Sources & Sync until Hide Results.
     public internal(set) var lastRun: SyncRun?
-    public internal(set) var capsule: CapsuleState = .hidden
+    public internal(set) var capsule: CapsuleState = .hidden {
+        didSet { capsuleNeedsAttention = capsule.isAttention }
+    }
+    /// Whether the capsule is in the attention state: what the tint arbiter needs from it. A
+    /// property of its own so pages and the toolbar are not updated at every step of a sync
+    /// (the syncing capsule changes with each one; an equal value notifies no one).
+    public private(set) var capsuleNeedsAttention = false
     @ObservationIgnored private var dismissedAttention: Set<String> = []
     @ObservationIgnored private var capsuleTimer: Task<Void, Never>?
     /// The source row Sources & Sync scrolls to and highlights (spec §3.3; the fix bubble).

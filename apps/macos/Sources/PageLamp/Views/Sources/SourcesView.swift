@@ -47,7 +47,7 @@ struct SourcesView: View {
         .navigationTitle(l10n("mac.nav.sources"))
         .navigationSubtitle(l10n("sources.description"))
         // Sync All, unless a rejected secret's Replace… outranks it (spec §3.0).
-        .primaryActionCandidates(SourceRow.primaryActionCandidates(model.sourceRows))
+        .primaryActionCandidates(model.sourcesPrimaryCandidates)
         .sheet(item: $model.sourceSheet) { sheet in
             SourceSheetContent(sheet: sheet)
                 .pageLampEnvironment(model)
@@ -149,7 +149,7 @@ package struct SourcesPage: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .primaryActionCandidates(SourceRow.primaryActionCandidates(rows))
+        .primaryActionCandidates(model.sourcesPrimaryCandidates)
     }
 }
 

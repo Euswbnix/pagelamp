@@ -69,4 +69,9 @@ public enum CapsuleState: Equatable, Sendable {
     }
 
     public var isVisible: Bool { self != .hidden }
+
+    /// The attention state (a source needs the student's fix).
+    public var isAttention: Bool {
+        if case .attention = self { true } else { false }
+    }
 }

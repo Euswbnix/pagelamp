@@ -125,6 +125,12 @@ extension AppModel {
     public var sourceRows: [SourceRow] {
         SourceRow.rows(sources: sources, progress: syncProgress, lastRun: isSyncing ? nil : lastRun)
     }
+
+    /// The Sources page's tint candidates (`SourceRow.primaryActionCandidates`) from the sources
+    /// alone: the page and the toolbar read them without following a sync's progress.
+    public var sourcesPrimaryCandidates: [PrimaryActionCandidate] {
+        SourceRow.primaryActionCandidates(sources: sources)
+    }
 }
 
 extension SourceRow {
@@ -191,6 +197,14 @@ extension SourceRow {
     public static func primaryActionCandidates(_ rows: [SourceRow]) -> [PrimaryActionCandidate] {
         let fixes: [PrimaryActionCandidate] = rows.compactMap { row in
             row.problem?.fix == nil ? nil : .fixSource(row.id)
+        }
+        return fixes + [.pagePrimary]
+    }
+
+    /// The same candidates from the sources (a row's problem comes from its source alone).
+    public static func primaryActionCandidates(sources: [SourceRecord]) -> [PrimaryActionCandidate] {
+        let fixes: [PrimaryActionCandidate] = sources.compactMap { source in
+            SourceProblem(source: source)?.fix == nil ? nil : .fixSource(source.id)
         }
         return fixes + [.pagePrimary]
     }

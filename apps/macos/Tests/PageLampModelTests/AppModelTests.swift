@@ -3,6 +3,7 @@
 
 import AppKit
 import Foundation
+import Observation
 import PageLampKit
 import PageLampModel
 import Testing
@@ -111,6 +112,37 @@ struct AppModelTests {
         await gate.open()
         _ = await sync.value
         #expect(model.syncProgress == nil)
+    }
+
+    @Test("a sync's steps update the source's block, not the tint or the toolbar's inputs")
+    func syncStepsStayNarrow() async throws {
+        let gate = SyncStepGate()
+        let (model, _) = makeModel(scenario: .demo, gate: gate)
+        await model.refresh()
+        let source = try #require(model.sources.first { $0.id == "ical:demo-calendar" })
+        var tintChanges = 0
+        func watchTint() {
+            withObservationTracking {
+                _ = model.capsuleNeedsAttention
+                _ = model.sourcesPrimaryCandidates
+            } onChange: { tintChanges += 1 }
+        }
+        watchTint()
+
+        let sync = Task { await model.syncSource(source.id) }
+        #expect(await until { model.isSyncing })
+        #expect(await gate.held() == SyncStepPosition(sourceId: source.id, step: 1))
+        await gate.advance()
+        #expect(await until { model.syncProgress?.current == 1 })
+        let first = model.capsule
+        await gate.advance()
+        #expect(await until { model.syncProgress?.current == 2 })
+        // The capsule moved with the step; the tint's inputs did not.
+        #expect(model.capsule != first)
+        #expect(tintChanges == 0)
+        await gate.open()
+        _ = await sync.value
+        #expect(!model.capsuleNeedsAttention)
     }
 
     @Test("a Sync All shows its first source once the core starts it")
