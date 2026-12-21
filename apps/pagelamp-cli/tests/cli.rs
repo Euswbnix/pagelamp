@@ -1561,6 +1561,9 @@ fn the_calendar_file_goes_to_stdout_or_to_a_file() {
     let counted = json_out(&pagelamp(&home, &["export", "ics", "--no-exams", "--json"]));
     assert_eq!(counted["exams"], 0);
     assert!(!counted["ics"].as_str().unwrap().contains("Final exam"));
+    // The language in any case.
+    let lower = pagelamp(&home, &["export", "ics", "--lang", "zh-cn"]);
+    assert!(ok(&lower).contains("SUMMARY:DEMO101: 期末考试\r\n"));
 }
 
 #[test]

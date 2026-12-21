@@ -142,8 +142,9 @@ pub fn calendar_export(
                 export.feed_deadlines_left_out += 1;
                 continue;
             }
-            file.deadline(&deadline);
-            export.deadlines += 1;
+            if file.deadline(&deadline) {
+                export.deadlines += 1;
+            }
         }
     }
     if options.exams {
@@ -156,7 +157,7 @@ pub fn calendar_export(
         && let Some(plan) = store.latest_visible_study_plan()?
     {
         let item_courses = store.plan_item_visible_course(&plan.plan.items)?;
-        export.plan_tasks = file.plan(&plan, item_courses, &courses, at.today, options, &words);
+        export.plan_tasks = file.plan(&plan, item_courses, &courses, at, options, &words);
     }
     export.ics = file.finish();
     Ok(export)
@@ -171,12 +172,26 @@ fn start_of_day(at: AsOf) -> Timestamp {
     }
 }
 
-/// "CODE: what", the course's name without a code; `what` alone without a course.
+/// The student's day of `time` (in the machine's zone when `at` has none).
+fn day_of(at: AsOf, time: Timestamp) -> NaiveDate {
+    match at.tz {
+        Some(tz) => time.with_timezone(&tz).date_naive(),
+        None => time.with_timezone(&Local).date_naive(),
+    }
+}
+
+/// "CODE: what", the course's name without a code; `what` alone without a course. (A code or a
+/// name that is blank is none.)
 fn summary(code: Option<&str>, name: Option<&str>, what: &str) -> String {
-    match code.or(name) {
+    match given(code).or_else(|| given(name)) {
         Some(course) => format!("{course}: {what}"),
         None => what.to_string(),
     }
+}
+
+/// The words, unless they are blank.
+fn given(words: Option<&str>) -> Option<&str> {
+    words.map(str::trim).filter(|words| !words.is_empty())
 }
 
 /// An iCalendar file being written.
@@ -206,8 +221,12 @@ impl IcsFile {
         }
     }
 
-    fn deadline(&mut self, deadline: &Deadline) {
+    /// The deadline's event; none (false) for one with no time to put it at.
+    fn deadline(&mut self, deadline: &Deadline) -> bool {
         let event = &deadline.event;
+        if event.due_at.is_none() && event.starts_at.is_none() {
+            return false;
+        }
         let mut lines = vec![
             format!("UID:{}", uid("deadline", &[&event.id])),
             format!(
@@ -227,13 +246,14 @@ impl IcsFile {
                 lines.push(format!("DTEND:{}", utc_text(end)));
             }
         }
-        if let Some(name) = deadline.course_name.as_deref().filter(|n| !n.is_empty()) {
+        if let Some(name) = given(deadline.course_name.as_deref()) {
             lines.push(format!("DESCRIPTION:{}", text(name)));
         }
         if let Some(url) = event.url.as_deref().and_then(link) {
             lines.push(format!("URL:{url}"));
         }
         self.event(lines);
+        true
     }
 
     fn exam(&mut self, exam: &ExamAhead, words: &Words) {
@@ -261,13 +281,14 @@ impl IcsFile {
         self.event(lines);
     }
 
-    /// The plan's tasks from `today` on (open ones unless `include_done`): their number.
+    /// The plan's tasks from the student's day on (open ones unless `include_done`): their
+    /// number.
     fn plan(
         &mut self,
         stored: &StoredStudyPlan,
         item_courses: Vec<Option<String>>,
         courses: &HashMap<String, Course>,
-        today: NaiveDate,
+        at: AsOf,
         options: &CalendarExportOptions,
         words: &Words,
     ) -> u32 {
@@ -277,14 +298,14 @@ impl IcsFile {
                 words.ai_generated,
                 label.backend_label,
                 label.model,
-                label.created_at.date_naive()
+                day_of(at, label.created_at)
             ),
             None => words.from_ai_app.to_string(),
         };
         let mut seen: HashMap<(String, String, NaiveDate), u32> = HashMap::new();
         let mut count = 0;
         for (item, course_id) in stored.plan.items.iter().zip(item_courses) {
-            if item.date < today || (item.done && !options.include_done) {
+            if item.date < at.today {
                 continue;
             }
             let course = course_id.as_deref().and_then(|id| courses.get(id));
@@ -295,10 +316,16 @@ impl IcsFile {
                 .map(str::trim)
                 .filter(|r| !r.is_empty());
             let course_key = course.map_or(reference.unwrap_or_default(), |c| c.id.as_str());
+            // Its place among the equal ones counts those done too: ticking one off, or showing
+            // them, leaves the others their UIDs.
             let place = seen
                 .entry((course_key.to_string(), item.title.clone(), item.date))
                 .or_default();
             *place += 1;
+            let place_text = place.to_string();
+            if item.done && !options.include_done {
+                continue;
+            }
             let what = match item.minutes {
                 Some(minutes) if minutes > 0 => {
                     format!("{} ({minutes} {})", item.title, words.minutes)
@@ -306,7 +333,6 @@ impl IcsFile {
                 _ => item.title.clone(),
             };
             let day = item.date.to_string();
-            let place_text = place.to_string();
             self.event(vec![
                 format!(
                     "UID:{}",
@@ -366,7 +392,8 @@ fn day_after(date: NaiveDate) -> NaiveDate {
     date.succ_opt().unwrap_or(date)
 }
 
-/// A TEXT value: line ends as `\n`, other control characters dropped, `\`, `;` and `,` escaped.
+/// A TEXT value: line ends as `\n`, a tab as a space, other control characters dropped, `\`, `;`
+/// and `,` escaped.
 fn text(value: &str) -> String {
     let value = value.replace("\r\n", "\n").replace('\r', "\n");
     let mut out = String::with_capacity(value.len());
@@ -376,6 +403,7 @@ fn text(value: &str) -> String {
             '\\' => out.push_str("\\\\"),
             ';' => out.push_str("\\;"),
             ',' => out.push_str("\\,"),
+            '\t' => out.push(' '),
             c if c.is_control() => {}
             c => out.push(c),
         }
@@ -418,7 +446,46 @@ mod tests {
     fn text_values_are_escaped_and_cleaned() {
         assert_eq!(text("a, b; c\\d"), "a\\, b\\; c\\\\d");
         assert_eq!(text("one\r\ntwo\rthree\nfour"), "one\\ntwo\\nthree\\nfour");
-        assert_eq!(text("bell\u{7}tab\there"), "belltabhere");
+        assert_eq!(text("bell\u{7}tab\there"), "belltab here");
+    }
+
+    #[test]
+    fn a_blank_course_code_or_name_is_none() {
+        let summary = |code, name| summary(code, name, "Essay");
+        assert_eq!(
+            summary(Some(" "), Some("Demo Studies")),
+            "Demo Studies: Essay"
+        );
+        assert_eq!(summary(Some(""), Some("  ")), "Essay");
+        assert_eq!(summary(None, Some("\t")), "Essay");
+        assert_eq!(summary(Some(" DEMO101 "), None), "DEMO101: Essay");
+    }
+
+    #[test]
+    fn a_deadline_with_no_time_is_left_out() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 1, 12, 0, 0).unwrap();
+        let mut file = IcsFile::new(now);
+        let event = crate::model::Event {
+            id: "canvas:demo/x".into(),
+            source_id: "canvas:demo".into(),
+            course_id: None,
+            kind: crate::model::EventKind::AssignmentDue,
+            title: "Demo".into(),
+            starts_at: None,
+            ends_at: Some(now),
+            due_at: None,
+            url: None,
+            updated_at: now,
+            course_hint: None,
+        };
+        let deadline = Deadline {
+            event,
+            course_code: None,
+            course_name: None,
+            done: None,
+        };
+        assert!(!file.deadline(&deadline));
+        assert!(!file.finish().contains("BEGIN:VEVENT"));
     }
 
     #[test]

@@ -46,18 +46,20 @@ export function calendarExportOf(rows: ExportRows, options: CalendarExportOption
   if (options.deadlines ?? true) {
     for (const d of rows.deadlines) {
       if (d.done && !includeDone) continue;
+      // (One with no time to put it at isn't an event.)
+      if (!d.due_at && !d.starts_at) continue;
       if (rows.feedSources.has(d.source_id) && !(options.include_feed_entries ?? false)) {
         feedLeftOut += 1;
         continue;
       }
-      summaries.push(summary(d.course_code ?? d.course_name ?? null, d.title));
+      summaries.push(summary(given(d.course_code) ?? given(d.course_name), d.title));
       deadlines += 1;
     }
   }
   let exams = 0;
   if (options.exams ?? true) {
     for (const exam of rows.exams) {
-      summaries.push(summary(exam.course_code ?? exam.course_name, words[exam.kind]));
+      summaries.push(summary(given(exam.course_code) ?? given(exam.course_name), words[exam.kind]));
       exams += 1;
     }
   }
@@ -66,7 +68,7 @@ export function calendarExportOf(rows: ExportRows, options: CalendarExportOption
     for (const { item, code } of rows.tasks) {
       if (item.done && !includeDone) continue;
       const what = item.minutes ? `${item.title} (${item.minutes} ${words.minutes})` : item.title;
-      summaries.push(summary(code, what));
+      summaries.push(summary(given(code), what));
       planTasks += 1;
     }
   }
@@ -91,7 +93,20 @@ function summary(course: string | null, what: string): string {
   return course ? `${course}: ${what}` : what;
 }
 
-/** An iCalendar TEXT value. */
+/** The words, unless they are blank. */
+function given(words: string | null | undefined): string | null {
+  return words?.trim() || null;
+}
+
+/** An iCalendar TEXT value: line ends as `\n`, a tab as a space, other control characters dropped. */
 function text(value: string): string {
-  return value.replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\r?\n/g, "\\n");
+  return (
+    value
+      .replace(/\r\n?/g, "\n")
+      .replace(/\t/g, " ")
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it drops
+      .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "")
+      .replace(/[\\;,]/g, (c) => `\\${c}`)
+      .replace(/\n/g, "\\n")
+  );
 }

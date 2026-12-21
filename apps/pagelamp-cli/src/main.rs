@@ -551,8 +551,8 @@ enum ExportCommand {
         /// A calendar feed's deadlines too (your calendar app has them already).
         #[arg(long)]
         feeds: bool,
-        /// The language of the words PageLamp adds ("Final exam", "check the dates").
-        #[arg(long, value_enum, default_value = "en")]
+        /// The language of the words PageLamp adds ("Final exam", "check the dates"); any case.
+        #[arg(long, value_enum, ignore_case = true, default_value = "en")]
         lang: export::LangArg,
     },
 }

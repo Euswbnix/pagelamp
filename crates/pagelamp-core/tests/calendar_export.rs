@@ -1,13 +1,15 @@
 //! Export to a calendar app (`calendar_export`): what goes into the iCalendar file, and how it is
 //! written. Synthetic data only.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use pagelamp_core::calendar::{DatesDraft, calendar_from_dates};
 use pagelamp_core::calendar_export::{CalendarExport, CalendarExportOptions, calendar_export};
 use pagelamp_core::dates;
+use pagelamp_core::lifecycle::LifecycleState;
 use pagelamp_core::model::*;
+use pagelamp_core::removal::RemovalReason;
 use pagelamp_core::store::Store;
-use pagelamp_core::term::AiLabel;
+use pagelamp_core::term::{AiLabel, DateSpan};
 use pagelamp_core::views::{self, AsOf};
 
 const CANVAS: &str = "canvas:demo";
@@ -51,7 +53,13 @@ fn source(store: &Store, id: &str, kind: SourceKind) {
 }
 
 fn course(store: &Store, code: &str) -> String {
+    course_with(store, code, |_| {})
+}
+
+fn course_with(store: &Store, code: &str, lms: impl FnOnce(&mut LmsCourseInfo)) -> String {
     let id = format!("{CANVAS}/course/{code}");
+    let mut info = LmsCourseInfo::default();
+    lms(&mut info);
     store
         .upsert_course(&CourseUpsert {
             id: id.clone(),
@@ -63,7 +71,7 @@ fn course(store: &Store, code: &str) -> String {
             term_end: Some(date("2026-12-22")),
             url: None,
             syllabus_text: None,
-            lms: Default::default(),
+            lms: info,
         })
         .unwrap();
     id
@@ -607,10 +615,13 @@ fn lines_are_crlf_and_at_most_75_octets() {
     let store = setup();
     let mut plan = store.latest_study_plan().unwrap().unwrap().plan;
     plan.items[1].title = "复习第十二周的讲义和练习题,".repeat(6);
+    plan.items[3].title = "Lab\rprep\tnow".into();
     store.save_study_plan(&plan).unwrap();
     let ics = export_in(&store, "zh-CN");
     assert!(ics.ends_with("END:VCALENDAR\r\n"));
-    assert!(!ics.replace("\r\n", "").contains('\n'));
+    let joined = ics.replace("\r\n", "");
+    assert!(!joined.contains('\n') && !joined.contains('\r'));
+    assert!(summaries(&ics).contains(&"LAB9: Lab\\nprep now".to_string()));
     for line in ics.split("\r\n") {
         assert!(line.len() <= 75, "{line:?}");
     }
@@ -650,4 +661,181 @@ fn an_empty_store_gives_an_empty_calendar() {
             ..CalendarExportOptions::default()
         }
     );
+}
+
+/// Two equal tasks on one day: ticking off the first leaves the second its UID, whether done ones
+/// are in the file or not.
+#[test]
+fn ticking_off_one_of_two_equal_tasks_leaves_the_other_its_uid() {
+    let store = setup();
+    let practice = |options: &CalendarExportOptions| -> Vec<String> {
+        let found = events(&export(&store, options).ics);
+        let tasks = found
+            .iter()
+            .filter(|e| value(e, "SUMMARY") == Some("DEMO101: Practice (20 min)"));
+        tasks
+            .map(|e| value(e, "UID").unwrap().to_string())
+            .collect()
+    };
+    let open = CalendarExportOptions::default();
+    let with_done = CalendarExportOptions {
+        include_done: true,
+        ..CalendarExportOptions::default()
+    };
+    let before = practice(&open);
+    assert_eq!(before.len(), 2);
+    assert_ne!(before[0], before[1]);
+    assert_eq!(practice(&with_done), before);
+    let plan = store.latest_study_plan().unwrap().unwrap();
+    let first = plan.plan.items.iter().position(|i| i.title == "Practice");
+    let first = u32::try_from(first.unwrap()).unwrap();
+    store
+        .set_study_plan_item_done(plan.id, first, true)
+        .unwrap();
+    assert_eq!(practice(&open), [before[1].clone()]);
+    assert_eq!(practice(&with_done), before);
+}
+
+/// `day` at `hm` on the clock of `tz`.
+fn local(tz: dates::Tz, day: &str, hm: &str) -> DateTime<Utc> {
+    let naive = NaiveDateTime::parse_from_str(&format!("{day} {hm}"), "%Y-%m-%d %H:%M").unwrap();
+    tz.from_local_datetime(&naive).unwrap().with_timezone(&Utc)
+}
+
+fn set_calendar(store: &Store, course: &str, draft: DatesDraft, exams: Option<DateSpan>) {
+    let mut calendar = calendar_from_dates(&draft).unwrap();
+    if exams.is_some() {
+        calendar.exam_period = exams;
+    }
+    store
+        .set_student_calendar(course, Some(&calendar), time("2026-09-20T12:00:00Z"))
+        .unwrap();
+}
+
+fn draft(first: &str, last: &str, exams_end: Option<&str>, final_exam: Option<&str>) -> DatesDraft {
+    DatesDraft {
+        first_class: date(first),
+        first_week_number: 1,
+        last_class: Some(date(last)),
+        exams_end: exams_end.map(date),
+        final_exam_on: final_exam.map(date),
+        breaks: Vec::new(),
+        second_segment: None,
+    }
+}
+
+/// A student five hours behind UTC and one eight hours ahead, at noon on Dec 1: the file starts
+/// at their midnight, the AI label's day is theirs, an exam period that runs today is in (to the
+/// day after its last day), and a removed course's and an ended course's are left out.
+#[test]
+fn the_file_starts_at_the_students_midnight_in_their_time_zone() {
+    // (The zone, and a time of the plan's making whose day in UTC isn't the student's.)
+    for (zone, made) in [
+        ("America/New_York", ("2026-11-30", "21:00")),
+        ("Asia/Shanghai", ("2026-12-01", "07:00")),
+    ] {
+        let tz = dates::time_zone(zone).unwrap();
+        let at = AsOf {
+            now: local(tz, "2026-12-01", "12:00"),
+            today: date("2026-12-01"),
+            tz: Some(tz),
+        };
+        let store = Store::open_in_memory().unwrap();
+        source(&store, CANVAS, SourceKind::Canvas);
+        let demo = course(&store, "DEMO101");
+        let running = course(&store, "DEMO205");
+        let removed = course(&store, "DEMO300");
+        // (Its site says it is over.)
+        let ended = course_with(&store, "DEMO090", |lms| lms.concluded = Some(true));
+        let at_local = |id: &str, course: &str, day: &str, hm: &str| Event {
+            due_at: Some(local(tz, day, hm)),
+            ..due(
+                CANVAS,
+                id,
+                Some(course),
+                EventKind::AssignmentDue,
+                "2026-12-01T00:00:00Z",
+            )
+        };
+        store
+            .replace_events(
+                CANVAS,
+                &[
+                    at_local("before", &demo, "2026-11-30", "23:59"),
+                    at_local("midnight", &demo, "2026-12-01", "00:00"),
+                    at_local("morning", &demo, "2026-12-01", "09:00"),
+                    at_local("gone", &removed, "2026-12-02", "09:00"),
+                ],
+            )
+            .unwrap();
+        let exams = DateSpan {
+            start: date("2026-11-28"),
+            end: date("2026-12-05"),
+        };
+        set_calendar(
+            &store,
+            &running,
+            draft("2026-09-08", "2026-11-20", Some("2026-12-05"), None),
+            Some(exams),
+        );
+        let dates_of_demo = draft("2026-09-08", "2026-12-08", None, Some("2026-12-16"));
+        set_calendar(&store, &removed, dates_of_demo.clone(), None);
+        set_calendar(
+            &store,
+            &ended,
+            draft("2026-09-08", "2026-12-08", None, Some("2026-12-04")),
+            None,
+        );
+        let plan = StudyPlan {
+            horizon_start: date("2026-12-01"),
+            horizon_end: date("2026-12-10"),
+            items: vec![
+                item("2026-12-01", Some("DEMO101"), "Review", None),
+                item("2026-12-02", Some("DEMO300"), "Removed course task", None),
+            ],
+            notes: None,
+        };
+        let (day, hm) = made;
+        let label = AiLabel {
+            backend_label: "Demo backend".into(),
+            model: "demo-model".into(),
+            created_at: local(tz, day, hm),
+            on_device: false,
+        };
+        assert_ne!(label.created_at.date_naive(), date(day), "{zone}");
+        store
+            .save_study_plan_as(&plan, PlanOrigin::PageLamp, Some("gen-1"), Some(&label))
+            .unwrap();
+        store
+            .remove_course(&removed, RemovalReason::Other, false, false, at.now)
+            .unwrap();
+        let lifecycle = |id: &str| {
+            let listed = views::list_courses(&store, true, at).unwrap();
+            let course = listed.into_iter().find(|c| c.course.id == id).unwrap();
+            course.lifecycle.state
+        };
+        assert_eq!(lifecycle(&ended), LifecycleState::Ended, "{zone}");
+
+        let export = calendar_export(&store, at, &CalendarExportOptions::default(), at.now);
+        let export = export.unwrap();
+        assert_eq!(
+            summaries(&export.ics),
+            [
+                "DEMO101: Demo midnight",
+                "DEMO101: Demo morning",
+                "DEMO205: Exam period",
+                "DEMO101: Review",
+            ],
+            "{zone}"
+        );
+        let found = events(&export.ics);
+        assert_eq!(value(&found[2], "DTSTART"), Some("20261128"), "{zone}");
+        assert_eq!(value(&found[2], "DTEND"), Some("20261206"), "{zone}");
+        let label = format!("AI-generated · Demo backend · demo-model · {day}");
+        assert_eq!(
+            value(&found[3], "DESCRIPTION"),
+            Some(label.as_str()),
+            "{zone}"
+        );
+    }
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { Deadline } from "../types";
 import { createMockApi } from ".";
+import { calendarExportOf } from "./calendarExport";
 
 const NOW = new Date(2026, 8, 28, 10, 0); // Monday 2026-09-28
 const fast = { latencyMs: 0, syncStepMs: 0, now: () => NOW };
@@ -57,5 +59,32 @@ describe("calendar export in the mock", () => {
     const none = await api.exportCalendarIcs({ deadlines: false, exams: false, plan_tasks: false });
     expect(none).toMatchObject({ deadlines: 0, exams: 0, plan_tasks: 0 });
     expect(summaries(none?.ics ?? "")).toEqual([]);
+  });
+
+  it("names a course by its name when its code is blank, and leaves out what has no time", () => {
+    const deadline = (id: string, more: Partial<Deadline>): Deadline => ({
+      id,
+      kind: "assignment_due",
+      source_id: "canvas:demo",
+      title: `Demo ${id}`,
+      updated_at: "2026-09-20T12:00:00Z",
+      due_at: "2026-09-30T12:00:00Z",
+      ...more,
+    });
+    const file = calendarExportOf(
+      {
+        deadlines: [
+          deadline("a", { course_code: " ", course_name: "Demo Studies" }),
+          deadline("b", { course_code: "", course_name: "\t", title: "Lab\tprep\u0007\rnow" }),
+          deadline("c", { due_at: null, starts_at: null }),
+        ],
+        feedSources: new Set(),
+        exams: [],
+        tasks: [],
+      },
+      {},
+    );
+    expect(file.deadlines).toBe(2);
+    expect(summaries(file.ics)).toEqual(["Demo Studies: Demo a", "Lab prep\\nnow"]);
   });
 });
