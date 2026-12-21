@@ -98,8 +98,8 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   course's *Timeline* tab, *Read syllabi with AI* on the *Courses* page, or `pagelamp course
   calendar <course> --read`): PageLamp sends the course information below to the model you chose
   under *Settings → AI models*. It does so only when you start it, and only after you have accepted
-  the note on what that service receives. **(next)** Study plans, explanations and weekly notes use
-  a model too (see below).
+  the note on what that service receives. So far this is the only PageLamp feature that uses a
+  model; **(next)** study plans, explanations and weekly notes use one too (see below).
   - **For which courses.** A model in the cloud gets nothing of a course until you have answered
     *Yes, it's allowed* to the question whether this course's materials may be shared with AI
     services. A model on this computer can read a course whatever you answered. No model reads a
@@ -369,11 +369,12 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   takes it out of every list and your AI app at once and stops syncing it. Unless you tick *Delete
   now instead of in 7 days* (`--now`), nothing is deleted for 7 days, and *Undo* in *Settings →
   Removed courses* (or `pagelamp course restore <id>`; `pagelamp course removed` lists removed
-  courses and their ids) puts it back. After that, PageLamp can delete the course's data at any
-  time, at the latest when it next starts or syncs (or at once with *Delete now* in *Removed
-  courses*, or `pagelamp course purge <id>`): its modules, materials and announcements with their
-  text and search index, the deadlines synced with it, and its calendars and proposals with their
-  quotes, also what a model read, **(next)** and the explanations PageLamp wrote for it. Calendar-feed
+  courses and their ids) puts it back. After that, at the next sync (or at once with *Delete now* in
+  *Removed courses*, or `pagelamp course purge <id>`), PageLamp deletes the course's data: its
+  modules, materials and announcements with their text and search index, the deadlines synced with
+  it, and its calendars and proposals with their quotes, also what a model read, **(next)** and the
+  explanations PageLamp wrote for it. **(next)** It can do this at any time after the 7 days, at the
+  latest when it next starts or syncs. Calendar-feed
   events linked to it aren't deleted: they lose that link, and those that name the course's code,
   also with an ending like H1 or Y5 after it (PHYS100H1 for PHYS100), are hidden while PageLamp
   remembers the removal. Your study plan keeps its items for the course, hidden for as long, or
@@ -387,32 +388,32 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   source; delete it yourself when you no longer need it. If the course's folder can't be renamed
   (for example because a file in it is open), or the data folder's `files/` can't be read (for
   example because it is on a disk that isn't connected), the course's data isn't deleted yet, and
-  PageLamp tries again at each start and each sync. If you don't tick it and the move to the Trash
-  fails, the files stay where they are and PageLamp tries again at each start and each sync; before
-  the course can come back, it
-  tries the Trash once more and otherwise keeps the files in a folder whose name ends in `(kept)`.
-  Files you put back from the Trash yourself are kept the same way. If Windows asks whether to
-  delete the folder for good because the Recycle Bin can't hold it, answer *No*: the files stay, and
-  Windows can ask again at the next start or sync. Files stay where they are if you replaced the course's
-  folder with a link, or as long as a course of another source uses the same folder. PageLamp
-  deletes the folder for good, with everything in it, only if you choose *Delete files permanently*
-  after a move to the Trash failed (or `pagelamp course purge --permanent`). If you remove the
-  course's Canvas source first, the folder goes to the Trash or gets a `(kept)` name, as above. Your
-  own course folder and anything in Canvas are never changed. PageLamp ignores the folder of a
-  course you removed from your own course folder; if you rename it, the next sync adds it as a new
-  course. *Also delete the pre-update backup* (`--delete-backup`) deletes that backup for good when
-  the course's data is deleted (an undo keeps it; if deleting it fails, PageLamp tries again at each
-  start and each sync); without it the backup is kept. The backup is a copy of your whole database
-  from before the last update, so it holds every course you had then, not just this one; the box is
-  ticked by default (and `pagelamp course remove --dry-run` suggests `--delete-backup`) once the
-  backup is 14 days old. A small record of the course stays (see the table above) until you choose
-  *Forget* (`pagelamp course forget <id>`), a restore brings the course back, or you remove its
-  source. *Forget* deletes your settings for the course too: if its source still lists it, the next
-  sync adds it back with default settings, and your AI app can read it. *Restore* (`pagelamp course
-  restore <id>`) also tries to bring back a course whose data was deleted, by syncing it again, and
-  puts your saved settings back; it can't if Canvas no longer lists the course or restricts access
-  to it, or while Canvas can't be reached. Its files come back as not downloaded, and announcements
-  older than a year don't come back.
+  PageLamp tries again at each sync **(next)** and each start. If you don't tick it and the move to
+  the Trash fails, the files stay where they are and PageLamp tries again at each sync **(next)**
+  and each start; before the course can come back, it tries the Trash once more and otherwise keeps
+  the files in a folder whose name ends in `(kept)`. Files you put back from the Trash yourself are
+  kept the same way. If Windows asks whether to delete the folder for good because the Recycle Bin
+  can't hold it, answer *No*: the files stay, and Windows can ask again at the next sync **(next)**
+  or start. Files stay where they are if you replaced the course's folder with a link, or as long as
+  a course of another source uses the same folder. PageLamp deletes the folder for good, with
+  everything in it, only if you choose *Delete files permanently* after a move to the Trash failed
+  (or `pagelamp course purge --permanent`). If you remove the course's Canvas source first, the
+  folder goes to the Trash or gets a `(kept)` name, as above. Your own course folder and anything in
+  Canvas are never changed. PageLamp ignores the folder of a course you removed from your own course
+  folder; if you rename it, the next sync adds it as a new course. *Also delete the pre-update
+  backup* (`--delete-backup`) deletes that backup for good when the course's data is deleted (an
+  undo keeps it; if deleting it fails, PageLamp tries again at each start and each sync); without it
+  the backup is kept. The backup is a copy of your whole database from before the last update, so it
+  holds every course you had then, not just this one; the box is ticked by default (and `pagelamp
+  course remove --dry-run` suggests `--delete-backup`) once the backup is 14 days old. A small
+  record of the course stays (see the table above) until you choose *Forget* (`pagelamp course
+  forget <id>`), a restore brings the course back, or you remove its source. *Forget* deletes your
+  settings for the course too: if its source still lists it, the next sync adds it back with default
+  settings, and your AI app can read it. *Restore* (`pagelamp course restore <id>`) also tries to
+  bring back a course whose data was deleted, by syncing it again, and puts your saved settings
+  back; it can't if Canvas no longer lists the course or restricts access to it, or while Canvas
+  can't be reached. Its files come back as not downloaded, and announcements older than a year don't
+  come back.
 - **(alpha.2) Model providers:** *Remove* at a provider under *Settings → AI models* **(alpha.3)**,
   or `pagelamp ai remove <provider>`, deletes the provider, its API key in the keychain and the
   model choices that use it, **(alpha.3)** and the notes and unpriced models you accepted for it and

@@ -14,10 +14,12 @@ pub fn ai_disclosure() -> String {
          {PRODUCT_NAME} and sends them to your AI provider under your own account. \
          {PRODUCT_NAME} itself stores nothing remotely. It sends a course's materials to a cloud \
          AI service only if you set one up, say that this is allowed for the course, and start \
-         the reading yourself. If you turn on the weekly note for Mondays, {PRODUCT_NAME} writes \
-         it without a click the first time you open it on a Monday: it sends the titles and dates \
-         of your courses' materials and deadlines and how much of your study plan you've done, \
-         but no text from your materials, to the model you chose for weekly notes. Follow each \
+         the reading yourself. If you turn on the weekly note for Mondays, {PRODUCT_NAME} also \
+         writes one by itself once on a Monday while it's running (when it starts, or within the \
+         hour if it's already open), unless you already wrote one that day, and never over your \
+         monthly budget. For it, {PRODUCT_NAME} sends the titles and dates of your courses' \
+         materials and deadlines and how much of your study plan you've done, but no text from \
+         your materials, to the model you chose for weekly notes. Follow each \
          course's AI policy; you can turn sharing off per course \
          (`{CLI_NAME} course ai-access <course> off`)."
     )

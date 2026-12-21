@@ -174,7 +174,7 @@
 "ai.disclosure.cost.plan_credits" = "每次运行都计入你 ChatGPT 订阅的用量限额；超出订阅额度后，运行可能会消耗你的 ChatGPT 额度点数。";
 "ai.disclosure.cost.self_hosted" = "如有费用，由运行这台服务器的一方决定。";
 "ai.disclosure.freeTier.confirm" = "我知道在免费档中，发送的内容可能被用于改进 %1$@ 的产品，并可能有人工审阅。";
-"ai.disclosure.gai.body" = "在你要求时，PageLamp 会用生成式 AI 模型从课程大纲中找出课程日期、写学习计划、讲解一周的资料或写每周笔记。如果你开启了周一的每周笔记，每周一你第一次打开 PageLamp 时，它还会自动用你为每周笔记选的模型写一篇。这个模型必须使用你自己的 API 密钥或在这台电脑上运行；它收到的是每周笔记会发送的内容（见下文），不含任何资料原文。模型写出的内容都会标注“AI 生成”，并注明服务、模型和日期。";
+"ai.disclosure.gai.body" = "在你要求时，PageLamp 会用生成式 AI 模型从课程大纲中找出课程日期、写学习计划、讲解一周的资料或写每周笔记。如果你开启了周一的每周笔记，PageLamp 还会在每周一运行时自己写一篇，只写一次（启动时，或已经开着时在一小时内）；那天你已经写过就不写，也绝不会超出你的每月预算。它用你为每周笔记选的模型，这个模型必须使用你自己的 API 密钥或在这台电脑上运行；它收到的是每周笔记会发送的内容（见下文），不含任何资料原文。模型写出的内容都会标注“AI 生成”，并注明服务、模型和日期。";
 "ai.disclosure.gai.heading" = "PageLamp 使用生成式 AI";
 "ai.disclosure.intro" = "下面是 PageLamp 使用这个服务时会发生的事。其中任何一项有变化，PageLamp 都会再问你一次。";
 "ai.disclosure.later" = "以后再说";
@@ -724,8 +724,8 @@
 "common.diagnostics.reportProblemOnGitHub" = "在 GitHub 上反馈问题";
 "common.disclosure.acknowledge" = "我已了解";
 "common.disclosure.acknowledgedOn" = "你已于 %1$@ 确认过。";
-"common.disclosure.full" = "当你向 AI 应用询问某门课时，它会从 PageLamp 读取这门课的资料，并用你自己的账号发送给 AI 服务商。PageLamp 本身不会把任何数据存到网上。只有在你设置了云端 AI 服务、回答过这门课的资料可以分享，并且自己开始读取时，它才会把课程资料发给那个服务。如果你开启了周一的每周笔记，每周一你第一次打开 PageLamp 时，它会自动写好：它把各门课资料和截止事项的标题与日期、以及你的学习计划完成了多少，发给你为每周笔记选的模型，但不发送任何资料原文。每门课的 AI 使用规定需要你自己遵守——你也可以随时关闭任意一门课的资料共享。";
-"common.disclosure.short" = "PageLamp 只把课程资料保存在这台电脑上，只有在你要求时，或你开启了周一的每周笔记时，AI 才会读取。";
+"common.disclosure.full" = "当你向 AI 应用询问某门课时，它会从 PageLamp 读取这门课的资料，并用你自己的账号发送给 AI 服务商。PageLamp 本身不会把任何数据存到网上。只有在你设置了云端 AI 服务、回答过这门课的资料可以分享，并且自己开始读取时，它才会把课程资料发给那个服务。如果你开启了周一的每周笔记，PageLamp 还会在每周一运行时自己写一篇，只写一次（启动时，或已经开着时在一小时内）；那天你已经写过就不写，也绝不会超出你的每月预算。为此，PageLamp 会把各门课资料和截止事项的标题与日期、以及你的学习计划完成了多少，发给你为每周笔记选的模型，但不发送任何资料原文。每门课的 AI 使用规定需要你自己遵守——你也可以随时关闭任意一门课的资料共享。";
+"common.disclosure.short" = "PageLamp 只把课程资料保存在这台电脑上，只有在你要求时，或你开启了周一的每周笔记后每周一写一次时，AI 才会读取。";
 "common.disclosure.title" = "隐私";
 "common.downloadBlock.locked" = "在 Canvas 中被锁定";
 "common.downloadBlock.too_large" = "文件太大，无法下载";

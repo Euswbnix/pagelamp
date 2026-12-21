@@ -131,10 +131,12 @@ fn folder_add_sync_and_read_commands() {
     );
     assert!(
         stderr.contains(
-            "If you turn on the weekly note for Mondays, PageLamp writes it without a click the \
-             first time you open it on a Monday: it sends the titles and dates of your courses' \
-             materials and deadlines and how much of your study plan you've done, but no text \
-             from your materials, to the model you chose for weekly notes."
+            "If you turn on the weekly note for Mondays, PageLamp also writes one by itself once \
+             on a Monday while it's running (when it starts, or within the hour if it's already \
+             open), unless you already wrote one that day, and never over your monthly budget. \
+             For it, PageLamp sends the titles and dates of your courses' materials and deadlines \
+             and how much of your study plan you've done, but no text from your materials, to the \
+             model you chose for weekly notes."
         ),
         "{stderr}"
     );

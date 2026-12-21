@@ -553,7 +553,7 @@ describe("the disclosure's wording", () => {
     // still change under it. From the first release with 5 on, every change raises it.
     expect({ version, sha256 }).toEqual({
       version: 5,
-      sha256: "1bb24e4ced797a6360f7053c82c07c9c602011b56d79ca9806bfeea50b9ff5cc",
+      sha256: "756ccb0b0a01f59625c4726d2e3b1900d3f41f3086bc091bfe896c94248a5d88",
     });
   });
 
