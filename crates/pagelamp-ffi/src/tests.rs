@@ -157,6 +157,8 @@ const MIRRORED: &[&str] = &[
     "StudyPlanItem",
     "StudyPlan",
     "StoredStudyPlan",
+    "DoneBy",
+    "DoneMark",
     // pagelamp-core views / source
     "Deadline",
     "CourseCounts",
@@ -514,6 +516,8 @@ fn folder_source_sync_and_views() {
             .unwrap()
             .is_empty()
     );
+    let unknown = block_on(lamp.set_deadline_done("folder:demo/event/none".into(), true));
+    assert!(unknown.is_err());
     assert!(block_on(lamp.latest_study_plan()).unwrap().is_none());
 
     block_on(lamp.set_course_policy("DEMO202".into(), AiPolicy::Prohibited, Some("no AI".into())))

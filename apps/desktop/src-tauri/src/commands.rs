@@ -240,6 +240,19 @@ pub async fn list_deadlines(
         .await
 }
 
+/// The student ticks a deadline done or not done (`App::set_deadline_done`); the row as
+/// `list_deadlines` gives it.
+#[tauri::command]
+pub async fn set_deadline_done(
+    backend: State<'_, Backend>,
+    event_id: String,
+    done: bool,
+) -> CmdResult<Deadline> {
+    backend
+        .blocking(move |app| app.set_deadline_done(&event_id, done))
+        .await
+}
+
 #[tauri::command]
 pub async fn search(
     backend: State<'_, Backend>,

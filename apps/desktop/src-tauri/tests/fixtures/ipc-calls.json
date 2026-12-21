@@ -147,6 +147,13 @@
     }
   },
   {
+    "cmd": "set_deadline_done",
+    "args": {
+      "eventId": "folder:contract-test/event/none",
+      "done": true
+    }
+  },
+  {
     "cmd": "search",
     "args": {
       "query": "sampling",

@@ -12,6 +12,10 @@ On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
   note (`pagelamp note`) use the model you set up for them, like syllabus reading. Plans and notes
   send no material text. The app's screens for them are still turned off (see
   [PRIVACY.md](PRIVACY.md)).
+- Deadlines can be marked done (`pagelamp deadlines --done N`; `--reopen N` undoes it). What
+  Canvas's planner says counts too: a deadline you handed in, were excused from or marked done there
+  is done, until Canvas says otherwise (a teacher asks for it again, say). Done deadlines are left
+  out of reminders, the weekly digest and note, study plans and the courses' next deadline.
 
 ### Changed
 - After its 7 days, a removed course's data can be deleted at any time, at the latest when PageLamp

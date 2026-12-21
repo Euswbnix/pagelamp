@@ -70,7 +70,8 @@ fn a_version_3_database_migrates_its_term_overrides_into_calendars() {
     let (_dir, path) = temp_db();
     version_3_db(&path);
     let store = Store::open(&path).unwrap();
-    assert_eq!(SCHEMA_VERSION, 4);
+    // (Version 5, done marks, is additive too: tests/done_marks.rs.)
+    const { assert!(SCHEMA_VERSION >= 4) };
     // Additive: a still-running v3 reader keeps working.
     assert_eq!(store.min_reader_version().unwrap(), Some(3));
     assert!(backup_path(&path, 3).exists(), "backed up before migrating");

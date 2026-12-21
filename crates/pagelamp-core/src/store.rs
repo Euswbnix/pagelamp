@@ -49,6 +49,7 @@ use crate::{Error, Result};
 mod ai;
 mod calendars;
 mod closed_text;
+mod deadline_marks;
 mod folder_courses;
 mod generations;
 mod migrate_v4;
@@ -61,12 +62,13 @@ pub use calendars::{
     KEEP_DISMISSED_DAYS, KEEP_SUPERSEDED, NewCalendarRow, Staleness,
 };
 pub use closed_text::{CLOSED_TEXT_KEY, ClosedText, ClosedTextRecord};
+pub use deadline_marks::MARKS_KEPT_DAYS;
 pub use folder_courses::{FileRecord, REMEMBERED_FILES_KEY};
 pub use generations::{GenerationRecord, GenerationStatus, KEEP_GENERATIONS};
 pub use migrate_v4::{COURSE_DATES_CONFIRMED, MIGRATED_FINGERPRINT};
 pub use reminders::REMINDERS_SHOWN_DAYS;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Version-1 schema. Applied by `open` when `user_version` is 0.
 pub const SCHEMA_V1: &str = r#"
@@ -344,12 +346,36 @@ ALTER TABLE materials ADD COLUMN named_outline        INTEGER NOT NULL DEFAULT 0
 UPDATE schema_meta SET value = '3' WHERE key = 'min_reader_version';
 "#;
 
+/// Version 5: done marks for deadlines (`store::deadline_marks`), additive, so
+/// `min_reader_version` stays 3 and an older reader sees every deadline as open:
+/// - `events.done_in_source`: what the course's site says (`SourceDone`), written by the Canvas
+///   sync for the events its planner returned, NULL where it says nothing;
+/// - `deadline_marks`: the student's own "done" or "not done", kept with the site's answer it was
+///   set against (`against`); a mark lasts until the site changes that answer.
+pub const SCHEMA_V5: &str = r#"
+ALTER TABLE events ADD COLUMN done_in_source TEXT;   -- submitted | excused | marked_complete
+
+CREATE TABLE deadline_marks (
+    -- events.id; no FK: a mark outlives a sync that drops its event for a while
+    event_id  TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    course_id TEXT,               -- the event's course, for a purge (its events are gone by then)
+    done      INTEGER NOT NULL,   -- 1: ticked done; 0: not done although the site says so
+    against   TEXT,               -- the site's answer when the mark was set (NULL: none)
+    marked_at TEXT NOT NULL
+);
+CREATE INDEX deadline_marks_course ON deadline_marks(course_id);
+
+-- Additive only: a v3 reader still reads this database.
+UPDATE schema_meta SET value = '3' WHERE key = 'min_reader_version';
+"#;
+
 /// Schema migrations, in order: `MIGRATIONS[i]` upgrades a database from `user_version` `i`
 /// to `i + 1`. To change the schema, APPEND a migration (never edit one that has shipped) and
 /// bump `SCHEMA_VERSION`; the assertion below keeps the two in step. A migration that only
 /// adds things keeps `schema_meta.min_reader_version` as it is (older readers can still read
 /// the database); one that changes what readers select must raise it.
-const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
 const _: () = assert!(MIGRATIONS.len() as i64 == SCHEMA_VERSION);
 
 /// Settings key of the last migration's backup outcome (`MigrationBackupRecord`).
@@ -1116,6 +1142,7 @@ impl Store {
                 params![source_id, keep_json],
             )?;
             let gone = |id: &str| id.starts_with(&prefix) && !keep.iter().any(|k| k == id);
+            self.forget_deadline_marks(gone)?;
             crate::term::forget_dates_records(self, gone)?;
             crate::snooze::forget_course_ids(self, gone)?;
             Ok(deleted)
@@ -1816,8 +1843,18 @@ impl Store {
                  WHERE source_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
                 params![source_id, keep_json],
             )?;
+            self.tidy_deadline_marks(source_id)?;
             Ok(())
         })
+    }
+
+    /// One event by id.
+    pub fn get_event(&self, id: &str) -> Result<Option<Event>> {
+        self.query_opt(
+            &format!("SELECT {EVENT_COLUMNS} FROM events WHERE id = ?1"),
+            [id],
+            event_from_row,
+        )
     }
 
     /// Events whose `when()` (due_at, else starts_at) falls in [from, to], optionally for one
@@ -1879,7 +1916,7 @@ impl Store {
             for (id, course_id) in &links {
                 update.execute(params![id, course_id])?;
             }
-            Ok(())
+            self.refresh_mark_courses(None)
         })?;
         Ok(links.len())
     }
@@ -3444,6 +3481,17 @@ impl TextValue for SourceErrorKind {
 // The enums below have no `FromStr` in `model`; they are parsed by comparing with each
 // variant's `as_str()`, so the stored spelling is defined in exactly one place.
 // When adding a variant to one of these enums, add it to its list here too.
+
+impl TextValue for SourceDone {
+    fn parse_text(text: &str) -> Option<Self> {
+        let all = [
+            SourceDone::Submitted,
+            SourceDone::Excused,
+            SourceDone::MarkedComplete,
+        ];
+        variant_named(text, &all, SourceDone::as_str)
+    }
+}
 
 impl TextValue for SourceKind {
     fn parse_text(text: &str) -> Option<Self> {

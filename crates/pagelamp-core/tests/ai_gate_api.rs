@@ -931,6 +931,56 @@ fn deadlines_are_listed_under_the_students_local_day() {
     }
 }
 
+#[test]
+fn deadlines_that_are_done_are_neither_sent_nor_planned_for() {
+    let store = demo_store();
+    let due = |id: &str, title: &str, course: Option<&str>, days: i64| Event {
+        id: format!("{SOURCE}/event/{id}"),
+        source_id: SOURCE.into(),
+        course_id: course.map(String::from),
+        kind: EventKind::AssignmentDue,
+        title: title.into(),
+        starts_at: None,
+        ends_at: None,
+        due_at: Some(at().now + chrono::Duration::days(days)),
+        url: None,
+        updated_at: at().now,
+        course_hint: None,
+    };
+    let demo = format!("{SOURCE}/course/DEMO101");
+    store
+        .replace_events(
+            SOURCE,
+            &[
+                due("open", "Essay outline", Some(&demo), 3),
+                due("done", "Reading response", Some(&demo), 4),
+                due("loose", "Quiz 4 due", None, 5),
+            ],
+        )
+        .unwrap();
+    for id in ["done", "loose"] {
+        store
+            .set_deadline_done(&format!("{SOURCE}/event/{id}"), true, Utc::now())
+            .unwrap();
+    }
+    let scope = PlanScope {
+        courses: Vec::new(),
+        horizon_days: 14,
+        ..PlanScope::default()
+    };
+    let plan = plan_context(&store, &scope, at()).unwrap();
+    let planned: Vec<&str> = plan.deadlines().iter().map(|d| d.title.as_str()).collect();
+    assert_eq!(planned, ["Essay outline"]);
+    for context in [plan, note_context(&store, at()).unwrap()] {
+        let prompt = assemble("Plan.", &context, None);
+        let text = prompt.user_text();
+        assert!(text.contains("Essay outline"), "{text}");
+        for done in ["Reading response", "Quiz 4 due"] {
+            assert!(!text.contains(done), "{done} is in\n{text}");
+        }
+    }
+}
+
 /// The block a course in this state gets, in the gate's order; `None`: its text may be sent.
 fn expected_block(
     policy: AiPolicy,

@@ -214,6 +214,13 @@ export interface PageLampApi {
   /** `week` omitted/null = the course's current week. */
   weekMaterials(courseId: string, week?: number | null): Promise<WeekMaterials>;
   listDeadlines(courseId: string | null, daysAhead: number, daysBack: number): Promise<Deadline[]>;
+  /**
+   * The student ticks a deadline done (`done`) or not done after all; the row as `listDeadlines`
+   * gives it. Ticking what the course's site already says only follows the site again; a tick
+   * lasts until the site changes its answer. `not_found` for an unknown deadline or one of a
+   * course waiting for removal, `invalid` for a class. Ask for the reminders again afterwards.
+   */
+  setDeadlineDone(eventId: string, done: boolean): Promise<Deadline>;
   search(query: string, courseId: string | null, limit: number): Promise<SearchHit[]>;
   latestStudyPlan(): Promise<StoredStudyPlan | null>;
 

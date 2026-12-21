@@ -669,6 +669,13 @@ export type RejectReason =
   | "end_outside_session_window"
   | "ends_soon_after_start";
 /**
+ * Who says a deadline is done: the student, or its course's site, and how.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "DoneBy".
+ */
+export type DoneBy = "student" | "submitted" | "excused" | "marked_complete";
+/**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "EventKind".
  */
@@ -2435,7 +2442,7 @@ export interface CourseOverview {
   structure_pending: boolean;
   timeline: CourseTimeline;
   /**
-   * Deadlines due in the next `UPCOMING_DAYS` days, soonest first.
+   * Deadlines due in the next `UPCOMING_DAYS` days, soonest first, done ones too (`done`).
    */
   upcoming_deadlines: Deadline[];
 }
@@ -2837,6 +2844,11 @@ export interface Deadline {
   course_code?: string | null;
   course_id?: string | null;
   course_name?: string | null;
+  /**
+   * Set when the deadline is done, by the student's tick or its course's site
+   * (`Store::done_marks`); absent when it is open, and for what is no deadline (a class).
+   */
+  done?: DoneMark | null;
   due_at?: string | null;
   ends_at?: string | null;
   id: string;
@@ -2846,6 +2858,20 @@ export interface Deadline {
   title: string;
   updated_at: string;
   url?: string | null;
+}
+/**
+ * A deadline that is done, and who says so.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "DoneMark".
+ */
+export interface DoneMark {
+  /**
+   * When the student ticked it. None for what the course's site says: when that began isn't
+   * kept.
+   */
+  at?: string | null;
+  by: DoneBy;
 }
 /**
  * One row of the course list ("where is each course this week").
@@ -2880,6 +2906,9 @@ export interface CourseSummary {
    */
   last_synced_at?: string | null;
   lifecycle: CourseLifecycle1;
+  /**
+   * The soonest deadline that isn't done.
+   */
   next_deadline?: Deadline | null;
   /**
    * Label of the source this course came from (e.g. "Quercus", "~/Courses").
@@ -2908,7 +2937,7 @@ export interface CourseCounts {
   materials: number;
   modules: number;
   /**
-   * Deadlines due in the next `UPCOMING_DAYS` days.
+   * Deadlines due in the next `UPCOMING_DAYS` days that aren't done.
    */
   upcoming_deadlines: number;
 }
@@ -3241,8 +3270,8 @@ export interface GeneratedStudyPlan {
   /**
    * The deadlines of the plan's days, and the tests on the day after, that no task is for,
    * soonest first: the model left them out, or its task would have produced graded work. In
-   * doubt one isn't here. Whether they are handed in already isn't known. (Empty in a draft
-   * that an earlier version wrote.)
+   * doubt one isn't here, nor one that is done (`Deadline::done`: the request leaves those out).
+   * (Empty in a draft that an earlier version wrote.)
    */
   without_a_task?: PlanDeadline[];
 }
@@ -4466,7 +4495,7 @@ export interface DigestCourse {
   course_id: string;
   current_break_kind?: BreakKind | null;
   /**
-   * Due in the next `DIGEST_DEADLINE_DAYS` days, soonest first.
+   * Due in the next `DIGEST_DEADLINE_DAYS` days and not done, soonest first.
    */
   deadlines: Deadline[];
   /**
