@@ -153,7 +153,10 @@ fn exam_of(
     // The dates form's period for an end of exams alone: from the day after the last class. The
     // form makes it so for the student's own dates, and for a proposal accepted with a changed end
     // of exams (`calendar_from_choices`; the calendar keeps the proposal's origin, and is saved);
-    // one accepted with the end it was read with keeps the period it was read with.
+    // one accepted with the end it was read with keeps the period it was read with, which its
+    // dates tell (`read_as_it_is`). Known limit: a proposal accepted as the student's own while
+    // its quotes are gone keeps no dates, so a period read from the day after the last class is
+    // shown by its end then (its first day is the same as the guess, only no longer told apart).
     let last_class = calendar.segments.last().and_then(|s| s.last_class);
     let guessed_start = last_class
         .and_then(|last| last.checked_add_days(Days::new(1)))

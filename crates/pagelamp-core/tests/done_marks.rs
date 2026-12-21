@@ -342,32 +342,196 @@ fn a_course_whose_removal_is_undone_keeps_its_marks() {
     assert_eq!(done(&store, A1), None);
 }
 
+/// The marks left, with their course, by event id.
+fn marks_by_event(store: &Store) -> Vec<(String, Option<String>)> {
+    store
+        .conn()
+        .prepare("SELECT event_id, course_id FROM deadline_marks ORDER BY event_id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
 #[test]
-fn a_feed_deadline_linked_later_takes_its_mark_to_the_course() {
+fn a_feed_deadline_linked_later_takes_its_mark_to_the_course_and_keeps_it_when_the_course_goes() {
     let (store, demo) = setup();
     source(&store, FEED, SourceKind::Ical);
-    let mut feed = event(FEED, "event/8", None, EventKind::AssignmentDue, 5);
+    let mut feed = event(FEED, "event/5", None, EventKind::AssignmentDue, 5);
     feed.course_hint = Some("DEMO101 LEC0101".into());
     store
         .replace_events(FEED, std::slice::from_ref(&feed))
         .unwrap();
     tick(&store, &feed.id, true);
-    let course_of_mark = || -> Option<String> {
-        store
-            .conn()
-            .query_row("SELECT course_id FROM deadline_marks", [], |row| row.get(0))
-            .unwrap()
-    };
-    assert_eq!(course_of_mark(), None);
+    assert_eq!(marks_by_event(&store), [(feed.id.clone(), None)]);
     store.relink_events().unwrap();
-    assert_eq!(course_of_mark().as_deref(), Some(demo.as_str()));
-    // The course goes: the feed's event stays, its mark doesn't.
+    assert_eq!(
+        marks_by_event(&store),
+        [(feed.id.clone(), Some(demo.clone()))]
+    );
+    // The course goes. The feed's deadline is still there, with no course now: it keeps its tick,
+    // so that it doesn't look open again.
     store
         .remove_course(&demo, RemovalReason::Other, false, false, Utc::now())
         .unwrap();
     store.purge_course(&demo, Utc::now(), false).unwrap();
-    assert!(store.get_event(&feed.id).unwrap().is_some());
-    assert_eq!(marks(&store), 0);
+    assert_eq!(store.get_event(&feed.id).unwrap().unwrap().course_id, None);
+    assert_eq!(marks_by_event(&store), [(feed.id.clone(), None)]);
+    assert_eq!(done(&store, &feed.id), Some(DoneBy::Student));
+}
+
+/// DEMO101 (`setup`'s) and DEMO102 of Canvas, and a calendar feed, with every deadline below
+/// ticked: of DEMO101, its assignment `A1` and `LATER`, which Canvas dropped since (its tick kept
+/// with the course); of DEMO102, its assignment; of the feed, two linked to DEMO101 by their
+/// course code, the second dropped since (its tick kept with the course), one linked to DEMO102
+/// and one linked to no course.
+struct Scene {
+    store: Store,
+    demo: String,
+    other: String,
+    others_own: String,
+    kept: String,
+    dropped: String,
+    others_feed: String,
+    loose: String,
+}
+
+fn scene() -> Scene {
+    let (store, demo) = setup();
+    let other = course(&store, "DEMO102");
+    let mut canvas = canvas_events(&demo);
+    canvas.push(event(
+        CANVAS,
+        "assignment/20",
+        Some(&other),
+        EventKind::AssignmentDue,
+        6,
+    ));
+    store.replace_events(CANVAS, &canvas).unwrap();
+    source(&store, FEED, SourceKind::Ical);
+    let feed = [
+        ("event/7", Some("DEMO101 LEC0101")),
+        ("event/8", Some("DEMO101 LEC0101")),
+        ("event/9", Some("DEMO102")),
+        ("event/10", None),
+    ]
+    .map(|(id, hint)| {
+        let mut feed = event(FEED, id, None, EventKind::AssignmentDue, 5);
+        feed.course_hint = hint.map(String::from);
+        feed
+    });
+    store.replace_events(FEED, &feed).unwrap();
+    store.relink_events().unwrap();
+    let [kept, dropped, others_feed, loose] = feed.clone().map(|event| event.id);
+    let others_own = canvas[4].id.clone();
+    for id in [
+        A1,
+        LATER,
+        &others_own,
+        &kept,
+        &dropped,
+        &others_feed,
+        &loose,
+    ] {
+        tick(&store, id, true);
+    }
+    canvas.retain(|event| event.id != LATER);
+    store.replace_events(CANVAS, &canvas).unwrap();
+    store
+        .replace_events(FEED, &[feed[0].clone(), feed[2].clone(), feed[3].clone()])
+        .unwrap();
+    store.relink_events().unwrap();
+    let scene = Scene {
+        store,
+        demo,
+        other,
+        others_own,
+        kept,
+        dropped,
+        others_feed,
+        loose,
+    };
+    let (demo, other) = (Some(scene.demo.clone()), Some(scene.other.clone()));
+    assert_eq!(
+        marks_by_event(&scene.store),
+        [
+            (A1.to_string(), demo.clone()),
+            (scene.others_own.clone(), other.clone()),
+            (LATER.to_string(), demo.clone()),
+            (scene.loose.clone(), None),
+            (scene.kept.clone(), demo.clone()),
+            (scene.dropped.clone(), demo),
+            (scene.others_feed.clone(), other),
+        ]
+    );
+    scene
+}
+
+impl Scene {
+    /// What is left once DEMO101 is deleted: the feed's deadline still there keeps its tick, with
+    /// no course; DEMO102's are untouched, and so is the one of no course.
+    fn left_without_demo(&self) -> Vec<(String, Option<String>)> {
+        let other = Some(self.other.clone());
+        vec![
+            (self.others_own.clone(), other.clone()),
+            (self.loose.clone(), None),
+            (self.kept.clone(), None),
+            (self.others_feed.clone(), other),
+        ]
+    }
+}
+
+#[test]
+fn a_purged_course_takes_the_ticks_of_its_own_deadlines_and_of_feed_deadlines_that_are_gone() {
+    let scene = scene();
+    let store = &scene.store;
+    store
+        .remove_course(&scene.demo, RemovalReason::Other, false, false, Utc::now())
+        .unwrap();
+    store.purge_course(&scene.demo, Utc::now(), false).unwrap();
+    assert!(store.get_event(A1).unwrap().is_none());
+    assert_eq!(marks_by_event(store), scene.left_without_demo());
+    assert_eq!(done(store, &scene.kept), Some(DoneBy::Student));
+}
+
+#[test]
+fn a_pruned_course_takes_the_same_and_leaves_the_courses_kept_alone() {
+    let scene = scene();
+    let store = &scene.store;
+    store
+        .prune_courses(CANVAS, std::slice::from_ref(&scene.other))
+        .unwrap();
+    assert!(store.get_course(&scene.demo).unwrap().is_none());
+    // (Its own events stay until Canvas's next read, with no course and open.)
+    assert_eq!(store.get_event(A1).unwrap().unwrap().course_id, None);
+    assert_eq!(done(store, A1), None);
+    assert_eq!(marks_by_event(store), scene.left_without_demo());
+    assert_eq!(done(store, &scene.kept), Some(DoneBy::Student));
+    // The course back (its source lists it again): the feed's deadline is linked to it again, and
+    // its tick follows; the ones that went don't come back.
+    assert_eq!(course(store, "DEMO101"), scene.demo);
+    store.relink_events().unwrap();
+    let mut back = scene.left_without_demo();
+    back[2].1 = Some(scene.demo.clone());
+    assert_eq!(marks_by_event(store), back);
+}
+
+#[test]
+fn a_removed_source_takes_the_ticks_of_its_deadlines_and_of_feed_deadlines_of_its_courses_that_are_gone()
+ {
+    let scene = scene();
+    let store = &scene.store;
+    store.remove_source(CANVAS).unwrap();
+    assert_eq!(
+        marks_by_event(store),
+        [
+            (scene.loose.clone(), None),
+            (scene.kept.clone(), None),
+            (scene.others_feed.clone(), None),
+        ]
+    );
+    assert_eq!(done(store, &scene.others_feed), Some(DoneBy::Student));
 }
 
 #[test]
@@ -395,12 +559,14 @@ fn a_course_with_a_new_id_keeps_its_marks() {
         .collect();
     assert_eq!(courses, [Some(renamed.clone()), Some(renamed.clone())]);
     assert_eq!(done(&store, &feed.id), Some(DoneBy::Student));
-    // And they go with it under its new id.
+    // And go with it under its new id: its own; the feed's deadline that is still there keeps
+    // its tick.
     store
         .remove_course(&renamed, RemovalReason::Other, false, false, Utc::now())
         .unwrap();
     store.purge_course(&renamed, Utc::now(), false).unwrap();
-    assert_eq!(marks(&store), 0);
+    assert_eq!(marks_by_event(&store), [(feed.id.clone(), None)]);
+    assert_eq!(done(&store, &feed.id), Some(DoneBy::Student));
 }
 
 #[test]
@@ -416,10 +582,13 @@ fn marks_go_with_their_source_and_a_course_that_left() {
     assert_eq!(marks(&store), 2);
     store.remove_source(FEED).unwrap();
     assert_eq!(marks(&store), 1);
-    // A course Canvas no longer lists, pruned with what the student set for it.
+    // A course its source no longer lists, pruned with what the student set for it: the ticks of
+    // its own deadlines too, while their events are still there (until the source's next read).
     store.prune_courses(CANVAS, &[]).unwrap();
     assert!(store.get_course(&demo).unwrap().is_none());
+    assert_eq!(store.get_event(A1).unwrap().unwrap().course_id, None);
     assert_eq!(marks(&store), 0);
+    assert_eq!(done(&store, A1), None);
 }
 
 #[test]

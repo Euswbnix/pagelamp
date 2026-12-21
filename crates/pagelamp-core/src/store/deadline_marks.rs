@@ -8,11 +8,13 @@
 //!   changes that answer: ticked done while Canvas said nothing, then handed in (the mark goes,
 //!   Canvas's answer shows), then a teacher asks for it again (open again, not hidden by an old
 //!   tick). A mark that only says what the site says isn't kept.
-//! - Marks go with their source, with a purged course (by `course_id`, which follows the event's
-//!   course), when their event is no deadline any more, and when the event has been gone and the
-//!   mark is older than `MARKS_KEPT_DAYS`.
+//! - Marks go with their source, when their event is no deadline any more, and when the event has
+//!   been gone and the mark is older than `MARKS_KEPT_DAYS`. A deleted course takes the marks of
+//!   its own deadlines with it, and those whose deadline is gone (by `course_id`, which follows
+//!   the event's course); the tick of a calendar feed's deadline that is still there stays with
+//!   the feed's entry, with no course like the entry (`forget_marks_of_removed_courses`).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use chrono::{Duration, Utc};
 use rusqlite::{OptionalExtension, params};
@@ -191,9 +193,17 @@ impl Store {
         Ok(())
     }
 
-    /// Delete the marks of the courses `gone` says were deleted (`prune_courses`, `purge_course`):
-    /// what the student set for a course goes with it.
-    pub(super) fn forget_deadline_marks(&self, gone: impl Fn(&str) -> bool) -> Result<()> {
+    /// After the courses `gone` says were deleted (`remove_source`, `purge_course`,
+    /// `prune_courses`), with their own deadlines (or their marks: `prune_courses`): a mark of a
+    /// deadline that is still there, a calendar feed's that was linked to one of them, stays with
+    /// it, now with no course, like the deadline, so that it doesn't look open again; one whose
+    /// deadline is gone too goes with the course, so that the course, added again, can't take it
+    /// back.
+    pub(super) fn forget_marks_of_removed_courses(
+        &self,
+        gone: impl Fn(&str) -> bool,
+    ) -> Result<()> {
+        self.refresh_mark_courses(None)?;
         let courses: Vec<String> = self.query_list(
             "SELECT DISTINCT course_id FROM deadline_marks WHERE course_id IS NOT NULL",
             [],
@@ -204,15 +214,6 @@ impl Store {
                 .execute("DELETE FROM deadline_marks WHERE course_id = ?1", [course])?;
         }
         Ok(())
-    }
-
-    /// After a source and its `courses` were deleted (`remove_source`; its own marks went with
-    /// it): a mark of another source's deadline that was linked to one of them (a feed's) stays
-    /// while its deadline is there, now with no course, like the deadline; one whose deadline is
-    /// gone too goes with the course, so that the course, added again, can't take it back.
-    pub(super) fn forget_marks_of_removed_courses(&self, courses: &BTreeSet<String>) -> Result<()> {
-        self.refresh_mark_courses(None)?;
-        self.forget_deadline_marks(|course| courses.contains(course))
     }
 
     /// What the course's site says of an event (`events.done_in_source`).
