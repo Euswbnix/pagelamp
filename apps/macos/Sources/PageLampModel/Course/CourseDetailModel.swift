@@ -159,7 +159,13 @@ public final class CourseDetailModel {
         explain = nil
     }
 
-    /// "AI Policy…", "Set Term Dates…", the AI status line: opens the inspector at `section`.
+    /// "Set Term Dates…" (the menu, the Timeline, the week, "Check this course's dates", the
+    /// inspector's Term Dates): the dates form, as a sheet.
+    public func showDatesForm(in model: AppModel) {
+        Task { await dates.openForm(using: model) }
+    }
+
+    /// "AI Policy…", the AI status line: opens the inspector at `section`.
     public func showInspector(_ section: CourseInspectorSection, in model: AppModel) {
         model.inspectorShown = true
         inspectorRequest = InspectorRequest(section: section, serial: (inspectorRequest?.serial ?? 0) + 1)

@@ -13,6 +13,8 @@ struct CourseDetailView: View {
     let detail: CourseDetailModel
     @Environment(AppModel.self) private var model
     @Environment(\.l10n) private var l10n
+    /// The main window's: Edit ▸ Undo for dates given to other courses.
+    @Environment(\.undoManager) private var undoManager
     @State private var width: CGFloat = PLSize.windowMainWidth
 
     init(courseId: String, detail: CourseDetailModel) {
@@ -47,8 +49,15 @@ struct CourseDetailView: View {
             .focusedSceneValue(\.courseCommands, CourseCommands(
                 website: website,
                 showAIPolicy: { detail.showInspector(.aiPolicy, in: model) },
-                showTermDates: { detail.showInspector(.termDates, in: model) }
+                showTermDates: { detail.showDatesForm(in: model) }
             ))
+            .sheet(isPresented: datesFormShown) {
+                if let draft = detail.dates.draft {
+                    CourseDatesSheet(dates: detail.dates, draft: draft, undoManager: undoManager)
+                        .presentationSizing(.form)
+                        .interactiveDismissDisabled(detail.dates.saving)
+                }
+            }
             .navigationTitle(summary.course.code ?? summary.course.name)
             // The overview and deadlines reload when the course's data changes (after a sync,
             // on activation); the week also when the student steps to another week.
@@ -69,6 +78,13 @@ struct CourseDetailView: View {
                     .buttonStyle(.bordered)
             }
         }
+    }
+
+    private var datesFormShown: Binding<Bool> {
+        Binding(
+            get: { detail.dates.draft != nil },
+            set: { shown in if !shown { detail.dates.closeForm() } }
+        )
     }
 
     private struct WeekRequest: Hashable {

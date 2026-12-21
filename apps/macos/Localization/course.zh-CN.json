@@ -23,7 +23,9 @@
       "expiredBodyPreview": "这门课程目前无法更新，因为它的数据来源已不再接受 PageLamp 的访问。前往“数据来源与同步”查看处理方法。"
     },
     "dates": {
-      "edit": "编辑日期…"
+      "edit": "编辑日期…",
+      "undoApply_one": "将日期用于 {{count}} 门课程",
+      "undoApply_other": "将日期用于 {{count}} 门课程"
     }
   }
 }

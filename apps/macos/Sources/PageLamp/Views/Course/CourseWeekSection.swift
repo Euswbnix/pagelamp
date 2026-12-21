@@ -91,7 +91,7 @@ struct CourseWeekMaterials: View {
         case .known(let key, let offersTermDates):
             CalloutNote(symbol: "info.circle", text: Text(l10n(key))) {
                 if offersTermDates {
-                    Button(l10n("mac.actions.setTermDates")) { detail.showInspector(.termDates, in: model) }
+                    Button(l10n("mac.actions.setTermDates")) { detail.showDatesForm(in: model) }
                         .arbitratedButtonStyle(.setTermDates)
                 }
             }

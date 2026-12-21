@@ -1,6 +1,7 @@
 // The course inspector (spec §2.6, §3.2 "Inspector"; M1 read-only, M2 editable). The system
 // draws the inspector column's glass; its contents are a grouped Form of LabeledContent values,
-// never glass. "AI Policy…" and "Set Term Dates…" open it scrolled to their section. One answer
+// never glass. "AI Policy…" opens it scrolled to its section; Term Dates shows the dates in use, and
+// its Edit Dates… opens the dates form (a sheet), as Set Term Dates… does. One answer
 // can be given here: whether the course's materials may be shared with an AI service (asked before
 // an explanation, ExplainSharingQuestion), where Explain is on.
 
@@ -160,6 +161,7 @@ package struct CourseInspectorForm: View {
             }
             Text(termSource)
                 .foregroundStyle(.secondary)
+            Button(l10n("mac.course.dates.edit")) { detail.showDatesForm(in: model) }
         } header: {
             Text(l10n("mac.inspector.termDates"))
         } footer: {

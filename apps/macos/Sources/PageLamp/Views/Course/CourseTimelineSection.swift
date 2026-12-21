@@ -18,8 +18,9 @@ struct CourseTimelineSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PLLayout.sectionGapCourse) {
             if CourseDatesModel.asksToCheck(timeline.term) {
-                CheckDatesPrompt(dates: detail.dates) { detail.showInspector(.termDates, in: model) }
+                CheckDatesPrompt(dates: detail.dates) { detail.showDatesForm(in: model) }
             }
+            DatesOutcomeLine(dates: detail.dates)
             VStack(alignment: .leading, spacing: PLSpace.s3) {
                 SectionHeader(title: l10n("course.timeline.title"))
                 InlineText.joined(weekParts)
@@ -66,7 +67,7 @@ struct CourseTimelineSection: View {
             HStack(alignment: .firstTextBaseline, spacing: PLSpace.s3) {
                 Text(l10n("mac.course.timeline.wrongWeek"))
                     .font(PLType.body.font)
-                Button(l10n("mac.actions.setTermDates")) { detail.showInspector(.termDates, in: model) }
+                Button(l10n("mac.actions.setTermDates")) { detail.showDatesForm(in: model) }
                     .arbitratedButtonStyle(.setTermDates)
             }
         }

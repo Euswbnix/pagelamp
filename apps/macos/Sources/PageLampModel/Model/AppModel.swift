@@ -138,6 +138,8 @@ public final class AppModel {
     /// "Now" for everything the UI derives from time (injectable for tests and snapshots).
     @ObservationIgnored public let clock: @Sendable () -> Date
     @ObservationIgnored public let calendar: Calendar
+    /// The Undo of each copy of course dates to other courses (any course page's).
+    @ObservationIgnored public let datesUndo = DatesUndoRegistry()
     @ObservationIgnored private let settings: any SettingsStore
     @ObservationIgnored private let timing: Timing
     @ObservationIgnored private let notificationCenter: NotificationCenter

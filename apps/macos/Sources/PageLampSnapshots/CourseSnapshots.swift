@@ -24,6 +24,8 @@ enum CourseSnapshots {
         var inspector = false
         /// The course keeps first and last days from version 0.1, never confirmed.
         var legacyDates = false
+        /// The dates form saved a last day of classes and gave the dates to the other courses.
+        var givenDates = false
         var width = pageWidth
     }
 
@@ -36,6 +38,8 @@ enum CourseSnapshots {
         Case(name: "DEMO101-timeline", code: "DEMO101", section: .timeline),
         // "Check this course's dates": dates kept from version 0.1.
         Case(name: "DEMO101-timeline-check", code: "DEMO101", section: .timeline, legacyDates: true),
+        // After the dates form gave the dates to the other courses: the line with Undo.
+        Case(name: "DEMO101-timeline-given", code: "DEMO101", section: .timeline, givenDates: true),
         // S7: the Canvas token expired (the header's Replace Token… is bordered: the capsule's fix
         // bubble holds the tint while it shows); policy not set; blocked file.
         Case(name: "DEMO205-week-expired", code: "DEMO205", setup: SnapshotSetup(scenario: .expired), inspector: true),
@@ -65,8 +69,58 @@ enum CourseSnapshots {
         Case(name: "DEMO099-timeline-narrow", code: "DEMO099", section: .timeline, width: narrowWidth),
     ]
 
-    /// The states as `course-<case>` pages, and `course-<case>-inspector` where asked.
+    /// The states as `course-<case>` pages, and `course-<case>-inspector` where asked; then the
+    /// dates form.
     static var pages: [SnapshotPage] {
+        casePages + datesPages
+    }
+
+    /// The dates form (a sheet): as it opens, prefilled and with the other courses of the
+    /// session; and filled in with a break that lacks its last day, Save pressed.
+    private static var datesPages: [SnapshotPage] {
+        [
+            SnapshotPage(name: "course-DEMO101-dates", width: CourseDatesSheet.width, minHeight: 0) { model in
+                guard let dates = await openDates("DEMO101", model), let draft = dates.draft else {
+                    return AnyView(EmptyView())
+                }
+                return AnyView(CourseDatesSheet(dates: dates, draft: draft, undoManager: nil))
+            },
+            SnapshotPage(name: "course-DEMO101-dates-asks", width: CourseDatesSheet.width, minHeight: 0) { model in
+                guard let dates = await openDates("DEMO101", model), let draft = dates.draft,
+                      let first = draft.firstClass else { return AnyView(EmptyView()) }
+                let day = { (days: Int) in shifted(first, days, model.calendar) }
+                draft.lastClass = day(81)
+                draft.hasSecondPart = true
+                draft.secondFirstClass = day(126)
+                draft.secondLastClass = day(207)
+                draft.examsEnd = day(222)
+                let id = draft.addBreak()
+                draft.updateBreak(id: id) { row in
+                    row.start = day(49)
+                    row.label = "Reading Week"
+                }
+                await dates.save(using: model, undoManager: nil)
+                return AnyView(CourseDatesSheet(dates: dates, draft: draft, undoManager: nil))
+            },
+        ]
+    }
+
+    /// The dates form of the course `code`, opened.
+    private static func openDates(_ code: String, _ model: AppModel) async -> CourseDatesModel? {
+        guard let summary = model.courses.first(where: { $0.course.code == code }) else { return nil }
+        let dates = CourseDatesModel(courseId: summary.course.id)
+        await dates.openForm(using: model)
+        return dates
+    }
+
+    /// `day` ("YYYY-MM-DD") moved by `days`.
+    private static func shifted(_ day: String, _ days: Int, _ calendar: Calendar) -> String {
+        guard let date = IsoDate.date(from: day, calendar: calendar),
+              let moved = calendar.date(byAdding: .day, value: days, to: date) else { return day }
+        return IsoDate.string(from: moved, calendar: calendar)
+    }
+
+    private static var casePages: [SnapshotPage] {
         cases.flatMap { item in
             var pages = [
                 SnapshotPage(name: "course-\(item.name)", width: item.width, setup: item.setup) { model in
@@ -106,7 +160,16 @@ enum CourseSnapshots {
         ui.section = item.section
         ui.selectedWeek = item.selectedWeek
         let detail = CourseDetailModel(courseId: summary.course.id)
+        if item.givenDates {
+            await detail.dates.openForm(using: model)
+            if let draft = detail.dates.draft, let first = draft.firstClass {
+                draft.lastClass = shifted(first, 81, model.calendar)
+                await detail.dates.save(using: model, undoManager: nil)
+            }
+        }
+        // What the save left (the course list was read again).
+        let current = model.courses.first { $0.course.code == item.code } ?? summary
         await detail.loadAll(using: model)
-        return (summary, detail)
+        return (current, detail)
     }
 }

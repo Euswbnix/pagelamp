@@ -23,7 +23,9 @@
       "expiredBodyPreview": "This course isn’t updating because its source no longer accepts PageLamp’s access. Open Sources & Sync to see how to fix it."
     },
     "dates": {
-      "edit": "Edit Dates…"
+      "edit": "Edit Dates…",
+      "undoApply_one": "Apply Dates to {{count}} Course",
+      "undoApply_other": "Apply Dates to {{count}} Courses"
     }
   }
 }
