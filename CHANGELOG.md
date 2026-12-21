@@ -3,9 +3,9 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
-## [Unreleased]
+## [0.3.0-alpha.3] — 2026-12-21
 
-On the branch for v0.3.0-alpha.3; in no release yet.
+The third pre-release of v0.3.
 
 ### Added
 - **Course dates from the syllabus.** On a course's *Timeline* tab, *Proposed dates* shows the first
@@ -88,6 +88,12 @@ On the branch for v0.3.0-alpha.3; in no release yet.
   the exam. The next sync corrects the entries you already have.
 - When you copy a course's dates to others of its session, dates that start later than the term,
   because you joined the course late or it begins later, stay in that course.
+
+### Security
+- The library that unpacks the Codex runtime is updated for a published advisory
+  (RUSTSEC-2026-0344: a crafted file could make it use too much memory). PageLamp checks the
+  download against its known checksum before unpacking it, so earlier versions were not open to
+  this in practice.
 
 ### Upgrading from 0.3.0-alpha.2
 - The database keeps its format (4), so no copy is made and the one from your last update stays.
