@@ -22,6 +22,8 @@ struct StatusCapsule: View {
     @State private var darkLabelOnAccent = false
 
     var body: some View {
+
+        let _ = PerfProbe.bodyRan("capsule")  // the perf probe's body counter: does nothing unless it runs
         // Resting gap 14 > container spacing 12: the two shapes stay separate (no union in M1).
         HStack(spacing: PLLayout.accessoryGap) {
             if state.isVisible {

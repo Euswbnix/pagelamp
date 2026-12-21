@@ -16,6 +16,8 @@ struct DatesOutcomeLine: View {
     @Environment(\.l10n) private var l10n
 
     var body: some View {
+
+        let _ = PerfProbe.bodyRan("outcomeLine")  // the perf probe's body counter: does nothing unless it runs
         if let outcome = dates.outcome {
             let words = words(outcome)
             Callout(tone: words.tone == .success ? .success : words.tone == .warning ? .warning : .danger, title: words.title, message: words.lines.isEmpty ? nil : words.lines.joined(separator: "\n")) {

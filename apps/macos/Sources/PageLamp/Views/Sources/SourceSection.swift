@@ -20,6 +20,8 @@ struct SourceSection: View {
     @AccessibilityFocusState private var voiceOverFocus: Bool
 
     var body: some View {
+
+        let _ = PerfProbe.bodyRan("sourceSection")  // the perf probe's body counter: does nothing unless it runs
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(PLSpace.s4)
@@ -208,6 +210,8 @@ private struct SourceProgressBlock: View {
     @Environment(\.l10n) private var l10n
 
     var body: some View {
+
+        let _ = PerfProbe.bodyRan("sourceProgress")  // the perf probe's body counter: does nothing unless it runs
         VStack(alignment: .leading, spacing: PLSpace.s2) {
             Group {
                 if let fraction = progress.fraction {

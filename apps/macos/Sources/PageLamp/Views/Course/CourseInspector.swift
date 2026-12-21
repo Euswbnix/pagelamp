@@ -16,6 +16,8 @@ struct CourseInspector: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+
+        let _ = PerfProbe.bodyRan("courseInspector")  // the perf probe's body counter: does nothing unless it runs
         ScrollViewReader { proxy in
             CourseInspectorForm(summary: summary, detail: detail)
                 .onChange(of: detail.inspectorRequest, initial: true) { _, request in

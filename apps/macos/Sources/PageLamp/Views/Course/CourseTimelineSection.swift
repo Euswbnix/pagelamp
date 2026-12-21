@@ -16,6 +16,8 @@ struct CourseTimelineSection: View {
     @Environment(\.l10n) private var l10n
 
     var body: some View {
+
+        let _ = PerfProbe.bodyRan("timelineSection")  // the perf probe's body counter: does nothing unless it runs
         VStack(alignment: .leading, spacing: PLLayout.sectionGapCourse) {
             if CourseDatesModel.asksToCheck(timeline.term) {
                 CheckDatesPrompt(dates: detail.dates) { detail.showDatesForm(in: model) }
