@@ -67,6 +67,8 @@ export type {
   DateSpan,
   Deadline,
   DoctorReport,
+  DoneBy,
+  DoneMark,
   DownloadBlock,
   DropCount,
   DropReason,

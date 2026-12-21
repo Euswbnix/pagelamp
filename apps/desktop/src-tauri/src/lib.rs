@@ -46,6 +46,7 @@ pub fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Bu
         commands::course_overview,
         commands::week_materials,
         commands::list_deadlines,
+        commands::set_deadline_done,
         commands::search,
         commands::latest_study_plan,
         commands::plan_limits,

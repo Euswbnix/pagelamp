@@ -1303,6 +1303,99 @@ fn the_next_deadline_is_on_the_students_own_day() {
 }
 
 #[test]
+fn deadlines_are_numbered_and_ticked_by_number_or_id() {
+    use chrono::{TimeDelta, Utc};
+    use pagelamp_core::model::{Event, EventKind};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let store = pagelamp_core::Store::open(&home.join("pagelamp.db")).unwrap();
+    let course = store
+        .list_courses(true)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.code.as_deref() == Some("DEMO101"))
+        .unwrap();
+    let event = |n: u32, kind: EventKind, title: &str, days: i64| Event {
+        id: format!("{}/event/{n}", course.source_id),
+        source_id: course.source_id.clone(),
+        course_id: Some(course.id.clone()),
+        kind,
+        title: title.into(),
+        starts_at: None,
+        ends_at: None,
+        due_at: Some(Utc::now() + TimeDelta::days(days)),
+        url: None,
+        updated_at: Utc::now(),
+        course_hint: None,
+    };
+    store
+        .replace_events(
+            &course.source_id,
+            &[
+                event(1, EventKind::AssignmentDue, "Essay plan", 2),
+                event(2, EventKind::ClassEvent, "Lecture 4", 3),
+                event(3, EventKind::QuizDue, "Quiz 2", 4),
+            ],
+        )
+        .unwrap();
+
+    let listed = ok(&pagelamp(&home, &["deadlines"]));
+    assert!(
+        listed.contains("1.") && listed.contains("Essay plan"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("2.") && listed.contains("Quiz 2"),
+        "{listed}"
+    );
+    assert!(
+        !listed.contains("Lecture 4"),
+        "classes aren't deadlines:\n{listed}"
+    );
+
+    assert_eq!(
+        ok(&pagelamp(&home, &["deadlines", "--done", "1"])).trim(),
+        "Done: Essay plan"
+    );
+    let open = ok(&pagelamp(&home, &["deadlines"]));
+    assert!(!open.contains("Essay plan"), "{open}");
+    assert!(open.contains("1.") && open.contains("Quiz 2"), "{open}");
+    let all = ok(&pagelamp(&home, &["deadlines", "--all"]));
+    assert!(all.contains("Essay plan  ✓ done"), "{all}");
+
+    // --reopen counts in the --all listing, also without --all.
+    assert_eq!(
+        ok(&pagelamp(&home, &["deadlines", "--reopen", "1"])).trim(),
+        "Open: Essay plan"
+    );
+    // By the id --json gives.
+    let rows = json_out(&pagelamp(&home, &["deadlines", "--json"]));
+    let quiz = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["title"] == "Quiz 2")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let ticked = json_out(&pagelamp(&home, &["deadlines", "--done", &quiz, "--json"]));
+    assert_eq!(ticked["done"]["by"], "student");
+
+    let missing = pagelamp(&home, &["deadlines", "--done", "9"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no deadline 9"));
+}
+
+#[test]
 fn courses_are_grouped_by_lifecycle_with_timeline_and_keep() {
     use chrono::{Datelike, Local, TimeDelta};
 

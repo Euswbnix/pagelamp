@@ -1044,7 +1044,8 @@ fn week_shares(sizes: &[usize], room: usize) -> Vec<usize> {
 
 /// The deadlines `ahead` of `course`, soonest first, or those no course is linked to. Classes
 /// aren't any (`deadline_kind`): with a timetable in the calendar, "the nearest deadline" would
-/// always be the next lecture.
+/// always be the next lecture. Nor is what is done (`Deadline::done`): no work is left for it,
+/// and a plan or a note that lists it would have the student do it again.
 fn deadlines_ahead(
     store: &Store,
     course: Option<&Course>,
@@ -1057,7 +1058,7 @@ fn deadlines_ahead(
     let mut deadlines = views::deadlines(store, course, days, 0, true, at)?;
     deadlines.retain(|deadline| {
         let event = &deadline.event;
-        event.course_id.as_deref() == course && deadline_kind(event).is_some()
+        event.course_id.as_deref() == course && deadline_kind(event).is_some() && deadline.is_open()
     });
     Ok(deadlines)
 }

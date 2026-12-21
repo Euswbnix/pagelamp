@@ -154,6 +154,17 @@ pub struct Deadline {
     pub event: Event,
     pub course_code: Option<String>,
     pub course_name: Option<String>,
+    /// Set when the deadline is done, by the student's tick or its course's site
+    /// (`Store::done_marks`); absent when it is open, and for what is no deadline (a class).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<DoneMark>,
+}
+
+impl Deadline {
+    /// Not done: what lists of work still to do keep.
+    pub fn is_open(&self) -> bool {
+        self.done.is_none()
+    }
 }
 
 /// Per-course counts shown in course lists.
@@ -164,7 +175,7 @@ pub struct CourseCounts {
     /// Materials whose text the student's AI app can read: indexed materials, but 0 unless
     /// the course's `ai_materials` state is `readable`.
     pub indexed_materials: u32,
-    /// Deadlines due in the next `UPCOMING_DAYS` days.
+    /// Deadlines due in the next `UPCOMING_DAYS` days that aren't done.
     pub upcoming_deadlines: u32,
 }
 
@@ -183,6 +194,7 @@ pub struct CourseSummary {
     /// Upcoming / current / finishing / ended, the Past group and removal suggestions.
     pub lifecycle: CourseLifecycle,
     pub counts: CourseCounts,
+    /// The soonest deadline that isn't done.
     pub next_deadline: Option<Deadline>,
     /// Label of the source this course came from (e.g. "Quercus", "~/Courses").
     pub source_label: String,
@@ -310,7 +322,7 @@ pub struct CourseOverview {
     pub current_modules: Vec<Module>,
     /// Materials published in the last `RECENT_DAYS` days, newest first (announcements excluded).
     pub recent_materials: Vec<MaterialView>,
-    /// Deadlines due in the next `UPCOMING_DAYS` days, soonest first.
+    /// Deadlines due in the next `UPCOMING_DAYS` days, soonest first, done ones too (`done`).
     pub upcoming_deadlines: Vec<Deadline>,
     /// Announcements posted in the last `RECENT_DAYS` days, newest first (titles + ids only).
     pub recent_announcements: Vec<MaterialView>,
@@ -464,7 +476,12 @@ pub const MAX_READ_CHARS: usize = 50_000;
 /// toggle, the MCP server never does), ordered like `Store::list_courses`.
 pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec<CourseSummary>> {
     let sources = SourceIndex::load(store)?;
-    let upcoming = store.list_events(at.now, at.days_ahead(UPCOMING_DAYS), None)?;
+    let marks = store.done_marks()?;
+    let upcoming: Vec<Event> = store
+        .list_events(at.now, at.days_ahead(UPCOMING_DAYS), None)?
+        .into_iter()
+        .filter(|event| !marks.contains_key(&event.id))
+        .collect();
     let mut term_data = store.all_course_term_data()?;
     let confirmed = confirmed_courses(store)?;
     let copied = copied_courses(store)?;
@@ -512,7 +529,7 @@ pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec
         };
         let next_deadline = course_deadlines
             .first()
-            .map(|event| deadline(event, Some(&course)));
+            .map(|event| deadline(event, Some(&course), &marks));
         let synced = sources.info(&course);
         summaries.push(CourseSummary {
             ai_materials,
@@ -674,10 +691,11 @@ pub fn course_overview(
         });
         recent.into_iter().map(|m| data.view(m)).collect()
     };
+    let marks = store.done_marks()?;
     let upcoming_deadlines = store
         .list_events(at.now, at.days_ahead(UPCOMING_DAYS), Some(&course.id))?
         .iter()
-        .map(|event| deadline(event, Some(&course)))
+        .map(|event| deadline(event, Some(&course), &marks))
         .collect();
     let synced = SourceIndex::load(store)?.info(&course);
     let record = coverage::read(store, &course.id)?;
@@ -864,9 +882,30 @@ pub fn deadlines(
     if let Some(course) = course {
         let course = store.resolve_course_with(course, include_hidden)?;
         let events = store.list_events(from, to, Some(&course.id))?;
-        return Ok(events.iter().map(|e| deadline(e, Some(&course))).collect());
+        let marks = store.done_marks()?;
+        return Ok(events
+            .iter()
+            .map(|e| deadline(e, Some(&course), &marks))
+            .collect());
     }
     deadlines_between(store, from, to)
+}
+
+/// One event as the deadline lists give it, with its course (hidden or not). `NotFound` for an
+/// unknown event and for one of a course that waits for removal.
+pub fn one_deadline(store: &Store, event_id: &str) -> Result<Deadline> {
+    let not_found = || Error::NotFound(format!("deadline '{event_id}'"));
+    let event = store.get_event(event_id)?.ok_or_else(not_found)?;
+    let course = match &event.course_id {
+        Some(id) => Some(store.get_course(id)?.ok_or_else(not_found)?),
+        None => None,
+    };
+    if let Some(course) = &course
+        && store.tombstone(&course.id)?.is_some()
+    {
+        return Err(not_found());
+    }
+    Ok(deadline(&event, course.as_ref(), &store.done_marks()?))
 }
 
 /// Events with `when()` in [`from`, `to`], soonest first, of every visible course that isn't
@@ -883,6 +922,7 @@ pub fn deadlines_between(store: &Store, from: Timestamp, to: Timestamp) -> Resul
         .into_iter()
         .filter_map(|t| t.code)
         .collect();
+    let marks = store.done_marks()?;
     let mut result = Vec::new();
     for event in store.list_events(from, to, None)? {
         let course = match &event.course_id {
@@ -901,7 +941,7 @@ pub fn deadlines_between(store: &Store, from: Timestamp, to: Timestamp) -> Resul
                 None
             }
         };
-        result.push(deadline(&event, course));
+        result.push(deadline(&event, course, &marks));
     }
     Ok(result)
 }
@@ -1755,11 +1795,12 @@ impl SourceIndex {
     }
 }
 
-fn deadline(event: &Event, course: Option<&Course>) -> Deadline {
+fn deadline(event: &Event, course: Option<&Course>, marks: &HashMap<String, DoneMark>) -> Deadline {
     Deadline {
         event: event.clone(),
         course_code: course.and_then(|c| c.code.clone()),
         course_name: course.map(|c| c.name.clone()),
+        done: marks.get(&event.id).copied(),
     }
 }
 

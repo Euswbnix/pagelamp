@@ -1705,6 +1705,7 @@ mod tests {
                     },
                     course_code: None,
                     course_name: None,
+                    done: None,
                 };
                 let next = next_due(&deadline, &at);
                 assert_eq!(

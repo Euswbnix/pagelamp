@@ -9,7 +9,7 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use pagelamp_core::calendar_entry::meeting_kind;
 use pagelamp_core::dates::{self, Tz};
 use pagelamp_core::model::{
-    CourseUpsert, Event, EventKind, LmsCourseInfo, MaterialKind, MaterialUpsert, Module,
+    CourseUpsert, Event, EventKind, LmsCourseInfo, MaterialKind, MaterialUpsert, Module, SourceDone,
 };
 use pagelamp_core::timeline::parse_week_hint;
 use pagelamp_core::views::AsOf;
@@ -486,6 +486,56 @@ pub(crate) struct PlannerDueDate {
     pub known_only: bool,
 }
 
+/// What a planner item says of the work it is: done, and why, or nothing (open, or nothing to
+/// hand in), for the ids of the events it is (`planner_item`, `planner_due_date`: a graded quiz
+/// or discussion is its assignment's event too). Whether those events exist isn't checked here:
+/// `Store::record_source_done` skips an id that isn't one of the source's events.
+///
+/// Done: excused, or ticked done in Canvas's planner, or handed in and not asked for again. The
+/// reason shown is the first of these that holds. Graded alone isn't done: a zero for missing
+/// work is graded too.
+pub(crate) fn planner_done(
+    ids: Ids<'_>,
+    item: &json::PlannerItem,
+) -> Vec<(String, Option<SourceDone>)> {
+    let Some(kind) = item.plannable_type.as_deref() else {
+        return Vec::new();
+    };
+    let submissions = item.submissions.as_ref();
+    let says = |flag: Option<bool>| flag == Some(true);
+    let done = if submissions.is_some_and(|s| says(s.excused)) {
+        Some(SourceDone::Excused)
+    } else if item
+        .planner_override
+        .as_ref()
+        .is_some_and(|o| says(o.marked_complete))
+    {
+        Some(SourceDone::MarkedComplete)
+    } else if submissions.is_some_and(|s| says(s.submitted) && !says(s.redo_request)) {
+        Some(SourceDone::Submitted)
+    } else {
+        None
+    };
+    let mut events = Vec::new();
+    if PLANNER_TYPES.contains(&kind)
+        && let Some(id) = &item.plannable_id
+    {
+        events.push(format!("{}/planner/{kind}/{id}", ids.source));
+    }
+    let assignment = match kind {
+        "assignment" => item.plannable_id.as_ref(),
+        "quiz" | "discussion_topic" => item
+            .plannable
+            .as_ref()
+            .and_then(|p| p.assignment_id.as_ref()),
+        _ => None,
+    };
+    if let Some(assignment) = assignment {
+        events.push(format!("{}/assignment/{assignment}", ids.source));
+    }
+    events.into_iter().map(|id| (id, done)).collect()
+}
+
 /// LMS HTML → plain text (for the course's syllabus_text field).
 pub(crate) fn html_to_text(html: &str) -> String {
     pagelamp_extract::extract_html(html)
@@ -548,6 +598,103 @@ mod tests {
 
     fn from<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn the_planner_says_what_is_done_and_why() {
+        let done = |value: serde_json::Value| {
+            let item: json::PlannerItem = from(value);
+            planner_done(ids(), &item)
+        };
+        let assignment = |submissions: serde_json::Value, marked: serde_json::Value| {
+            done(
+                json!({"plannable_id": 9, "plannable_type": "assignment", "course_id": 101,
+                        "submissions": submissions, "planner_override": marked}),
+            )
+        };
+        let answer = |rows: Vec<(String, Option<SourceDone>)>| {
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows[0].0, "canvas:lms.example.edu/assignment/9");
+            rows[0].1
+        };
+        let submitted = json!({"submitted": true, "excused": false, "redo_request": false});
+        assert_eq!(
+            answer(assignment(submitted.clone(), json!(null))),
+            Some(SourceDone::Submitted)
+        );
+        // Excused, then marked done in the planner, then handed in: the first that holds.
+        assert_eq!(
+            answer(assignment(
+                json!({"submitted": true, "excused": true}),
+                json!({"marked_complete": true})
+            )),
+            Some(SourceDone::Excused)
+        );
+        assert_eq!(
+            answer(assignment(submitted, json!({"marked_complete": true}))),
+            Some(SourceDone::MarkedComplete)
+        );
+        // Asked for again, graded only (a zero for missing work), nothing to hand in: open.
+        for submissions in [
+            json!({"submitted": true, "redo_request": true}),
+            json!({"submitted": false, "graded": true, "missing": true}),
+            json!(false),
+            json!("odd"),
+        ] {
+            assert_eq!(
+                answer(assignment(submissions.clone(), json!(null))),
+                None,
+                "{submissions}"
+            );
+        }
+        assert_eq!(
+            answer(assignment(json!(false), json!({"marked_complete": false}))),
+            None
+        );
+
+        // A graded quiz is its assignment; a graded discussion both its planner entry and its
+        // assignment; a page only its planner entry.
+        let quiz = done(
+            json!({"plannable_id": 5, "plannable_type": "quiz", "course_id": 101,
+                               "plannable": {"assignment_id": 77},
+                               "submissions": {"submitted": true}}),
+        );
+        assert_eq!(
+            quiz,
+            [(
+                "canvas:lms.example.edu/assignment/77".to_string(),
+                Some(SourceDone::Submitted)
+            )]
+        );
+        let discussion = done(
+            json!({"plannable_id": 6, "plannable_type": "discussion_topic",
+                                     "course_id": 101, "plannable": {"assignment_id": 78},
+                                     "planner_override": {"marked_complete": true}}),
+        );
+        let ids: Vec<&str> = discussion.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "canvas:lms.example.edu/planner/discussion_topic/6",
+                "canvas:lms.example.edu/assignment/78"
+            ]
+        );
+        assert!(
+            discussion
+                .iter()
+                .all(|(_, done)| *done == Some(SourceDone::MarkedComplete))
+        );
+        let page = done(json!({"plannable_id": 601, "plannable_type": "wiki_page"}));
+        assert_eq!(
+            page,
+            [(
+                "canvas:lms.example.edu/planner/wiki_page/601".to_string(),
+                None
+            )]
+        );
+        // An item without a kind or of another kind says nothing.
+        assert!(done(json!({"plannable_id": 1})).is_empty());
+        assert!(done(json!({"plannable_id": 1, "plannable_type": "announcement"})).is_empty());
     }
 
     #[test]

@@ -1007,6 +1007,18 @@ impl App {
         )?)
     }
 
+    /// The student says a deadline is done (`done`), or not done after all. Returns the row as
+    /// `list_deadlines` gives it. Saying what the course's site says only follows the site again
+    /// (the mark goes); a mark lasts until the site changes its answer. `NotFound` for an unknown
+    /// event and for one of a course waiting for removal, `Invalid` for one that is no deadline
+    /// (a class). The shells ask for the reminders again afterwards: one handed to the system
+    /// for a deadline now done is to be withdrawn.
+    pub fn set_deadline_done(&self, event_id: &str, done: bool) -> Result<Deadline> {
+        let store = self.write_store()?;
+        store.set_deadline_done(event_id, done, Utc::now())?;
+        Ok(views::one_deadline(&store, event_id)?)
+    }
+
     /// The student's own search over every non-hidden course (whatever its AI access).
     pub fn search(&self, query: &str, course: Option<&str>, limit: u32) -> Result<Vec<SearchHit>> {
         Ok(views::search(&self.read_store()?, query, course, limit)?)

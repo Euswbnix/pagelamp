@@ -322,6 +322,13 @@ impl PageLamp {
         blocking(move || app.list_deadlines(course.as_deref(), days_ahead, days_back)).await
     }
 
+    /// The student says a deadline is done, or not done after all (`App::set_deadline_done`):
+    /// the row as `list_deadlines` gives it. Ask for the reminders again afterwards.
+    pub async fn set_deadline_done(&self, event_id: String, done: bool) -> Result<Deadline> {
+        let app = self.app.clone();
+        blocking(move || app.set_deadline_done(&event_id, done)).await
+    }
+
     /// The student's own search over every non-hidden course.
     pub async fn search(
         &self,

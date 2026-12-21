@@ -66,7 +66,10 @@ describe("mock weekly note", () => {
       let now = new Date(2026, 8, today - 6, 9, 0);
       const api = createMockApi({ ...fast, scenario: "ai-key", now: () => now });
       now = new Date(2026, 8, today, 9, 0);
-      const listed = (await api.listDeadlines(null, 9, 0)).filter((d) => d.kind !== "class_event");
+      // (Like the note: no classes, and nothing done.)
+      const listed = (await api.listDeadlines(null, 9, 0)).filter(
+        (d) => d.kind !== "class_event" && !d.done,
+      );
       const last = new Date(2026, 8, today + 8).getTime();
       const due = listed.filter((d) => new Date(d.due_at ?? d.starts_at ?? 0).getTime() < last);
       expect(Date.parse(due.at(-1)?.due_at ?? "")).toBeGreaterThan(now.getTime() + 7 * 86_400_000);
