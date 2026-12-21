@@ -1,7 +1,7 @@
 {
   "settings": {
     "title": "AI 模型",
-    "description": "让 {{product}} 用你选的模型来写学习计划和讲解。在你设置好一个模型、并看过它会收到哪些内容之前，不会有任何内容发给 AI 服务。",
+    "description": "让 {{product}} 用你选的模型从课程大纲中读取课程日期。在你设置好一个模型，并接受关于它会收到哪些内容的说明之前，{{product}} 不会把任何课程内容发给 AI 服务。",
     "empty": "还没有设置模型。可以添加一个 API 密钥，或者使用这台电脑上的模型。",
     "loadFailed": "无法加载 AI 设置。",
     "addKey": "添加 API 密钥",
@@ -35,25 +35,35 @@
       "needs_disclosure": "尚未启用",
       "unavailable": "不可用"
     },
+    "partlyOn": {
+      "cloudOff": "云端模型尚未启用",
+      "hereOff": "这台电脑上的模型尚未启用"
+    },
     "problem": {
       "key_missing": "钥匙串里找不到这个密钥。重新填写密钥后才能继续使用这个服务。",
       "server_not_running": "模型服务没有运行。",
       "model_missing": "你选的某个模型已经不再提供，请在下面另选一个。",
-      "disclosure_changed": "自你上次查看以来，这个服务会收到的内容有了变化。"
+      "disclosure_changed": "自你上次查看以来，关于这个服务的说明有了变化。",
+      "not_signed_in": "Codex 还没有登录 ChatGPT。登录后才能使用你的订阅。",
+      "runtime_missing": "还没有安装 Codex。下载后才能使用你的 ChatGPT 订阅。"
     },
     "keyEnds": "密钥末尾为 {{last4}}",
     "turnOn": "查看并启用",
     "whatsShared": "会发送哪些内容",
     "replaceKey": "更换密钥",
+    "addKey": "添加密钥",
     "remove": "移除",
     "removeTitle": "移除 {{name}}？",
     "removeBody": "{{product}} 会从钥匙串中删除这个密钥，所有功能都不再使用 {{name}}。使用记录会保留。",
-    "removed": "已移除 {{name}}"
+    "removed": "已移除 {{name}}",
+    "turnOnCloud": "允许它的云端模型",
+    "cloudShared": "它的云端模型会收到什么"
   },
   "policy": {
     "label": "数据政策",
     "sentTo": "发送给 {{name}}",
     "staysHere": "只留在这台电脑上",
+    "hereAndCloud": "这台电脑上的模型：数据只留在这里，免费。云端模型：数据会通过 {{name}} 发往云端，适用它的条款。",
     "training": {
       "no_training": "不用于训练",
       "may_train": "可能用于训练（可以关闭）",
@@ -73,26 +83,30 @@
       "api_billing": "费用计入你的 API 账户",
       "plan_credits": "使用你的 ChatGPT 订阅（超出额度后消耗点数）",
       "free_on_device": "免费",
-      "cloud_via_local": "在云端运行",
+      "cloud_via_local": "可能在云端运行",
       "self_hosted": "费用由运行该服务器的一方决定"
     }
   },
   "disclosure": {
     "title": "{{product}} 使用 {{name}} 之前",
+    "titleCloud": "{{product}} 通过 {{name}} 使用云端模型之前",
     "intro": "下面是 {{product}} 使用这个服务时会发生的事。其中任何一项有变化，{{product}} 都会再问你一次。",
     "changed": "自你上次查看以来，这里的内容有了变化。",
     "gai": {
       "heading": "{{product}} 使用生成式 AI",
-      "body": "当你让 {{product}} 做学习计划或讲解时，它会用生成式 AI 模型来写。它写出的每一样内容都会标注“AI 生成”，并注明服务、模型和日期。"
+      "body": "当你让 {{product}} 用 AI 读取课程大纲时，生成式 AI 模型会从中找出这门课的日期。它提出的日期都会标注“AI 生成”，并注明服务、模型和读取日期。"
     },
     "sent": {
       "heading": "发送什么，发给谁",
-      "structure": "课程结构：标题、日期、截止时间和周次。",
-      "material_text": "课程资料（课件、笔记）中的文字，用于讲解和课程日历，而且只来自规则允许的课程。",
+      "structure": "课程结构：课程名称和学期日期，以及模块、资料和上课日程的标题、日期和周次（上课日程中可能有一些截止日期）。",
+      "material_text": "课程资料中的文字，用于读取课程日历：最可能写有日期的资料（例如课程大纲、大纲链接到的文件、课程安排、课程信息、课程主页、“从这里开始”模块，以及最多四条公告）和你添加的资料，在篇幅允许的范围内全文发送；其他资料只发送带日期的段落。标为“禁止使用 AI”或已关闭 AI 读取资料的课程，绝不会发送。",
+      "materialTextCloud": "只有你回答“可以”的课程，才会发送资料中的文字。在你回答之前，或者你回答了“不确定”，都不会发送。",
       "cloud": "这些内容会发给 {{name}}，按 {{name}} 的条款处理。",
       "onDevice": "这些内容会发给这台电脑上的 {{name}}，不会离开这台电脑。",
       "terms": "查看 {{name}} 的条款",
-      "codex": "这些内容会通过 Codex（用你的 ChatGPT 账户登录）发给 {{name}}，按 {{name}} 的条款和你的 ChatGPT 设置处理。"
+      "codex": "这些内容会通过 Codex（用你的 ChatGPT 账户登录）发给 {{name}}，按 {{name}} 的条款和你的 ChatGPT 设置处理。",
+      "cloudViaLocal": "{{name}} 在这台电脑上运行，但 {{product}} 无法确认这个模型也在这里运行：{{name}} 可能把 {{product}} 发给它的内容转给云端服务（Ollama 的云端模型就是这样）。只有你回答“可以”的课程，它才会收到资料的正文。",
+      "cloudModels": "{{name}} 在这台电脑上运行，但 {{product}} 无法确认它的每个模型都在这里运行：{{name}} 可能把 {{product}} 发给它的内容转给云端服务（Ollama 的云端模型就是这样）。只有你回答“可以”的课程，它才会收到资料的正文。"
     },
     "training": {
       "heading": "训练与保存",
@@ -111,14 +125,16 @@
     },
     "admin": {
       "heading": "还有谁能看到",
-      "body": "如果你的账户属于学校或雇主，它的管理员可能看得到发送的内容。"
+      "yes": "你的账户属于学校或工作区：它的管理员能看到 PageLamp 通过它发送的内容，包括课程资料中的文字。",
+      "unknown": "如果你的 ChatGPT 账户属于 Edu 或工作区，它的管理员可能看得到 PageLamp 通过它发送的内容，包括课程资料中的文字。"
     },
     "cost": {
       "heading": "费用",
-      "api_billing": "每次运行的费用都计入你的 API 账户。{{product}} 会在每次运行前显示预估费用，并遵守你设定的每月预算。",
+      "api_billing": "每次运行的费用都计入你的 API 账户。{{product}} 会在每次运行前显示预估费用，并遵守你设定的每月预算，没有价格信息的模型除外。",
       "plan_credits": "每次运行都计入你 ChatGPT 订阅的用量限额；超出订阅额度后，运行可能会消耗你的 ChatGPT 额度点数。",
       "free_on_device": "在这台电脑上运行是免费的，但会占用它的内存和电量。",
-      "cloud_via_local": "这个模型通过 {{name}} 在云端运行，而不是在这台电脑上。适用 {{name}} 的条款和限额。",
+      "cloud_via_local": "这个模型可能通过 {{name}} 在云端运行，而不是在这台电脑上。适用 {{name}} 的条款和限额。",
+      "cloudModels": "模型可能通过 {{name}} 在云端运行，而不是在这台电脑上。适用 {{name}} 的条款和限额。",
       "self_hosted": "如有费用，由运行这台服务器的一方决定。"
     },
     "age": {
@@ -142,7 +158,11 @@
     "confirmFirst": "先勾选上面的确认项，才能启用。",
     "later": "以后再说",
     "close": "关闭",
-    "accepted": "已启用 {{name}}"
+    "accepted": "已启用 {{name}}",
+    "acceptModel": "使用 {{model}}",
+    "acceptedModel": "现在可以使用 {{model}}",
+    "acceptCloud": "允许通过 {{name}} 使用云端模型",
+    "acceptedCloud": "已允许通过 {{name}} 使用云端模型"
   },
   "addKey": {
     "title": "添加 API 密钥",
@@ -152,6 +172,8 @@
     "baseUrlHint": "接口的基础地址，例如 https://llm.example.edu/v1",
     "key": "API 密钥",
     "keyHint": "保存之前，{{product}} 会向服务商发一个免费请求来验证它。",
+    "keyOptional": "API 密钥（可选）",
+    "keyOptionalHint": "这台电脑上的服务器可能不需要密钥。如果它要求提供，请填在这里。",
     "submit": "验证并添加",
     "checking": "正在验证…",
     "added": "已添加 {{name}}",
@@ -160,12 +182,14 @@
   },
   "replaceKey": {
     "title": "更换 {{name}} 的密钥",
+    "addTitle": "为 {{name}} 添加密钥",
     "submit": "验证并更换",
-    "done": "密钥已更换"
+    "done": "密钥已更换",
+    "added": "密钥已添加"
   },
   "features": {
     "title": "各项功能用哪个模型",
-    "hint": "做计划和写周记，小而便宜的模型就够了。讲解要读你的课程资料，用更强的模型效果更好。",
+    "hint": "读取课程大纲，小而便宜的模型就够了：它找到的每个日期都会和课程原文核对。",
     "name": {
       "study_plan": "学习计划",
       "weekly_explanation": "每周讲解",
@@ -183,18 +207,24 @@
     },
     "badge": {
       "onDevice": "在这台电脑上",
-      "cloud": "在云端运行",
+      "cloud": "可能在云端运行",
       "noPrice": "无价格",
       "suggested": "推荐"
     },
-    "noPriceNote": "{{product}} 没有 {{model}} 的价格，所以无法对它执行预算。第一次使用它之前会请你确认。",
-    "thinkingNote": "{{model}} 每次回答前都会先思考，费用会更高。",
-    "cloudNote": "{{model}} 在云端运行，而不是在这台电脑上。",
+    "noPriceNote": "{{product}} 没有 {{model}} 的价格，所以无法事先预估它的费用，每月预算也不会拦下它的运行。只有 OpenRouter 会告知实际收费，那部分会计入预算。第一次使用它之前会请你确认。",
+    "thinkingNote": "{{model}} 回答前可能会先思考，费用会更高。",
+    "cloudNote": "{{model}} 可能在云端运行，而不是在这台电脑上。",
     "turnOnFirst": "先在上面启用一个模型，才能在这里选择。",
     "test": "测试",
     "testing": "正在测试…",
     "testOk": "可以使用，{{seconds}} 秒内作答",
     "modelsFailed": "无法从 {{name}} 获取模型列表。",
+    "modelsLoading": "正在加载模型…",
+    "modelsAfterNote": "在上面接受 {{name}} 的说明之后，这里才会列出它的模型。",
+    "testAfterNote": "先在上面阅读并接受 {{name}} 的说明，才能测试这个模型。",
+    "testAfterCloudNote": "先在上面阅读并接受关于 {{name}} 云端模型的说明，才能测试这个模型。",
+    "testAfterOneNote": "先在上面阅读并接受适用于这个模型的说明，才能测试它：{{name}} 有两份说明，一份关于这台电脑上的模型，一份关于它的云端模型。",
+    "testAfterSetup": "先设置好 {{name}}，才能测试这个模型。还缺什么，请看上面。",
     "saved": "已保存"
   },
   "budget": {
@@ -208,15 +238,20 @@
     "usedNoBudget": "本月已用 {{spent}}",
     "progress": "本月预算使用情况",
     "warn": "本月预算已用掉 {{percent}}%。",
-    "invalid": "请输入金额，例如 5 或 2.50。"
+    "over": "已超出本月预算 {{amount}}。凡是要花钱且能预估费用的运行，{{product}} 都会先问你。",
+    "zero": "预算为 {{budget}} 时，凡是要花钱且能预估费用的运行，{{product}} 都会先问你。",
+    "invalid": "请填写金额，不要加千位分隔符，例如 5、2.50 或 1250。"
   },
   "removeAll": {
     "button": "删除所有 AI 数据",
-    "hint": "删除你的密钥、模型选择、使用记录，以及 {{product}} 用 AI 写出的所有内容。",
+    "hint": "删除你的密钥、模型选择、使用记录，以及 {{product}} 的 AI 功能写出的内容（你接受过的课程日历会保留，并带着 AI 标签）。如果有上次更新前的数据备份，也会一并删除。",
     "title": "删除所有 AI 数据？",
-    "body": "这会从钥匙串中删除你的 API 密钥，并删除模型选择、使用记录、AI 设置，以及 {{product}} 写出的所有计划和讲解，还会让 {{product}} 的 Codex 退出 ChatGPT 登录。你的课程、课程规则，以及你对“能否分享资料”的回答都会保留。",
+    "body": "这会从钥匙串中删除你的 API 密钥，并删除模型选择、使用记录、AI 设置，以及 {{product}} 的 AI 功能写出的内容。{{product}} 在上次更新前为你的数据做的备份（如果有）也会删除，因为里面可能有 AI 写出的内容；删除之后，就不能再用它退回更新前的版本。你从课程大纲读出并接受的课程日历会保留，并带着 AI 标签。你的课程、课程规则，以及你对“能否分享资料”的回答都会保留。",
+    "bodyCodex": "这会从钥匙串中删除你的 API 密钥，并删除模型选择、使用记录、AI 设置，以及 {{product}} 的 AI 功能写出的内容，还会让 {{product}} 的 Codex 退出 ChatGPT 登录。{{product}} 在上次更新前为你的数据做的备份（如果有）也会删除，因为里面可能有 AI 写出的内容；删除之后，就不能再用它退回更新前的版本。你从课程大纲读出并接受的课程日历会保留，并带着 AI 标签。你的课程、课程规则，以及你对“能否分享资料”的回答都会保留。",
     "confirm": "全部删除",
-    "done": "已删除所有 AI 数据"
+    "done": "已删除所有 AI 数据",
+    "busy": "运行期间新加入了一个模型服务商，所以它还在；其余数据已删除。请再运行一次，把它也删除。",
+    "busyCodex": "Codex 正在运行，或运行期间新加入了模型服务商：没有全部删除。请等 Codex 停下后再运行一次。"
   },
   "usage": {
     "title": "AI 用量",
@@ -234,6 +269,7 @@
     "tokens": "输入 {{input}}，输出 {{output}}",
     "free": "免费",
     "noPrice": "无价格",
+    "lessThan": "不到 {{amount}}",
     "estimatedNote": "≈ 表示含有估算（例如被取消的运行）。",
     "total": "合计",
     "plan": "ChatGPT 订阅",
@@ -246,31 +282,37 @@
     "lessThan": "≈ 不到 {{amount}}",
     "free": "免费，在这台电脑上运行",
     "noPrice": "这个模型没有价格",
-    "cloudNoPrice": "在云端运行，无法预估费用",
+    "cloudNoPrice": "可能在云端运行，无法预估费用",
     "details": "最多输入 {{input}} 个 token，输出 {{output}} 个",
     "useUnpriced": "仍然使用",
-    "useUnpricedHint": "对这个模型不执行预算，但它的运行仍会按 token 计数。",
-    "overBudget": "这次运行会超出本月预算。",
+    "useUnpricedHint": "它的费用无法事先预估，每月预算也不会拦下它的运行。只有 OpenRouter 会告知实际收费，那部分会计入预算。token 始终会计数。",
+    "overBudget": "这次运行可能会超出本月预算。",
     "overrideBudget": "这次允许超出预算",
-    "generate": "生成"
+    "generate": "生成",
+    "readDisclosure": "现在查看",
+    "checkingWhere": "正在确认这个模型在哪里运行…"
   },
   "blocked": {
     "course_policy_prohibited": "这门课的规则是“禁止使用 AI”，所以 {{product}} 不会发送它的任何内容。",
     "course_ai_turned_off": "这门课的资料已关闭 AI 访问。",
     "course_hidden": "这门课已被隐藏。",
     "no_readable_materials": "这一周没有 {{product}} 能读取的资料。",
-    "material_sharing_not_allowed": "你表示这门课的资料不能分享给 AI 服务，所以没有发送任何内容。",
+    "material_sharing_unanswered": "你还没有回答这门课的资料可不可以分享给 AI 服务，所以 {{product}} 不会发送任何内容。请在这门课的“AI 使用规定”标签页中回答。",
+    "material_sharing_not_sure": "你不确定这门课的资料可不可以分享给 AI 服务，所以 {{product}} 不会发送任何内容。确认之后，请在这门课的“AI 使用规定”标签页中回答。",
+    "material_sharing_not_allowed": "你表示这门课的资料不能分享给 AI 服务，所以 {{product}} 不会把它们发给云端服务。",
+    "source_choices_unreadable": "{{product}} 读不出你排除了这门课的哪些资料，所以不会发送任何内容。",
     "coding_plan_key": "这个密钥属于编程订阅，{{product}} 不能使用。",
     "disclosure_not_acknowledged": "先查看这个服务会收到哪些内容，然后启用它。",
     "no_model_chosen": "请在“设置 → AI 模型”中为这项功能选择模型。",
-    "budget_reached": "这次运行会超出本月预算。",
-    "price_unknown_not_acknowledged": "{{product}} 没有这个模型的价格。确认后可在不执行预算的情况下使用。",
+    "budget_reached": "这次运行可能会超出本月预算。",
+    "price_unknown_not_acknowledged": "{{product}} 没有这个模型的价格，每月预算不会拦下它的运行。只有 OpenRouter 会告知实际收费，那部分会计入预算。确认后才能使用。",
     "weekly_run_cap_reached": "已达到本周的运行次数上限。",
     "backend_disabled_in_this_build": "这个版本的 {{product}} 不提供这个服务。"
   },
   "modelError": {
     "not_signed_in": "你还没有登录这个服务。",
     "auth_rejected": "服务商拒绝了这个密钥。请检查是否完整复制，或者更换密钥。",
+    "key_needs_workspace": "这个 API 密钥对应整个组织。请在 Claude Console 里为单个工作区（workspace）创建密钥，再在这里换用它。",
     "billing_or_quota": "服务商提示你的账户余额不足或已超出配额。",
     "usage_limit": "已达到你订阅的用量上限。",
     "rate_limited": "服务商正在限制请求频率，请稍后再试。",
@@ -281,6 +323,7 @@
     "context_too_long": "内容太多，超出了模型能处理的长度。",
     "refused": "模型拒绝回答。",
     "content_filtered": "服务商的内容过滤拦下了这次回答。",
+    "cut_off": "模型的回答太长，中途被截断了。请重试，或者换一个模型。",
     "network": "连不上服务商。请检查网络连接和地址。",
     "timeout": "模型回答超时。",
     "bad_output": "模型的回答格式不符合要求。",
@@ -289,10 +332,11 @@
     "runtime_outdated": "这个服务所需的程序版本太旧，请更新。",
     "unsupported": "这个模型做不到 {{product}} 需要的事。"
   },
+  "busy": "{{product}} 正在忙别的事，例如安装更新。请等它完成后再试。",
   "sharing": {
     "title": "与 AI 服务分享资料",
     "question": "这门课的资料（课件、笔记）可以分享给 AI 服务吗？",
-    "hint": "请查看课程大纲或询问任课老师。这和“这门课是否允许使用 AI”是两个不同的问题。",
+    "hint": "请查看课程大纲或询问任课老师。这和“这门课是否允许使用 AI”是两个不同的问题。你的回答针对 {{product}} 自己运行的云端模型；你自己的 AI 应用有单独的开关：“允许 AI 应用读取这门课的资料”。",
     "option": {
       "allowed": "可以",
       "not_sure": "不确定",
@@ -300,20 +344,57 @@
     },
     "optionHint": {
       "allowed": "{{product}} 可以把这门课资料中的文字发送给你选择的 AI 服务。",
-      "not_sure": "{{product}} 仍会发送资料文字，每个结果都会注明发给了谁。",
-      "not_allowed": "{{product}} 绝不会把这门课的资料发给云端服务。这台电脑上的模型仍然可以用。"
+      "not_sure": "在你回答“可以”之前，{{product}} 不会把这些文字发给云端服务。这台电脑上的模型仍然可以用。",
+      "not_allowed": "{{product}} 绝不会把这门课资料的正文发给云端服务。这台电脑上的模型仍然可以用。"
     },
-    "unanswered": "尚未回答。{{product}} 第一次把这门课的资料发给 AI 服务时，会提醒你确认。",
+    "optionHintOff": {
+      "not_sure": "在你回答“可以”之前，{{product}} 不会把这些文字发给云端服务。",
+      "not_allowed": "{{product}} 绝不会把这门课资料的正文发给云端服务。"
+    },
+    "off": {
+      "hidden": "这门课已隐藏，所以 AI 现在不会读取它的资料。你重新显示它之后，这里的回答才起作用。",
+      "withheld_by_policy": "你把这门课标记为“禁止使用 AI”，所以 AI 现在不会读取它的资料。你改动这项规定之后，这里的回答才起作用。",
+      "turned_off": "“允许 AI 应用读取这门课的资料”已关闭，所以 AI 现在不会读取它的资料。你重新打开之后，这里的回答才起作用。",
+      "several": "AI 现在不会读取这门课的资料。以下各项都改动之后，这里的回答才起作用：",
+      "reason": {
+        "hidden": "这门课已隐藏。",
+        "withheld_by_policy": "你把这门课标记为“禁止使用 AI”。",
+        "turned_off": "“允许 AI 应用读取这门课的资料”已关闭。"
+      }
+    },
+    "unanswered": "尚未回答。在你回答“可以”之前，{{product}} 不会把这门课资料中的文字发给云端服务。",
     "saved": "回答已保存",
-    "reminder": {
-      "title": "请确认任课老师是否允许把课程资料分享给 AI 服务",
-      "body": "{{product}} 已把 {{course}} 资料中的文字发送给 {{service}}。如果你不确定是否允许，请查看课程大纲或询问任课老师。",
-      "answer": "这门课的资料可以分享吗？",
-      "dismiss": "知道了"
+    "notSaved": "你的回答没有保存，“{{answer}}”仍然有效。",
+    "notSavedUnanswered": "你的回答没有保存，这个问题仍是尚未回答。",
+    "reading": "{{product}} 正在用云端模型读取这门课的资料。改成其他回答，读取就会停止。",
+    "readingStopped": "AI 读取已停止，没有做任何更改。已经发送的内容无法撤回。",
+    "ask": {
+      "first": {
+        "material_sharing_unanswered": "{{product}} 会先问你：这门课的资料可不可以分享给 AI 服务。在你回答“可以”并自己开始读取之前，它不会发送任何内容。",
+        "material_sharing_not_sure": "你回答了“不确定”，所以 {{product}} 不会发送任何内容。请查看课程大纲或询问任课老师，确认后在这里回答。"
+      },
+      "title": "{{course}} 的资料可以分享给 AI 服务吗？",
+      "send": "只有你在这里回答“可以”，并且自己开始之后，{{product}} 才会把下面这些资料中的文字发送给 {{service}}（模型：{{model}}）。",
+      "sendCodex": "只有你在这里回答“可以”，并且自己开始之后，{{product}} 才会通过你的 ChatGPT 订阅，把下面这些资料中的文字发送给 {{service}}（模型：{{model}}）。",
+      "sendUnnamed": "只有你在这里回答“可以”，并且自己开始之后，{{product}} 才会把下面这些资料中的文字发送给你在“设置”中选择的 AI 服务。",
+      "viaLocal": "{{service}} 在这台电脑上运行，但 {{product}} 无法确认这个模型也在这里运行，所以按云端服务处理。",
+      "rules": "哪些资料可以分享，取决于任课老师和学校。{{product}} 不了解这门课的规定，也不提供法律意见。如果你也不清楚，请查看课程大纲或询问任课老师。",
+      "answer": "你的回答",
+      "answerSoFar": "你的回答（目前是“{{answer}}”）",
+      "scope": "只对这门课有效，适用于 {{product}} 自己运行的所有云端模型。你自己的 AI 应用不受影响：它在“AI 使用规定”中有单独的开关，这个回答以后也可以在那里修改。",
+      "hint": {
+        "allowed": "{{product}} 现在还不会发送任何内容。之后由你自己开始。",
+        "not_sure": "{{product}} 不会发送任何内容。确认后可以再回答。",
+        "not_allowed": "{{product}} 不会向云端服务发送任何内容。这台电脑上的模型仍然可以用。"
+      },
+      "savedAllowed": "回答已保存。在你开始之前，{{product}} 不会发送任何内容。",
+      "later": "暂不回答，关闭",
+      "saving": "正在保存你的回答…",
+      "notSaved": "你对 {{course}} 的回答没有保存"
     },
     "notAllowed": {
-      "title": "没有发送给 AI 服务",
-      "body": "你表示 {{course}} 的资料不能分享给 AI 服务，所以 {{product}} 没有发送任何内容。",
+      "title": "{{product}} 不会用云端模型读取这门课的资料",
+      "body": "你表示 {{course}} 的资料不能分享给 AI 服务，所以 {{product}} 不会把其中的文字发给云端服务。",
       "useLocal": "使用这台电脑上的模型",
       "structureOnly": "只根据课程结构生成概览",
       "change": "修改回答"
@@ -351,6 +432,7 @@
       "enterprise": "Enterprise"
     },
     "adminWarning": "这是学校或公司的工作区：它的管理员能看到 PageLamp 通过它发送的内容，包括课程资料中的文字。",
+    "adminUnknown": "如果这是 Edu 或工作区账户，它的管理员可能看得到 PageLamp 通过它发送的内容。",
     "apiKeyWarning": "Codex 目前用 API 密钥登录，运行费用会计入这个密钥，而不是你的 ChatGPT 订阅。要使用订阅，请先退出，再用 ChatGPT 登录。",
     "noExec": "你的 ChatGPT 订阅不允许其他应用运行 Codex。你仍然可以使用 API 密钥、这台电脑上的模型，或者你自己的 AI 应用。",
     "noExecConnect": "连接你的 AI 应用",

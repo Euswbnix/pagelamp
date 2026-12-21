@@ -9,15 +9,16 @@ import type {
   BackendRef,
   BlockReason,
   Course,
+  DisclosureFacts,
   Effort,
-  UsageSummary as GeneratedUsageSummary,
   MaterialSharing,
   ModelErrorKind,
   ModelProviderRecord,
 } from "./generated";
-import type { ModeAUsage } from "./provisional/codex";
 
 export type {
+  // Mode A: the ChatGPT plan through official Codex (M2; design §2.3).
+  AdminVisibility,
   AiBackendStatus,
   AiFeature,
   AiStatus,
@@ -27,6 +28,15 @@ export type {
   BackendState,
   BlockReason,
   BudgetStatus,
+  ChatGptPlanType,
+  CodexLogin,
+  CodexLoginMethod,
+  CodexLoginState,
+  CodexOutdatedAction,
+  CodexRuntime,
+  CodexRuntimeState,
+  CodexSource,
+  CodexStatus,
   CostBasis,
   CostEstimate,
   CostKind,
@@ -38,9 +48,12 @@ export type {
   GenerationMeta,
   GenNoticeCode,
   GenStage,
+  HeldCourse,
   LocalServer,
   LocalServerKind,
+  LoginEvent,
   MaterialSharing,
+  ModeAUsage,
   ModelChoice,
   ModelErrorKind,
   ModelInfo,
@@ -51,21 +64,30 @@ export type {
   Recipient,
   RemoveAiDataReport,
   RetentionFact,
+  RuntimeEvent,
   SentData,
   StructuredOutputTier,
+  SystemCodex,
   TokenUsage,
   TrainingFact,
   UsageRow,
+  UsageSummary,
 } from "./generated";
+
+/**
+ * A model's note where it runs (`modelDisclosure`), and whether its version is acknowledged: the
+ * facade's pair, as it comes.
+ */
+export type ModelDisclosure = [facts: DisclosureFacts, acknowledged: boolean];
 
 // ----- lists in display order (typed against the generated unions) ------------------------------
 
-export const AI_FEATURES: readonly AiFeature[] = [
-  "study_plan",
-  "weekly_explanation",
-  "weekly_note",
-  "course_calendar",
-];
+/**
+ * The features this build runs a model for: the facade's `AI_FEATURES`, which `ai_status` goes by
+ * too. `AiFeature` also has those still to come: one joins both lists with the code that runs it,
+ * and the AI texts then name it (features/ai/aiTexts.test.ts checks all of it).
+ */
+export const AI_FEATURES: readonly AiFeature[] = ["course_calendar"];
 
 export const EFFORTS: readonly Effort[] = ["lowest", "low", "medium", "high"];
 
@@ -82,7 +104,10 @@ const BLOCK_REASON_SET: Record<BlockReason, true> = {
   course_ai_turned_off: true,
   course_hidden: true,
   no_readable_materials: true,
+  material_sharing_unanswered: true,
+  material_sharing_not_sure: true,
   material_sharing_not_allowed: true,
+  source_choices_unreadable: true,
   coding_plan_key: true,
   disclosure_not_acknowledged: true,
   no_model_chosen: true,
@@ -97,6 +122,7 @@ export const BLOCK_REASONS = Object.keys(BLOCK_REASON_SET) as BlockReason[];
 const MODEL_ERROR_SET: Record<ModelErrorKind, true> = {
   not_signed_in: true,
   auth_rejected: true,
+  key_needs_workspace: true,
   billing_or_quota: true,
   usage_limit: true,
   rate_limited: true,
@@ -106,6 +132,7 @@ const MODEL_ERROR_SET: Record<ModelErrorKind, true> = {
   context_too_long: true,
   refused: true,
   content_filtered: true,
+  cut_off: true,
   network: true,
   timeout: true,
   bad_output: true,
@@ -118,14 +145,26 @@ export const MODEL_ERROR_KINDS = Object.keys(MODEL_ERROR_SET) as ModelErrorKind[
 
 // ----- PROVISIONAL gaps ------------------------------------------------------------------------
 
-/** PROVISIONAL (M2): plus mode A's weekly runs, until the backend's M2 types. */
-export type UsageSummary = GeneratedUsageSummary & { mode_a?: ModeAUsage | null };
-
 /** PROVISIONAL: `material_sharing` joins `ai_policy` on the course types with schema v4. */
 export type CourseWithSharing = Course & { material_sharing?: MaterialSharing | null };
 
 export function materialSharing(course: Course): MaterialSharing {
   return (course as CourseWithSharing).material_sharing ?? "unanswered";
+}
+
+/**
+ * The reasons that only wait for question (b) (Rust's `awaits_sharing_answer`): the student can
+ * lift them by answering, so a screen asks instead of refusing.
+ */
+export type AwaitsSharingAnswer = Extract<
+  BlockReason,
+  "material_sharing_unanswered" | "material_sharing_not_sure"
+>;
+
+export function awaitsSharingAnswer(
+  reason: BlockReason | null | undefined,
+): reason is AwaitsSharingAnswer {
+  return reason === "material_sharing_unanswered" || reason === "material_sharing_not_sure";
 }
 
 // ----- helpers ------------------------------------------------------------------------------------
@@ -148,4 +187,27 @@ export function providerOf(
   const ref = backend.backend;
   if (ref.kind !== "provider") return null;
   return status.providers.find((p) => p.provider_id === ref.provider_id) ?? null;
+}
+
+/** The backend's own note is accepted, as it is now. */
+export function ownNoteRead(status: AiBackendStatus): boolean {
+  return status.disclosure_acknowledged === status.disclosure.version;
+}
+
+/** The note about the cloud models of a server here is accepted, as it is now. */
+export function cloudNoteRead(status: AiBackendStatus): boolean {
+  const cloud = status.cloud_disclosure;
+  return !!cloud && status.cloud_disclosure_acknowledged === cloud.version;
+}
+
+/**
+ * Whether the app may ask the backend for its models by itself, which contacts the provider:
+ * only once its note is accepted. A server here has two notes; with one accepted, it may wait
+ * for the other (the one of the model chosen), and another model can be chosen meanwhile.
+ */
+export function mayListModels(status: AiBackendStatus): boolean {
+  return (
+    status.state === "ready" ||
+    (status.state === "needs_disclosure" && (ownNoteRead(status) || cloudNoteRead(status)))
+  );
 }

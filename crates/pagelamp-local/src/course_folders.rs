@@ -9,9 +9,9 @@
 //!   (`same_course`): the course moves to the new name with everything the student set. Any
 //!   other combination is not guessed. (A name that only changes case or its Unicode form is no
 //!   rename at all: the course keeps its identity, see `CourseFolder::key`.)
-//! - Another course is gone: it is deleted only if the student set nothing for it (and no
-//!   closed text would be forgotten with it). Otherwise its row stays, marked as not found,
-//!   without its modules and materials.
+//! - Another course is gone: it is deleted only if the student set nothing for it, no calendar
+//!   proposal of an AI waits (`Store::has_student_settings`) and no closed text would be forgotten
+//!   with it. Otherwise its row stays, marked as not found, without its modules and materials.
 //!
 //! What the AI app may not read is known by its content (`ClosedCourse`), for the course in
 //! which the same files turn up. What those files are is remembered (`REMEMBERED_FILES_KEY`)
@@ -383,6 +383,7 @@ pub(crate) fn settle(
                 course,
                 key: folder.key.clone(),
                 course_id: folder.course_id.clone(),
+                path: folder.path.clone(),
             });
             gone.retain(|other| other.id != course.id);
         }
@@ -572,14 +573,21 @@ struct Rename<'a> {
     course: &'a Course,
     key: String,
     course_id: String,
+    path: PathBuf,
 }
 
 impl Rename<'_> {
     fn write(&self, store: &Store, source_id: &str) -> pagelamp_core::Result<()> {
-        let prefixes = ["file", "module"].map(|kind| {
+        let mut prefixes = Vec::from(["file", "module"].map(|kind| {
             let start = |key: &str| format!("{source_id}/{kind}/{key}/");
             (start(&self.course.external_id), start(&self.key))
-        });
+        }));
+        // What a calendar proposal quotes names its file by address too: with the old one the next
+        // scan would take the same words for new ones.
+        let now = url::Url::from_directory_path(&self.path).ok();
+        if let (Some(before), Some(now)) = (&self.course.url, now) {
+            prefixes.push((before.clone(), now.into()));
+        }
         store.change_course_id(&self.course.id, &self.course_id, &self.key, &prefixes)
     }
 }

@@ -321,6 +321,71 @@ fn the_week_of_a_missing_course_says_that_its_folder_is_missing() {
     }
 }
 
+/// The student paid for what an AI read, and it can't be made again for nothing: a proposal of
+/// one that waits keeps the course, through the folder's return until the student decides. What
+/// the scan proposes is found again, and one that was settled asks nothing any more.
+#[test]
+fn a_waiting_proposal_of_an_ai_keeps_a_course_whose_folder_is_gone() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path().join("Courses"), store());
+    let kept = ["DEMO101 By a model", "DEMO102 By the AI app"];
+    let pruned = ["DEMO103 By the scan", "DEMO104 Settled"];
+    for dir in kept.into_iter().chain(pruned).chain(["DEM212 Methods"]) {
+        write(&root, &format!("{dir}/notes.txt"), dir);
+    }
+    sync(&store, &root);
+    add_calendar(&store, &id(kept[0]), "ai", "proposed");
+    add_calendar(&store, &id(kept[1]), "ai_app", "proposed");
+    add_calendar(&store, &id(pruned[0]), "scan", "proposed");
+    add_calendar(&store, &id(pruned[1]), "ai", "superseded");
+    let waiting = |dir: &str| {
+        let proposals = store.calendar_proposals(&id(dir)).unwrap();
+        proposals.iter().map(|row| row.id).collect::<Vec<_>>()
+    };
+    let before = kept.map(waiting);
+    assert!(before.iter().all(|ids| ids.len() == 1));
+    let moves = |from: &str, to: &str, dirs: &[&str]| {
+        for dir in dirs {
+            move_dir(
+                temp.path(),
+                &format!("{from}/{dir}"),
+                &format!("{to}/{dir}"),
+            );
+        }
+    };
+
+    moves("Courses", "away", &[kept, pruned].concat());
+    for _ in 0..2 {
+        sync(&store, &root);
+        for dir in kept {
+            assert!(course(&store, dir).folder_not_found(), "{dir}");
+        }
+        assert_eq!(kept.map(waiting), before);
+    }
+    for dir in pruned {
+        assert!(!exists(&store, dir), "{dir}");
+    }
+
+    moves("away", "Courses", &kept);
+    sync(&store, &root);
+    for dir in kept {
+        assert!(course(&store, dir).enrollment_active, "{dir}");
+        assert_eq!(store.list_materials(&id(dir)).unwrap().len(), 1, "{dir}");
+    }
+    assert_eq!(kept.map(waiting), before);
+
+    // Either answer is the student's, which keeps the course as it always did.
+    let now = Utc::now();
+    store
+        .accept_calendar_proposal(before[0][0], None, now)
+        .unwrap();
+    store.dismiss_calendar_proposal(before[1][0], now).unwrap();
+    moves("Courses", "away", &kept);
+    sync(&store, &root);
+    assert_eq!(calendar_states(&store, &id(kept[0])), ["accepted"]);
+    assert_eq!(calendar_states(&store, &id(kept[1])), ["dismissed"]);
+}
+
 /// A kept course isn't a dead end: with its settings back at their defaults the next sync
 /// deletes it.
 #[test]
@@ -505,11 +570,17 @@ fn fill_course(store: &Store, dir: &str, other: &str) {
     add_calendar(store, &course_id, "user", "accepted");
     let conn = store.conn();
     conn.execute(
-        "UPDATE course_calendars SET evidence_json = ?2, manifest_json = ?3 WHERE course_id = ?1",
+        "UPDATE course_calendars SET evidence_json = ?2, manifest_json = ?3, checks_json = ?4
+         WHERE course_id = ?1",
         [
             &course_id,
             &json!([{ "material_id": file, "quote": "classes start" }]).to_string(),
             &json!([{ "material_id": file, "content_hash": "h", "chunk_ords": [0] }]).to_string(),
+            &json!({
+                "conflicts": [{ "options": [{ "evidence": [{ "material_id": file }] }] }],
+                "not_shown": [{ "evidence": [{ "material_id": file, "quote": "Week 8" }] }],
+            })
+            .to_string(),
         ],
     )
     .unwrap();
@@ -638,6 +709,7 @@ fn a_renamed_folder_keeps_everything_set_for_the_course() {
         "courses.id",
         "courses.calendar_sources",
         "course_calendars.course_id",
+        "course_calendars.checks_json",
         "course_calendars.evidence_json",
         "course_calendars.manifest_json",
         "generations.course_id",
@@ -2313,4 +2385,159 @@ fn a_restored_course_with_closed_text_stays_closed() {
     store.apply_restored_settings(&removed, Utc::now()).unwrap();
     assert!(!readable(&store, "DEM212 Methods"));
     assert!(!ai_finds(&store, "gammaword"));
+}
+
+/// Undoing a removal leaves a course as it was, also one whose AI access a sync turned off: for
+/// which course it did stays known.
+#[test]
+fn an_undone_removal_keeps_why_a_sync_turned_ai_access_off() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/notes.txt", "one");
+    write(root, "Labs/sheet.txt", "two");
+    sync(&store, root);
+    let (closer, closed) = (id("DEMO101 Intro"), id("Labs"));
+    let closers = BTreeMap::from([(closer.as_str(), "DEMO101 Intro")]);
+    store.close_for_text_of(&closed, &closers).unwrap();
+    let before = store.closed_text(&closed).unwrap();
+    assert!(before.closed_by_sync());
+
+    store
+        .remove_course(&closed, RemovalReason::Other, false, false, Utc::now())
+        .unwrap();
+    store.undo_removal(&closed).unwrap();
+    assert_eq!(store.closed_text(&closed).unwrap(), before);
+    assert!(!course(&store, "Labs").ai_access);
+
+    // Turned on again by the student, it stays on for more files of that course.
+    store.set_course_ai_access(&closed, true).unwrap();
+    assert!(
+        store
+            .closed_text(&closed)
+            .unwrap()
+            .allowed
+            .contains(&closer)
+    );
+}
+
+/// A material the student took out of the syllabus readings stays out when its course folder gets
+/// a new name and the file moves inside it before the next sync.
+#[test]
+fn a_removed_source_stays_out_when_its_folder_is_renamed_and_the_file_moves() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO120 Cells/old outline.txt", "Classes begin soon.");
+    write(root, "DEMO120 Cells/notes.txt", "cells");
+    sync(&store, root);
+    let removed = format!("{SOURCE}/file/DEMO120 Cells/old outline.txt");
+    store
+        .set_calendar_sources(&id("DEMO120 Cells"), &BTreeMap::from([(removed, false)]))
+        .unwrap();
+
+    move_dir(root, "DEMO120 Cells", "DEMO120 Fall");
+    fs::create_dir(root.join("DEMO120 Fall/archive")).unwrap();
+    fs::rename(
+        root.join("DEMO120 Fall/old outline.txt"),
+        root.join("DEMO120 Fall/archive/old outline.txt"),
+    )
+    .unwrap();
+    sync(&store, root);
+
+    let signals = store.calendar_signals(&id("DEMO120 Fall")).unwrap();
+    let choices: Vec<_> = store
+        .list_materials(&id("DEMO120 Fall"))
+        .unwrap()
+        .iter()
+        .map(|m| (m.title.clone(), signals.choice_of(m)))
+        .collect();
+    assert_eq!(choices.len(), 2, "{choices:?}");
+    for (title, choice) in choices {
+        let expected = title.contains("outline").then_some(false);
+        assert_eq!(choice, expected, "{title}");
+    }
+}
+
+/// Of two files with the same content the student took out one. The other one keeps its tick when
+/// the folder gets a new name, or is missing for a sync and comes back.
+#[test]
+fn an_identical_copy_keeps_its_tick_when_its_folder_is_renamed_or_comes_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO120/outline.txt", "Classes begin soon.");
+    write(root, "DEMO120/Week 1/outline.txt", "Classes begin soon.");
+    write(root, "DEMO101 Intro/notes.txt", "cells");
+    sync(&store, root);
+    let removed = format!("{SOURCE}/file/DEMO120/Week 1/outline.txt");
+    store
+        .set_calendar_sources(&id("DEMO120"), &BTreeMap::from([(removed, false)]))
+        .unwrap();
+    let choices = |dir: &str| {
+        let signals = store.calendar_signals(&id(dir)).unwrap();
+        let materials = store.list_materials(&id(dir)).unwrap();
+        let choices = materials
+            .iter()
+            .map(|m| (m.id.contains("/Week 1/"), signals.choice_of(m)));
+        choices.collect::<BTreeMap<_, _>>()
+    };
+    let expected = BTreeMap::from([(false, None), (true, Some(false))]);
+    assert_eq!(choices("DEMO120"), expected);
+
+    move_dir(root, "DEMO120", "DEMO120 Fall");
+    sync(&store, root);
+    assert_eq!(choices("DEMO120 Fall"), expected, "renamed");
+
+    let away = tempfile::tempdir().unwrap();
+    let kept = away.path().join("kept");
+    fs::rename(root.join("DEMO120 Fall"), &kept).unwrap();
+    sync(&store, root);
+    assert!(course(&store, "DEMO120 Fall").folder_not_found());
+    fs::rename(&kept, root.join("DEMO120 Fall")).unwrap();
+    sync(&store, root);
+    assert!(!course(&store, "DEMO120 Fall").folder_not_found());
+    assert_eq!(choices("DEMO120 Fall"), expected, "back again");
+
+    // Nor does it lose it when the one taken out gets other words.
+    write(root, "DEMO120 Fall/Week 1/outline.txt", "Another outline.");
+    sync(&store, root);
+    assert_eq!(choices("DEMO120 Fall"), expected, "edited");
+}
+
+/// Of two files with the same content the student took out both. The one that moves stays out,
+/// though the other one is still there, also when the course folder is renamed as well.
+#[test]
+fn a_removed_copy_that_moves_stays_out_though_another_one_is_there() {
+    for renamed in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path(), store());
+        write(root, "DEMO120/outline.txt", "Classes begin soon.");
+        write(root, "DEMO120/Week 1/outline.txt", "Classes begin soon.");
+        write(root, "DEMO120/notes.txt", "cells");
+        sync(&store, root);
+        let removed = ["outline.txt", "Week 1/outline.txt"]
+            .map(|file| (format!("{SOURCE}/file/DEMO120/{file}"), false));
+        store
+            .set_calendar_sources(&id("DEMO120"), &BTreeMap::from(removed))
+            .unwrap();
+
+        let dir = if renamed { "DEMO120 Fall" } else { "DEMO120" };
+        if renamed {
+            move_dir(root, "DEMO120", dir);
+        }
+        fs::rename(
+            root.join(dir).join("Week 1"),
+            root.join(dir).join("Archive"),
+        )
+        .unwrap();
+        // (Twice: what the first sync stored holds at the next one.)
+        for _ in 0..2 {
+            sync(&store, root);
+            let signals = store.calendar_signals(&id(dir)).unwrap();
+            let materials = store.list_materials(&id(dir)).unwrap();
+            assert_eq!(materials.len(), 3);
+            for m in materials {
+                let expected = m.title.contains("outline").then_some(false);
+                assert_eq!(signals.choice_of(&m), expected, "{}", m.id);
+            }
+        }
+    }
 }

@@ -1,18 +1,19 @@
 import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type BackendRef, backendKey, providerOf } from "@/api/ai";
+import { type BackendRef, backendKey, providerOf, sameBackend } from "@/api/ai";
 import { useAiStatus } from "@/api/ai-queries";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SettingsSection } from "@/features/settings/SettingsSection";
 import { ApiKeyDialog, type ApiKeyDialogMode } from "./ApiKeyDialog";
-import { BackendRow } from "./BackendRow";
+import { type BackendNote, BackendRow, hasOwnNote } from "./BackendRow";
 import { BudgetField } from "./BudgetField";
 import { ChatGptCard } from "./codex/ChatGptCard";
-import { DisclosureDialog } from "./DisclosureDialog";
+import { DisclosureDialog, ModelDisclosureDialog, noteChanged } from "./DisclosureDialog";
 import { FeatureModels } from "./FeatureModels";
 import { LocalServers } from "./LocalServers";
+import { hasApiKey } from "./lib/backend";
 import { RemoveAllAiData } from "./RemoveAllAiData";
 import { useAiErrorText } from "./useAiErrorText";
 
@@ -31,18 +32,21 @@ export function AiModelsSection() {
   const [disclosureFor, setDisclosureFor] = useState<{
     backend: BackendRef;
     added: boolean;
+    /** null: the note that applies (its cloud models' for a custom server here). */
+    note: BackendNote | null;
   } | null>(null);
   const container = useRef<HTMLDivElement>(null);
 
   const backends = status.data?.backends ?? [];
+  const offered = status.data?.chatgpt_plan_offered ?? false;
   // The ChatGPT plan has its own card; API keys and local models are listed below it.
   const codex = backends.find((b) => b.backend.kind === "codex") ?? null;
   const providerBackends = backends.filter((b) => b.backend.kind === "provider");
   const disclosed = disclosureFor
     ? backends.find((b) => backendKey(b.backend) === backendKey(disclosureFor.backend))
     : undefined;
-  const showDisclosure = (backend: BackendRef, added = false) =>
-    setDisclosureFor({ backend, added });
+  const showDisclosure = (backend: BackendRef, added = false, note: BackendNote | null = null) =>
+    setDisclosureFor({ backend, added, note });
   const showAdded = (providerId: string) =>
     showDisclosure({ kind: "provider", provider_id: providerId }, true);
   /** The row (or card) of a backend, e.g. to put focus on one just added. */
@@ -55,26 +59,44 @@ export function AiModelsSection() {
     <SettingsSection title={t("settings.title")} description={t("settings.description")}>
       {status.isPending ? (
         <Skeleton className="h-24 w-full" />
-      ) : status.isError ? (
+      ) : status.data === undefined ? (
         <p role="alert" className="text-sm text-destructive">
           {t("settings.loadFailed")} {errorText(status.error)}
         </p>
       ) : (
+        // Read before: what was read stays (and an open dialog with it, e.g. Remove all's
+        // error), and a failed reading again is said above it.
         <div ref={container} className="space-y-5">
-          <ChatGptCard
-            backend={codex}
-            onShowDisclosure={(signedIn) => showDisclosure({ kind: "codex" }, signedIn)}
-          />
+          {status.isError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {t("settings.loadFailed")} {errorText(status.error)}
+            </p>
+          ) : null}
+          {/* Only where this build offers the ChatGPT plan (OpenAI's written confirmation). */}
+          {offered ? (
+            <ChatGptCard
+              backend={codex}
+              onShowDisclosure={(signedIn) => showDisclosure({ kind: "codex" }, signedIn)}
+            />
+          ) : null}
           {providerBackends.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("settings.empty")}</p>
           ) : (
-            <ul aria-label={t("settings.backendsLabel")} className="space-y-3">
+            // The ChatGPT card's closing hairline is this list's top rule; without the card, the
+            // list has its own.
+            <ul
+              aria-label={t("settings.backendsLabel")}
+              className={offered ? "divide-y border-b" : "divide-y border-y"}
+            >
               {providerBackends.map((backend) => (
                 <BackendRow
                   key={backendKey(backend.backend)}
                   status={backend}
                   provider={providerOf(status.data, backend)}
-                  onShowDisclosure={() => showDisclosure(backend.backend)}
+                  chosen={status.data.features.some(
+                    ({ choice }) => !!choice && sameBackend(choice.backend, backend.backend),
+                  )}
+                  onShowDisclosure={(note) => showDisclosure(backend.backend, false, note)}
                   onReplaceKey={(provider) => setKeyDialog({ kind: "replace", provider })}
                 />
               ))}
@@ -91,11 +113,13 @@ export function AiModelsSection() {
           />
 
           {backends.length > 0 ? (
-            <FeatureModels backends={backends} features={status.data.features} />
+            <FeatureModels
+              backends={backends}
+              providers={status.data.providers}
+              features={status.data.features}
+            />
           ) : null}
-          {backends.some((b) => b.kind === "api_key") ? (
-            <BudgetField budget={status.data.budget} />
-          ) : null}
+          {hasApiKey(backends) ? <BudgetField budget={status.data.budget} /> : null}
           <RemoveAllAiData />
         </div>
       )}
@@ -106,14 +130,36 @@ export function AiModelsSection() {
         onAdded={(record) => showAdded(record.provider_id)}
       />
       {disclosed ? (
-        <DisclosureDialog
-          status={disclosed}
-          open
-          onOpenChange={(open) => {
-            if (!open) setDisclosureFor(null);
-          }}
-          returnFocus={disclosureFor?.added ? () => rowOf(disclosed.backend) : undefined}
-        />
+        (disclosureFor?.note ??
+          (hasOwnNote(status.data ? providerOf(status.data, disclosed) : null)
+            ? "own"
+            : "cloud")) === "cloud" && disclosed.cloud_disclosure ? (
+          <ModelDisclosureDialog
+            backend={disclosed.backend}
+            runsHere={false}
+            disclosure={[
+              disclosed.cloud_disclosure,
+              disclosed.cloud_disclosure_acknowledged === disclosed.cloud_disclosure.version,
+            ]}
+            name={disclosed.label}
+            kind={disclosed.kind}
+            changed={noteChanged(disclosed, disclosed.cloud_disclosure)}
+            open
+            onOpenChange={(open) => {
+              if (!open) setDisclosureFor(null);
+            }}
+            returnFocus={disclosureFor?.added ? () => rowOf(disclosed.backend) : undefined}
+          />
+        ) : (
+          <DisclosureDialog
+            status={disclosed}
+            open
+            onOpenChange={(open) => {
+              if (!open) setDisclosureFor(null);
+            }}
+            returnFocus={disclosureFor?.added ? () => rowOf(disclosed.backend) : undefined}
+          />
+        )
       ) : null}
     </SettingsSection>
   );

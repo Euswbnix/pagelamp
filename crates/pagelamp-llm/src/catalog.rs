@@ -1,6 +1,11 @@
 //! The vendored price and capability snapshot (`data/prices.json`, from models.dev, MIT; see
 //! `data/models-dev.LICENSE`). Refreshed per release by `scripts/refresh-prices.mjs`; never
 //! fetched at runtime (owner decision D20). Money is integer micro-USD throughout.
+//!
+//! The price of a provider PageLamp calls directly is never too low: `data/price-overlay.json`
+//! (reviewed by hand) has the higher ones the catalog doesn't know, announced for later or asked
+//! at the busiest hours, and the refresh raises the snapshot to them. A price of OpenRouter's is
+//! one host's: several can serve a model, so what OpenRouter bills can differ, also upwards.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -63,9 +68,10 @@ impl CatalogModel {
         Prices {
             input,
             output,
-            // Unlisted cache prices: charged like input (an upper bound for reads).
+            // Unlisted cache prices: charged like input (an upper bound for reads). A write below
+            // the input price is what the storage adds (OpenRouter lists Gemini's so).
             cache_read: cache_read.unwrap_or(input),
-            cache_write: cache_write.unwrap_or(input),
+            cache_write: cache_write.unwrap_or(input).max(input),
         }
     }
 }
@@ -93,6 +99,11 @@ pub fn lookup(preset: &str, model: &str) -> Option<&'static CatalogModel> {
     models
         .get(model)
         .or_else(|| models.get(without_date(model)?))
+}
+
+/// Whether the id a provider lists is `model`, with or without a trailing date.
+pub(crate) fn same_model(listed: &str, model: &str) -> bool {
+    listed == model || without_date(listed) == Some(model)
 }
 
 fn without_date(model: &str) -> Option<&str> {
@@ -136,6 +147,60 @@ mod tests {
         }
     }
 
+    /// The snapshot has no price below the reviewed ones, for any prompt size, and no line there
+    /// is of a model the snapshot lost. (A refresh does both: `scripts/refresh-prices.mjs`.)
+    #[test]
+    fn no_price_is_below_the_reviewed_overlay() {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Line {
+            preset: String,
+            model: String,
+            input: u64,
+            output: u64,
+            cache_read: u64,
+            reason: String,
+            source: String,
+            /// `YYYY-MM-DD` in UTC, as `fetched()`.
+            checked: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Overlay {
+            #[serde(rename = "about")]
+            _about: Vec<String>,
+            models: Vec<Line>,
+        }
+        let overlay: Overlay =
+            serde_json::from_str(include_str!("../data/price-overlay.json")).unwrap();
+        assert!(!overlay.models.is_empty());
+        for line in &overlay.models {
+            let name = format!("{} {}", line.preset, line.model);
+            let model = SNAPSHOT
+                .providers
+                .get(&line.preset)
+                .and_then(|models| models.get(&line.model))
+                .unwrap_or_else(|| panic!("{name}: not in the snapshot, remove the line"));
+            let sizes = std::iter::once(0).chain(model.tiers.iter().map(|tier| tier.above + 1));
+            for prices in sizes.map(|tokens| model.prices(tokens)) {
+                assert!(prices.input >= line.input, "{name}: input");
+                assert!(prices.output >= line.output, "{name}: output");
+                assert!(prices.cache_read >= line.cache_read, "{name}: cache_read");
+            }
+            assert!(!line.reason.is_empty(), "{name}: why");
+            assert!(line.source.starts_with("https://"), "{name}: from where");
+            // Looked at again with every refresh, also when its price stays.
+            assert_eq!(line.checked.len(), fetched().len(), "{name}");
+            assert!(
+                line.checked.as_str() >= fetched(),
+                "{name}: check it again, then set `checked` to the UTC date (`date -u +%F`): \
+                 {} is before {}, the snapshot's",
+                line.checked,
+                fetched()
+            );
+        }
+    }
+
     #[test]
     fn dated_ids_find_their_model() {
         let base = lookup("anthropic", "claude-sonnet-5").unwrap();
@@ -144,6 +209,18 @@ mod tests {
         assert_eq!(without_date("gpt-5.4-nano"), None);
         assert_eq!(lookup("anthropic", "claude-unknown-9"), None);
         assert_eq!(lookup("ollama", "qwen3.5:9b"), None);
+    }
+
+    /// What is written to a cache was read as input too. (Some models' listed write price is the
+    /// storage alone, which comes on top.)
+    #[test]
+    fn writing_to_a_cache_never_costs_less_than_the_input() {
+        let gemini = lookup("openrouter", "google/gemini-4-hydrogen").unwrap();
+        assert!(gemini.cache_write.unwrap() < gemini.input);
+        let prices = gemini.prices(1_000);
+        assert_eq!(prices.cache_write, prices.input);
+        let openai = lookup("openai", "gpt-5.6-luna").unwrap().prices(1_000);
+        assert_eq!(openai.cache_write, openai.input * 5 / 4);
     }
 
     #[test]

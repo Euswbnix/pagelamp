@@ -44,6 +44,18 @@ describe("This week tab", () => {
     expect(within(list).queryByText(/Week 3 slides/)).not.toBeInTheDocument();
   });
 
+  it("calls no material of a hidden course readable by the AI app", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
+    await api.setCourseHidden(DEMO101, true);
+    await openCourse(DEMO101, { api });
+    await screen.findByRole("heading", { level: 2, name: "Week 4 (this week)" });
+    const list = materialsList();
+    expect(within(list).getByText("Hidden from your AI app")).toBeInTheDocument();
+    expect(within(list).getByText("32 sections")).toBeInTheDocument();
+    // Neither the line nor what a screen reader hears of a row.
+    expect(within(list).queryByText(/readable by your AI app/i)).toBeNull();
+  });
+
   it("says why a material has no text in the UI's language, never the facade's English", async () => {
     useUiStore.setState({ locale: "zh-CN" });
     await i18n.changeLanguage("zh-CN");

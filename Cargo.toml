@@ -11,10 +11,12 @@ members = [
     "crates/pagelamp-ffi",
     "apps/pagelamp-cli",
     "apps/desktop/src-tauri",
+    # Development only: no release job builds it and nothing that ships depends on it.
+    "tools/eval",
 ]
 
 [workspace.package]
-version = "0.3.0-alpha.2"
+version = "0.3.0-alpha.2.1"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"

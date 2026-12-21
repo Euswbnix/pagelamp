@@ -68,17 +68,21 @@ export type MockScenario =
   | "worker-blocked"
   // AI setup (M1): an API key at 40% of the budget / Ollama on this computer / a model with no
   // price / 99% of the budget / a disclosure that changed since it was acknowledged / a custom
-  // endpoint whose model list and test fail. The demo has no model set up.
+  // endpoint whose model list and test fail / an API key the keychain won't let PageLamp delete
+  // (with a second key it does). The demo has no model set up.
   | "ai-key"
   | "ai-local"
   | "ai-unpriced"
   | "ai-budget"
   | "ai-disclosure-changed"
   | "ai-errors"
-  // The ChatGPT plan through Codex (M2): installed and signed out / Plus (12 of 40 runs this week)
-  // / an Edu workspace / signed in with an API key / an installed Codex older than the pin /
-  // RuntimeOutdated at the pin (update PageLamp) / Free without `codex exec` / the weekly cap
-  // reached. The demo has no Codex installed.
+  | "ai-keychain-locked"
+  // The ChatGPT plan through Codex (M2), offered only in these scenarios (every build leaves it
+  // off until OpenAI confirms in writing): not installed yet / installed and signed out / Plus (12
+  // of 40 runs this week) / an Edu workspace / signed in with an API key / an installed Codex
+  // older than the pin / RuntimeOutdated at the pin (update PageLamp) / Free without
+  // `codex exec` / the weekly cap reached. Elsewhere there is no ChatGPT card.
+  | "codex-not-installed"
   | "codex-signed-out"
   | "codex-plus"
   | "codex-edu"
@@ -94,8 +98,28 @@ export type MockScenario =
   | "all-past"
   // Removal (F2): some courses already removed, one waiting to be purged.
   | "removed"
-  // Calendar proposals (F3): an AI proposal with a conflict, a scan proposal, a stale calendar.
-  | "proposals";
+  // Calendar proposals (F3): an AI proposal with a conflict, a scan proposal, a stale calendar,
+  // an AI proposal whose words are gone from the outline.
+  | "proposals"
+  // The sharing question before a cloud reading (D37).
+  | SharingScenario;
+
+/**
+ * Question (b) with a cloud model chosen and no dates read yet: every course with the same answer
+ * / five courses to read, two "allowed", one not answered, one "not sure", one "not allowed".
+ */
+export const SHARING_SCENARIOS = [
+  "sharing-unanswered",
+  "sharing-not-sure",
+  "sharing-not-allowed",
+  "sharing-allowed",
+  "sharing-batch",
+] as const;
+export type SharingScenario = (typeof SHARING_SCENARIOS)[number];
+
+export function isSharingScenario(scenario: MockScenario): scenario is SharingScenario {
+  return (SHARING_SCENARIOS as readonly string[]).includes(scenario);
+}
 
 export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "demo",
@@ -120,6 +144,8 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "ai-budget",
   "ai-disclosure-changed",
   "ai-errors",
+  "ai-keychain-locked",
+  "codex-not-installed",
   "codex-signed-out",
   "codex-plus",
   "codex-edu",
@@ -133,6 +159,7 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "all-past",
   "removed",
   "proposals",
+  ...SHARING_SCENARIOS,
 ];
 
 /** The version mock mode reports (a pre-release, so its default update channel is beta). */
@@ -476,6 +503,8 @@ function demo101(now: Date): MockCourse {
     policyNote:
       "Syllabus §5: AI tools may be used to review and understand material, not to write graded work.",
     hidden: false,
+    // So that the "ai-*" scenarios show a model's own states, not question (b) before them.
+    materialSharing: "allowed",
     termStartDays: -23,
     week: 4,
     confidence: "high",

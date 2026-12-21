@@ -45,6 +45,7 @@ it("sends the commands and arguments the Rust side expects", async () => {
   const onEvent = () => {};
 
   await api.status();
+  await api.activity();
   await api.listSources();
   await api.addCanvasSource(OFFLINE_CANVAS_URL, "contract-test-token");
   await api.addFolderSource("/tmp/contract-test-courses", "2026-09-08", "Courses");
@@ -81,6 +82,19 @@ it("sends the commands and arguments the Rust side expects", async () => {
     breaks: [],
     second_segment: null,
   });
+  await api.setCourseDates(COURSE, {
+    first_class: "2026-09-08",
+    first_week_number: 0,
+    last_class: "2026-12-04",
+    exams_end: "2027-04-23",
+    breaks: [],
+    second_segment: {
+      first_class: "2027-01-11",
+      last_class: "2027-04-09",
+      restart_numbering: false,
+      first_week_number: 12,
+    },
+  });
   await api.setCourseDates(COURSE, null);
   await api.sessionCourses(COURSE);
   await api.applyCourseDatesTo(COURSE, ["folder:contract-test/course/DEMO102"]);
@@ -90,6 +104,15 @@ it("sends the commands and arguments the Rust side expects", async () => {
       start: "2026-09-08",
       end: null,
       legacy: false,
+    },
+    {
+      course_id: "folder:contract-test/course/DEMO103",
+      start: null,
+      end: null,
+      legacy: false,
+      copied_from: COURSE,
+      calendar_id: 4,
+      given: { from: COURSE, start: "2026-09-08", end: "2026-12-04", calendar_id: 5 },
     },
   ]);
   await api.lifecycleSummary();
@@ -116,6 +139,14 @@ it("sends the commands and arguments the Rust side expects", async () => {
   await api.downloadMaterialFiles(COURSE, ["contract-test-material"], onEvent);
   await api.scanCourseCalendar(COURSE);
   await api.acceptCalendarProposal(1, null);
+  await api.saveProposalDates(1, {
+    first_class: "2026-09-08",
+    last_class: "2026-12-08",
+    exams_end: null,
+    breaks: [],
+    second_segment: null,
+  });
+  await api.previewCalendarProposal(1, null);
   await api.acceptPassingProposals([1]);
   await api.dismissCalendarProposal(1);
   await api.syllabusReadingOffers();
@@ -132,6 +163,8 @@ it("sends the commands and arguments the Rust side expects", async () => {
     () => {},
   );
   await api.cancelGeneration("contract-test-generation");
+  await api.openMaterial("contract-test-material");
+  await api.revealMaterial("contract-test-material");
   await api.clearKeepCourseCurrent(COURSE);
   await api.confirmCourseDates(COURSE);
   await api.mcpClientConfigs();
@@ -169,6 +202,12 @@ it("sends the commands and arguments the Rust side expects", async () => {
   await api.setFeatureModel("weekly_note", { backend: PROVIDER, model: "m", effort: "lowest" });
   await api.setFeatureModel("weekly_note", null);
   await api.acknowledgeAiDisclosure({ kind: "codex" }, 1);
+  await api.modelRunsHere(
+    { backend: PROVIDER, model: "contract-test-model", effort: "lowest" },
+    true,
+  );
+  await api.modelDisclosure(PROVIDER, false);
+  await api.acknowledgeModelDisclosure(PROVIDER, false, 1);
   await api.acknowledgeUnpricedModel(PROVIDER, "contract-test-model");
   await api.setMonthlyBudget(5_000_000);
   await api.setMonthlyBudget(null);
@@ -177,6 +216,16 @@ it("sends the commands and arguments the Rust side expects", async () => {
   await api.usageSummary("2026-09-01");
   await api.usageSummary(null);
   await api.removeAllAiData();
+  await api.codexStatus();
+  await api.installCodex("contract-test-install", () => {});
+  await api.cancelCodexInstall("contract-test-install");
+  await api.removeCodex();
+  await api.codexLogin("device_code", () => {});
+  await api.cancelCodexLogin();
+  await api.codexLogout();
+  await api.setModeAWeeklyCap(40);
+  await api.setModeAWeeklyCap(null);
+  await api.setCodexSource("managed");
   await api.updaterStatus();
   await api.checkForUpdate();
   await api.installUpdate(() => {});

@@ -91,6 +91,7 @@ const WHATS_NEW: &[(WhatsNewTopic, &str)] = &[
     (WhatsNewTopic::CanvasCoverage, "0.3.0-alpha.1"),
     (WhatsNewTopic::CourseRemoval, "0.3.0-alpha.2"),
     (WhatsNewTopic::TermDates, "0.3.0-alpha.2"),
+    (WhatsNewTopic::SyllabusReading, "0.3.0-alpha.3"),
 ];
 
 /// Where updates come from.
@@ -139,6 +140,9 @@ pub enum WhatsNewTopic {
     /// weeks can change; one course's dates can be used for others of its term. The row opens
     /// the Courses page.
     TermDates,
+    /// AI reads a syllabus into cited date proposals; setting up a model (including the
+    /// ChatGPT plan) comes with it.
+    SyllabusReading,
 }
 
 /// What's new since `since` (`None`: an update from 0.1, which didn't record its version).
@@ -398,9 +402,9 @@ fn topics_since(since: Option<&str>) -> Vec<WhatsNewTopic> {
 /// `topics_since` as `shell` shows them. A row shows only in a shell that does the thing and
 /// has the row: the Mac app never gets the update-check topic (Sparkle updates it), nor the
 /// automatic sync one for as long as it doesn't run the timer, nor the Canvas coverage, course
-/// removal and term dates ones while it has no entry for them (it isn't part of the releases
-/// that introduce them, and doesn't show what a sync didn't read, remove courses, or copy dates
-/// to other courses, yet).
+/// removal, term dates and syllabus reading ones while it has no entry for them (it isn't part
+/// of the releases that introduce them, and doesn't show what a sync didn't read, remove
+/// courses, copy dates to other courses, or read a syllabus, yet).
 fn topics_for(shell: Shell, since: Option<&str>) -> Vec<WhatsNewTopic> {
     let mut topics = topics_since(since);
     if shell != Shell::Desktop {
@@ -412,6 +416,7 @@ fn topics_for(shell: Shell, since: Option<&str>) -> Vec<WhatsNewTopic> {
                     | WhatsNewTopic::CanvasCoverage
                     | WhatsNewTopic::CourseRemoval
                     | WhatsNewTopic::TermDates
+                    | WhatsNewTopic::SyllabusReading
             )
         });
     }
@@ -467,14 +472,16 @@ mod tests {
             CanvasCoverage,
             CourseRemoval,
             TermDates,
+            SyllabusReading,
         ];
         assert_eq!(topics_since(None), all);
         assert_eq!(topics_since(Some("0.1.0")), all);
         assert_eq!(
             topics_since(Some("0.3.0-alpha.1")),
-            [CourseRemoval, TermDates]
+            [CourseRemoval, TermDates, SyllabusReading]
         );
-        assert!(topics_since(Some("0.3.0-alpha.2")).is_empty());
+        assert_eq!(topics_since(Some("0.3.0-alpha.2")), [SyllabusReading]);
+        assert!(topics_since(Some("0.3.0-alpha.3")).is_empty());
         assert!(topics_since(Some("0.3.0")).is_empty());
         // A test build before alpha.1 (0.3.0-alpha.0.x) sorts before it: its students see
         // the rows too.

@@ -18,8 +18,14 @@
 //! Parts keep their locator, so a found quote can cite "p. 2".
 //!
 //! Matching form (V3): NFKC, lowercase, every run of whitespace one space, all dashes '-' and
-//! all quotation marks straight quotes.
+//! all quotation marks straight quotes. A hyphen at the end of a line either broke a word
+//! ("Decem-" / "ber 2") or belongs to it ("mid-" / "term"); a quote may write the word in one
+//! piece either way, so it is looked for in the text as it stands and in both joined forms.
 
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::model::Chunk;
@@ -56,6 +62,39 @@ pub fn rebuild_parts(chunks: &[Chunk]) -> Vec<TextPart> {
         });
     }
     parts
+}
+
+/// The text that the calendar is read from: [`rebuild_parts`], without the addresses of links.
+pub fn calendar_parts(chunks: &[Chunk]) -> Vec<TextPart> {
+    let mut parts = rebuild_parts(chunks);
+    for part in &mut parts {
+        if let Cow::Owned(text) = without_addresses(&part.text) {
+            part.text = text;
+        }
+    }
+    parts
+}
+
+/// `text` without the addresses of its links, whose numbers and words are no dates or weeks of the
+/// course: "Glass (https://example.edu/2025/10/12/no-class.html)" is "Glass". An address without
+/// words of its own keeps its first part, so that its line or cell isn't empty.
+pub fn without_addresses(text: &str) -> Cow<'_, str> {
+    static OF_WORDS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(\S)(?: \((?:https?://|mailto:|tel:|/|\.\.?/)[^\s()]*(?:\([^\s()]*\)[^\s()]*)*\))+",
+        )
+        .expect("valid regex")
+    });
+    static ALONE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?i)((?:https?://|(?-u:\b)www\.)[^\s/?#()|<>"]+)[/?#](?:[!-~&&[^|<>"]]*[a-z0-9/_=&#%+~$*@-])?"#,
+        )
+        .expect("valid regex")
+    });
+    match OF_WORDS.replace_all(text, "$1") {
+        Cow::Borrowed(text) => ALONE.replace_all(text, "$1"),
+        Cow::Owned(text) => Cow::Owned(ALONE.replace_all(&text, "$1").into_owned()),
+    }
 }
 
 /// The length in characters of the longest prefix of `next` that `built` ends with, within
@@ -103,30 +142,56 @@ pub struct QuoteMatch {
     pub part: Option<usize>,
 }
 
+/// How a hyphen before a line end is read when a quote is looked for.
+#[derive(Clone, Copy)]
+enum LineEnd {
+    AsWritten,
+    /// "decem- ber" is "december".
+    BrokenWord,
+    /// "mid- term" is "mid-term".
+    Hyphenated,
+}
+
+impl LineEnd {
+    const ALL: [LineEnd; 3] = [LineEnd::AsWritten, LineEnd::BrokenWord, LineEnd::Hyphenated];
+
+    /// `text` (in matching form) with the hyphens between two letters joined this way.
+    fn join(self, text: &str) -> Cow<'_, str> {
+        static HYPHEN: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(\p{L})- (\p{L})").expect("valid regex"));
+        match self {
+            LineEnd::AsWritten => Cow::Borrowed(text),
+            LineEnd::BrokenWord => HYPHEN.replace_all(text, "$1$2"),
+            LineEnd::Hyphenated => HYPHEN.replace_all(text, "$1-$2"),
+        }
+    }
+}
+
 /// Whether `quote` is in `parts` (V3). Parts are joined by a space for quotes that span them.
 pub fn find_quote(parts: &[TextPart], quote: &str) -> Option<QuoteMatch> {
     let needle = match_form(quote);
     if needle.is_empty() {
         return None;
     }
-    if let Some(index) = parts
-        .iter()
-        .position(|part| match_form(&part.text).contains(&needle))
-    {
-        return Some(QuoteMatch { part: Some(index) });
-    }
-    let joined = parts
-        .iter()
-        .map(|part| match_form(&part.text))
-        .collect::<Vec<_>>()
-        .join(" ");
-    joined
-        .contains(&needle)
-        .then_some(QuoteMatch { part: None })
+    let texts: Vec<String> = parts.iter().map(|part| match_form(&part.text)).collect();
+    let joined = texts.join(" ");
+    LineEnd::ALL.into_iter().find_map(|form| {
+        let needle = form.join(&needle);
+        if let Some(index) = texts
+            .iter()
+            .position(|text| form.join(text).contains(needle.as_ref()))
+        {
+            return Some(QuoteMatch { part: Some(index) });
+        }
+        form.join(&joined)
+            .contains(needle.as_ref())
+            .then_some(QuoteMatch { part: None })
+    })
 }
 
-/// Where `quote` starts in the parts joined by a space, in matching-form characters (bytes of
-/// the matching form), for "is the header before the row" checks.
+/// Where `quote` starts in the parts joined by a space, for "is the header before the row"
+/// checks: how many letters and digits come before it (the same however a line-end hyphen is
+/// read).
 pub fn quote_position(parts: &[TextPart], quote: &str) -> Option<usize> {
     let needle = match_form(quote);
     if needle.is_empty() {
@@ -137,7 +202,78 @@ pub fn quote_position(parts: &[TextPart], quote: &str) -> Option<usize> {
         .map(|part| match_form(&part.text))
         .collect::<Vec<_>>()
         .join(" ");
-    joined.find(&needle)
+    LineEnd::ALL.into_iter().find_map(|form| {
+        let text = form.join(&joined);
+        let at = text.find(form.join(&needle).as_ref())?;
+        Some(text[..at].chars().filter(|c| c.is_alphanumeric()).count())
+    })
+}
+
+/// A quote as the material writes it (its own line breaks, tabs and bars, which a reader's copy
+/// may lack), and the text around it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OriginalWords {
+    pub before: String,
+    pub text: String,
+    pub after: String,
+}
+
+/// The words of `quote` in `parts`, with the marks around them that fill up their lines (the
+/// bar or the dash a table row starts with).
+pub fn original_words(parts: &[TextPart], quote: &str) -> Option<OriginalWords> {
+    let letters = |text: &str| {
+        match_form(text)
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .count()
+    };
+    let (skipped, wanted) = (quote_position(parts, quote)?, letters(quote));
+    let text: String = parts
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (mut seen, mut start, mut end) = (0, None, None);
+    for (at, c) in text.char_indices() {
+        let counts = if c.is_ascii() {
+            usize::from(c.is_ascii_alphanumeric())
+        } else {
+            letters(c.encode_utf8(&mut [0; 4]))
+        };
+        if counts == 0 {
+            continue;
+        }
+        if seen >= skipped && start.is_none() {
+            start = Some(at);
+        }
+        seen += counts;
+        if seen >= skipped + wanted {
+            end = Some(at + c.len_utf8());
+            break;
+        }
+    }
+    let (mut start, mut end) = (start?, end?);
+    if match_form(&text[start..end])
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .ne(match_form(quote).chars().filter(|c| c.is_alphanumeric()))
+    {
+        return None;
+    }
+    let no_letter = |text: &str| !text.chars().any(char::is_alphanumeric);
+    let line_start = text[..start].rfind('\n').map_or(0, |at| at + 1);
+    if no_letter(&text[line_start..start]) {
+        start = line_start;
+    }
+    let line_end = text[end..].find('\n').map_or(text.len(), |at| end + at);
+    if no_letter(&text[end..line_end]) {
+        end = line_end;
+    }
+    Some(OriginalWords {
+        before: text[..start].to_string(),
+        text: text[start..end].to_string(),
+        after: text[end..].to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -162,6 +298,74 @@ mod tests {
         Segment {
             locator: Some(locator.into()),
             text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_link_is_its_words() {
+        for (text, expected) in [
+            (
+                "3\tGlass (https://example.edu/f/12?wrap=1)\tCh. 3",
+                "3\tGlass\tCh. 3",
+            ),
+            ("Glass (/courses/1/files/12), then ash", "Glass, then ash"),
+            (
+                "Slides (https://a.example/1) (https://a.example/2).",
+                "Slides.",
+            ),
+            (
+                "Clay (https://example.edu/Clay_(pot)) on Oct 6",
+                "Clay on Oct 6",
+            ),
+            ("Write to us (mailto:demo@example.edu).", "Write to us."),
+            // Without words of its own.
+            (
+                "3\t(https://example.edu/2026/10/12)\tCh. 3",
+                "3\t(https://example.edu)\tCh. 3",
+            ),
+            (
+                "See https://example.edu/2026/10/12. No class today.",
+                "See https://example.edu. No class today.",
+            ),
+            (
+                "https://example.edu?week=3|Oct 6",
+                "https://example.edu|Oct 6",
+            ),
+            (
+                "www.example.edu/dates/2026-27/, www.example.edu",
+                "www.example.edu, www.example.edu",
+            ),
+            (
+                "见https://example.edu/10/12，10月14日停课",
+                "见https://example.edu，10月14日停课",
+            ),
+        ] {
+            assert_eq!(without_addresses(text), expected, "{text}");
+        }
+        for text in [
+            "Reading week (October 26-30)",
+            "Essay (and/or quiz) due Oct 6",
+            "Lab 3 (DH 2060/65)",
+            "Write to https://example.edu. Thank you",
+        ] {
+            assert!(
+                matches!(without_addresses(text), Cow::Borrowed(_)),
+                "{text}"
+            );
+        }
+    }
+
+    /// An address may be cut by a chunk's end; the stored text keeps it.
+    #[test]
+    fn addresses_go_after_the_chunks_are_put_together() {
+        let link = format!(" (https://example.edu/{}2026/10/12)", "a/".repeat(60));
+        for before in (DEFAULT_CHUNK_CHARS - 200..DEFAULT_CHUNK_CHARS + 20).step_by(7) {
+            let page: String = long_page(40).chars().take(before).collect();
+            let page = format!("{}x{link} {}", page.trim_end(), long_page(60));
+            let chunks = stored(&[segment("p. 1", &page)]);
+            assert_eq!(rebuild_parts(&chunks)[0].text, page);
+            let parts = calendar_parts(&chunks);
+            assert_eq!(parts[0].text, page.replace(&link, ""));
         }
     }
 
@@ -242,6 +446,54 @@ mod tests {
         assert!(find_quote(&parts, "   ").is_none());
     }
 
+    /// A reader may put a word back together that a line end broke, or keep its hyphen.
+    #[test]
+    fn a_word_broken_at_a_line_end_matches_however_it_is_quoted() {
+        let parts = vec![
+            TextPart {
+                locator: Some("p. 1".into()),
+                text: "Week  Topic\nThe last class is on Decem-\nber 2. The mid-\nterm is".into(),
+            },
+            TextPart {
+                locator: Some("p. 2".into()),
+                text: "in class. No class on Octo-".into(),
+            },
+            TextPart {
+                locator: Some("p. 3".into()),
+                text: "ber 12.".into(),
+            },
+        ];
+        for quote in [
+            "The last class is on Decem-\nber 2.",
+            "The last class is on Decem- ber 2.",
+            "The last class is on Decem-ber 2.",
+            "The last class is on December 2.",
+            "The mid-term is",
+            "The mid-\nterm is",
+        ] {
+            let found = find_quote(&parts, quote);
+            assert_eq!(found, Some(QuoteMatch { part: Some(0) }), "{quote}");
+        }
+        assert_eq!(
+            find_quote(&parts, "No class on October 12."),
+            Some(QuoteMatch { part: None })
+        );
+        // Only the hyphen is forgiven: other words and dates are still not in the text.
+        for quote in [
+            "The last class is on December 3.",
+            "The last class is on Novem-\nber 2.",
+            "The last class was on December 2.",
+        ] {
+            assert_eq!(find_quote(&parts, quote), None, "{quote}");
+        }
+        // Positions count the same in every form: a header stays before its row.
+        let header = quote_position(&parts, "Week Topic");
+        let row = quote_position(&parts, "class is on December 2");
+        assert_eq!(header, Some(0));
+        assert!(header < row, "{row:?}");
+        assert_eq!(row, quote_position(&parts, "class is on Decem- ber 2"));
+    }
+
     #[test]
     fn a_quote_spanning_two_pages_is_found_without_a_locator() {
         let parts = vec![
@@ -279,5 +531,50 @@ mod tests {
         ];
         let parts = rebuild_parts(&chunks);
         assert_eq!(parts.len(), 2);
+    }
+
+    #[test]
+    fn a_quote_is_found_again_as_the_material_writes_it() {
+        let part = |text: &str| TextPart {
+            locator: None,
+            text: text.into(),
+        };
+        let words = |parts: &[TextPart], quote: &str| {
+            original_words(parts, quote).map(|words| (words.before, words.text))
+        };
+        let table = [
+            part("Schedule"),
+            part("Week\tTopic\n| 8 |\tReading week |\n– | Café ½ | Sept 8"),
+        ];
+        assert_eq!(
+            words(&table, "8 Reading week"),
+            None,
+            "the bar is in the text"
+        );
+        assert_eq!(
+            words(&table, "8 | Reading week"),
+            Some((
+                "Schedule\nWeek\tTopic\n".into(),
+                "| 8 |\tReading week |".into()
+            ))
+        );
+        // Marks that fill up the line belong to the row; other words don't.
+        assert_eq!(
+            words(&table, "Café ½ | Sept 8").unwrap().1,
+            "– | Café ½ | Sept 8"
+        );
+        assert_eq!(words(&table, "Reading week |").unwrap().1, "Reading week |");
+        assert_eq!(words(&table, "Writing week"), None);
+        // Quoted from a Word file that was stored with a paragraph for each cell.
+        let word = [part("7\tOct 20\tFish\n8\tOct 27\tBirds\tChapter 8")];
+        assert_eq!(
+            words(&word, "8\n\nOct 27\n\nBirds").unwrap().1,
+            "8\tOct 27\tBirds"
+        );
+        let broken = [part("The last class is on Decem-\nber 8. Bye")];
+        assert_eq!(
+            words(&broken, "last class is on December 8").unwrap().1,
+            "last class is on Decem-\nber 8"
+        );
     }
 }

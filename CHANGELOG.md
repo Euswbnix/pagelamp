@@ -3,6 +3,98 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+On the branch for v0.3.0-alpha.3; in no release yet.
+
+### Added
+- **Course dates from the syllabus.** On a course's *Timeline* tab, *Proposed dates* shows the first
+  and last day of classes, the breaks, the exam period and the day of the final exam found in the
+  course's syllabus, schedule and announcements, each with the words it comes from. Nothing changes
+  until you press *Accept*; *Edit…* changes the dates first, and *Dismiss* drops them. PageLamp
+  checks every date against the materials, leaves out what it can't find there, and lists what the
+  outline doesn't show in plain words (a year, say, or which week number follows a break). When two
+  materials give different dates, it asks you which one is right, and marks the one that your dates
+  have now. When there are two days for the final exam, neither is chosen beforehand. If you accept
+  dates with open points, the weeks count as an estimate until you save the dates yourself. When the
+  syllabus changes later and words that a date came from are gone, the tab says so.
+- PageLamp looks through these materials for dates after each sync of a course folder or a Canvas
+  source, also an automatic one, and when you press *Find dates without AI*. This happens on your
+  computer, without AI, and sends nothing. It only proposes: English, French, German and Chinese
+  outlines are read, but in many it finds no dates, or not all. When an announcement later moves a
+  date, gives a day for the final exam or says that there is none, a new card asks about it, once.
+- *Read the syllabus with AI* on the *Timeline* tab has a model you set up read the dates. It
+  understands more outlines than the look without AI. Before you start, the app shows an estimate of
+  what a reading can cost at most; a call that has to be made again can add to it, and a model
+  PageLamp has no price for gets none. *Stop* ends a reading. Dates read by AI are labelled
+  *AI-generated*, with the provider, the model and the day. AI can be wrong: compare the dates with
+  your outline.
+- *Materials to read dates from* on the same tab lists what is read, before anything is. You can
+  leave materials out or add others. A file that isn't on your computer yet is downloaded only when
+  you press *Download (counts as viewing in Canvas)*.
+- *Read syllabi with AI* on the *Courses* page reads several courses, one after another: current and
+  upcoming ones that have no dates you confirmed. At the end it lists each course's dates, and you
+  tick the ones that match the outline. A course whose outline doesn't show all its dates can't be
+  ticked: open it and look.
+- *Settings → AI models*: add an API key (OpenAI, Anthropic, Google Gemini, OpenRouter, or another
+  service with an OpenAI-compatible address) or use Ollama or LM Studio on your computer. Before
+  PageLamp uses a service, it shows what that service receives, whether it trains on it, how long it
+  keeps it and who pays, and you turn it on yourself. There you also choose the model, test it, and
+  set a monthly budget. The provider bills what you use; a model on your computer is free. *Settings
+  → AI usage* shows the runs, tokens and estimated cost of each month. *Remove all AI data* deletes
+  keys, settings, usage and what AI wrote, but keeps course dates you accepted. Keys are kept in the
+  system keychain (see [PRIVACY.md](PRIVACY.md)).
+- *Sharing materials with AI services* on a course's *AI policy* tab records whether the course's
+  materials may be shared. A model in the cloud gets them only after you answer *Yes, it's allowed*,
+  and PageLamp asks before the first such reading. No model reads a course that is hidden, marked
+  "No AI" or has AI access off. Your own AI app isn't affected by the answer.
+- *Course dates* on the *Timeline* tab also has the breaks (with or without a week number of their
+  own), the end of exams, the day of the final exam, a second part for full-year courses, and a
+  first week that is Week 0.
+- `pagelamp course calendar <course>` does the same on the command line: `--scan` looks without AI,
+  `--read` reads with AI, `--accept` (with `--final-exam <day>` where there are two days),
+  `--dismiss` and `--confirm` decide. Without an option it lists the dates, the proposals and the
+  materials a reading would use, and sends nothing. `pagelamp course term` changes nothing for a
+  course that has such dates, and says so.
+- While dates that AI read wait for your answer, a sync keeps the course even if its folder is
+  missing: they are still there when the folder is back.
+
+### Changed
+- A table in a Word file or on a course page is stored with a line for each row, so that the search,
+  the notes and your AI app see which words belong together. What PageLamp has already read is read
+  again once. For a course page this takes a request to Canvas, so it happens only for pages that a
+  course's dates are read from (at most four a course), and only in a sync that you start or that
+  runs while you use the app.
+- `pagelamp course sharing`: only `allowed` lets a model in the cloud have a course's materials.
+  `not-sure`, or no answer, holds them back like `not-allowed`.
+- The monthly budget, set with `pagelamp ai budget` before, now counts real runs, also ones that
+  failed, were stopped or were cut off, for what the provider may bill; with OpenRouter, for what it
+  says it charged if that is more. PageLamp tries a failed call again only if the budget has room
+  for it.
+- `pagelamp ai remove --all` also deletes the usage history and what AI wrote, and then clears the
+  deleted text out of the database file.
+- *Also use these dates in* gives the other courses the breaks, the week numbers and the end of
+  exams too.
+- PageLamp waits with installing an update until a syllabus reading is done.
+
+### Fixed
+- Quizzes, exams and work that is due in a calendar feed or in a Canvas course's calendar are told
+  from classes by their titles, now in French, German, Spanish and Chinese too ("Essay 2 deadline",
+  "Partiel 1", "Klausur", "期末考试"); an assignment in Canvas's own feed always counts, even one
+  called "Lab 3". What is about an exam stays a class ("Midterm review", "Exam week", "No quiz this
+  week"), and so does a lecture whose description mentions next week's homework. Up to
+  v0.3.0-alpha.2, feeds took these for deadlines and knew only English words, and an exam that was
+  only in a Canvas course's calendar was a class. Where a title can be read both ways, it counts as
+  the exam. The next sync corrects the entries you already have.
+- When you copy a course's dates to others of its session, dates that start later than the term,
+  because you joined the course late or it begins later, stay in that course.
+
+### Upgrading from 0.3.0-alpha.2
+- The database keeps its format (4), so no copy is made and the one from your last update stays.
+  v0.3.0-alpha.2 can open it too, but knows only the first day of classes and the end of exams of
+  the dates you accepted here, not the breaks. From an older version, see "Upgrading from
+  0.3.0-alpha.1" below.
+
 ## [0.3.0-alpha.2] — 2026-12-20
 
 The second pre-release of v0.3.

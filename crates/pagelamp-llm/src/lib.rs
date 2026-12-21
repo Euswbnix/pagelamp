@@ -24,6 +24,7 @@
 pub mod backend;
 pub mod catalog;
 mod client;
+pub mod codex;
 pub mod error;
 pub mod estimate;
 pub mod output;
@@ -31,9 +32,10 @@ pub mod profile;
 pub mod request;
 mod retry;
 mod sse;
+pub mod suggest;
 mod wire;
 
-pub use backend::{Backend, HttpDriver};
+pub use backend::{Backend, BeforeCall, HttpDriver, MaySend, NextCall};
 pub use client::{BaseUrlProblem, check_base_url, is_loopback};
 pub use error::{LlmError, ModelError};
 pub use profile::{ApiKey, ProviderProfile, Wire};

@@ -10,14 +10,18 @@
 //!   `Store`; its progress travels back over a channel because the caller's `on_event` is not
 //!   `'static`.
 
+use std::collections::BTreeSet;
+
 use chrono::{NaiveDate, Utc};
 use pagelamp_canvas::{CanvasConfig, SyncOptions, Trash};
 use pagelamp_core::auto_sync::SyncScope;
+use pagelamp_core::calendar::candidates::course_may_download;
 use pagelamp_core::ingest::Extractor;
-use pagelamp_core::model::{SourceKind, SourceRecord};
+use pagelamp_core::model::{MaterialKind, SourceKind, SourceRecord};
 use pagelamp_core::paths;
 use pagelamp_core::source::{CancelFlag, CourseSyncSummary, SourceError, SyncProgress};
 use pagelamp_core::store::Store;
+use pagelamp_core::views::AsOf;
 use tokio::sync::mpsc;
 
 use crate::activity::ActivityKind;
@@ -89,6 +93,7 @@ impl App {
         let _lock = self.acquire_sync_lock()?;
         // S8: due purges first (and files a failed Trash move left).
         let purge_warning = self.purge_due_at_sync_start();
+        self.prune_ai_records_at_sync_start();
         let _activity = self.begin_activity(ActivityKind::Sync, None);
         let cancel = self.begin_cancellable();
         let started_at = Utc::now();
@@ -101,7 +106,9 @@ impl App {
         let mut results = Vec::with_capacity(sources.len());
         let extractor = self.extractor(cancel.flag());
         for source in &sources {
-            let mut result = self.sync_one(source, &req, &extractor, &on_event).await;
+            let mut result = self
+                .sync_one(source, &req, None, &extractor, &on_event)
+                .await;
             if results.is_empty() {
                 add_warning(&mut result, purge_warning.as_deref(), &on_event);
             }
@@ -138,11 +145,14 @@ impl App {
         let _lock = self.acquire_sync_lock()?;
         // S8: due purges first (and files a failed Trash move left).
         let purge_warning = self.purge_due_at_sync_start();
+        self.prune_ai_records_at_sync_start();
         let _activity = self.begin_activity(ActivityKind::Sync, Some(source_id));
         let cancel = self.begin_cancellable();
         let source = self.source(source_id)?;
         let extractor = self.extractor(cancel.flag());
-        let mut result = self.sync_one(&source, &req, &extractor, &on_event).await;
+        let mut result = self
+            .sync_one(&source, &req, None, &extractor, &on_event)
+            .await;
         add_warning(&mut result, purge_warning.as_deref(), &on_event);
         cancel.result(result)
     }
@@ -176,7 +186,79 @@ impl App {
         };
         let cancel = self.begin_cancellable();
         let extractor = self.extractor(cancel.flag());
-        let result = self.sync_one(&source, &req, &extractor, &on_event).await;
+        let result = self
+            .sync_one(&source, &req, None, &extractor, &on_event)
+            .await;
+        cancel.result(result)
+    }
+
+    /// Download chosen files of one Canvas course only (the syllabus candidates the student
+    /// picked, calendar design D46): a sync of that course that downloads just these material
+    /// ids. The same disclosure as `download_course_files` applies. `Invalid` for a folder
+    /// course, an empty list, an id that isn't one of the course's files, and a hidden course
+    /// or one that is over or inactive (its candidates offer no download either); `NotFound`
+    /// for a removed one.
+    pub(crate) async fn download_chosen_files(
+        &self,
+        course: &str,
+        material_ids: Vec<String>,
+        on_event: impl Fn(SyncEvent) + Send + Sync,
+    ) -> Result<SourceSyncResult> {
+        let _lock = self.acquire_sync_lock()?;
+        let (course, files) = {
+            let store = self.read_store()?;
+            let course = store.resolve_course_with(course, true)?;
+            if !course_may_download(&store, &course, AsOf::now_local())? {
+                let why = if course.hidden {
+                    "is hidden: show it to download its files."
+                } else {
+                    "is over or inactive, so its files aren't downloaded for its dates. If \
+                     you're still taking it, say so first."
+                };
+                return Err(AppError::new(
+                    AppErrorKind::Invalid,
+                    format!("{} {why}", course.display_name()),
+                ));
+            }
+            let files: BTreeSet<String> = store
+                .list_materials(&course.id)?
+                .into_iter()
+                .filter(|m| m.kind == MaterialKind::File)
+                .map(|m| m.id)
+                .collect();
+            (course, files)
+        };
+        if material_ids.is_empty() {
+            return Err(AppError::new(
+                AppErrorKind::Invalid,
+                "Choose a file to download.",
+            ));
+        }
+        if let Some(stray) = material_ids.iter().find(|id| !files.contains(*id)) {
+            return Err(AppError::new(
+                AppErrorKind::Invalid,
+                format!("{stray} is not a file of {}.", course.display_name()),
+            ));
+        }
+        let _activity = self.begin_activity(ActivityKind::Download, Some(&course.source_id));
+        let source = self.source(&course.source_id)?;
+        if source.kind != SourceKind::Canvas {
+            return Err(AppError::new(
+                AppErrorKind::Invalid,
+                "Only Canvas courses have files to download; folder courses are always indexed.",
+            ));
+        }
+        let req = SyncRequest {
+            download_files: true,
+            only_courses: vec![course.id],
+            ..SyncRequest::default()
+        };
+        let only: BTreeSet<String> = material_ids.into_iter().collect();
+        let cancel = self.begin_cancellable();
+        let extractor = self.extractor(cancel.flag());
+        let result = self
+            .sync_one(&source, &req, Some(&only), &extractor, &on_event)
+            .await;
         cancel.result(result)
     }
 
@@ -225,6 +307,7 @@ impl App {
         &self,
         source: &SourceRecord,
         req: &SyncRequest,
+        only_files: Option<&BTreeSet<String>>,
         extractor: &Extractor,
         on_event: &(dyn Fn(SyncEvent) + Send + Sync),
     ) -> SourceSyncResult {
@@ -236,14 +319,22 @@ impl App {
             source_id: source.id.clone(),
             label: source.label.clone(),
         });
+        self.list_text_to_read_again();
         let progress = |p: SyncProgress| on_event(progress_event(&source.id, p));
         let outcome = match source.kind {
             SourceKind::Folder => self.run_folder(source, extractor, &progress).await,
             SourceKind::Ical => self.run_ical(source, &progress).await,
-            SourceKind::Canvas => self.run_canvas(source, req, extractor, &progress).await,
+            SourceKind::Canvas => {
+                self.run_canvas(source, req, only_files, extractor, &progress)
+                    .await
+            }
         };
         if matches!(source.kind, SourceKind::Folder | SourceKind::Canvas) {
             self.relink_events();
+            if let Ok(counts) = &outcome {
+                self.settle_text_to_read_again(source, req, counts);
+                self.scan_after_sync(&source.id);
+            }
         }
         self.remember_course_names();
         let finished_at = Utc::now();
@@ -460,6 +551,7 @@ impl App {
         &self,
         source: &SourceRecord,
         req: &SyncRequest,
+        only_files: Option<&BTreeSet<String>>,
         extractor: &Extractor,
         progress: &(dyn Fn(SyncProgress) + Send + Sync),
     ) -> std::result::Result<Counts, SourceError> {
@@ -475,6 +567,7 @@ impl App {
             files_dir: paths::files_dir_in(self.data_dir()),
             trash: Some(Trash::new(move |file| trash.trash(file))),
             only_courses: req.only_courses.clone(),
+            only_files: only_files.cloned(),
             extractor: extractor.clone(),
             automatic: req.automatic.is_some(),
             user_level_only: is_light(req),
@@ -503,6 +596,38 @@ impl App {
             read_courses: report.read_courses,
             unread_courses: report.unread_courses,
         })
+    }
+
+    /// After an update, note what is to be read again (`read_again`). Best effort: without the list
+    /// the stored text stays as it is until the course changes it.
+    fn list_text_to_read_again(&self) {
+        let listed = self
+            .write_store()
+            .and_then(|store| Ok(store.list_text_to_read_again(AsOf::now_local())?));
+        if let Err(err) = listed {
+            tracing::warn!(target: "pagelamp::sync", "no list of texts to read again: {:?}", err.kind);
+        }
+    }
+
+    /// What this sync should have read again and didn't is tried once more, then left alone, also
+    /// in a course that Canvas no longer lists. (A light run asks for no course's content, and one
+    /// limited to some courses for theirs only.)
+    fn settle_text_to_read_again(&self, source: &SourceRecord, req: &SyncRequest, counts: &Counts) {
+        let canvas = source.kind == SourceKind::Canvas;
+        let settled = self.write_store().and_then(|store| {
+            let tried = if canvas && (is_light(req) || !req.only_courses.is_empty()) {
+                let courses = counts.read_courses.iter().chain(&counts.unread_courses);
+                courses.cloned().collect()
+            } else {
+                let courses = store.list_courses(true)?.into_iter();
+                let own = courses.filter(|course| course.source_id == source.id);
+                own.map(|course| course.id).collect()
+            };
+            Ok(store.settle_text_to_read_again(&tried)?)
+        });
+        if let Err(err) = settled {
+            tracing::warn!(target: "pagelamp::sync", "texts to read again not settled: {:?}", err.kind);
+        }
     }
 
     /// The source's secret, or an auth error telling the student to enter it again.

@@ -30,6 +30,7 @@ mod auto_sync;
 mod course;
 pub mod diagnostics;
 mod lock;
+mod material_file;
 mod mcp_config;
 mod source_removal;
 mod sync;
@@ -38,7 +39,7 @@ mod updates;
 
 pub use activity::{Activity, ActivityItem, ActivityKind};
 pub use course::calendar::{
-    CalendarBatchEvent, CalendarRunOutcome, CourseCalendarView, OFFER_NO_CALENDAR,
+    CalendarBatchEvent, CalendarRunOutcome, CourseCalendarView, OFFER_NO_CALENDAR, ProposalPreview,
     ReadCalendarOptions, SyllabusOffer,
 };
 pub use course::dates::{BreakInput, CourseDatesInput, SegmentInput};
@@ -47,11 +48,13 @@ pub use course::removal::{
     RemovalReport, RemoveOptions, RemovedCourse, RestoreFailure, RestoreOutcome, TombstoneState,
 };
 pub use course::session::{
-    ApplyDatesReport, ApplySkipReason, ReplacedDates, SessionCourse, SessionCourses, SkippedCourse,
+    ApplyDatesReport, ApplySkipReason, GivenDates, ReplacedDates, SessionCourse, SessionCourses,
+    SkippedCourse,
 };
 pub use course::{
     CourseLifecycleEntry, KEEP_CURRENT_DAYS, LifecycleSummary, NOT_NOW_DAYS, keep_forever,
 };
+pub use material_file::LocalFileUse;
 pub use source_removal::{FolderOutcome, SourceFolder, SourceRemoval, SourceRemovalPreview};
 pub use updates::{
     Shell, StartupTasks, SyncDue, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord,
@@ -488,10 +491,15 @@ pub(crate) struct AppState {
     extract_worker: std::sync::RwLock<Option<PathBuf>>,
     /// The stop request of the sync this app is running, if any (`cancel_sync`).
     sync_cancel: std::sync::Mutex<Option<pagelamp_core::source::CancelFlag>>,
+    /// Codex (mode A): installs and the sign-in in progress, the last sign-in state, one run at
+    /// a time.
+    pub(crate) codex: ai::codex::CodexState,
     /// Whether the data dir had been used when this app opened it (sources, or a
     /// pre-migration backup), for the launch classification (`updates`): read at open, since
     /// the first-run screens add a source before the shell asks for its startup tasks.
     used_before_at_open: bool,
+    /// Model runs in progress, by generation id (`cancel_generation`).
+    pub(crate) runs: ai::run::Runs,
     /// Where removed courses' downloaded files go (`trash`).
     pub(crate) trash: trash::TrashSlot,
 }
@@ -770,10 +778,11 @@ impl App {
         )
     }
 
-    /// Removes the source, everything synced from it and its keychain secret. The folders of
-    /// downloads of its Canvas courses go to the Trash first; the result says where each is
-    /// (`SourceRemoval`). A folder source has no secret, and the student's own folder is never
-    /// touched. `Busy` while a sync runs (it could write those files).
+    /// Removes the source, everything synced from it and its keychain secret; this app's model
+    /// runs that read its courses stop. The folders of downloads of its Canvas courses go to the
+    /// Trash first; the result says where each is (`SourceRemoval`). A folder source has no
+    /// secret, and the student's own folder is never touched. `Busy` while a sync runs (it could
+    /// write those files).
     pub fn remove_source(&self, source_id: &str) -> Result<SourceRemoval> {
         let _lock = SyncLock::acquire(&paths::sync_lock_path_in(self.data_dir()))?;
         let store = self.write_store()?;
@@ -810,7 +819,9 @@ impl App {
         // hold their ids (course ids start with the source's): they go with the source row, in
         // one transaction.
         let prefix = format!("{source_id}/");
-        store.in_transaction(|store| {
+        let courses = store.in_transaction(|store| {
+            let mut courses = store.list_courses(true)?;
+            courses.retain(|course| course.source_id == source_id);
             pagelamp_core::coverage::remove_for_source(store, source_id)?;
             pagelamp_core::term::forget_dates_records(store, |id| id.starts_with(&prefix))?;
             store.forget_file_records(|id| id.starts_with(&prefix))?;
@@ -824,8 +835,11 @@ impl App {
             if wants_backup_gone || store.list_sources()?.is_empty() {
                 store.ask_backup_deletion(Utc::now())?;
             }
-            Ok(())
+            Ok(courses)
         })?;
+        for course in &courses {
+            self.stop_course_runs(&course.id, false);
+        }
         Ok(())
     }
 
@@ -1005,7 +1019,11 @@ impl App {
         let store = self.write_store()?;
         let course = store.resolve_course_with(course, true)?;
         let note = note.map(str::trim).filter(|n| !n.is_empty());
-        Ok(store.set_course_policy(&course.id, policy, note)?)
+        store.set_course_policy(&course.id, policy, note)?;
+        if policy == AiPolicy::Prohibited {
+            self.stop_course_runs(&course.id, false);
+        }
+        Ok(())
     }
 
     /// Set/clear the student's term override (`None, None` falls back to the synced dates).
@@ -1030,16 +1048,26 @@ impl App {
 
     /// The per-course switch "Let my AI app read this course's materials" (docs/ARCHITECTURE.md
     /// §3 rule 8). A `prohibited` AI policy withholds text regardless of this switch.
+    /// Turning it off stops this app's model runs that read the course (`stop_course_runs`).
     pub fn set_course_ai_access(&self, course: &str, allowed: bool) -> Result<()> {
         let store = self.write_store()?;
         let course = store.resolve_course_with(course, true)?;
-        Ok(store.set_course_ai_access(&course.id, allowed)?)
+        store.set_course_ai_access(&course.id, allowed)?;
+        if !allowed {
+            self.stop_course_runs(&course.id, false);
+        }
+        Ok(())
     }
 
+    /// Hiding it stops this app's model runs that read the course (`stop_course_runs`).
     pub fn set_course_hidden(&self, course: &str, hidden: bool) -> Result<()> {
         let store = self.write_store()?;
         let course = store.resolve_course_with(course, true)?;
-        Ok(store.set_course_hidden(&course.id, hidden)?)
+        store.set_course_hidden(&course.id, hidden)?;
+        if hidden {
+            self.stop_course_runs(&course.id, false);
+        }
+        Ok(())
     }
 
     // ----- diagnostics (see the `diagnostics` module; these use this App's data dir) ----------
@@ -1213,7 +1241,7 @@ fn display_path(path: &Path) -> String {
 }
 
 /// Same directory, comparing canonical forms when they exist.
-fn same_dir(a: Option<&Path>, b: Option<&Path>) -> bool {
+pub(crate) fn same_dir(a: Option<&Path>, b: Option<&Path>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => {
             a == b
@@ -1316,6 +1344,21 @@ struct AppTypes {
     gen_notice_code: ai::GenNoticeCode,
     gen_event: ai::GenEvent,
     generation_meta: ai::GenerationMeta,
+    // ChatGPT plan through Codex (v0.3 M2)
+    admin_visibility: ai::AdminVisibility,
+    codex_status: ai::CodexStatus,
+    codex_runtime: ai::CodexRuntime,
+    codex_runtime_state: ai::CodexRuntimeState,
+    codex_source: ai::CodexSource,
+    codex_outdated_action: ai::CodexOutdatedAction,
+    codex_login: ai::CodexLogin,
+    codex_login_state: ai::CodexLoginState,
+    chat_gpt_plan_type: ai::ChatGptPlanType,
+    system_codex: ai::SystemCodex,
+    runtime_event: ai::RuntimeEvent,
+    codex_login_method: ai::CodexLoginMethod,
+    login_event: ai::LoginEvent,
+    mode_a_usage: ai::ModeAUsage,
     // Course (v0.3 M0.10)
     course_timeline: pagelamp_core::model::CourseTimeline,
     lifecycle_summary: LifecycleSummary,
@@ -1331,6 +1374,7 @@ struct AppTypes {
     restore_outcome: RestoreOutcome,
     purge_report: PurgeReport,
     course_dates_input: CourseDatesInput,
+    local_file_use: LocalFileUse,
     // alpha.2: the courses of one session ("apply these dates to my other courses")
     session_courses: SessionCourses,
     apply_dates_report: ApplyDatesReport,
@@ -1343,6 +1387,7 @@ struct AppTypes {
     calendar_run_outcome: CalendarRunOutcome,
     calendar_batch_event: CalendarBatchEvent,
     calendar_proposal: pagelamp_core::calendar::proposal::CalendarProposal,
+    proposal_preview: ProposalPreview,
 }
 
 /// JSON Schema (draft 2020-12) of every type crossing the facade, as one document.

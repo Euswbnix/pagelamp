@@ -1,0 +1,28 @@
+# What must not be proposed, or is easy to get wrong:
+# - an exam period or exam: the letter says there is no examination
+# - 14 December as the last class (the long essay is due then)
+# - 2 March to 30 April (the years of a diary in the reading list) and 19 November (a voluntary visit, a Thursday)
+
+about = "A letter to the students: Monday evenings, every date an ordinal without a year"
+tags = ["prose", "no_year", "ordinals", "evening", "holiday"]
+folder = "DEM360H7 The History of Bread"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam", "weeks"]
+stated_term = { text = "Fall 2026", quote = "Fall 2026, Monday evenings" }
+
+[[segment]]
+first_class = { date = "2026-09-14", quote = "We meet for the first time on\nthe 14th of September" }
+last_class = { date = "2026-12-07", quote = "our last evening together is the 7th of December" }
+
+[[break]]
+label = "Thanksgiving"
+start = "2026-10-12"
+end = "2026-10-12"
+quote = "no class on the 12th of October"
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "the reading week, which lasts from the 26th to the 30th of October"

@@ -1,13 +1,10 @@
 import { useRef } from "react";
 import type { Course, CourseLifecycle, CourseTimeline } from "@/api/types";
 import { Separator } from "@/components/ui/separator";
-import { CALENDAR_UI } from "../proposals/availability";
 import { ProposalsSection } from "../proposals/ProposalsSection";
 import { SyllabusSection } from "../proposals/SyllabusSection";
-import { DATES_V2_UI } from "./availability";
 import { CheckDatesPrompt } from "./CheckDatesPrompt";
 import { CourseDatesForm } from "./CourseDatesForm";
-import { TermDatesForm } from "./TermDatesForm";
 import { WhereCourseIsCard } from "./WhereCourseIsCard";
 
 /**
@@ -27,7 +24,8 @@ export function TimelineTab({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const startRef = useRef<HTMLInputElement>(null);
   // Dates kept from version 0.1 the student never confirmed (also a last day of classes alone).
-  const unconfirmed = !timeline.term.student_dates_confirmed;
+  // Not on a course with a calendar of its own: those dates don't count its weeks.
+  const unconfirmed = !timeline.term.student_dates_confirmed && !timeline.term.own_calendar;
 
   return (
     <div className="max-w-2xl space-y-8">
@@ -39,13 +37,11 @@ export function TimelineTab({
         />
       ) : null}
 
-      {CALENDAR_UI ? (
-        <ProposalsSection
-          course={course}
-          timeline={timeline}
-          onEmptied={() => headingRef.current?.focus()}
-        />
-      ) : null}
+      <ProposalsSection
+        course={course}
+        timeline={timeline}
+        onEmptied={() => headingRef.current?.focus()}
+      />
 
       <WhereCourseIsCard
         courseId={course.id}
@@ -55,21 +51,13 @@ export function TimelineTab({
         headingRef={headingRef}
       />
 
-      {CALENDAR_UI ? (
-        <>
-          <Separator />
-          <SyllabusSection course={course} />
-        </>
-      ) : null}
+      <Separator />
+
+      <SyllabusSection course={course} />
 
       <Separator />
 
-      {/* Form v2 (breaks, exams, second part) needs set_course_dates (alpha.2). */}
-      {DATES_V2_UI ? (
-        <CourseDatesForm course={course} timeline={timeline} startRef={startRef} />
-      ) : (
-        <TermDatesForm course={course} timeline={timeline} startRef={startRef} />
-      )}
+      <CourseDatesForm course={course} timeline={timeline} startRef={startRef} />
     </div>
   );
 }

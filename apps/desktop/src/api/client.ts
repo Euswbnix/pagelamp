@@ -3,27 +3,27 @@ import type {
   AiFeature,
   AiStatus,
   BackendRef,
+  CodexLoginMethod,
+  CodexSource,
+  CodexStatus,
   CostEstimate,
   EstimateRequest,
   GenEvent,
   LocalServer,
+  LoginEvent,
   MaterialSharing,
   ModelChoice,
+  ModelDisclosure,
   ModelInfo,
   ModelProviderRecord,
   ProbeReport,
   ProviderPreset,
   RemoveAiDataReport,
+  RuntimeEvent,
   UsageSummary,
 } from "./ai";
 import type {
-  CodexLoginMethod,
-  CodexSource,
-  CodexStatus,
-  LoginEvent,
-  RuntimeEvent,
-} from "./provisional/codex";
-import type {
+  Activity,
   AiPolicy,
   ApplyDatesReport,
   AppStatus,
@@ -42,6 +42,7 @@ import type {
   IsoDate,
   LifecycleSummary,
   McpClientConfig,
+  ProposalPreview,
   PurgeReport,
   ReadCalendarOptions,
   RemovalPreview,
@@ -146,6 +147,8 @@ export type UpdateEvent =
 export interface PageLampApi {
   // ----- status & sources ------------------------------------------------------------------
   status(): Promise<AppStatus>;
+  /** What the app is doing now; "Install and restart" waits for all of it. */
+  activity(): Promise<Activity>;
   listSources(): Promise<SourceRecord[]>;
   /** Validates the token. The token is passed through and never stored by the UI. */
   addCanvasSource(baseUrl: string, token: string): Promise<SourceRecord>;
@@ -228,8 +231,12 @@ export interface PageLampApi {
    * own dates. One transaction; what can't be applied is listed in `skipped`.
    */
   applyCourseDatesTo(from: string, to: string[]): Promise<ApplyDatesReport>;
-  /** Undo for `applyCourseDatesTo`: puts each course back exactly as it was. One transaction. */
-  restoreCourseDates(replaced: ReplacedDates[]): Promise<void>;
+  /**
+   * Undo for `applyCourseDatesTo`: puts each course back exactly as it was. Only a course that
+   * still holds that copy: one whose dates changed since keeps them. Resolves to the courses
+   * put back (ids). One transaction.
+   */
+  restoreCourseDates(replaced: ReplacedDates[]): Promise<string[]>;
 
   // ----- course lifecycle and removal (calendar design §8) ---------------------------------
   /** Every course's lifecycle, which ones are suggested for removal, and the banner state. */
@@ -274,12 +281,25 @@ export interface PageLampApi {
   ): Promise<SourceSyncResult>;
   /** The deterministic syllabus scan (no model). null = nothing new to propose. */
   scanCourseCalendar(courseId: string): Promise<CalendarProposal | null>;
-  /** Accept a proposal, optionally with the student's edits and conflict choices. */
+  /**
+   * Accept a proposal, optionally with the student's answers to its questions. What its materials
+   * don't show stays in doubt.
+   */
   acceptCalendarProposal(
     proposalId: number,
     edits: CourseDatesInput | null,
   ): Promise<CourseCalendarView>;
-  /** Accept several proposals that have no conflicts and aren't low quality. */
+  /** Accept a proposal with the dates the student saved in its form: they are the student's own. */
+  saveProposalDates(proposalId: number, dates: CourseDatesInput): Promise<CourseCalendarView>;
+  /**
+   * What accepting a proposal with these answers would put in force: its calendar, today's week and
+   * what changes. Stores nothing; `invalid` where accepting them would be.
+   */
+  previewCalendarProposal(
+    proposalId: number,
+    edits: CourseDatesInput | null,
+  ): Promise<ProposalPreview>;
+  /** Accept the proposals the student ticked; only `CalendarProposal.passing` ones can be. */
   acceptPassingProposals(proposalIds: number[]): Promise<CourseCalendarView[]>;
   dismissCalendarProposal(proposalId: number): Promise<void>;
   /** The courses "Read syllabi for N courses" would read (the facade decides). */
@@ -331,6 +351,23 @@ export interface PageLampApi {
   setFeatureModel(feature: AiFeature, choice: ModelChoice | null): Promise<void>;
   /** The student read the disclosure sheet for this backend; `version` is the facts' hash. */
   acknowledgeAiDisclosure(backend: BackendRef, version: number): Promise<void>;
+  /**
+   * Whether `choice`'s model runs on this computer, decided as a run decides it. With `ask`, a
+   * model server here is asked for its list (Ollama), and it fails when it can't be reached.
+   */
+  modelRunsHere(choice: ModelChoice, ask: boolean): Promise<boolean>;
+  /**
+   * The note to read before using a model of `backend` where it runs (`runsHere`, from
+   * modelRunsHere): a model that a server on this computer may run in the cloud has a note of
+   * its own, acknowledged apart from the server's.
+   */
+  modelDisclosure(backend: BackendRef, runsHere: boolean): Promise<ModelDisclosure>;
+  /** The student read modelDisclosure(backend, runsHere); `version` is the one shown. */
+  acknowledgeModelDisclosure(
+    backend: BackendRef,
+    runsHere: boolean,
+    version: number,
+  ): Promise<void>;
   /** "The budget is not enforced for this model" (no price in the catalog). */
   acknowledgeUnpricedModel(backend: BackendRef, model: string): Promise<void>;
   /** The soft monthly cap for API keys, in micro-USD; null = no cap. */
@@ -358,7 +395,7 @@ export interface PageLampApi {
   cancelCodexLogin(): Promise<void>;
   codexLogout(): Promise<CodexStatus>;
   /** Use PageLamp's own Codex or an installed one in the tested range (D12). */
-  setCodexSource(source: CodexSource): Promise<void>;
+  setCodexSource(source: CodexSource): Promise<CodexStatus>;
   /** PageLamp's ChatGPT-plan runs per week; null = no cap. */
   setModeAWeeklyCap(runs: number | null): Promise<void>;
 

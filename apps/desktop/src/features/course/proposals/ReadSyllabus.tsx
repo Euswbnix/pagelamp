@@ -7,46 +7,55 @@ import { useCostEstimate } from "@/api/ai-queries";
 import { useCourseCalendar, useScanCourseCalendar } from "@/api/proposalQueries";
 import type { Course } from "@/api/types";
 import { Button } from "@/components/ui/button";
-import { GenerateButton } from "@/features/ai/GenerateButton";
-import {
-  MaterialSharingReminder,
-  SharingNotAllowedNotice,
-} from "@/features/ai/MaterialSharingNotices";
+import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
+import { answeredSince } from "@/features/ai/lib/answeredSince";
+import { SharingNotAllowedNotice } from "@/features/ai/MaterialSharingNotices";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
+import { type ReadingState, useInRunningBatch } from "@/stores/calendarReadings";
 import { translateWithText } from "../timeline/evidence";
 import { COURSE_BLOCKS, useBlockText } from "./blockText";
-import { type ReadingState, useCalendarReading } from "./useCalendarReading";
+import { ReadingMaterials } from "./ReadingMaterials";
+import { useCalendarReading } from "./useCalendarReading";
 
 /** The "Read with AI" heading: where the stale banner's "Read the syllabus again" goes. */
 export const READ_SYLLABUS_HEADING = "read-syllabus-heading";
 
 /**
  * The two ways to read dates from the candidates (calendar design §7.2, §7.3): the scan (no
- * model, nothing sent) and "Read the syllabus with AI" with its cost, the gate's reasons, the
- * progress with Stop, and the question (b) reminder after a course's first cloud run. Both only
- * propose: the proposal card at the top of the tab is where the student decides.
+ * model, nothing sent) and "Read the syllabus with AI" with its cost, the gate's reasons and the
+ * progress with Stop. With a cloud model the button asks first whether the course's materials may
+ * be shared, until the student has said they may; starting stays a click of its own (D37). Both
+ * ways only propose: the proposal card at the top of the tab is where the student decides.
  */
 export function ReadSyllabus({ course }: { course: Course }) {
   const { t } = useTranslation("proposals");
   const view = useCourseCalendar(course.id);
   const blockText = useBlockText();
   const reading = useCalendarReading(course.id);
+  const inBatch = useInRunningBatch(course.id);
   const request: EstimateRequest = { feature: "course_calendar", courses: [course.id] };
   const estimate = useCostEstimate(request);
   const name = course.code ?? course.name;
 
   const block = view.data?.blocked ?? null;
   const courseBlock = block !== null && COURSE_BLOCKS.has(block) ? block : null;
+  const nothingListed =
+    courseBlock === "no_readable_materials" && view.data?.candidates.length === 0;
   const sharingNotAllowed = estimate.data?.would_block === "material_sharing_not_allowed";
   // §7.12: without a model the button says so and leads to Settings, nothing more.
   const noModel = estimate.data?.would_block === "no_model_chosen";
   const { state } = reading;
+  // A start held for an answer that was given since: the next step is above.
+  const settled = state.phase === "failed" && answeredSince(state.error, course);
 
   return (
     <div className="space-y-6">
-      <ScanForDates courseId={course.id} unavailable={block === "no_readable_materials"} />
+      <ScanForDates
+        courseId={course.id}
+        unavailable={block === "no_readable_materials" || view.data?.sources_unreadable === true}
+      />
 
       <section aria-labelledby={READ_SYLLABUS_HEADING} className="space-y-3">
         <div className="space-y-1">
@@ -55,34 +64,64 @@ export function ReadSyllabus({ course }: { course: Course }) {
           </h3>
           <p className="text-sm text-muted-foreground">{t("reading.aiHint")}</p>
         </div>
-        {courseBlock ? (
-          <p className="text-sm">{blockText(courseBlock)}</p>
-        ) : sharingNotAllowed ? (
-          <SharingNotAllowedNotice courseId={course.id} courseName={name} />
-        ) : state.phase === "running" ? (
-          <ReadingProgress state={state} onStop={() => void reading.stop()} />
-        ) : noModel ? (
-          <Button asChild variant="outline">
-            <Link to={paths.settings}>{t("reading.setUp")}</Link>
-          </Button>
-        ) : (
-          <GenerateButton
-            request={request}
-            label={t("reading.readWithAi")}
-            onGenerate={({ overrideBudget }) => void reading.start(overrideBudget)}
-          />
-        )}
-        <ReadingOutcome state={state} />
-        {state.phase === "done" && state.reminder ? (
-          <MaterialSharingReminder
-            courseId={course.id}
-            courseName={name}
-            service={state.backend}
-            onClose={reading.settle}
-          />
-        ) : null}
+        {/* The steps before Generate outlive a swap of it (e.g. a note still being read). */}
+        <GenerateSteps fallbackFocus={() => document.getElementById(READ_SYLLABUS_HEADING)}>
+          {courseBlock ? (
+            <p className="text-sm">
+              {nothingListed ? t("sources.noneToRead") : blockText(courseBlock)}
+            </p>
+          ) : sharingNotAllowed ? (
+            <SharingNotAllowedNotice courseId={course.id} courseName={name}>
+              <WithoutCloud />
+            </SharingNotAllowedNotice>
+          ) : state.phase === "running" ? (
+            <ReadingProgress state={state} onStop={() => void reading.stop()} />
+          ) : inBatch ? (
+            <p className="text-sm">
+              {t("reading.inBatch")}{" "}
+              <Link to={paths.courses} className="underline underline-offset-4">
+                {t("reading.toBatch")}
+              </Link>
+            </p>
+          ) : noModel ? (
+            <Button asChild variant="outline">
+              <Link to={paths.settings}>{t("reading.setUp")}</Link>
+            </Button>
+          ) : (
+            <GenerateButton
+              request={request}
+              label={t("reading.readWithAi")}
+              sharing={{
+                courseId: course.id,
+                courseName: name,
+                materials: <ReadingMaterials courseId={course.id} />,
+              }}
+              onGenerate={({ overrideBudget }) => void reading.start(overrideBudget)}
+            />
+          )}
+        </GenerateSteps>
+        <ReadingOutcome state={settled ? { phase: "idle" } : state} />
       </section>
     </div>
+  );
+}
+
+/** What finds the dates of a course whose materials may not go to a cloud service. */
+function WithoutCloud() {
+  const { t } = useTranslation("proposals");
+  return (
+    <>
+      <p>{t("reading.withoutCloud.title")}</p>
+      <ul className="list-disc space-y-1 pl-5">
+        <li>{t("reading.withoutCloud.scan")}</li>
+        <li>
+          <Link to={paths.settings} className="underline underline-offset-4">
+            {t("reading.withoutCloud.local")}
+          </Link>
+        </li>
+        <li>{t("reading.withoutCloud.form")}</li>
+      </ul>
+    </>
   );
 }
 
@@ -131,7 +170,7 @@ function ReadingProgress({
  */
 function ReadingOutcome({ state }: { state: ReadingState }) {
   const { t } = useTranslation("proposals");
-  const errorText = useAiErrorText();
+  const errorText = useAiErrorText("course_calendar");
   let text = "";
   if (state.phase === "running") text = t("reading.readingNow");
   else if (state.phase === "done") text = t("reading.done");

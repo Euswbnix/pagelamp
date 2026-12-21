@@ -1,0 +1,29 @@
+# What must not be proposed, or is easy to get wrong:
+# - the free Saturdays between two class days as breaks: the course is simply not weekly
+# - day numbers as week numbers (day 4 is in the eighth week)
+# - 2026-11-30 (the version of the outline), 2027-01-06 (enrolment) and 2027-04-16 (portfolio) as term dates
+# - an exam period or exam: there is none
+
+about = "Seven Saturdays, one to three weeks apart, with ISO dates"
+tags = ["list", "winter", "iso_dates", "saturday", "holiday"]
+folder = "DEM362H7 Field Sketching"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam", "weeks"]
+stated_term = { text = "Winter 2027", quote = "Winter 2027, weekend course" }
+
+[[segment]]
+first_class = { date = "2027-01-09", quote = "We begin on Saturday 2027-01-09" }
+last_class = { date = "2027-04-10", quote = "We finish on Saturday 2027-04-10" }
+
+[[break]]
+label = "Reading week"
+start = "2027-02-15"
+end = "2027-02-20"
+quote = "Reading week is 2027-02-15 to 2027-02-20, Saturday included"
+
+[[break]]
+label = "Easter weekend"
+start = "2027-03-27"
+end = "2027-03-27"
+quote = "There is no class on 2027-03-27, the Saturday of the Easter weekend"

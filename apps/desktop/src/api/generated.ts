@@ -6,7 +6,12 @@
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "ActivityKind".
  */
-export type ActivityKind = "sync" | "download";
+export type ActivityKind = "sync" | "download" | "codex_install" | "generation";
+/**
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "AdminVisibility".
+ */
+export type AdminVisibility = "no" | "unknown" | "yes";
 /**
  * Which backend a choice or an acknowledgement is about.
  *
@@ -81,7 +86,12 @@ export type BackendKind = "api_key" | "local" | "codex" | "claude_code";
  * via the `definition` "BackendProblem".
  */
 export type BackendProblem =
-  "key_missing" | "server_not_running" | "model_missing" | "disclosure_changed";
+  | "key_missing"
+  | "server_not_running"
+  | "model_missing"
+  | "disclosure_changed"
+  | "not_signed_in"
+  | "runtime_missing";
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "BackendState".
@@ -144,7 +154,10 @@ export type BlockReason =
     )
   | "course_policy_prohibited"
   | "course_ai_turned_off"
+  | "material_sharing_unanswered"
+  | "material_sharing_not_sure"
   | "material_sharing_not_allowed"
+  | "source_choices_unreadable"
   | "coding_plan_key"
   | "budget_reached"
   | "price_unknown_not_acknowledged"
@@ -186,6 +199,7 @@ export type ModelErrorKind =
   | ("model_not_found" | "context_too_long" | "network" | "timeout")
   | "not_signed_in"
   | "auth_rejected"
+  | "key_needs_workspace"
   | "billing_or_quota"
   | "usage_limit"
   | "rate_limited"
@@ -193,6 +207,7 @@ export type ModelErrorKind =
   | "invalid_request"
   | "refused"
   | "content_filtered"
+  | "cut_off"
   | "bad_output"
   | "runtime_missing"
   | "runtime_verify_failed"
@@ -224,7 +239,13 @@ export type SourceErrorKind =
  * via the `definition` "ApplySkipReason".
  */
 export type ApplySkipReason =
-  "not_same_session" | "from_course" | "no_dates" | "dates_not_confirmed" | "unknown_course";
+  | "not_same_session"
+  | "from_course"
+  | "no_dates"
+  | "starts_late"
+  | "dates_not_confirmed"
+  | "own_calendar"
+  | "unknown_course";
 /**
  * How often PageLamp syncs by itself while it runs.
  *
@@ -310,15 +331,12 @@ export type GenStage =
  * via the `definition` "GenNoticeCode".
  */
 export type GenNoticeCode =
-  | (
-      | "context_trimmed"
-      | "thinking_always_on"
-      | "json_fallback"
-      | "courses_structure_only"
-      | "materials_left_out"
-      | "api_key_billing"
-    )
-  | "material_sharing_reminder";
+  | "context_trimmed"
+  | "thinking_always_on"
+  | "json_fallback"
+  | "courses_structure_only"
+  | "materials_left_out"
+  | "api_key_billing";
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "MaterialKind".
@@ -347,7 +365,8 @@ export type CandidateReason =
   | "front_page"
   | "start_module"
   | "named_in_course_toml"
-  | "student_added";
+  | "student_added"
+  | "dated_parts";
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "BreakKind".
@@ -367,6 +386,10 @@ export type ChangeCode =
   | "break_added"
   | "break_removed"
   | "exams_end_moved"
+  | "exams_removed"
+  | "final_exam_moved"
+  | "final_exam_removed"
+  | "final_exam_added"
   | "week_today_changes"
   | "phase_changes";
 /**
@@ -405,6 +428,28 @@ export type DropReason =
   | "inconsistent"
   | "table_dropped";
 /**
+ * What the materials don't show (UIs translate the code).
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "NotShownCode".
+ */
+export type NotShownCode =
+  | "another_year"
+  | "year"
+  | "first_class"
+  | "last_class"
+  | "final_exam"
+  | "week_numbers"
+  | "week_after_break"
+  | "second_half_number"
+  | "break_not_stated"
+  | "days_off"
+  | "week_does_not_fit"
+  | "class_in_reading_week"
+  | "unread_date"
+  | "dates_dont_fit"
+  | "notes_disagree";
+/**
  * Where a student-confirmed calendar came from.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -420,6 +465,44 @@ export type CalendarOrigin = ("scan" | "ai" | "ai_app" | "restored") | "user" | 
  */
 export type CoursePhase =
   "ended" | "not_started" | "teaching" | "break" | "exam_period" | "unknown";
+/**
+ * The ChatGPT plan, when known (`codex login status` doesn't say; `unknown` until it can be
+ * told).
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "ChatGptPlanType".
+ */
+export type ChatGptPlanType =
+  "free" | "go" | "plus" | "pro" | "business" | "edu" | "enterprise" | "unknown";
+/**
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "CodexLoginState".
+ */
+export type CodexLoginState = "signed_out" | "chatgpt" | "api_key";
+/**
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "CodexLoginMethod".
+ */
+export type CodexLoginMethod = "browser" | "device_code";
+/**
+ * What a `runtime_outdated` error means right now (the facade decides).
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "CodexOutdatedAction".
+ */
+export type CodexOutdatedAction = "none" | "install_pin" | "update_pagelamp";
+/**
+ * Which Codex PageLamp runs.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "CodexSource".
+ */
+export type CodexSource = "managed" | "system";
+/**
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "CodexRuntimeState".
+ */
+export type CodexRuntimeState = ("not_installed" | "installed") | "unsupported_platform";
 /**
  * How a usage row's cost is known (the UIs label it: "≈ $x", "Free", "price unknown", "your
  * plan").
@@ -672,6 +755,7 @@ export type EvidenceCode =
   | "dates_agree"
   | "same_session_disagrees"
   | "same_session_split"
+  | "same_session_unlent"
   | "posted_after_end"
   | "dates_may_be_wrong"
   | "session_window"
@@ -736,9 +820,40 @@ export type EvidenceSignal = ("module_unlock" | "recent_materials" | "latest_mat
  */
 export type LeftOutReason = ("external_link" | "no_text") | "looks_like_assessment" | "over_budget";
 /**
+ * What a shell will do with a material's local file.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "LocalFileUse".
+ */
+export type LocalFileUse = "open" | "reveal";
+/**
+ * `codex_login` progress.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "LoginEvent".
+ */
+export type LoginEvent =
+  | {
+      type: "browser_opened";
+      url?: string | null;
+    }
+  | {
+      expires_in_secs?: number | null;
+      type: "device_code";
+      user_code: string;
+      verification_url: string;
+    }
+  | {
+      type: "waiting";
+    }
+  | {
+      type: "done";
+    };
+/**
  * The student's answer to "May this course's materials be shared with an AI service?"
- * (design §4.1, question (b); `courses.material_sharing`, schema v4). Only `not_allowed` stops
- * material text from going to a cloud backend (owner decision D37, option 2).
+ * (design §4.1, question (b); `courses.material_sharing`, schema v4). Only `allowed` lets
+ * material text go to a cloud backend (decision D37, changed on 2026-12-18); the rule is
+ * `ai_gate::text_block`.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "MaterialSharing".
@@ -816,6 +931,32 @@ export type TombstoneState = "pending" | "purged" | "restoring";
 export type RestoreFailure =
   ("offline" | "other") | "not_listed" | "access_restricted" | "files_not_moved";
 /**
+ * `install_codex` progress. A failure or cancel ends the call with an error.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "RuntimeEvent".
+ */
+export type RuntimeEvent =
+  | {
+      total_bytes: number;
+      type: "download_started";
+    }
+  | {
+      downloaded_bytes: number;
+      total_bytes: number;
+      type: "progress";
+    }
+  | {
+      type: "verifying";
+    }
+  | {
+      type: "installing";
+    }
+  | {
+      type: "done";
+      version: string;
+    };
+/**
  * The answer to a removal suggestion.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -834,7 +975,8 @@ export type WhatsNewTopic =
   | "auto_sync"
   | "canvas_coverage"
   | "course_removal"
-  | "term_dates";
+  | "term_dates"
+  | "syllabus_reading";
 /**
  * Progress stream of a sync run (desktop forwards these through a `tauri::ipc::Channel`).
  *
@@ -945,6 +1087,7 @@ export interface PageLampAppTypes {
   activity: Activity;
   activity_item: ActivityItem;
   activity_kind: ActivityKind;
+  admin_visibility: AdminVisibility;
   ai_backend_status: AiBackendStatus;
   ai_feature: AiFeature;
   ai_materials_state: AiMaterialsState;
@@ -965,6 +1108,15 @@ export interface PageLampAppTypes {
   calendar_candidate: CalendarCandidate;
   calendar_proposal: CalendarProposal;
   calendar_run_outcome: CalendarRunOutcome;
+  chat_gpt_plan_type: ChatGptPlanType;
+  codex_login: CodexLogin;
+  codex_login_method: CodexLoginMethod;
+  codex_login_state: CodexLoginState;
+  codex_outdated_action: CodexOutdatedAction;
+  codex_runtime: CodexRuntime;
+  codex_runtime_state: CodexRuntimeState;
+  codex_source: CodexSource;
+  codex_status: CodexStatus;
   cost_basis: CostBasis;
   cost_estimate: CostEstimate;
   cost_kind: CostKind;
@@ -990,16 +1142,20 @@ export interface PageLampAppTypes {
   gen_stage: GenStage;
   generation_meta: GenerationMeta;
   lifecycle_summary: LifecycleSummary;
+  local_file_use: LocalFileUse;
   local_server: LocalServer;
   local_server_kind: LocalServerKind;
+  login_event: LoginEvent;
   material_sharing: MaterialSharing;
   mcp_client_config: McpClientConfig;
+  mode_a_usage: ModeAUsage;
   model_choice: ModelChoice;
   model_error_kind: ModelErrorKind;
   model_info: ModelInfo;
   model_provider_record: ModelProviderRecord;
   probe_report: ProbeReport;
   process_kind: ProcessKind;
+  proposal_preview: ProposalPreview;
   provider_preset: ProviderPreset;
   provider_wire: ProviderWire;
   purge_report: PurgeReport;
@@ -1012,6 +1168,7 @@ export interface PageLampAppTypes {
   replaced_dates: ReplacedDates;
   restore_outcome: RestoreOutcome;
   retention_fact: RetentionFact;
+  runtime_event: RuntimeEvent;
   search_hit: SearchHit;
   sent_data: SentData;
   session_courses: SessionCourses;
@@ -1030,6 +1187,7 @@ export interface PageLampAppTypes {
   sync_prefs: SyncPrefs;
   sync_request: SyncRequest;
   sync_summary: SyncSummary;
+  system_codex: SystemCodex;
   term_source: TermSource;
   text_error_kind: TextErrorKind;
   token_usage: TokenUsage;
@@ -1065,9 +1223,13 @@ export interface Activity {
  * via the `definition` "ActivityItem".
  */
 export interface ActivityItem {
+  /**
+   * A generation's id (a batch's for a batch): `cancel_generation` stops it.
+   */
+  generation_id?: string | null;
   kind: ActivityKind;
   /**
-   * The one source it works on; `None` for `sync_all`.
+   * The one source it works on; `None` for `sync_all` and a generation.
    */
   source_id?: string | null;
   started_at: string;
@@ -1078,6 +1240,15 @@ export interface ActivityItem {
  */
 export interface AiBackendStatus {
   backend: BackendRef;
+  /**
+   * For a server on this computer that may run a model in the cloud (any but LM Studio;
+   * every model of a server other than Ollama): the note for such a model, acknowledged
+   * apart (`acknowledge_model_disclosure(backend, false, …)`); `disclosure` is then the one
+   * for the models it runs here. `state` counts the note each routed model needs, or either
+   * note when none is routed to it.
+   */
+  cloud_disclosure?: DisclosureFacts | null;
+  cloud_disclosure_acknowledged?: number | null;
   disclosure: DisclosureFacts;
   /**
    * The disclosure version the student acknowledged, if any.
@@ -1097,9 +1268,10 @@ export interface AiBackendStatus {
  */
 export interface DisclosureFacts {
   /**
-   * A school or company administrator can see the use (Edu/Enterprise plans).
+   * Whether a school or company administrator can see what is sent (Edu, Enterprise and
+   * Business workspaces). `unknown` while the plan type isn't known: never understated.
    */
-  admin_visibility: boolean;
+  admin_visibility: "no" | "unknown" | "yes";
   cost: CostKind;
   /**
    * Under 18 needs a parent's or guardian's permission.
@@ -1140,6 +1312,11 @@ export interface AiStatus {
    */
   backends: AiBackendStatus[];
   budget: BudgetStatus;
+  /**
+   * This build offers the ChatGPT plan (`CHATGPT_PLAN_OFFERED`). False: no Codex backend is
+   * listed, and the UIs hide the ChatGPT card and every ChatGPT copy.
+   */
+  chatgpt_plan_offered: boolean;
   features: FeatureRouting[];
   providers: ModelProviderRecord[];
 }
@@ -1368,17 +1545,48 @@ export interface ApplyDatesReport {
  */
 export interface ReplacedDates {
   /**
+   * The calendar the copy put out of force (an earlier copy, or the one made from the
+   * student's 0.1 dates), which comes back into force.
+   */
+  calendar_id?: number | null;
+  /**
    * They were themselves copied from this course (its id).
    */
   copied_from?: string | null;
   course_id: string;
   end?: string | null;
   /**
+   * What the copy gave the course. An undo touches it only while it still holds exactly
+   * that; `None` (never from `apply_course_dates_to`) is left alone.
+   */
+  given?: GivenDates | null;
+  /**
    * Those were dates from PageLamp 0.1 the student had never confirmed.
    */
   legacy: boolean;
   /**
    * The student's dates before (both `None`: it had none).
+   */
+  start?: string | null;
+}
+/**
+ * What `apply_course_dates_to` gave a course (`ReplacedDates::given`).
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "GivenDates".
+ */
+export interface GivenDates {
+  /**
+   * A whole calendar: the copy's id (then `start` and `end` are `None`).
+   */
+  calendar_id?: number | null;
+  end?: string | null;
+  /**
+   * The course they came from (its id).
+   */
+  from: string;
+  /**
+   * Plain dates: the first and last day of classes given.
    */
   start?: string | null;
 }
@@ -1427,17 +1635,33 @@ export interface CalendarRunOutcome {
   blocked?: BlockReason | null;
   course_id: string;
   /**
-   * The run failed, or was stopped (`cancelled`).
+   * The run failed, or was stopped (`cancelled`); `busy`: another run was reading this
+   * course's syllabus already, so it wasn't read twice.
    */
   error?: AppErrorKind | null;
   /**
-   * The proposal has no conflicts and isn't low quality (`accept_passing_proposals`).
+   * Why the model call failed (error `model`).
+   */
+  model_error?: ModelErrorKind | null;
+  /**
+   * Nothing was sent for this course: the batch ended before it, at a failure that every
+   * further course would have met (a refused key, no credit, no connection).
+   */
+  not_tried?: boolean;
+  /**
+   * Its materials show every date, and nothing is left to choose
+   * (`CalendarProposal::passing`): it can be ticked in the list, once the student has compared
+   * its dates with the outline.
    */
   passing: boolean;
   /**
    * The proposal the run made; `None` when it was blocked, failed, stopped or found no dates.
    */
   proposal_id?: number | null;
+  /**
+   * How long the provider asked to wait before trying again.
+   */
+  retry_after_secs?: number | null;
 }
 /**
  * A material a syllabus reading would use, and whether it does.
@@ -1452,7 +1676,8 @@ export interface CalendarCandidate {
   downloadable: boolean;
   has_text: boolean;
   /**
-   * Read by the scan and the AI (after the student's own choice, if any).
+   * Read by the scan and the AI (after the student's own choice, if any); for
+   * `dated_parts`, the AI gets its dated parts.
    */
   included: boolean;
   kind: MaterialKind;
@@ -1479,7 +1704,8 @@ export interface CalendarProposal {
   ai_label?: AiLabel | null;
   calendar: CourseCalendar;
   /**
-   * What accepting would change compared with the calendar in force.
+   * What accepting would change compared with the calendar in force. (Nothing about the final
+   * exam while it asks which day that is: `asks_final_exam`.)
    */
   changes: CalendarChange[];
   /**
@@ -1498,12 +1724,30 @@ export interface CalendarProposal {
    */
   id: number;
   /**
+   * Titles of the materials that some of its words can't be found in any more (they changed,
+   * are gone, or can't be read now). Not passing then; the student may still accept it, or
+   * read the materials again.
+   */
+  lost_quotes_in?: string[];
+  /**
    * Many claims dropped, the week table dropped, or the stated term from another year.
    */
   low_quality: boolean;
+  /**
+   * The words of the announcements that say there is no final exam, where the course had a day
+   * for one: accepted, the calendar has none.
+   */
+  no_final_exam?: DateEvidence[];
+  /**
+   * What the materials don't show (§7.6): no question, but reason to compare the dates with
+   * the outline. Accepted as it is, the calendar counts weeks at Medium.
+   */
+  not_shown?: NotShown[];
   origin: CalendarOrigin;
   /**
-   * No conflicts and not low quality: "accept all that pass" may take it.
+   * The materials show every date and week number (`not_shown` is empty), with no conflicts
+   * and no other readings to choose from, and it isn't low quality: "accept all that pass"
+   * may take it.
    */
   passing: boolean;
   resulting_phase: CoursePhase;
@@ -1511,10 +1755,6 @@ export interface CalendarProposal {
    * Today's week once accepted.
    */
   resulting_week_today?: number | null;
-  /**
-   * Show the one-time question (b) reminder with this proposal (D37 option 2, D49).
-   */
-  sharing_reminder: boolean;
 }
 /**
  * "AI-generated · <backend> · <model> · <date>" for dates an AI read (from alpha.3).
@@ -1526,6 +1766,10 @@ export interface AiLabel {
   backend_label: string;
   created_at: string;
   model: string;
+  /**
+   * The model ran on this computer ("on-device model — check the dates", §7.12).
+   */
+  on_device?: boolean;
 }
 /**
  * An accepted or proposed course calendar (built by core, stored as `calendar_json`).
@@ -1646,9 +1890,18 @@ export interface AlternativeDate {
   end?: string | null;
   evidence: DateEvidence[];
   /**
+   * Of a first class the student can choose: the number of its week, as the schedule counts
+   * it.
+   */
+  first_week_number?: number | null;
+  /**
    * Material text (rule 8); empty for dates from PageLamp's own evidence.
    */
   label: string;
+  /**
+   * Of a break in a question: whether the schedule gives its week a number.
+   */
+  numbered?: boolean | null;
 }
 /**
  * Where a date's words are (design §4 `DateEvidence`). The quote is material text: shown to
@@ -1683,6 +1936,11 @@ export interface ProposedDate {
   date: string;
   end?: string | null;
   evidence: DateEvidence[];
+  /**
+   * For `break_span`: a reading week of the school's calendar that no material dates. It has
+   * no quote.
+   */
+  from_institution?: boolean;
   kind: DateKind;
   label: string;
   numbered?: boolean | null;
@@ -1691,7 +1949,7 @@ export interface ProposedDate {
    */
   segment: number;
   /**
-   * For `week_start`.
+   * For `week_start`. Of a `first_class`: the number of its week, as the schedule counts it.
    */
   week?: number | null;
 }
@@ -1704,12 +1962,115 @@ export interface DropCount {
   reason: DropReason;
 }
 /**
- * "≈ $x" before Generate: an upper bound.
+ * One thing the materials leave open. Flat: no nesting.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "NotShown".
+ */
+export interface NotShown {
+  code: NotShownCode;
+  date?: string | null;
+  end?: string | null;
+  /**
+   * The words it is about, or that the date comes from (material text, rule 8).
+   */
+  evidence: DateEvidence[];
+  /**
+   * 0, or 1 for the second half of a full-year course.
+   */
+  segment: number;
+  week?: number | null;
+}
+/**
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "CodexLogin".
+ */
+export interface CodexLogin {
+  plan_type?: ChatGptPlanType | null;
+  state: CodexLoginState;
+}
+/**
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "CodexRuntime".
+ */
+export interface CodexRuntime {
+  /**
+   * The compressed download (for "≈70–80 MB").
+   */
+  download_bytes: number;
+  /**
+   * The version that runs (the managed one, or the system one when chosen).
+   */
+  installed_version?: string | null;
+  pinned_version: string;
+  source: CodexSource;
+  state: CodexRuntimeState;
+  /**
+   * Windows on Arm: runs, but untested (D14).
+   */
+  untested_platform: boolean;
+}
+/**
+ * The ChatGPT-plan card.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "CodexStatus".
+ */
+export interface CodexStatus {
+  /**
+   * This build offers the ChatGPT plan (`CHATGPT_PLAN_OFFERED`). False: hide the ChatGPT card
+   * and every ChatGPT copy; the rest of this status is only for clean-up.
+   */
+  chatgpt_plan_offered: boolean;
+  /**
+   * False when `codex exec` doesn't work on this plan (Free/Go, D10); `None` until known.
+   */
+  exec_available?: boolean | null;
+  login: CodexLogin;
+  outdated_action: CodexOutdatedAction;
+  runs_this_week: number;
+  runtime: CodexRuntime;
+  system_codex?: SystemCodex | null;
+  /**
+   * Mode A's weekly run cap (`None`: no cap).
+   */
+  weekly_cap?: number | null;
+}
+/**
+ * A `codex` found on this computer (D12).
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "SystemCodex".
+ */
+export interface SystemCodex {
+  in_tested_range: boolean;
+  version: string;
+}
+/**
+ * "≈ $x" before Generate: what the run can cost at most, unless a call of it breaks off and is
+ * made again (which the monthly budget is checked for then). The check against the budget adds a
+ * margin to it, in case the count is too low: `would_block` may say `budget_reached` for an
+ * amount that just fits.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "CostEstimate".
  */
 export interface CostEstimate {
+  /**
+   * How many of `held` wait for the student to say whether their materials may be shared
+   * with a cloud model (not answered, or "not sure"): ask for these first.
+   */
+  awaiting_answer: number;
+  /**
+   * How many courses the numbers count: the ones that would be read.
+   */
+  courses: number;
+  /**
+   * The courses of the request that wouldn't be read if it started now, each with its reason,
+   * in the request's order. (With no model chosen, only those that no model could read: the
+   * sharing answer matters for a cloud model alone.)
+   */
+  held: HeldCourse[];
   input_tokens: number;
   max_output_tokens: number;
   /**
@@ -1720,10 +2081,20 @@ export interface CostEstimate {
   reasoning_allowance: number;
   repair_possible: boolean;
   /**
-   * What would stop the run if started now (over budget, price not acknowledged, a course
-   * answered "not allowed", …).
+   * What would stop the run if started now (over budget, price not acknowledged, the sharing
+   * answer, …). For several courses only what stops them all; `held` has the rest.
    */
   would_block?: BlockReason | null;
+}
+/**
+ * A course a run leaves out, and why.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "HeldCourse".
+ */
+export interface HeldCourse {
+  course_id: string;
+  reason: BlockReason;
 }
 /**
  * Everything the Timeline tab shows about a course's calendar.
@@ -1741,7 +2112,8 @@ export interface CourseCalendarView {
    */
   blocked?: BlockReason | null;
   /**
-   * The materials a reading would use, and why (read first, then by score).
+   * The materials a reading would use, and why: read first, then by score; every material an
+   * AI reading sends text of is here.
    */
   candidates: CalendarCandidate[];
   course_id: string;
@@ -1749,6 +2121,12 @@ export interface CourseCalendarView {
    * Pending proposals, at most one per origin.
    */
   proposals: CalendarProposal[];
+  /**
+   * What the student added and removed can't be read: every candidate counts as removed, so
+   * neither the scan nor the AI reads any until they pick again. `blocked` may name another
+   * reason that comes first (no model, the course's AI policy).
+   */
+  sources_unreadable: boolean;
   status: CalendarStatus;
 }
 /**
@@ -1770,13 +2148,23 @@ export interface AcceptedCalendar {
    */
   dates: ProposedDate[];
   id: number;
+  /**
+   * PageLamp isn't sure about these dates (`CalendarInForce::in_doubt`): the weeks count as an
+   * estimate until the student saves or confirms the dates.
+   */
+  in_doubt?: boolean;
+  /**
+   * Titles of the ones a quote is gone from (also a material that is gone itself): what a
+   * `stale` calendar is about.
+   */
+  lost_quotes_in?: string[];
   origin: CalendarOrigin;
   /**
    * A quoted material changed and a quote is no longer in it (§7.8). Still in force.
    */
   stale: boolean;
   /**
-   * When the first such change was seen.
+   * When the first such change was seen, if that is known.
    */
   stale_since?: string | null;
 }
@@ -1787,8 +2175,24 @@ export interface AcceptedCalendar {
 export interface CourseDatesInput {
   breaks: BreakInput[];
   exams_end?: string | null;
+  /**
+   * The day of the final exam. `None` says nothing about it: the one in force, or of the
+   * proposal that is accepted, stays.
+   */
+  final_exam_on?: string | null;
   first_class?: string | null;
+  /**
+   * The number of the first week of classes: 0 for a schedule that starts with "Week 0";
+   * `None` is week 1. A calendar's own first week number (`TeachingSegment`) is sent back as
+   * it is, and so is its second part's (`SegmentInput::first_week_number`): saving its dates
+   * again then numbers its weeks the same.
+   */
+  first_week_number?: number | null;
   last_class?: string | null;
+  /**
+   * There is no final exam: the day in force goes.
+   */
+  no_final_exam?: boolean;
   /**
    * The second half of a full-year course.
    */
@@ -1817,6 +2221,12 @@ export interface BreakInput {
  */
 export interface SegmentInput {
   first_class: string;
+  /**
+   * The number of this segment's first week, whatever `restart_numbering` says: a second part
+   * can start at "Week 0", or at another number than the one after the first part's last
+   * week. `None`: `restart_numbering` decides.
+   */
+  first_week_number?: number | null;
   last_class?: string | null;
   /**
    * True: this segment's first week is week 1; false: numbering continues.
@@ -1911,8 +2321,8 @@ export interface Course {
   id: string;
   /**
    * The student's answer to "May this course's materials be shared with an AI service?"
-   * (question (b)). Only `not_allowed` keeps material text from cloud models PageLamp runs
-   * itself; the student's own AI app over MCP is unaffected.
+   * (question (b)). Only `allowed` lets material text go to cloud models PageLamp runs
+   * itself; a model on this computer and the student's own AI app over MCP are unaffected.
    */
   material_sharing: "unanswered" | "allowed" | "not_sure" | "not_allowed";
   name: string;
@@ -2203,13 +2613,32 @@ export interface TermResolution {
    */
   anchor_origin?: CalendarOrigin | null;
   breaks: CalendarBreak[];
+  /**
+   * That calendar was copied from another course of the session and not saved here since: it
+   * isn't the course's own, and any dates saved here (or copied here again) take its place.
+   * Until then it counts weeks at Medium if the calendar it was copied from was in doubt
+   * when it was copied; what becomes of that calendar later changes nothing here.
+   */
+  copied_calendar?: boolean;
   exams_end?: string | null;
+  /**
+   * The day of the final exam in the calendar in force. The dates form prefills it.
+   */
+  final_exam_on?: string | null;
   not_used: RejectedDates[];
   /**
    * Bounds the course lies within: the LMS term (plausible or not) ∪ the session window.
    * Never used to count weeks.
    */
   outer_frame?: DateSpan | null;
+  /**
+   * The course counts its weeks from a calendar in force: accepted from its syllabus, saved
+   * with the dates form, or copied from another course of its session (a migrated 0.1
+   * override is none). Its term dates only mirror that calendar's span, and saving them
+   * changes nothing, except over a copied calendar, whose place they take. (Whether another
+   * copy leaves the calendar alone is `SessionCourse::own_calendar`, false for a copied one.)
+   */
+  own_calendar: boolean;
   /**
    * False exactly when the course has dates of the student's (`student_start` or
    * `student_end`) that the student never confirmed: dates from PageLamp 0.1, not in the
@@ -2728,6 +3157,19 @@ export interface McpLaunch {
   temporary_location?: TemporaryLocation | null;
 }
 /**
+ * Mode A has no money budget: a weekly run cap instead (design §2.3).
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "ModeAUsage".
+ */
+export interface ModeAUsage {
+  runs_this_week: number;
+  /**
+   * `None`: no cap.
+   */
+  weekly_cap?: number | null;
+}
+/**
  * A model a backend offers.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -2769,6 +3211,24 @@ export interface ProbeReport {
   thinking_always_on: boolean;
 }
 /**
+ * What accepting a proposal with the student's answers would put in force; nothing is stored.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "ProposalPreview".
+ */
+export interface ProposalPreview {
+  calendar: CourseCalendar;
+  /**
+   * What accepting would change compared with the calendar in force.
+   */
+  changes: CalendarChange[];
+  resulting_phase: CoursePhase;
+  /**
+   * Today's week once accepted.
+   */
+  resulting_week_today?: number | null;
+}
+/**
  * A provider PageLamp can set up.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -2793,9 +3253,10 @@ export interface ProviderPreset {
  */
 export interface DisclosureFacts1 {
   /**
-   * A school or company administrator can see the use (Edu/Enterprise plans).
+   * Whether a school or company administrator can see what is sent (Edu, Enterprise and
+   * Business workspaces). `unknown` while the plan type isn't known: never understated.
    */
-  admin_visibility: boolean;
+  admin_visibility: "no" | "unknown" | "yes";
   cost: CostKind;
   /**
    * Under 18 needs a parent's or guardian's permission.
@@ -3096,6 +3557,22 @@ export interface SessionCourses {
    */
   campus?: number | null;
   /**
+   * PageLamp doubts the course's calendar in force: when it was proposed, the course's
+   * materials put its weeks elsewhere or didn't show all of it, or a date it was read from is
+   * gone from the syllabus since. It counts weeks at Medium, and a copy made now does too,
+   * until the dates are saved in that course: say so before copying. (Not meant: recent
+   * materials for another week than the dates give, which the course's timeline notices at
+   * the moment. That passes, is said there only, and doesn't go along.)
+   */
+  copy_in_doubt?: boolean;
+  /**
+   * The course's calendar in force can't be copied, and `apply_course_dates_to` refuses it:
+   * it has no first day of classes, so it counts no weeks. No calendar PageLamp makes is
+   * like that (a reading without one is no proposal, the dates form asks for it); one
+   * written by something else can be. Any other calendar is copied whole.
+   */
+  copy_refused?: boolean;
+  /**
    * The other courses of the same session, section group and campus: removed ones left out,
    * hidden ones in (`hidden`), the course itself not listed.
    */
@@ -3105,6 +3582,12 @@ export interface SessionCourses {
    * none, and then `courses` is empty.
    */
   session?: string | null;
+  /**
+   * The student's dates here start later than the term: the student joined late, or the course
+   * begins in a later week or in the second half of the year. The other courses began when the
+   * term did, so nothing is copied (`ApplySkipReason::StartsLate`).
+   */
+  starts_late?: boolean;
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -3117,13 +3600,20 @@ export interface SessionCourse {
   hidden: boolean;
   name: string;
   /**
-   * The student set dates in that course (dates from PageLamp 0.1 included): applying
-   * replaces them.
+   * It counts its weeks from a calendar of its own (accepted from its syllabus or saved with
+   * the dates form): applying leaves it alone (`ApplySkipReason::OwnCalendar`). A calendar
+   * copied from another course isn't its own until it is saved there: applying replaces it.
+   */
+  own_calendar: boolean;
+  /**
+   * The student set dates in that course (dates from PageLamp 0.1 and copied ones included):
+   * applying replaces them, unless the course has a calendar of its own (`own_calendar`).
    */
   own_dates: boolean;
   student_end?: string | null;
   /**
-   * Those dates as saved; both `None` without own dates.
+   * Those dates as saved; both `None` without own dates. With a calendar, its own or a
+   * copied one, its span as mirrored there (the end can be the end of exams).
    */
   student_start?: string | null;
   /**
@@ -3314,7 +3804,7 @@ export interface StudyPlanItem {
  */
 export interface SyllabusOffer {
   /**
-   * How many candidate materials it has.
+   * How many candidate materials it has (without the `dated_parts` ones).
    */
   candidates: number;
   course_id: string;
@@ -3452,6 +3942,10 @@ export interface UsageRow {
 export interface UsageSummary {
   budget: BudgetStatus;
   /**
+   * The ChatGPT plan's runs this week and its cap, once the plan is set up or chosen.
+   */
+  mode_a?: ModeAUsage | null;
+  /**
    * The first day of the month.
    */
   month: string;
@@ -3543,13 +4037,32 @@ export interface TermResolution1 {
    */
   anchor_origin?: CalendarOrigin | null;
   breaks: CalendarBreak[];
+  /**
+   * That calendar was copied from another course of the session and not saved here since: it
+   * isn't the course's own, and any dates saved here (or copied here again) take its place.
+   * Until then it counts weeks at Medium if the calendar it was copied from was in doubt
+   * when it was copied; what becomes of that calendar later changes nothing here.
+   */
+  copied_calendar?: boolean;
   exams_end?: string | null;
+  /**
+   * The day of the final exam in the calendar in force. The dates form prefills it.
+   */
+  final_exam_on?: string | null;
   not_used: RejectedDates[];
   /**
    * Bounds the course lies within: the LMS term (plausible or not) ∪ the session window.
    * Never used to count weeks.
    */
   outer_frame?: DateSpan | null;
+  /**
+   * The course counts its weeks from a calendar in force: accepted from its syllabus, saved
+   * with the dates form, or copied from another course of its session (a migrated 0.1
+   * override is none). Its term dates only mirror that calendar's span, and saving them
+   * changes nothing, except over a copied calendar, whose place they take. (Whether another
+   * copy leaves the calendar alone is `SessionCourse::own_calendar`, false for a copied one.)
+   */
+  own_calendar: boolean;
   /**
    * False exactly when the course has dates of the student's (`student_start` or
    * `student_end`) that the student never confirmed: dates from PageLamp 0.1, not in the

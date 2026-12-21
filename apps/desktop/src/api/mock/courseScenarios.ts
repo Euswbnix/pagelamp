@@ -6,8 +6,11 @@
 //   override ("Check this course's dates"), and older courses sit under Past.
 // - phases: one course per phase and lifecycle state, a full-year course, a kept-current one.
 // - all-past: only past courses.
+// - sharing-*: the sharing question before a cloud reading, a scenario for each answer and one
+//   for a batch with courses held (proposals.ts adds their outlines).
 // Every course, code and date is made up; dates are relative to `now`.
 
+import type { CourseWithSharing, MaterialSharing } from "../ai";
 import type {
   Confidence,
   Course,
@@ -34,6 +37,7 @@ import {
   type MockScenario,
   material,
   mockCourse,
+  SHARING_SCENARIOS,
   SOURCE_CANVAS,
   SOURCE_FOLDER,
   timeline,
@@ -45,6 +49,7 @@ export const CALENDAR_SCENARIOS = [
   "all-past",
   "removed",
   "proposals",
+  ...SHARING_SCENARIOS,
 ] as const;
 type CalendarScenario = (typeof CALENDAR_SCENARIOS)[number];
 
@@ -632,11 +637,33 @@ function scenarioCourses(now: Date, scenario: CalendarScenario): MockCourse[] {
       return [summer, lastFall, ended, inactive];
     case "proposals":
       // proposals.ts adds the outlines, schedules and proposals.
-      return [fitted, unlabelled, legacy, summer, lastFall];
+      return [fitted, unlabelled, legacy, summer, lastFall, unknownWithSignal];
+    case "sharing-unanswered":
+      return answered("unanswered", fitted, unlabelled);
+    case "sharing-not-sure":
+      return answered("not_sure", fitted, unlabelled);
+    case "sharing-not-allowed":
+      return answered("not_allowed", fitted, unlabelled);
+    case "sharing-allowed":
+      return answered("allowed", fitted, unlabelled);
+    case "sharing-batch":
+      // Courses without dates of the student's own: the others aren't offered.
+      return [
+        ...answered("allowed", fitted, conflicting),
+        ...answered("unanswered", unlabelled),
+        ...answered("not_sure", unknownWithSignal),
+        ...answered("not_allowed", upcoming),
+      ];
     case "removed":
       // removal.ts removes the first three past courses; two stay suggested.
       return [fitted, unlabelled, legacy, summer, lastFall, winterHidden, ended, inactive];
   }
+}
+
+/** These courses with this answer to question (b). */
+function answered(answer: MaterialSharing, ...courses: MockCourse[]): MockCourse[] {
+  for (const c of courses) (c.course as CourseWithSharing).material_sharing = answer;
+  return courses;
 }
 
 /** The mock database for a calendar scenario, or null for any other scenario. */

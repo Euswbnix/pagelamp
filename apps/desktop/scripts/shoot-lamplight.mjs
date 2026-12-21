@@ -35,6 +35,14 @@ const startSync = `[...document.querySelectorAll(".pl-toolbar button")].at(-1).c
 const openCapsule = `document.querySelector(".pl-accessory button").click();
   await wait(500);`;
 
+/** Scroll <main> so the heading with this text (en or zh-CN) sits just under the toolbar. */
+function scrollToHeading(en, zh) {
+  return `const h = [...document.querySelectorAll("h2, h3")].find((e) =>
+    [${JSON.stringify(en)}, ${JSON.stringify(zh)}].includes(e.textContent.trim()));
+  if (h) { h.scrollIntoView({ block: "start" }); document.querySelector("main").scrollTop -= 56; }
+  await wait(400);`;
+}
+
 /**
  * Screens: a route (hash), a mock scenario and, optionally, steps to reach a state. `unreleased`:
  * the screen shows UI the release doesn't have yet.
@@ -57,7 +65,6 @@ const SCREENS = {
   "policy-access": {
     hash: `#/courses/${encodeURIComponent("folder:demo-courses/course/DEMO101")}?tab=policy`,
     scenario: "demo",
-    unreleased: true,
     act: `document.querySelector("main").scrollTop = 1e6; await wait(400);`,
   },
   "course-settings": {
@@ -78,13 +85,47 @@ const SCREENS = {
   proposals: {
     hash: `#/courses/${encodeURIComponent("canvas:canvas.demo.test/course/332")}?tab=timeline`,
     scenario: "proposals",
-    unreleased: true,
   },
   // The toolbar row once content scrolls under it (glass, and the title echo).
   scrolled: {
     hash: "#/sources",
     scenario: "demo",
     act: `document.querySelector("main").scrollTop = 320; await wait(400);`,
+  },
+  // AI settings (M1): the local and API-key rows, feature routing, budget, usage, and the
+  // disclosure sheet. The ChatGPT-plan card (M2) is `unreleased`: no release offers the plan.
+  "ai-models": {
+    hash: "#/settings",
+    scenario: "ai-local",
+    act: scrollToHeading("AI models", "AI 模型"),
+  },
+  "ai-keys": {
+    hash: "#/settings",
+    scenario: "ai-key",
+    act: scrollToHeading("AI models", "AI 模型"),
+  },
+  "ai-features": {
+    hash: "#/settings",
+    scenario: "ai-key",
+    act: scrollToHeading("Which model does what", "各项功能用哪个模型"),
+  },
+  "ai-usage": {
+    hash: "#/settings",
+    scenario: "ai-key",
+    act: scrollToHeading("AI usage", "AI 用量"),
+  },
+  "ai-codex-setup": {
+    hash: "#/settings",
+    unreleased: true,
+    scenario: "codex-outdated-app",
+    act: scrollToHeading("AI models", "AI 模型"),
+  },
+  "ai-disclosure": {
+    hash: "#/settings",
+    scenario: "ai-disclosure-changed",
+    act: `${scrollToHeading("AI models", "AI 模型")}
+  [...document.querySelectorAll("button")].find((b) => /Review and turn on|查看并启用/.test(b.textContent)).click();
+  await wait(500);`,
   },
   // Floating surfaces: an open dialog, an open select (dropdown), and (sync-details) a popover.
   dialog: {

@@ -3,6 +3,7 @@ import {
   BookOpenText,
   CalendarCheck,
   CalendarRange,
+  FileSearch,
   FolderSync,
   type LucideIcon,
   RefreshCw,
@@ -17,6 +18,7 @@ export const TOPIC_ICON: Record<WhatsNewTopic, LucideIcon> = {
   canvas_coverage: BookOpenText,
   course_removal: Archive,
   term_dates: CalendarCheck,
+  syllabus_reading: FileSearch,
 };
 
 /** Every WhatsNewTopic value this build knows. */

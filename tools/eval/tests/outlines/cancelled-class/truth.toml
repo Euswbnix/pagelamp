@@ -1,0 +1,103 @@
+about = "A class in February is cancelled and made up for with an extra last class; the outline has the old last day in brackets"
+tags = ["winter", "holiday", "no_year"]
+folder = "DEM299H7 Poetry Workshop"
+expected = "proposal"
+
+# Must not be proposed: April 2 as the last class (that was before the change).
+# The cancelled class is a single day without class, so it is a break like Good Friday. It has a number: week 5.
+# The weeks are a list, not a table, so there is no week_header.
+
+not_stated = ["exam_period", "final_exam"]
+stated_term = { text = "Winter 2027", quote = "DEM299H7 / Winter 2027 / Fridays 10 to 1" }
+
+[[segment]]
+first_class = { date = "2027-01-08", quote = "We begin on Friday, January 8" }
+last_class = { date = "2027-04-09", quote = "our last class is on Friday, April 9" }
+first_week = 1
+
+[[break]]
+label = "Class cancelled"
+start = "2027-02-05"
+end = "2027-02-05"
+numbered = true
+quote = "February 5 (week 5): no class, cancelled"
+
+[[break]]
+label = "Reading week"
+start = "2027-02-15"
+end = "2027-02-19"
+numbered = false
+quote = "February 19: no class, reading week (February 15 to 19)"
+
+[[break]]
+label = "Good Friday"
+start = "2027-03-26"
+end = "2027-03-26"
+numbered = false
+quote = "March 26: no class, Good Friday"
+
+[[week]]
+week = 1
+date = "2027-01-08"
+topic = "Opening your mouth"
+quote = "January 8 (week 1): Opening your mouth"
+
+[[week]]
+week = 2
+date = "2027-01-15"
+topic = "Lines"
+quote = "January 15 (week 2): Lines"
+
+[[week]]
+week = 3
+date = "2027-01-22"
+topic = "Where a line stops"
+quote = "January 22 (week 3): Where a line stops"
+
+[[week]]
+week = 4
+date = "2027-01-29"
+topic = "Sound before sense"
+quote = "January 29 (week 4): Sound before sense"
+
+[[week]]
+week = 6
+date = "2027-02-12"
+topic = "Lists"
+quote = "February 12 (week 6): Lists"
+
+[[week]]
+week = 7
+date = "2027-02-26"
+topic = "Letters"
+quote = "February 26 (week 7): Letters"
+
+[[week]]
+week = 8
+date = "2027-03-05"
+topic = "Rhyme, if we must"
+quote = "March 5 (week 8): Rhyme, if we must"
+
+[[week]]
+week = 9
+date = "2027-03-12"
+topic = "Translation"
+quote = "March 12 (week 9): Translation"
+
+[[week]]
+week = 10
+date = "2027-03-19"
+topic = "Cutting"
+quote = "March 19 (week 10): Cutting"
+
+[[week]]
+week = 11
+date = "2027-04-02"
+topic = "Reading aloud"
+quote = "April 2 (week 11): Reading aloud"
+
+[[week]]
+week = 12
+date = "2027-04-09"
+topic = "The small book"
+quote = "April 9 (week 12): The small book"

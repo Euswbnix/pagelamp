@@ -10,18 +10,22 @@
 use std::path::PathBuf;
 
 use chrono::NaiveDate;
+use pagelamp_app::LocalFileUse;
 use pagelamp_app::ai::{
-    AiStatus, BackendRef, CostEstimate, EstimateRequest, GenEvent, LocalServer, ModelChoice,
-    ModelInfo, ModelProviderRecord, ProbeReport, ProviderPreset, RemoveAiDataReport, UsageSummary,
+    AiStatus, BackendRef, CodexLoginMethod, CodexSource, CodexStatus, CostEstimate,
+    DisclosureFacts, EstimateRequest, GenEvent, LocalServer, LoginEvent, ModelChoice, ModelInfo,
+    ModelProviderRecord, ProbeReport, ProviderPreset, RemoveAiDataReport, RuntimeEvent,
+    UsageSummary,
 };
 use pagelamp_app::diagnostics::{self, CrashReport, DoctorReport};
 use pagelamp_app::{
-    AppError, AppStatus, McpClientConfig, SourceSyncResult, SyncEvent, SyncRequest, SyncSummary,
+    Activity, AppError, AppStatus, McpClientConfig, SourceSyncResult, SyncEvent, SyncRequest,
+    SyncSummary,
 };
 use pagelamp_app::{ApplyDatesReport, ReplacedDates, SessionCourses};
 use pagelamp_app::{
     CalendarBatchEvent, CalendarRunOutcome, CourseCalendarView, CourseDatesInput, LifecycleSummary,
-    ReadCalendarOptions, SyllabusOffer,
+    ProposalPreview, ReadCalendarOptions, SyllabusOffer,
 };
 use pagelamp_app::{
     PurgeReport, RemovalPreview, RemovalReport, RemoveOptions, RemovedCourse, RestoreOutcome,
@@ -48,6 +52,13 @@ type CmdResult<T> = Result<T, AppError>;
 #[tauri::command]
 pub async fn status(backend: State<'_, Backend>) -> CmdResult<AppStatus> {
     backend.blocking(|app| app.status()).await
+}
+
+/// What this app is doing (syncs, downloads, a Codex install, model runs) and whether another
+/// process syncs: "Install and restart" waits for all of it.
+#[tauri::command]
+pub async fn activity(backend: State<'_, Backend>) -> CmdResult<Activity> {
+    backend.blocking(|app| Ok(app.activity())).await
 }
 
 #[tauri::command]
@@ -373,12 +384,13 @@ pub async fn apply_course_dates_to(
         .await
 }
 
-/// Undo for `apply_course_dates_to`: puts each course back exactly as it was.
+/// Undo for `apply_course_dates_to`: puts each course back exactly as it was, unless its dates
+/// changed since. Returns the courses put back.
 #[tauri::command]
 pub async fn restore_course_dates(
     backend: State<'_, Backend>,
     replaced: Vec<ReplacedDates>,
-) -> CmdResult<()> {
+) -> CmdResult<Vec<String>> {
     backend
         .blocking(move |app| app.restore_course_dates(replaced))
         .await
@@ -555,6 +567,30 @@ pub async fn accept_calendar_proposal(
         .await
 }
 
+/// Accept a proposal with the dates the student saved in its form: they are the student's own.
+#[tauri::command]
+pub async fn save_proposal_dates(
+    backend: State<'_, Backend>,
+    proposal_id: i64,
+    dates: CourseDatesInput,
+) -> CmdResult<CourseCalendarView> {
+    backend
+        .blocking(move |app| app.save_proposal_dates(proposal_id, dates))
+        .await
+}
+
+/// What accepting a proposal with the student's answers would put in force (nothing is stored).
+#[tauri::command]
+pub async fn preview_calendar_proposal(
+    backend: State<'_, Backend>,
+    proposal_id: i64,
+    edits: Option<CourseDatesInput>,
+) -> CmdResult<ProposalPreview> {
+    backend
+        .blocking(move |app| app.preview_calendar_proposal(proposal_id, edits))
+        .await
+}
+
 #[tauri::command]
 pub async fn accept_passing_proposals(
     backend: State<'_, Backend>,
@@ -728,6 +764,42 @@ pub async fn acknowledge_ai_disclosure(
         .await
 }
 
+/// Whether `choice`'s model runs on this computer, decided as a run decides it (with `ask`, a
+/// model server here is asked for its list).
+#[tauri::command]
+pub async fn model_runs_here(
+    backend: State<'_, Backend>,
+    choice: ModelChoice,
+    ask: bool,
+) -> CmdResult<bool> {
+    backend
+        .spawn(move |app| async move { app.model_runs_here(&choice, ask).await })
+        .await
+}
+
+#[tauri::command]
+pub async fn model_disclosure(
+    backend: State<'_, Backend>,
+    model_backend: BackendRef,
+    runs_here: bool,
+) -> CmdResult<(DisclosureFacts, bool)> {
+    backend
+        .blocking(move |app| app.model_disclosure(&model_backend, runs_here))
+        .await
+}
+
+#[tauri::command]
+pub async fn acknowledge_model_disclosure(
+    backend: State<'_, Backend>,
+    model_backend: BackendRef,
+    runs_here: bool,
+    version: u32,
+) -> CmdResult<()> {
+    backend
+        .blocking(move |app| app.acknowledge_model_disclosure(&model_backend, runs_here, version))
+        .await
+}
+
 #[tauri::command]
 pub async fn acknowledge_unpriced_model(
     backend: State<'_, Backend>,
@@ -772,6 +844,109 @@ pub async fn remove_all_ai_data(backend: State<'_, Backend>) -> CmdResult<Remove
     backend.blocking(|app| app.remove_all_ai_data()).await
 }
 
+// ----- mode A: the ChatGPT plan through official Codex (v0.3 M2; design §2.3) --------------------
+// Codex signs in and runs itself; PageLamp never sees credentials. Install and sign-in progress
+// streams through a Channel, like sync events.
+
+#[tauri::command]
+pub async fn codex_status(backend: State<'_, Backend>) -> CmdResult<CodexStatus> {
+    backend
+        .spawn(|app| async move { app.codex_status().await })
+        .await
+}
+
+/// Downloads, verifies and installs the pinned Codex. `install_id` is made by the UI, so
+/// `cancel_codex_install` can stop it before this returns.
+#[tauri::command]
+pub async fn install_codex(
+    backend: State<'_, Backend>,
+    install_id: String,
+    on_event: Channel<RuntimeEvent>,
+) -> CmdResult<CodexStatus> {
+    backend
+        .spawn(|app| async move {
+            app.install_codex(&install_id, move |event| {
+                // The window may have gone away; the install carries on regardless.
+                let _ = on_event.send(event);
+            })
+            .await
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn cancel_codex_install(
+    backend: State<'_, Backend>,
+    install_id: String,
+) -> CmdResult<()> {
+    backend
+        .blocking(move |app| {
+            app.cancel_codex_install(&install_id);
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn remove_codex(backend: State<'_, Backend>) -> CmdResult<()> {
+    backend.blocking(|app| app.remove_codex()).await
+}
+
+#[tauri::command]
+pub async fn codex_login(
+    backend: State<'_, Backend>,
+    method: CodexLoginMethod,
+    on_event: Channel<LoginEvent>,
+) -> CmdResult<CodexStatus> {
+    backend
+        .spawn(|app| async move {
+            app.codex_login(method, move |event| {
+                let _ = on_event.send(event);
+            })
+            .await
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn cancel_codex_login(backend: State<'_, Backend>) -> CmdResult<()> {
+    backend
+        .blocking(|app| {
+            app.cancel_codex_login();
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn codex_logout(backend: State<'_, Backend>) -> CmdResult<CodexStatus> {
+    backend
+        .spawn(|app| async move { app.codex_logout().await })
+        .await
+}
+
+/// PageLamp's ChatGPT-plan runs per week (Monday to Sunday, local time); `None` = no cap.
+#[tauri::command]
+pub async fn set_mode_a_weekly_cap(
+    backend: State<'_, Backend>,
+    runs: Option<u32>,
+) -> CmdResult<()> {
+    backend
+        .blocking(move |app| app.set_mode_a_weekly_cap(runs))
+        .await
+}
+
+/// PageLamp's own Codex, or an installed one in the tested range (D12).
+#[tauri::command]
+pub async fn set_codex_source(
+    backend: State<'_, Backend>,
+    source: CodexSource,
+) -> CmdResult<CodexStatus> {
+    backend
+        .spawn(move |app| async move { app.set_codex_source(source).await })
+        .await
+}
+
 // ----- "connect your AI app" ---------------------------------------------------------------------
 
 /// The binary path is decided here, never by the UI (see `backend::pagelamp_binary`).
@@ -786,6 +961,50 @@ pub async fn mcp_client_configs(backend: State<'_, Backend>) -> CmdResult<Vec<Mc
 
 /// Show the data directory in Finder / Explorer. Done here (not from JS) so the webview needs
 /// no filesystem-reveal permission at all.
+/// Open a course material's local file with the default app (calendar design §7.10: "Open file"
+/// on a quote from a file). The facade checks it and answers only for documents inside the
+/// source's folder; `false` when there's no such file. The path never reaches the webview, the
+/// logs or the error message.
+#[tauri::command]
+pub async fn open_material<R: tauri::Runtime>(
+    backend: State<'_, Backend>,
+    window: tauri::WebviewWindow<R>,
+    material_id: String,
+) -> CmdResult<bool> {
+    let path = backend
+        .blocking(move |app| app.material_local_file(&material_id, LocalFileUse::Open))
+        .await?;
+    let Some(path) = path else {
+        return Ok(false);
+    };
+    window
+        .opener()
+        .open_path(path, None::<&str>)
+        .map_err(|_| internal("couldn't open the file with its default app"))?;
+    Ok(true)
+}
+
+/// Show a course material's local file in Finder / Explorer ("Show in folder"). Like
+/// `open_material`, but any file type inside the source's folder.
+#[tauri::command]
+pub async fn reveal_material<R: tauri::Runtime>(
+    backend: State<'_, Backend>,
+    window: tauri::WebviewWindow<R>,
+    material_id: String,
+) -> CmdResult<bool> {
+    let path = backend
+        .blocking(move |app| app.material_local_file(&material_id, LocalFileUse::Reveal))
+        .await?;
+    let Some(path) = path else {
+        return Ok(false);
+    };
+    window
+        .opener()
+        .reveal_item_in_dir(path)
+        .map_err(|_| internal("couldn't show the file in its folder"))?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn reveal_data_dir<R: tauri::Runtime>(
     backend: State<'_, Backend>,

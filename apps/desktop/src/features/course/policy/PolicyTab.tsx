@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
-import { AI_SETUP_ENABLED } from "@/lib/features";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { AiAccessSection } from "./AiAccessSection";
 import { MaterialSharingSection } from "./MaterialSharingSection";
@@ -38,7 +37,7 @@ export function PolicyTab({
     <div className="space-y-8">
       <PolicyForm course={course} />
       <AiAccessSection course={course} state={aiMaterials} offFor={aiAccessOffFor} />
-      {AI_SETUP_ENABLED ? <MaterialSharingSection course={course} /> : null}
+      <MaterialSharingSection course={course} aiMaterials={aiMaterials} />
     </div>
   );
 }
@@ -94,10 +93,12 @@ function PolicyForm({ course }: { course: Course }) {
           {t("policy.title")}
         </h2>
         <p className="text-sm text-muted-foreground">
-          {t("policy.explanation", {
-            prohibited: tc("policy.prohibited"),
-            unknown: tc("policy.unknown"),
-          })}
+          {course.hidden
+            ? t("policy.hidden")
+            : t("policy.explanation", {
+                prohibited: tc("policy.prohibited"),
+                unknown: tc("policy.unknown"),
+              })}
         </p>
       </div>
 
@@ -124,12 +125,14 @@ function PolicyForm({ course }: { course: Course }) {
           id={ids.note}
           value={note}
           onChange={(event) => edit(setNote, event.target.value)}
-          aria-describedby={ids.noteHelp}
+          aria-describedby={course.hidden ? undefined : ids.noteHelp}
           rows={3}
         />
-        <p id={ids.noteHelp} className="text-sm text-muted-foreground">
-          {t("policy.noteHelp")}
-        </p>
+        {course.hidden ? null : (
+          <p id={ids.noteHelp} className="text-sm text-muted-foreground">
+            {t("policy.noteHelp")}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-3">

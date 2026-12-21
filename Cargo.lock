@@ -3645,7 +3645,7 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 
 [[package]]
 name = "pagelamp-app"
-version = "0.3.0-alpha.2"
+version = "0.3.0-alpha.2.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3672,7 +3672,7 @@ dependencies = [
 
 [[package]]
 name = "pagelamp-canvas"
-version = "0.3.0-alpha.2"
+version = "0.3.0-alpha.2.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3694,7 +3694,7 @@ dependencies = [
 
 [[package]]
 name = "pagelamp-cli"
-version = "0.3.0-alpha.2"
+version = "0.3.0-alpha.2.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3715,7 +3715,7 @@ dependencies = [
 
 [[package]]
 name = "pagelamp-core"
-version = "0.3.0-alpha.2"
+version = "0.3.0-alpha.2.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3741,7 +3741,7 @@ dependencies = [
 
 [[package]]
 name = "pagelamp-desktop"
-version = "0.3.0-alpha.2"
+version = "0.3.0-alpha.2.1"
 dependencies = [
  "chrono",
  "pagelamp-app",
@@ -3761,8 +3761,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "pagelamp-eval"
+version = "0.3.0-alpha.2.1"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "pagelamp-app",
+ "pagelamp-core",
+ "pagelamp-llm",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "tracing",
+ "wiremock",
+]
+
+[[package]]
 name = "pagelamp-extract"
-version = "0.3.0-alpha.2"
+version = "0.3.0-alpha.2.1"
 dependencies = [
  "flate2",
  "html2text",
@@ -3781,7 +3799,7 @@ dependencies = [
 
 [[package]]
 name = "pagelamp-ffi"
-version = "0.3.0-alpha.2"
+version = "0.3.0-alpha.2.1"
 dependencies = [
  "chrono",
  "pagelamp-app",
@@ -3796,14 +3814,18 @@ dependencies = [
 
 [[package]]
 name = "pagelamp-llm"
-version = "0.3.0-alpha.2"
+version = "0.3.0-alpha.2.1"
 dependencies = [
  "jsonschema",
+ "libc",
  "pagelamp-core",
  "reqwest",
+ "ruzstd",
  "schemars 1.2.2",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -3811,12 +3833,13 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "windows-sys 0.61.2",
  "wiremock",
 ]
 
 [[package]]
 name = "pagelamp-local"
-version = "0.3.0-alpha.2"
+version = "0.3.0-alpha.2.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3841,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "pagelamp-mcp"
-version = "0.3.0-alpha.2"
+version = "0.3.0-alpha.2.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4673,6 +4696,15 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "ruzstd"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a252f5e20f038fe7b4ea53e073e65398d652c864cc162fc77c56c2f13717b888"
+dependencies = [
+ "twox-hash",
+]
 
 [[package]]
 name = "same-file"
@@ -6222,6 +6254,12 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
+name = "twox-hash"
+version = "2.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5283634e518fe9e82c7b20520bb4bc209009fd16c82077c802f8111ecbb0117a"
 
 [[package]]
 name = "type1-encoding-parser"

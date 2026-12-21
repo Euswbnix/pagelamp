@@ -1,0 +1,35 @@
+# What must not be proposed, or is easy to get wrong:
+# - 2 December as the end of the course: it goes on from 13 January to 7 April
+# - a date range for the winter holidays: the outline gives none
+# - an exam period in December: none is mentioned
+# - 3 May to 14 June (minutes of 1931) and 31 March (the final paper)
+# - a date for the oral examination: fixed in March
+
+about = "A full-year seminar described in paragraphs: two terms, two reading weeks, an exam period in April"
+tags = ["prose", "full_year", "no_year", "evening", "day_first"]
+folder = "DEM269Y7 Rivers"
+expected = "proposal"
+
+not_stated = ["final_exam", "weeks"]
+stated_term = { text = "2026-27", quote = "Academic year 2026-27" }
+exam_period = { start = "2027-04-12", end = "2027-04-30", quote = "the April examination period, 12 to 30 April" }
+
+[[segment]]
+first_class = { date = "2026-09-16", quote = "We start on Wednesday, 16 September" }
+last_class = { date = "2026-12-02", quote = "The last seminar before the holidays is\non Wednesday, 2 December" }
+
+[[segment]]
+first_class = { date = "2027-01-13", quote = "We meet again on Wednesday, 13 January" }
+last_class = { date = "2027-04-07", quote = "go on until Wednesday, 7 April" }
+
+[[break]]
+label = "Autumn reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "autumn reading week, 26 to 30 October"
+
+[[break]]
+label = "Winter reading week"
+start = "2027-02-15"
+end = "2027-02-19"
+quote = "The winter reading week is\n15 to 19 February"

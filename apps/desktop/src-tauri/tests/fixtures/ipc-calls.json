@@ -4,6 +4,10 @@
     "args": {}
   },
   {
+    "cmd": "activity",
+    "args": {}
+  },
+  {
     "cmd": "list_sources",
     "args": {}
   },
@@ -222,6 +226,25 @@
     "cmd": "set_course_dates",
     "args": {
       "course": "folder:contract-test/course/DEMO101",
+      "dates": {
+        "first_class": "2026-09-08",
+        "first_week_number": 0,
+        "last_class": "2026-12-04",
+        "exams_end": "2027-04-23",
+        "breaks": [],
+        "second_segment": {
+          "first_class": "2027-01-11",
+          "last_class": "2027-04-09",
+          "restart_numbering": false,
+          "first_week_number": 12
+        }
+      }
+    }
+  },
+  {
+    "cmd": "set_course_dates",
+    "args": {
+      "course": "folder:contract-test/course/DEMO101",
       "dates": null
     }
   },
@@ -249,6 +272,20 @@
           "start": "2026-09-08",
           "end": null,
           "legacy": false
+        },
+        {
+          "course_id": "folder:contract-test/course/DEMO103",
+          "start": null,
+          "end": null,
+          "legacy": false,
+          "copied_from": "folder:contract-test/course/DEMO101",
+          "calendar_id": 4,
+          "given": {
+            "from": "folder:contract-test/course/DEMO101",
+            "start": "2026-09-08",
+            "end": "2026-12-04",
+            "calendar_id": 5
+          }
         }
       ]
     }
@@ -372,6 +409,26 @@
     }
   },
   {
+    "cmd": "save_proposal_dates",
+    "args": {
+      "proposalId": 1,
+      "dates": {
+        "first_class": "2026-09-08",
+        "last_class": "2026-12-08",
+        "exams_end": null,
+        "breaks": [],
+        "second_segment": null
+      }
+    }
+  },
+  {
+    "cmd": "preview_calendar_proposal",
+    "args": {
+      "proposalId": 1,
+      "edits": null
+    }
+  },
+  {
     "cmd": "accept_passing_proposals",
     "args": {
       "proposalIds": [
@@ -417,6 +474,18 @@
     "cmd": "cancel_generation",
     "args": {
       "generationId": "contract-test-generation"
+    }
+  },
+  {
+    "cmd": "open_material",
+    "args": {
+      "materialId": "contract-test-material"
+    }
+  },
+  {
+    "cmd": "reveal_material",
+    "args": {
+      "materialId": "contract-test-material"
     }
   },
   {
@@ -677,6 +746,41 @@
     }
   },
   {
+    "cmd": "model_runs_here",
+    "args": {
+      "choice": {
+        "backend": {
+          "kind": "provider",
+          "provider_id": "contract-test-provider"
+        },
+        "model": "contract-test-model",
+        "effort": "lowest"
+      },
+      "ask": true
+    }
+  },
+  {
+    "cmd": "model_disclosure",
+    "args": {
+      "modelBackend": {
+        "kind": "provider",
+        "provider_id": "contract-test-provider"
+      },
+      "runsHere": false
+    }
+  },
+  {
+    "cmd": "acknowledge_model_disclosure",
+    "args": {
+      "modelBackend": {
+        "kind": "provider",
+        "provider_id": "contract-test-provider"
+      },
+      "runsHere": false,
+      "version": 1
+    }
+  },
+  {
     "cmd": "acknowledge_unpriced_model",
     "args": {
       "modelBackend": {
@@ -735,6 +839,60 @@
   {
     "cmd": "remove_all_ai_data",
     "args": {}
+  },
+  {
+    "cmd": "codex_status",
+    "args": {}
+  },
+  {
+    "cmd": "install_codex",
+    "args": {
+      "installId": "contract-test-install",
+      "onEvent": "__CHANNEL__:0"
+    }
+  },
+  {
+    "cmd": "cancel_codex_install",
+    "args": {
+      "installId": "contract-test-install"
+    }
+  },
+  {
+    "cmd": "remove_codex",
+    "args": {}
+  },
+  {
+    "cmd": "codex_login",
+    "args": {
+      "method": "device_code",
+      "onEvent": "__CHANNEL__:0"
+    }
+  },
+  {
+    "cmd": "cancel_codex_login",
+    "args": {}
+  },
+  {
+    "cmd": "codex_logout",
+    "args": {}
+  },
+  {
+    "cmd": "set_mode_a_weekly_cap",
+    "args": {
+      "runs": 40
+    }
+  },
+  {
+    "cmd": "set_mode_a_weekly_cap",
+    "args": {
+      "runs": null
+    }
+  },
+  {
+    "cmd": "set_codex_source",
+    "args": {
+      "source": "managed"
+    }
   },
   {
     "cmd": "updates_status",

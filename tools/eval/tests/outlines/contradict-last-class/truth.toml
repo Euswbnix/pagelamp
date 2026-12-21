@@ -1,0 +1,22 @@
+about = "One page ends the course on two different days"
+tags = ["contradiction", "prose"]
+folder = "DEM241H7 Doors"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam", "weeks"]
+stated_term = { text = "Fall 2026", quote = "Fall 2026. First class" }
+
+[[segment]]
+first_class = { date = "2026-09-11", quote = "First class: Friday, September 11, 2026" }
+last_class = { date = "2026-12-04", quote = "Last class: Friday, December 4, 2026" }
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "Reading week: October 26 to October 30, 2026"
+
+[[contradiction]]
+kind = "last_class"
+date = "2026-12-11"
+quote = "the last class is on Friday, December 11, 2026"

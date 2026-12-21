@@ -1,0 +1,23 @@
+# What must not be proposed, or is easy to get wrong:
+# - 8 September as the first class and 8 December as the last: the university's classes begin and end then, but this course meets on Fridays only
+# - 9 December (the study day) as a break or a class
+# - a date for the final exam: not scheduled yet
+
+about = "The list of important dates is the whole university's; the Friday course's own first and last class are in the prose"
+tags = ["prose", "no_year", "university_dates"]
+folder = "DEM266H7 Reading Maps"
+expected = "proposal"
+
+not_stated = ["final_exam", "weeks"]
+stated_term = { text = "Fall 2026", quote = "Course outline for the Fall 2026 session" }
+exam_period = { start = "2026-12-10", end = "2026-12-22", quote = "Thurs., Dec. 10 to Tues., Dec. 22: final examination period" }
+
+[[segment]]
+first_class = { date = "2026-09-11", quote = "We first meet on Friday, September 11" }
+last_class = { date = "2026-12-04", quote = "Our final meeting is on Friday, December 4" }
+
+[[break]]
+label = "Fall reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "Mon., Oct. 26 to Fri., Oct. 30: fall reading week, no classes"

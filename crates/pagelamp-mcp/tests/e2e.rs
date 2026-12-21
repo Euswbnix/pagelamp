@@ -5,8 +5,11 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, Local, TimeDelta, Utc};
 use pagelamp_core::brand;
+use pagelamp_core::calendar::assemble::{DateKind, ProposedDate};
+use pagelamp_core::calendar::validate::DateEvidence;
+use pagelamp_core::calendar::{CalendarWeek, CourseCalendar};
 use pagelamp_core::model::*;
-use pagelamp_core::store::Store;
+use pagelamp_core::store::{CalendarChecks, NewCalendarRow, Store};
 use pagelamp_core::views::AsOf;
 use pagelamp_mcp::{PageLampServer, text};
 use rmcp::ServiceExt;
@@ -1953,6 +1956,121 @@ async fn mcp_course_info_names_the_source_of_the_end() {
     assert_eq!(course["term_dates_source"], "lms_course_dates");
     assert_eq!(course["term_end"], "2026-12-22");
     assert_eq!(course["term_end_source"], "institution_calendar");
+    client.cancel().await.unwrap();
+}
+
+/// CAL-46 `structure_outputs_carry_no_calendar_text` (the MCP half; prompts, evidence and the
+/// digest are in pagelamp-core's calendar_reading.rs): with an accepted calendar in force, every
+/// tool gives its dates and kinds, and none gives a break's label, a week's topic or a quote, for
+/// a course that withholds its text and for a readable one.
+#[tokio::test]
+async fn structure_outputs_carry_no_calendar_text() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let today = Local::now().date_naive();
+    let first = today - TimeDelta::days(i64::from(today.weekday().num_days_from_monday()) + 14);
+    // A Monday, two weeks ahead.
+    let holiday = DateSpan {
+        start: first + TimeDelta::days(28),
+        end: first + TimeDelta::days(28),
+    };
+    let evidence = DateEvidence {
+        material_id: mid("week3-slides"),
+        title: "week3 slides".into(),
+        locator: None,
+        quote: Some("Classes begin on a quotecanary day.".into()),
+        url: None,
+        derived: false,
+    };
+    let row = NewCalendarRow {
+        course_id: cid("101"),
+        origin: CalendarOrigin::Scan,
+        calendar: CourseCalendar {
+            segments: vec![TeachingSegment {
+                first_class: first,
+                last_class: Some(today + TimeDelta::days(70)),
+                first_week_number: 1,
+            }],
+            breaks: vec![CalendarBreak {
+                kind: BreakKind::Holiday,
+                span: holiday,
+                numbered: false,
+                label: "labelcanary day".into(),
+            }],
+            exam_period: None,
+            final_exam_on: None,
+            weeks: vec![CalendarWeek {
+                number: 3,
+                starts_on: first + TimeDelta::days(14),
+                topic: Some("topiccanary".into()),
+            }],
+        },
+        dates: vec![ProposedDate {
+            kind: DateKind::FirstClass,
+            segment: 0,
+            date: first,
+            end: None,
+            label: "labelcanary".into(),
+            evidence: vec![evidence],
+            alternatives: Vec::new(),
+            week: None,
+            break_kind: None,
+            numbered: None,
+            from_institution: false,
+        }],
+        checks: CalendarChecks::default(),
+        manifest: Vec::new(),
+        fingerprint: "f".into(),
+        provenance: None,
+    };
+    set(&db, |s| {
+        let id = s.insert_calendar_proposal(&row, Utc::now()).unwrap();
+        s.accept_calendar_proposal(id, None, Utc::now()).unwrap();
+    });
+    let client = connect(db.clone()).await;
+    for policy in [AiPolicy::Prohibited, AiPolicy::Unknown] {
+        set(&db, |s| {
+            s.set_course_policy(&cid("101"), policy, None).unwrap()
+        });
+        let course = json!({"course": "DEMO101"});
+        let overview = json_of(&call(&client, "course_overview", course.clone()).await);
+        let timeline = &overview["timeline"];
+        assert_eq!(timeline["anchor_origin"], "scan", "{timeline}");
+        let expected = json!([{
+            "kind": "holiday", "start": holiday.start, "end": holiday.end, "numbered": false
+        }]);
+        assert_eq!(timeline["breaks"], expected, "the break, without its label");
+        let mut outputs = vec![overview.to_string()];
+        for (tool, args) in [
+            ("list_courses", json!({})),
+            ("week_materials", course.clone()),
+            ("list_materials", course.clone()),
+            ("list_deadlines", json!({})),
+            ("get_announcements", course.clone()),
+            ("get_study_plan", json!({})),
+            ("sync_status", json!({})),
+        ] {
+            let result = call(&client, tool, args).await;
+            assert!(!is_error(&result), "{tool}");
+            outputs.push(text_of(&result));
+        }
+        for prompt in ["weekly_review", "catch_up", "study_plan"] {
+            let mut params = GetPromptRequestParams::new(prompt);
+            if prompt != "study_plan" {
+                let Value::Object(args) = course.clone() else {
+                    unreachable!()
+                };
+                params = params.with_arguments(args);
+            }
+            let prompt = client.get_prompt(params).await.unwrap();
+            outputs.push(serde_json::to_string(&prompt).unwrap());
+        }
+        for output in outputs {
+            for canary in ["labelcanary", "topiccanary", "quotecanary"] {
+                assert!(!output.contains(canary), "{policy:?}: {canary} in {output}");
+            }
+        }
+    }
     client.cancel().await.unwrap();
 }
 

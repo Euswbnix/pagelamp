@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { SentenceWithTime, WHEN } from "@/components/common/SentenceWithTime";
+import { SentenceWithTime, WHEN, WHEN_2 } from "@/components/common/SentenceWithTime";
 import i18n from "@/i18n";
 
 // Instructor-controlled text (course, material and deadline titles) as an attacker would write it.
@@ -29,8 +29,11 @@ describe("interpolated values are data, never template", () => {
 
   it("keeps the AI screens' course and service names literal", () => {
     const ai = i18n.getFixedT("en", "ai");
-    expect(ai("sharing.reminder.body", { course: "{{service}}", service: "OpenAI" })).toBe(
-      "PageLamp sent text from {{service}}'s materials to OpenAI. If you're not sure it's allowed, check the syllabus or ask your instructor.",
+    expect(ai("sharing.ask.title", { course: "{{service}} <b>1</b>" })).toBe(
+      "Can {{service}} <b>1</b>'s materials be shared with an AI service?",
+    );
+    expect(ai("sharing.ask.viaLocal", { service: "{{product}}" })).toBe(
+      "{{product}} runs on this computer, but PageLamp can't confirm that this model does too, so it counts as a cloud service.",
     );
     expect(ai("backend.removeTitle", { name: "$t(ai:settings.title)" })).toBe(
       "Remove $t(ai:settings.title)?",
@@ -53,5 +56,34 @@ describe("interpolated values are data, never template", () => {
     expect(container.textContent?.startsWith("Next: Quiz {{when}} � end · ")).toBe(true);
     expect(container.querySelectorAll("time")).toHaveLength(1);
     expect(container.lastChild?.nodeName).toBe("TIME");
+  });
+
+  it("never lets a value that is only a marker's character stand for its slot", () => {
+    // A course code from the LMS can be exactly the character a slot uses.
+    for (const title of ["\u0000", "\u0001"]) {
+      const text = courses("card.next", { title, when: WHEN });
+      const { container, unmount } = render(
+        <SentenceWithTime text={text} iso="2026-10-01T12:00:00Z" iso2="2026-10-02T12:00:00Z" />,
+      );
+      expect(container.textContent?.startsWith("Next: \uFFFD · ")).toBe(true);
+      expect(container.querySelectorAll("time")).toHaveLength(1);
+      expect(container.lastChild?.nodeName).toBe("TIME");
+      unmount();
+    }
+    // Two times: each where the sentence puts it, none where the source's name is.
+    const course = i18n.getFixedT("en", "course");
+    const text = course("header.freshnessWithDeadlines", {
+      source: "\u0001",
+      when: WHEN,
+      deadlines: WHEN_2,
+    });
+    const { container } = render(
+      <SentenceWithTime text={text} iso="2026-10-01T12:00:00Z" iso2="2026-10-02T12:00:00Z" />,
+    );
+    expect(container.textContent?.startsWith("Data from \uFFFD · synced ")).toBe(true);
+    expect([...container.querySelectorAll("time")].map((t) => t.dateTime)).toEqual([
+      "2026-10-01T12:00:00Z",
+      "2026-10-02T12:00:00Z",
+    ]);
   });
 });

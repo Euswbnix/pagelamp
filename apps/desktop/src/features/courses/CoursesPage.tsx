@@ -3,10 +3,9 @@ import { useTranslation } from "react-i18next";
 import { useCourses } from "@/api/queries";
 import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
-import { CALENDAR_UI } from "@/features/course/proposals/availability";
 import { ReadSyllabiBatch } from "@/features/course/proposals/ReadSyllabiBatch";
 import { LifecycleBanner } from "@/features/course/removal/LifecycleBanner";
-import { CourseList } from "./CourseList";
+import { COURSE_LIST_HEADING, CourseList } from "./CourseList";
 import { CoursesEmpty } from "./CoursesEmpty";
 import { CoursesPageSkeleton } from "./Skeletons";
 import { SourceProblems } from "./SourceProblems";
@@ -43,7 +42,7 @@ export function CoursesPage() {
         <LifecycleBanner />
         <ThisWeek />
         <StudyPlanCard />
-        {CALENDAR_UI ? <ReadSyllabiBatch /> : null}
+        <ReadSyllabiBatch focusWhenGone={() => document.getElementById(COURSE_LIST_HEADING)} />
         <CourseList courses={courses.data} />
       </div>
     );

@@ -5,7 +5,10 @@
 //! publish dates, module unlocks, events, the LMS course and term dates stored at sync) goes
 //! through `course_date`, so the same instant never lands on two different days in two
 //! signals. The time zone is the course's own (`lms_time_zone`, an IANA name); without one the
-//! UTC date is used, as v0.1 did.
+//! UTC date is used, as v0.1 did. An event's day is the student's (`TermInput::event_time_zone`):
+//! a date without a time is stored as the end of that day on their clock. Only a class with a
+//! time, compared with the first day of classes a syllabus gives, stays on the course's day
+//! (`calendar::reading`).
 //!
 //! `today` is not computed here: it stays the machine's local date (`views::AsOf`), so the
 //! app and `pagelamp mcp` on the same machine agree.

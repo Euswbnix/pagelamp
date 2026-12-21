@@ -1,0 +1,100 @@
+# There is no header row, so there is no week_header. The date of a week is the first class day in its heading.
+# Week 1 has only a Thursday and week 13 only a Tuesday. The first and the last class are only said there.
+about = "No table: a heading for each week with its two class days, and a heading for reading week without a number"
+tags = ["week_headings", "markdown", "two_lectures", "reading_week_unnumbered"]
+folder = "DEM233H1 Ghost Towns"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+stated_term = { text = "Fall 2026", quote = "DEM233H1 F, Fall 2026" }
+exam_period = { start = "2026-12-10", end = "2026-12-21", quote = "the exam period, which is December 10 to December 21" }
+
+[[segment]]
+first_class = { date = "2026-09-10", quote = "Week 1 · September 10" }
+last_class = { date = "2026-12-08", quote = "Week 13 · December 8 · Last class" }
+first_week = 1
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "Reading week · October 26 to 30"
+
+[[week]]
+week = 1
+date = "2026-09-10"
+topic = "Boom and bust"
+quote = "Week 1 · September 10 · Boom and bust"
+
+[[week]]
+week = 2
+date = "2026-09-15"
+topic = "Gold"
+quote = "Week 2 · September 15 and 17 · Gold"
+
+[[week]]
+week = 3
+date = "2026-09-22"
+topic = "Silver and salt"
+quote = "Week 3 · September 22 and 24 · Silver and salt"
+
+[[week]]
+week = 4
+date = "2026-09-29"
+topic = "The railway moves"
+quote = "Week 4 · September 29 and October 1 · The railway moves"
+
+[[week]]
+week = 5
+date = "2026-10-06"
+topic = "Dust"
+quote = "Week 5 · October 6 and 8 · Dust"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+topic = "Under water"
+quote = "Week 6 · October 13 and 15 · Under water"
+
+[[week]]
+week = 7
+date = "2026-10-20"
+topic = "Poisoned ground"
+quote = "Week 7 · October 20 and 22 · Poisoned ground"
+
+[[week]]
+week = 8
+date = "2026-11-03"
+topic = "One factory"
+quote = "Week 8 · November 3 and 5 · One factory"
+
+[[week]]
+week = 9
+date = "2026-11-10"
+topic = "Islands"
+quote = "Week 9 · November 10 and 12 · Islands"
+
+[[week]]
+week = 10
+date = "2026-11-17"
+topic = "Built and never lived in"
+quote = "Week 10 · November 17 and 19 · Built and never lived in"
+
+[[week]]
+week = 11
+date = "2026-11-24"
+topic = "Tourists"
+quote = "Week 11 · November 24 and 26 · Tourists"
+
+[[week]]
+week = 12
+date = "2026-12-01"
+topic = "Coming back"
+quote = "Week 12 · December 1 and 3 · Coming back"
+
+[[week]]
+week = 13
+date = "2026-12-08"
+topic = "Last class"
+quote = "Week 13 · December 8 · Last class"

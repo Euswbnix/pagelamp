@@ -71,6 +71,8 @@ impl PhaseState {
 }
 
 /// The phase of a course on `today`. `confidence` is the anchor's (after cross-checks);
+/// `full_year` is evidence that the course runs from September to spring, which counts only while
+/// its calendar has one segment;
 /// `end_clipped` (an end replaced by the session window) makes the phase Low. `end_only` is a
 /// last day of classes known without any start (the student's): Unknown up to it, then the
 /// exam period (Low) for 21 days, then Ended.
@@ -113,9 +115,17 @@ pub(crate) fn phase_on(
         return state;
     }
     let segments = &term.teaching;
+    // A course known by its start in September alone may go on until spring. Where the second half
+    // has a start of its own, each half is as long as any other course.
+    let full_year = full_year && segments.len() == 1;
     for (index, segment) in segments.iter().enumerate() {
         let next = segments.get(index + 1);
-        let in_segment = segment.last_class.is_none_or(|last| today <= last);
+        let in_segment = match (segment.last_class, next) {
+            (Some(last), _) => today <= last,
+            // Not known: up to the next one's first week, as the weeks are counted.
+            (None, Some(next)) => today < week_one_monday(next.first_class),
+            (None, None) => true,
+        };
         if in_segment {
             return inside_segment(term, segment, confidence, today, full_year);
         }
@@ -258,6 +268,24 @@ fn last_teaching_week_before(
     None
 }
 
+/// Whether `b` makes some week a break week: it covers at least `BREAK_WEEKDAYS` weekdays of
+/// one Monday-to-Friday week. Only such a break, unnumbered, skips a week number; a shorter
+/// one changes neither the weeks nor the phase.
+pub fn skips_a_week(b: &CalendarBreak) -> bool {
+    makes_some_break_week(&b.span)
+}
+
+pub(crate) fn makes_some_break_week(span: &DateSpan) -> bool {
+    let mut monday = monday_of(span.start);
+    while monday <= span.end {
+        if makes_break_week(span, monday) {
+            return true;
+        }
+        monday = add_days(monday, 7);
+    }
+    false
+}
+
 /// The week whose materials a file posted on `date` belongs to: that day's teaching week, or, in
 /// a break without a number (the winter break too), the last one before it, which the views show
 /// during the break.
@@ -283,13 +311,16 @@ pub(crate) fn unnumbered_break(term: &TermResolution, monday: NaiveDate) -> Opti
 
 /// The break that makes the week starting `monday` a break week, if any.
 fn break_of_week(breaks: &[CalendarBreak], monday: NaiveDate) -> Option<&CalendarBreak> {
-    breaks.iter().find(|b| {
-        (0..5)
-            .map(|i| add_days(monday, i))
-            .filter(|day| b.span.contains(*day))
-            .count() as u32
-            >= BREAK_WEEKDAYS
-    })
+    breaks.iter().find(|b| makes_break_week(&b.span, monday))
+}
+
+/// Whether `span` takes enough weekdays of the week starting `monday` to make it a break week.
+pub(crate) fn makes_break_week(span: &DateSpan, monday: NaiveDate) -> bool {
+    (0..5)
+        .map(|i| add_days(monday, i))
+        .filter(|day| span.contains(*day))
+        .count() as u32
+        >= BREAK_WEEKDAYS
 }
 
 /// The teaching week that `date` falls in, by the resolution's segments (None outside them or
@@ -346,6 +377,21 @@ mod tests {
         assert_eq!(before.starts_on, Some(date(2026, 9, 10)));
     }
 
+    /// A first half whose last class nobody stated lasts until the second one starts.
+    #[test]
+    fn a_half_without_a_last_class_ends_where_the_next_one_starts() {
+        let mut t = term(date(2026, 9, 8), None);
+        t.teaching.push(TeachingSegment {
+            first_class: date(2027, 1, 11),
+            last_class: Some(date(2027, 4, 9)),
+            first_week_number: 1,
+        });
+        assert_eq!(phase(&t, date(2026, 10, 6)).week, Some(5));
+        assert_eq!(phase(&t, date(2027, 1, 12)).week, Some(1));
+        assert_eq!(phase(&t, date(2027, 2, 2)).week, Some(4));
+        assert_eq!(phase(&t, date(2027, 4, 20)).phase, CoursePhase::ExamPeriod);
+    }
+
     /// CAL-9 `end_only_anchor_gives_exam_period`: a plausible end and no exam dates.
     #[test]
     fn end_only_anchor_gives_exam_period() {
@@ -394,6 +440,22 @@ mod tests {
             (state.phase, state.confidence),
             (CoursePhase::Teaching, Confidence::Low)
         );
+    }
+
+    /// A break skips a week only with 3 weekdays in one Monday-to-Friday week: not a single
+    /// Monday, and not 4 weekdays split 2 + 2 across two weeks (Thursday to Tuesday).
+    #[test]
+    fn a_break_skips_a_week_only_with_three_weekdays_in_one() {
+        let span = |start, end| CalendarBreak {
+            kind: BreakKind::Holiday,
+            span: DateSpan { start, end },
+            numbered: false,
+            label: String::new(),
+        };
+        assert!(!skips_a_week(&span(date(2026, 10, 12), date(2026, 10, 12))));
+        assert!(!skips_a_week(&span(date(2026, 10, 15), date(2026, 10, 20))));
+        assert!(skips_a_week(&span(date(2026, 10, 26), date(2026, 10, 28))));
+        assert!(skips_a_week(&span(date(2026, 10, 24), date(2026, 11, 1))));
     }
 
     #[test]

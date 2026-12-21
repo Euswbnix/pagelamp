@@ -1,52 +1,36 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef, useState } from "react";
-import type { GenStage } from "@/api/ai";
+import { useCallback, useEffect, useRef } from "react";
 import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import { queryKeys } from "@/api/queries";
-import type { CalendarProposal } from "@/api/types";
-
-export type ReadingState =
-  | { phase: "idle" }
-  | {
-      phase: "running";
-      backend: string | null;
-      model: string | null;
-      /** An on-device model: nothing leaves this computer. */
-      onDevice: boolean;
-      stage: GenStage | null;
-      stopping: boolean;
-    }
-  | {
-      phase: "done";
-      proposal: CalendarProposal;
-      /** Where the text went, for the question (b) reminder. */
-      backend: string;
-      /** The course's first cloud run: show the one-time reminder (D37 option 2). */
-      reminder: boolean;
-    }
-  | { phase: "stopped" }
-  | { phase: "failed"; error: unknown };
+import { type ReadingState, useCalendarReadings, useReadingState } from "@/stores/calendarReadings";
+import { useCloudReadings } from "@/stores/cloudReadings";
+import { useCourseTab } from "../useCourseParams";
 
 /**
  * One "Read the syllabus with AI" run (calendar design §7.3): its GenEvents as state, Stop
  * (cancel_generation), and a refresh of everything afterwards (the proposal, usage, the cap).
+ * The state is the course's, above the pages: another visit shows the same run. How it ended is
+ * told once, and forgotten when the student leaves.
  */
 export function useCalendarReading(courseId: string) {
   const api = useApi();
   const client = useQueryClient();
-  const [state, setState] = useState<ReadingState>({ phase: "idle" });
-  const runId = useRef<string | null>(null);
+  const state = useReadingState(courseId);
+  const [tab] = useCourseTab();
+  useForgetWhenLeft(courseId, tab === "timeline");
 
   const start = useCallback(
     async (overrideBudget: boolean) => {
-      if (runId.current) return;
+      const { single, setSingle } = useCalendarReadings.getState();
+      if (single[courseId]?.phase === "running") return;
       const id = crypto.randomUUID();
-      runId.current = id;
-      let backend: string | null = null;
-      let reminder = false;
-      setState({
+      const set = (next: ReadingState) => setSingle(courseId, () => next);
+      const update = (patch: Partial<Extract<ReadingState, { phase: "running" }>>) =>
+        setSingle(courseId, (s) => (s.phase === "running" ? { ...s, ...patch } : s));
+      set({
         phase: "running",
+        id,
         backend: null,
         model: null,
         onDevice: false,
@@ -60,35 +44,21 @@ export function useCalendarReading(courseId: string) {
           { override_budget: overrideBudget },
           (event) => {
             if (event.type === "started") {
-              backend = event.backend_label;
               const { backend_label, model, on_device } = event;
-              setState((s) =>
-                s.phase === "running"
-                  ? { ...s, backend: backend_label, model, onDevice: on_device }
-                  : s,
-              );
+              if (!on_device) useCloudReadings.getState().started(id, courseId);
+              update({ backend: backend_label, model, onDevice: on_device });
             } else if (event.type === "stage") {
-              const { stage } = event;
-              setState((s) => (s.phase === "running" ? { ...s, stage } : s));
-            } else if (event.type === "notice" && event.code === "material_sharing_reminder") {
-              reminder = true;
+              update({ stage: event.stage });
             }
           },
         );
-        setState({
-          phase: "done",
-          proposal,
-          backend: backend ?? proposal.ai_label?.backend_label ?? "",
-          reminder: reminder || proposal.sharing_reminder,
-        });
+        set({ phase: "done", proposal });
       } catch (error) {
-        setState(
-          toApiError(error).kind === "cancelled"
-            ? { phase: "stopped" }
-            : { phase: "failed", error },
-        );
+        const stopped = toApiError(error).kind === "cancelled";
+        useCloudReadings.getState().ended(id, stopped);
+        set(stopped ? { phase: "stopped" } : { phase: "failed", error });
       } finally {
-        runId.current = null;
+        useCloudReadings.getState().ended(id);
         await client.invalidateQueries({ queryKey: queryKeys.all });
       }
     },
@@ -96,16 +66,35 @@ export function useCalendarReading(courseId: string) {
   );
 
   const stop = useCallback(async () => {
-    const id = runId.current;
-    if (!id) return;
-    setState((s) => (s.phase === "running" ? { ...s, stopping: true } : s));
-    await api.cancelGeneration(id);
-  }, [api]);
+    const { single, setSingle } = useCalendarReadings.getState();
+    const running = single[courseId];
+    if (running?.phase !== "running") return;
+    setSingle(courseId, (s) => (s.phase === "running" ? { ...s, stopping: true } : s));
+    await api.cancelGeneration(running.id);
+  }, [api, courseId]);
 
-  /** Close the result (after the reminder was answered or dismissed). */
-  const settle = useCallback(() => {
-    setState((s) => (s.phase === "done" ? { ...s, reminder: false } : s));
-  }, []);
+  return { state, start, stop };
+}
 
-  return { state, start, stop, settle };
+/**
+ * Forget how the course's reading ended once the student leaves the Timeline tab; a running one
+ * stays. `visible`: the tab is there, hidden, while another one is open, and tells nothing then.
+ */
+function useForgetWhenLeft(courseId: string, visible: boolean) {
+  const shown = useRef<string | null>(null);
+  useEffect(() => {
+    if (!visible) return;
+    shown.current = courseId;
+    return () => {
+      shown.current = null;
+      const { single, setSingle } = useCalendarReadings.getState();
+      const seen = single[courseId];
+      if (!seen || seen.phase === "running") return;
+      // After the turn: in development React leaves and comes back at once.
+      setTimeout(() => {
+        if (shown.current === courseId) return;
+        setSingle(courseId, (s) => (s === seen ? { phase: "idle" } : s));
+      });
+    };
+  }, [courseId, visible]);
 }

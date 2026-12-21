@@ -8,8 +8,9 @@ use chrono::{Datelike, NaiveDate};
 use clap::{Subcommand, ValueEnum};
 use pagelamp_app::App;
 use pagelamp_app::ai::{
-    AiBackendStatus, BackendRef, BackendState, CostBasis, CostEstimate, EstimateRequest,
-    ModelChoice, StructuredOutputTier,
+    AI_FEATURES, AiBackendStatus, BackendRef, BackendState, CodexLoginMethod, CodexLoginState,
+    CodexOutdatedAction, CodexRuntimeState, CodexSource, CodexStatus, CostBasis, CostEstimate,
+    EstimateRequest, HeldCourse, LoginEvent, ModelChoice, RuntimeEvent, StructuredOutputTier,
 };
 use pagelamp_core::ai::{AiFeature, Effort};
 use pagelamp_core::brand::CLI_NAME;
@@ -27,6 +28,7 @@ pub enum AiCommand {
         /// The kind of provider, e.g. openai, anthropic, ollama (see `ai presets`).
         preset: String,
         /// The provider's address: required for `custom`; for a local server on another port.
+        /// A `custom` server on this computer may take no key: press Enter at the prompt.
         #[arg(long)]
         base_url: Option<String>,
     },
@@ -40,7 +42,8 @@ pub enum AiCommand {
         /// The provider's id, as shown by `ai status`.
         #[arg(required_unless_present = "all", conflicts_with = "all")]
         provider: Option<String>,
-        /// Remove all AI data: providers, keys, choices, acknowledgements, usage and the
+        /// Remove all AI data: providers, keys, choices, acknowledgements, usage, what the AI
+        /// features wrote (a calendar you accepted stays, with its AI label) and the
         /// pre-update database backup.
         #[arg(long)]
         all: bool,
@@ -79,6 +82,11 @@ pub enum AiCommand {
         #[arg(long)]
         no_check: bool,
     },
+    /// The ChatGPT plan through OpenAI's Codex: install, sign in, the weekly cap (default: status).
+    Codex {
+        #[command(subcommand)]
+        command: Option<CodexCommand>,
+    },
     /// Tokens and estimated cost of a month.
     Usage {
         /// The month, YYYY-MM (default: this month).
@@ -95,29 +103,44 @@ pub enum AiCommand {
         /// The feature.
         #[arg(long)]
         feature: FeatureArg,
-        /// The course (code, name or id): one for weekly-explanation; any number for
-        /// study-plan and course-calendar (default: all).
+        /// The course (code, name or id); repeat it for several.
         #[arg(long = "course")]
         courses: Vec<String>,
         /// The course week (weekly-explanation; default: this week).
-        #[arg(long)]
+        #[arg(long, hide = !runs(AiFeature::WeeklyExplanation))]
         week: Option<u32>,
         /// Days ahead (study-plan; default: 14).
-        #[arg(long)]
+        #[arg(long, hide = !runs(AiFeature::StudyPlan))]
         days: Option<u32>,
     },
 }
 
+/// Every feature by name. The help lists those this build runs (`AI_FEATURES`); the others are
+/// known, so that asking for one is answered (`require_feature`).
 #[derive(Clone, Copy, ValueEnum)]
 pub enum FeatureArg {
-    #[value(alias = "study_plan")]
+    #[value(alias = "study_plan", hide = !runs(AiFeature::StudyPlan))]
     StudyPlan,
-    #[value(alias = "weekly_explanation")]
+    #[value(alias = "weekly_explanation", hide = !runs(AiFeature::WeeklyExplanation))]
     WeeklyExplanation,
-    #[value(alias = "weekly_note")]
+    #[value(alias = "weekly_note", hide = !runs(AiFeature::WeeklyNote))]
     WeeklyNote,
-    #[value(alias = "course_calendar")]
+    #[value(alias = "course_calendar", hide = !runs(AiFeature::CourseCalendar))]
     CourseCalendar,
+}
+
+/// Whether this build runs a model for `feature`.
+fn runs(feature: AiFeature) -> bool {
+    AI_FEATURES.contains(&feature)
+}
+
+/// Refuses a feature this build doesn't run, before anything is shown, asked or saved for it.
+fn require_feature(feature: AiFeature) -> anyhow::Result<()> {
+    if runs(feature) {
+        return Ok(());
+    }
+    let names: Vec<String> = AI_FEATURES.iter().map(|f| feature_name(*f)).collect();
+    anyhow::bail!("{}", text::feature_not_here(feature, &names.join(", ")))
 }
 
 impl From<FeatureArg> for AiFeature {
@@ -190,7 +213,10 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
             for preset in &presets {
                 let how = match (preset.local, preset.needs_key) {
                     (true, _) => "on this computer, no key",
-                    (false, true) if preset.default_base_url.is_none() => "key and --base-url",
+                    // A custom server on this computer may take no key.
+                    (false, true) if preset.default_base_url.is_none() => {
+                        "--base-url; a key unless it is on this computer"
+                    }
                     (false, true) => "key",
                     (false, false) => "no key",
                 };
@@ -204,8 +230,13 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                 .iter()
                 .find(|p| p.id == preset)
                 .map(|p| p.needs_key);
+            let prompt = if preset == "custom" {
+                "API key (press Enter if a server on this computer takes none): "
+            } else {
+                "API key: "
+            };
             let key = match needs_key {
-                Some(true) => Some(read_secret("API key: ")?),
+                Some(true) => Some(read_secret(prompt)?),
                 // Unknown presets fail in the facade, before anything is read or sent.
                 _ => None,
             };
@@ -236,27 +267,40 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                 confirm(text::REMOVE_ALL_AI_DATA, yes)?;
                 let report = app.remove_all_ai_data()?;
                 if json {
-                    return print_json(&report);
+                    print_json(&report)?;
+                } else {
+                    println!(
+                        "Removed {} provider(s), {} usage record(s) and {} generated text(s){}.",
+                        report.providers_removed,
+                        report.usage_rows_removed,
+                        report.generations_removed,
+                        if report.backup_removed {
+                            ", and the pre-update database backup"
+                        } else {
+                            ""
+                        }
+                    );
                 }
-                println!(
-                    "Removed {} provider(s), {} usage record(s) and {} generated text(s){}.",
-                    report.providers_removed,
-                    report.usage_rows_removed,
-                    report.generations_removed,
-                    if report.backup_removed {
-                        ", and the pre-update database backup"
-                    } else {
-                        ""
-                    }
-                );
                 return Ok(());
             }
             let provider = provider.unwrap_or_default();
+            // Whether it had a key to delete (a custom server here may have none); unknown when
+            // the status can't be read.
+            let had_key = app.ai_status().ok().is_none_or(|status| {
+                status
+                    .providers
+                    .iter()
+                    .any(|p| p.provider_id == provider && p.key_last4.is_some())
+            });
             app.remove_model_provider(&provider)?;
             if json {
                 return print_json(&serde_json::json!({ "removed": provider }));
             }
-            println!("Removed {provider} and its key.");
+            if had_key {
+                println!("Removed {provider} and its key.");
+            } else {
+                println!("Removed {provider}.");
+            }
             Ok(())
         }
         AiCommand::Models { provider } => {
@@ -292,7 +336,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                     facts.push(format!("{}k context", window / 1000));
                 }
                 if model.reasoning_always_on {
-                    facts.push("always thinks".into());
+                    facts.push("may think before it answers".into());
                 }
                 if !model.suggested_for.is_empty() {
                     let features: Vec<String> = model
@@ -323,7 +367,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                         None => "",
                     },
                     if report.thinking_always_on {
-                        "; it always thinks (costs more)"
+                        "; it may think before it answers (costs more)"
                     } else {
                         ""
                     }
@@ -349,6 +393,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
         } => {
             let feature = AiFeature::from(feature);
             match (provider.as_str(), model) {
+                // Clean-up works for every feature: a model an earlier version stored.
                 ("off", None) => {
                     app.set_feature_model(feature, None)?;
                     if json {
@@ -360,6 +405,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                     Ok(())
                 }
                 (_, Some(model)) => {
+                    require_feature(feature)?;
                     let choice = ModelChoice {
                         backend: backend(&provider),
                         model,
@@ -372,9 +418,13 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                     Ok(())
                 }
                 (_, None) => {
+                    require_feature(feature)?;
                     anyhow::bail!("name the model (see `{CLI_NAME} ai models {provider}`)")
                 }
             }
+        }
+        AiCommand::Codex { command } => {
+            codex(app, command.unwrap_or(CodexCommand::Status), json).await
         }
         AiCommand::Usage { month } => {
             let summary = app.usage_summary(month)?;
@@ -446,6 +496,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
             week,
             days,
         } => {
+            require_feature(feature.into())?;
             let request = match feature {
                 FeatureArg::StudyPlan => EstimateRequest::StudyPlan {
                     horizon_days: days,
@@ -461,21 +512,235 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                 FeatureArg::CourseCalendar => EstimateRequest::CourseCalendar { courses },
             };
             let estimate = app.estimate_generation(&request)?;
+            // Without a model the estimate says only which courses no model could read, not how
+            // many are left.
+            let asked = match &request {
+                EstimateRequest::CourseCalendar { courses } => courses.len(),
+                _ => 1,
+            };
+            let why = |reason| match feature {
+                FeatureArg::CourseCalendar => text::reading_block_reason(reason),
+                _ => text::block_reason(reason),
+            };
+            // A course that would be left out: its name, and why with the commands for it.
+            let left_out = |held: &HeldCourse| -> anyhow::Result<(String, String)> {
+                let course = app.course_overview(&held.course_id)?.course;
+                // The code, if it means this course: another may have the same one.
+                let code = course.code.as_deref().filter(|code| {
+                    let found = app.course_overview(code);
+                    found.is_ok_and(|found| found.course.id == course.id)
+                });
+                let named = code.unwrap_or(&course.id);
+                Ok((
+                    course.display_name(),
+                    text::for_course(&why(held.reason), named),
+                ))
+            };
             if json {
                 print_json(&estimate)?;
-            } else if estimate.input_tokens > 0 {
-                println!("{}", estimate_line(&estimate));
+            } else {
+                if estimate.input_tokens > 0 {
+                    println!("{}", estimate_line(&estimate));
+                }
+                if asked > 1 && !estimate.held.is_empty() {
+                    println!("{}", held_line(&estimate, asked));
+                    for held in &estimate.held {
+                        let (course, why) = left_out(held)?;
+                        println!("  {course}: {why}");
+                    }
+                }
             }
             match estimate.would_block {
                 // The facade's own code, so scripts and tests can match it.
-                Some(reason) => anyhow::bail!(
-                    "blocked: {} — {}",
-                    reason.as_str(),
-                    text::block_reason(reason)
-                ),
+                Some(reason) => {
+                    let why = match &estimate.held[..] {
+                        [held] if asked == 1 => left_out(held)?.1,
+                        _ => why(reason),
+                    };
+                    anyhow::bail!("blocked: {} — {why}", reason.as_str())
+                }
                 None => Ok(()),
             }
         }
+    }
+}
+
+#[derive(Subcommand)]
+pub enum CodexCommand {
+    /// The runtime, the sign-in and this week's runs (default).
+    Status,
+    /// Download and verify the Codex version PageLamp is tested with (≈70–80 MB).
+    Install,
+    /// Delete the downloaded Codex (the sign-in stays until `codex logout`).
+    Remove,
+    /// Sign in to ChatGPT through Codex (opens the browser).
+    Login {
+        /// Use a one-time code instead of the browser (enable it in ChatGPT's security settings).
+        #[arg(long)]
+        device_code: bool,
+    },
+    /// Sign out of ChatGPT in PageLamp's Codex.
+    Logout,
+    /// Show or set the weekly run cap (a number, or `off`).
+    Cap { runs: Option<String> },
+    /// Run PageLamp's Codex (`managed`) or your own installed one in the tested range (`system`).
+    Use { source: SourceArg },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum SourceArg {
+    Managed,
+    System,
+}
+
+async fn codex(app: &App, command: CodexCommand, json: bool) -> anyhow::Result<()> {
+    // Status and sign-out (clean-up) work in every build; the rest needs the ChatGPT plan.
+    if !matches!(command, CodexCommand::Status | CodexCommand::Logout) {
+        app.require_chatgpt_plan()?;
+    }
+    let status = match command {
+        CodexCommand::Status => app.codex_status().await?,
+        CodexCommand::Install => {
+            let before = app.codex_status().await?;
+            eprintln!(
+                "Downloading Codex {} from OpenAI (≈{} MB)…",
+                before.runtime.pinned_version,
+                before.runtime.download_bytes.div_ceil(1_000_000)
+            );
+            app.install_codex(
+                &format!("cli-{}", std::process::id()),
+                |event| match event {
+                    RuntimeEvent::Progress {
+                        downloaded_bytes,
+                        total_bytes,
+                    } if total_bytes > 0 => {
+                        eprint!("\r  {:>3}%", downloaded_bytes * 100 / total_bytes);
+                    }
+                    RuntimeEvent::Verifying => eprintln!("\r  checking it is OpenAI's…"),
+                    RuntimeEvent::Installing => eprintln!("  installing…"),
+                    _ => {}
+                },
+            )
+            .await?
+        }
+        CodexCommand::Remove => {
+            app.remove_codex()?;
+            app.codex_status().await?
+        }
+        CodexCommand::Login { device_code } => {
+            let method = if device_code {
+                CodexLoginMethod::DeviceCode
+            } else {
+                CodexLoginMethod::Browser
+            };
+            app.codex_login(method, |event| match event {
+                LoginEvent::BrowserOpened { url } => {
+                    eprintln!("Sign in to ChatGPT in your browser.");
+                    if let Some(url) = url {
+                        eprintln!("If it didn't open, go to: {url}");
+                    }
+                }
+                LoginEvent::DeviceCode {
+                    verification_url,
+                    user_code,
+                    ..
+                } => eprintln!("Go to {verification_url} and enter the code {user_code}"),
+                LoginEvent::Waiting => eprintln!("Waiting for you to finish signing in…"),
+                LoginEvent::Done => eprintln!("Signed in."),
+            })
+            .await?
+        }
+        CodexCommand::Logout => app.codex_logout().await?,
+        CodexCommand::Cap { runs } => {
+            if let Some(runs) = runs {
+                let cap = match runs.trim().to_ascii_lowercase().as_str() {
+                    "off" | "none" => None,
+                    other => Some(
+                        other
+                            .parse::<u32>()
+                            .map_err(|_| anyhow::anyhow!("expected a number of runs, or off"))?,
+                    ),
+                };
+                app.set_mode_a_weekly_cap(cap)?;
+            }
+            app.codex_status().await?
+        }
+        CodexCommand::Use { source } => {
+            app.set_codex_source(match source {
+                SourceArg::Managed => CodexSource::Managed,
+                SourceArg::System => CodexSource::System,
+            })
+            .await?
+        }
+    };
+    if json {
+        return print_json(&status);
+    }
+    print_codex_status(&status);
+    Ok(())
+}
+
+fn print_codex_status(status: &CodexStatus) {
+    if !status.chatgpt_plan_offered {
+        println!("The ChatGPT plan isn't available in this version of PageLamp.");
+    }
+    let runtime = &status.runtime;
+    let installed = match (runtime.state, &runtime.installed_version) {
+        (CodexRuntimeState::UnsupportedPlatform, _) => {
+            "not available for this computer".to_string()
+        }
+        (CodexRuntimeState::Installed, Some(version)) => format!(
+            "Codex {version} ({})",
+            match runtime.source {
+                CodexSource::Managed => "installed by PageLamp",
+                CodexSource::System => "your own",
+            }
+        ),
+        _ => format!("not installed (`{CLI_NAME} ai codex install`)"),
+    };
+    println!(
+        "Runtime: {installed}; PageLamp is tested with {}",
+        runtime.pinned_version
+    );
+    if runtime.untested_platform {
+        println!("  (Windows on Arm: runs, but untested)");
+    }
+    match status.outdated_action {
+        CodexOutdatedAction::InstallPin => {
+            println!("  PageLamp needs a newer Codex: run `{CLI_NAME} ai codex install`.")
+        }
+        CodexOutdatedAction::UpdatePagelamp => {
+            println!("  Update PageLamp to keep using your ChatGPT plan.")
+        }
+        CodexOutdatedAction::None => {}
+    }
+    println!(
+        "Sign-in: {}",
+        match status.login.state {
+            CodexLoginState::Chatgpt => "ChatGPT".to_string(),
+            CodexLoginState::ApiKey =>
+                "an API key or token: runs bill that, not your ChatGPT plan".to_string(),
+            CodexLoginState::SignedOut => format!("signed out (`{CLI_NAME} ai codex login`)"),
+        }
+    );
+    println!(
+        "This week: {} run(s){}",
+        status.runs_this_week,
+        status
+            .weekly_cap
+            .map(|cap| format!(" of {cap}"))
+            .unwrap_or_else(|| " (no cap)".into())
+    );
+    if let Some(system) = &status.system_codex {
+        println!(
+            "Your own Codex: {}{}",
+            system.version,
+            if system.in_tested_range {
+                format!(" (can be used: `{CLI_NAME} ai codex use system`)")
+            } else {
+                " (not a version PageLamp tested)".to_string()
+            }
+        );
     }
 }
 
@@ -509,6 +774,23 @@ fn status(app: &App, json: bool) -> anyhow::Result<()> {
         );
         if let Some(backend) = status.backends.iter().find(|b| b.backend == id) {
             facts.push(state_text(backend));
+            // Ollama has a note for the models it runs here and one for those it runs in the
+            // cloud: say which were accepted.
+            if record.preset == "ollama" && backend.cloud_disclosure.is_some() {
+                let here = backend.disclosure_acknowledged == Some(backend.disclosure.version);
+                let cloud = backend.cloud_disclosure.as_ref().is_some_and(|facts| {
+                    backend.cloud_disclosure_acknowledged == Some(facts.version)
+                });
+                let accepted = match (here, cloud) {
+                    (true, true) => Some("for models on this computer and in the cloud"),
+                    (true, false) => Some("for models on this computer"),
+                    (false, true) => Some("for models in the cloud"),
+                    (false, false) => None,
+                };
+                if let Some(accepted) = accepted {
+                    facts.push(format!("accepted {accepted}"));
+                }
+            }
         }
         println!("  {}  {}", record.provider_id, facts.join(" · "));
     }
@@ -559,7 +841,12 @@ async fn use_model(
     let name = backend_name(&choice.backend).to_string();
     let status = app.ai_status()?;
     let Some(backend) = status.backends.iter().find(|b| b.backend == choice.backend) else {
-        // Unknown providers, Codex and Claude Code: the facade's error says why.
+        if choice.backend == BackendRef::Codex {
+            anyhow::bail!(
+                "set up the ChatGPT plan first: `{CLI_NAME} ai codex install`, then `{CLI_NAME} ai codex login`"
+            );
+        }
+        // Unknown providers and Claude Code: the facade's error says why.
         app.set_feature_model(feature, Some(choice))?;
         anyhow::bail!("'{name}' is not set up; see `{CLI_NAME} ai status`");
     };
@@ -577,20 +864,48 @@ async fn use_model(
         };
         Some(info.price_known || (info.on_device && !info.runs_in_cloud))
     };
-    let disclose = backend.disclosure_acknowledged != Some(backend.disclosure.version);
-    let unpriced = !on_device && price_known != Some(true);
-    if disclose {
-        eprintln!("{}\n", text::disclosure(&backend.disclosure));
+    // Where the model runs, as a run decides it: a server here may run it in the cloud, and
+    // such a model has a disclosure of its own, asked for even after the server's was read.
+    let here = app.model_runs_here(&choice, !no_check).await?;
+    // Unchecked, an Ollama model may turn out to run here or in the cloud at a reading: both
+    // notes are read and accepted now.
+    let unplaced = no_check
+        && on_device
+        && status
+            .providers
+            .iter()
+            .any(|p| backend_name(&choice.backend) == p.provider_id && p.preset == "ollama");
+    let places = if unplaced {
+        vec![true, false]
+    } else {
+        vec![here]
+    };
+    let mut notes = Vec::new();
+    for runs_here in places {
+        let (facts, acknowledged) = app.model_disclosure(&choice.backend, runs_here)?;
+        if !acknowledged {
+            notes.push((runs_here, facts));
+        }
+    }
+    // The ChatGPT plan has no price to accept (a weekly run cap instead). A model that a server
+    // here runs in the cloud has no price PageLamp knows.
+    let unpriced =
+        !here && (on_device || price_known != Some(true)) && choice.backend != BackendRef::Codex;
+    if notes.len() > 1 {
+        eprintln!("{}\n", text::either_place(&name));
+    }
+    for (_, facts) in &notes {
+        eprintln!("{}\n", text::disclosure(facts, !no_check));
     }
     if unpriced {
         eprintln!("{}\n", text::unpriced_model(price_known.is_none()));
     }
-    if disclose || unpriced {
+    if !notes.is_empty() || unpriced {
         confirm("Continue?", yes)?;
     }
     app.set_feature_model(feature, Some(choice.clone()))?;
-    if disclose {
-        app.acknowledge_ai_disclosure(&choice.backend, backend.disclosure.version)?;
+    for (runs_here, facts) in &notes {
+        app.acknowledge_model_disclosure(&choice.backend, *runs_here, facts.version)?;
     }
     if unpriced {
         app.acknowledge_unpriced_model(&choice.backend, &choice.model)?;
@@ -622,6 +937,19 @@ fn confirm(question: &str, yes: bool) -> anyhow::Result<()> {
     } else {
         anyhow::bail!("nothing changed")
     }
+}
+
+/// An estimate of several courses: how many it counts, and what the others need.
+fn held_line(estimate: &CostEstimate, asked: usize) -> String {
+    let waiting = match estimate.awaiting_answer {
+        0 => String::new(),
+        1 => "; 1 waits for your answer".to_string(),
+        n => format!("; {n} wait for your answer"),
+    };
+    format!(
+        "Counts {} of {asked} courses{waiting}. Not read:",
+        estimate.courses
+    )
 }
 
 fn estimate_line(estimate: &CostEstimate) -> String {

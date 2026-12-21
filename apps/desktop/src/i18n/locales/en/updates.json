@@ -41,7 +41,11 @@
     "tryAgain": "Try again",
     "availableAfterSync": "Available when the sync finishes",
     "availableAfterOtherSync": "Available when the other sync (from the command line or another window) finishes",
+    "availableAfterGeneration": "Available when the AI finishes reading a syllabus",
+    "availableAfterCodexInstall": "Available when the Codex download finishes",
     "held": "{{product}} will install the update when the sync finishes.",
+    "heldGeneration": "{{product}} will install the update when the AI finishes reading a syllabus.",
+    "heldCodexInstall": "{{product}} will install the update when the Codex download finishes.",
     "progressLabel": "Update progress",
     "stopSync": "Stop the sync"
   },
@@ -86,6 +90,10 @@
       "term_dates": {
         "title": "Weeks can follow your school's term dates",
         "body": "Where {{product}} knows your school's published term dates, courses without dates of their own now follow them. Courses with their own dates keep them and take the reading week from your school's dates. A course where you only set the first day also takes its end from them. So a course's week can change. At such a school you can also use the dates you set for one course for other courses of the same session: open its Timeline tab and go to “Course dates”."
+      },
+      "syllabus_reading": {
+        "title": "Course dates from the syllabus",
+        "body": "On a course's Timeline tab, {{product}} now proposes the dates it finds in the syllabus, each with the words it comes from. After a sync it looks by itself, on this computer and without AI. An AI model can read the syllabus too, once you set one up in Settings → AI models: with an API key, which your provider bills you for, or on this computer, which is free. {{product}} sends text from the course's materials to the model only when you start a reading, and to a cloud model only if you said that this is allowed for the course. Nothing changes until you accept the dates, so compare them with your outline first. You can also enter breaks and the end of exams yourself, under “Course dates”."
       }
     }
   },

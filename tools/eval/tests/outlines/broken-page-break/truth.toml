@@ -1,0 +1,100 @@
+about = "A page break with its footer and header falls inside the table, and words are cut at line ends"
+tags = ["week_table", "broken_table", "numbered_break", "no_year"]
+folder = "DEM214H7 The Night Sky"
+expected = "proposal"
+
+not_stated = ["exam_period"]
+week_header = "Week Wednesday Topic"
+stated_term = { text = "Fall 2026", quote = "Fall 2026 Page 1 of 2" }
+final_exam = { date = "2026-12-14", quote = "The final examination is on December 14" }
+
+[[segment]]
+first_class = { date = "2026-09-09", quote = "The first class meets on September 9" }
+last_class = { date = "2026-12-02", quote = "the last on Decem-\nber 2." }
+first_week = 1
+
+[[break]]
+label = "Reading week"
+start = "2026-10-19"
+end = "2026-10-23"
+numbered = true
+quote = "In reading week (October 19 to 23)"
+
+[[week]]
+week = 1
+date = "2026-09-09"
+topic = "Looking up"
+quote = "1 September 9 Looking up"
+
+[[week]]
+week = 2
+date = "2026-09-16"
+topic = "The Moon"
+quote = "2 September 16 The Moon"
+
+[[week]]
+week = 3
+date = "2026-09-23"
+topic = "Phases and tides"
+quote = "3 September 23 Phases and tides"
+
+[[week]]
+week = 4
+date = "2026-09-30"
+topic = "Planets"
+quote = "4 September 30 Planets"
+
+[[week]]
+week = 5
+date = "2026-10-07"
+topic = "Comets"
+quote = "5 October 7 Comets"
+
+[[week]]
+week = 6
+date = "2026-10-14"
+topic = "Telescopes"
+quote = "6 October 14 Telescopes"
+
+[[week]]
+week = 7
+date = "2026-10-21"
+topic = "Reading week"
+kind = "break"
+quote = "7 October 21 Reading week"
+
+[[week]]
+week = 8
+date = "2026-10-28"
+topic = "Spectra"
+quote = "8 October 28 Spectra"
+
+[[week]]
+week = 9
+date = "2026-11-04"
+topic = "Stars"
+quote = "9 November 4 Stars"
+
+[[week]]
+week = 10
+date = "2026-11-11"
+topic = "Clusters"
+quote = "10 November 11 Clusters"
+
+[[week]]
+week = 11
+date = "2026-11-18"
+topic = "Galaxies"
+quote = "11 November 18 Galaxies"
+
+[[week]]
+week = 12
+date = "2026-11-25"
+topic = "The dark"
+quote = "12 November 25 The dark"
+
+[[week]]
+week = 13
+date = "2026-12-02"
+topic = "Open night"
+quote = "13 December 2 Open night"

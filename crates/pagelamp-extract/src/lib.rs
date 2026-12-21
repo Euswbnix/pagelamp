@@ -10,7 +10,7 @@
 //!   falling back to numeric order of `ppt/slides/slideN.xml`), locator "slide N";
 //!   speaker notes (`ppt/notesSlides`) appended to the slide's text as "Notes: …"
 //! - `.docx` → paragraphs from `word/document.xml`, grouped under headings, locator "§ Heading"
-//!   (or None before the first heading)
+//!   (or None before the first heading); a table row is one line, with tabs between its cells
 //! - `.ipynb`→ markdown + code cells, locator "cell N"
 //! - `.md`, `.markdown`, `.txt`, `.tex`, `.py`, `.java`, `.c`, `.cpp`, `.h`, `.hs`, `.rkt`,
 //!   `.r`, `.sql`, `.js`, `.ts` → text; markdown split by headings with locator "§ Heading"
@@ -55,6 +55,7 @@ mod docx;
 mod failure;
 mod format;
 mod html;
+mod html_tables;
 pub mod links;
 mod notebook;
 mod ooxml;
@@ -63,6 +64,7 @@ mod pdf_check;
 mod pdf_inflate;
 mod pptx;
 pub mod scrub;
+mod table;
 #[cfg(test)]
 mod test_support;
 mod text;
@@ -105,9 +107,29 @@ pub fn extract_file(path: &Path, mime_hint: Option<&str>) -> Result<Vec<Segment>
 /// (locator "§ Heading"). Scripts/styles removed; links rendered as "text (url)".
 ///
 /// Text before the first heading has no locator; each section's text starts with its
-/// heading. The 5 MB text cap applies here too.
+/// heading. A table's row is one line with a tab between two cells, unless the table only lays
+/// out the page. The 5 MB text cap applies here too.
 pub fn extract_html(html: &str) -> Vec<Segment> {
     finish_segments(html::segments(html), Limits::DEFAULT.max_text_bytes)
+}
+
+/// Which version of the readers made a text. It goes up when unchanged content comes out better, so
+/// that what is stored is read once more (`pagelamp_core::read_again`).
+///
+/// 1: the tables of web pages and Word files have a line for each row (`has_tables`).
+pub const TEXT_VERSION: u32 = 1;
+
+/// Whether this file is of a format whose tables `TEXT_VERSION` 1 reads by rows.
+pub fn has_tables(path: &Path, mime_hint: Option<&str>) -> bool {
+    let format = FileFormat::detect(path, mime_hint);
+    matches!(format, Some(FileFormat::Docx | FileFormat::Html))
+}
+
+/// Whether a local file is a document the operating system's default app may open (a shell's
+/// "Open"): a format this crate reads that is not code, a script or HTML, whose MIME hint
+/// (if any) agrees with its extension.
+pub fn opens_as_document(path: &Path, mime_hint: Option<&str>) -> bool {
+    format::opens_as_document(path, mime_hint)
 }
 
 /// Whether `extract_file` would attempt this file (by extension / mime).

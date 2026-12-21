@@ -1,0 +1,88 @@
+about = "British English: the university's weeks, first lecture in Week 2, Week 6 is Reading Week and keeps its number"
+tags = ["week_table", "british", "numbered_reading_week", "last_year_mentioned"]
+folder = "DEM338 Walking as Method"
+expected = "proposal"
+
+# Must not be proposed, or is easily taken wrong: Week 1 is Welcome Week without teaching: it has no date in the text and isn't the first class. There is no seminar in Week 12, so the last lecture is the last class. The day of the exam isn't known. 1 December 2025 is last year's due date.
+not_stated = ["final_exam"]
+week_header = "Week Week beginning Lecture Seminar"
+stated_term = { text = "Autumn Semester 2026/27", quote = "Autumn Semester 2026/27" }
+exam_period = { start = "2027-01-11", end = "2027-01-22", quote = "The January assessment period runs from 11 January to 22 January 2027" }
+
+[[segment]]
+first_class = { date = "2026-09-29", quote = "Our first lecture is on Tuesday 29 September" }
+last_class = { date = "2026-12-08", quote = "our last is on Tuesday 8 December" }
+first_week = 2
+
+[[break]]
+label = "Reading Week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = true
+quote = "Week 6 (26–30 October) is Reading Week"
+
+[[week]]
+week = 2
+date = "2026-09-28"
+topic = "Why walk?"
+quote = "2 28 September Why walk?"
+
+[[week]]
+week = 3
+date = "2026-10-05"
+topic = "Pilgrims and pedlars"
+quote = "3 5 October Pilgrims and pedlars"
+
+[[week]]
+week = 4
+date = "2026-10-12"
+topic = "The right to roam"
+quote = "4 12 October The right to roam"
+
+[[week]]
+week = 5
+date = "2026-10-19"
+topic = "Streets after dark"
+quote = "5 19 October Streets after dark"
+
+[[week]]
+week = 6
+date = "2026-10-26"
+topic = "Reading Week"
+quote = "6 26 October Reading Week"
+
+[[week]]
+week = 7
+date = "2026-11-02"
+topic = "Notes, sketches, recordings"
+quote = "7 2 November Notes, sketches, recordings"
+
+[[week]]
+week = 8
+date = "2026-11-09"
+topic = "Walking with others"
+quote = "8 9 November Walking with others"
+
+[[week]]
+week = 9
+date = "2026-11-16"
+topic = "Slow walking and disability"
+quote = "9 16 November Slow walking and disability"
+
+[[week]]
+week = 10
+date = "2026-11-23"
+topic = "Marches and processions"
+quote = "10 23 November Marches and processions"
+
+[[week]]
+week = 11
+date = "2026-11-30"
+topic = "From walk to argument"
+quote = "11 30 November From walk to argument"
+
+[[week]]
+week = 12
+date = "2026-12-07"
+topic = "What walking misses"
+quote = "12 7 December What walking misses"

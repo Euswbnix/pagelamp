@@ -1,0 +1,16 @@
+about = "French month names"
+tags = ["french", "prose"]
+folder = "DEM271H7 Les jardins"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam", "weeks"]
+
+[[segment]]
+first_class = { date = "2026-09-09", quote = "Les cours commencent le mercredi 9 septembre 2026" }
+last_class = { date = "2026-12-02", quote = "se terminent le mercredi 2 décembre 2026" }
+
+[[break]]
+label = "Semaine de lecture"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "la semaine de lecture, du 26 au 30 octobre 2026"

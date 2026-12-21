@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { BLOCK_REASONS, MODEL_ERROR_KINDS } from "@/api/ai";
 import { resources } from "@/i18n";
 
 function keys(obj: Record<string, unknown>, prefix = ""): string[] {
@@ -41,6 +42,40 @@ describe("translations", () => {
     });
   }
 
+  // Looked up by a key built at run time (useAiErrorText): a code without words would show the
+  // general "AI service" error instead.
+  it("says in every language why a model call was refused or failed", () => {
+    for (const { ai } of [en, zh]) {
+      for (const kind of MODEL_ERROR_KINDS) {
+        expect(lookup(ai ?? {}, `modelError.${kind}`), kind).toBeTypeOf("string");
+      }
+      for (const reason of BLOCK_REASONS) {
+        expect(lookup(ai ?? {}, `blocked.${reason}`), reason).toBeTypeOf("string");
+      }
+    }
+  });
+
+  // What OpenRouter says it charged counts, also for a model PageLamp has no price for.
+  it("never says that a model without a price costs the budget nothing", () => {
+    for (const { ai } of [en, zh]) {
+      for (const key of [
+        "features.noPriceNote",
+        "estimate.useUnpricedHint",
+        "blocked.price_unknown_not_acknowledged",
+      ]) {
+        expect(lookup(ai ?? {}, key), key).toContain("OpenRouter");
+      }
+    }
+  });
+
+  // The check adds a margin that the amount shown beside it doesn't have.
+  it("says that a run the budget holds back could go over it, not that it would", () => {
+    for (const key of ["estimate.overBudget", "blocked.budget_reached"]) {
+      expect(lookup(en.ai ?? {}, key), key).toContain("could go over");
+      expect(lookup(zh.ai ?? {}, key), key).toContain("可能会超出");
+    }
+  });
+
   it("doesn't say who turned a course's AI access off: a folder sync can do it too", () => {
     for (const [locale, you] of [
       [en, /\byou\b/i],
@@ -57,7 +92,7 @@ describe("translations", () => {
       "Personal access tokens are for your own use only, and they expire — Canvas shows the maximum when you create one (often 30–90 days).",
     );
     expect((common.disclosure as Record<string, string>).full).toBe(
-      "When you ask your AI app about a course, it reads that course's materials from {{product}} and sends them to your AI provider under your own account. {{product}} itself stores nothing remotely. You're responsible for following each course's AI policy — and you can turn sharing off for any course.",
+      "When you ask your AI app about a course, it reads that course's materials from {{product}} and sends them to your AI provider under your own account. {{product}} itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. You're responsible for following each course's AI policy — and you can turn sharing off for any course.",
     );
   });
 });

@@ -3,6 +3,9 @@
 //!
 //! - Course data reaches a prompt only as a `GatedContext`, which only this module builds, from
 //!   each course's `AiMaterialsState` read in the same transaction as the text (rule 8).
+//! - The text of a course's materials goes in only with a clearance of `clearance.rs`: one rule
+//!   for every feature and every destination (to a cloud model only once the student answered
+//!   "allowed"), which nothing here can pass by.
 //! - Model drivers (`pagelamp-llm`) accept only a `RenderedPrompt`, which only `assemble` builds:
 //!   fixed wording (a `&'static str` template), the rendered context and an optional
 //!   `StudentNote`. There is no other way to add text to a prompt.
@@ -60,13 +63,19 @@
 //! ```
 
 mod builders;
+mod clearance;
 
 pub(crate) use builders::looks_like_assessment;
-pub use builders::{ContextBudget, GateError, PlanScope, note_context, plan_context, week_context};
+pub use builders::{
+    ContextBudget, GateError, PlanScope, calendar_context, note_context, plan_context, week_context,
+};
+pub use clearance::{course_block, text_block};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use self::clearance::Cleared;
+use crate::ai::Destination;
 use crate::model::AiMaterialsState;
 
 /// Material ids and versions a prompt was built from: to tell later whether a result is stale.
@@ -136,8 +145,10 @@ pub struct CitationTarget {
 enum Block {
     /// Titles, kinds, dates, week numbers and deadlines of the courses in scope.
     Structure(String),
-    /// Text of one material chunk range of a `readable` course, citable by `handle`.
+    /// Text of one material chunk range of a `readable` course, citable by `handle`, with the
+    /// clearance it went in with.
     Material {
+        cleared: Cleared,
         handle: String,
         target: CitationTarget,
         text: String,
@@ -183,6 +194,22 @@ impl GatedContext {
         })
     }
 
+    /// Every citation handle of this context and where it points, in order.
+    pub fn citations(&self) -> impl Iterator<Item = (&str, &CitationTarget)> {
+        self.blocks.iter().filter_map(|block| match block {
+            Block::Material { handle, target, .. } => Some((handle.as_str(), target)),
+            Block::Structure(_) => None,
+        })
+    }
+
+    /// Whether every material text in it was cleared for `destination` (structure always is).
+    fn may_go_to(&self, destination: Destination) -> bool {
+        self.blocks.iter().all(|block| match block {
+            Block::Structure(_) => true,
+            Block::Material { cleared, .. } => cleared.covers(destination),
+        })
+    }
+
     /// The prompt text of this context. Private to the crate: only `assemble` calls it.
     pub(crate) fn render(&self) -> String {
         let mut out = String::new();
@@ -197,6 +224,7 @@ impl GatedContext {
                     handle,
                     target,
                     text,
+                    ..
                 } => {
                     out.push_str(&format!(
                         "<course_material id=\"{}\" title=\"{}\"",
@@ -242,6 +270,8 @@ pub struct RenderedPrompt {
     instructions: String,
     user_text: String,
     manifest: ContextManifest,
+    /// Its context was cleared for a cloud model.
+    cloud: bool,
 }
 
 impl RenderedPrompt {
@@ -259,6 +289,12 @@ impl RenderedPrompt {
         &self.manifest
     }
 
+    /// Whether the gate cleared what is in it for a model at `destination`. A context built for
+    /// a model on this computer may hold text that no cloud model may get.
+    pub fn may_go_to(&self, destination: Destination) -> bool {
+        self.cloud || destination == Destination::OnDevice
+    }
+
     /// Driver tests only (the `test-support` feature, enabled by dev-dependencies; a test in
     /// pagelamp-app checks that no normal dependency enables it).
     #[cfg(feature = "test-support")]
@@ -267,6 +303,7 @@ impl RenderedPrompt {
             instructions: instructions.to_string(),
             user_text: user_text.to_string(),
             manifest: ContextManifest::default(),
+            cloud: true,
         }
     }
 }
@@ -288,6 +325,7 @@ pub fn assemble(
         instructions: template.to_string(),
         user_text,
         manifest: context.manifest.clone(),
+        cloud: context.may_go_to(Destination::Cloud),
     }
 }
 
@@ -333,6 +371,7 @@ mod tests {
             blocks: vec![
                 Block::Structure("DEMO101 Intro to Demo Studies, week 3".to_string()),
                 Block::Material {
+                    cleared: Cleared::for_tests(),
                     handle: "c1".to_string(),
                     target: CitationTarget {
                         material_id: "folder:demo/course/DEMO101/material/notes.md".to_string(),

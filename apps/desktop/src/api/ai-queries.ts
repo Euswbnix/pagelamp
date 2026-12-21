@@ -2,18 +2,31 @@
 // readable. Same rules: screens read through these hooks, keys never hold a secret, and API keys
 // travel only as mutation variables with `gcTime: 0` (dropped as soon as the call settles).
 
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  matchQuery,
+  type QueryClient,
+  type QueryKey,
+  useIsMutating,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { useSharingAnswer } from "@/stores/sharingAnswer";
+import type { CodexSource } from "./ai";
 import {
   type AiFeature,
+  type AiStatus,
   type BackendRef,
   backendKey,
   type EstimateRequest,
   type MaterialSharing,
   type ModelChoice,
+  mayListModels,
 } from "./ai";
 import { useApi } from "./context";
-import type { CodexSource } from "./provisional/codex";
 import { queryKeys } from "./queries";
 import type { IsoDate } from "./types";
 
@@ -22,7 +35,10 @@ export const aiKeys = {
   status: () => [...aiKeys.all, "status"] as const,
   presets: () => [...aiKeys.all, "presets"] as const,
   localServers: () => [...aiKeys.all, "local-servers"] as const,
-  models: (backend: BackendRef) => [...aiKeys.all, "models", backendKey(backend)] as const,
+  // Deliberately outside `all`: asking for a list contacts the provider, with its key. A setting
+  // saved, a sync or any other refresh of what is stored here mustn't do that.
+  modelLists: ["model-lists"] as const,
+  models: (backend: BackendRef) => [...aiKeys.modelLists, backendKey(backend)] as const,
   estimate: (req: EstimateRequest) => [...aiKeys.all, "estimate", req] as const,
   usage: (month: IsoDate | null) => [...aiKeys.all, "usage", month] as const,
   codex: () => [...aiKeys.all, "codex"] as const,
@@ -31,6 +47,34 @@ export const aiKeys = {
 function useInvalidateAi() {
   const client = useQueryClient();
   return () => client.invalidateQueries({ queryKey: aiKeys.all });
+}
+
+/**
+ * After a provider was added or removed: `queryKey` is asked again, and the model lists of what is
+ * gone, or may no longer be asked, are dropped.
+ *
+ * The status also when no screen shows it now. Settings opens with the status it finds and asks
+ * every provider ready in it, so the one from before would ask a provider whose note isn't
+ * accepted any more. The lists only after that, by what it says: one dropped while its provider
+ * still shows would be asked for anew. (A status that can't be read is still the one before, so
+ * all of its lists stay.)
+ */
+async function refreshProviders(client: QueryClient, queryKey: QueryKey) {
+  const status = { queryKey: aiKeys.status() };
+  const others = client.invalidateQueries({
+    queryKey,
+    predicate: (query) => !matchQuery(status, query),
+  });
+  await client.invalidateQueries({ ...status, refetchType: "all" });
+  const known = client.getQueryData<AiStatus>(status.queryKey);
+  if (known) {
+    const kept = known.backends.filter(mayListModels).map((b) => hashKey(aiKeys.models(b.backend)));
+    client.removeQueries({
+      queryKey: aiKeys.modelLists,
+      predicate: (query) => !kept.includes(query.queryHash),
+    });
+  }
+  await others;
 }
 
 // ----- reads ----------------------------------------------------------------------------------
@@ -59,11 +103,15 @@ export function useLocalServers() {
   });
 }
 
-/** The live model list of a backend (a network call): no automatic retries, show the error. */
+/**
+ * The live model list of a backend (a network call, with the provider's key): no automatic
+ * retries, show the error. Only for a backend that may be asked (`mayListModels`). Asked again
+ * after 5 minutes when a screen that shows it opens, and once the provider's key was replaced.
+ */
 export function useModels(backend: BackendRef | null) {
   const api = useApi();
   return useQuery({
-    queryKey: backend ? aiKeys.models(backend) : [...aiKeys.all, "models", null],
+    queryKey: backend ? aiKeys.models(backend) : [...aiKeys.modelLists, null],
     queryFn: () => api.listModels(backend as BackendRef),
     enabled: backend !== null,
     retry: false,
@@ -95,13 +143,15 @@ export function useDebouncedValue<T>(value: T, ms: number): T {
 }
 
 /**
- * "≈ $x" before Generate. Debounced (the request changes as the student edits the form); the
- * previous estimate stays on screen meanwhile. `req` null = nothing to estimate yet.
+ * "≈ $x" before Generate. Debounced (the request changes as the student edits the form), but for
+ * the first request: nothing is on screen before it. The previous estimate stays on screen
+ * meanwhile. `req` null = nothing to estimate yet.
  */
 export function useCostEstimate(req: EstimateRequest | null) {
   const api = useApi();
   // Keyed by content, so a new object with the same fields doesn't restart the debounce.
-  const settled = useDebouncedValue(req ? JSON.stringify(req) : null, 300);
+  const key = req ? JSON.stringify(req) : null;
+  const settled = useDebouncedValue(key, 300) ?? key;
   const request = settled ? (JSON.parse(settled) as EstimateRequest) : null;
   return useQuery({
     queryKey: request ? aiKeys.estimate(request) : [...aiKeys.all, "estimate", null],
@@ -125,32 +175,42 @@ export function useUsageSummary(month: IsoDate | null) {
 
 export function useAddModelProvider() {
   const api = useApi();
-  const invalidate = useInvalidateAi();
+  const client = useQueryClient();
   return useMutation({
     mutationFn: (v: { preset: string; baseUrl: string | null; apiKey: string | null }) =>
       api.addModelProvider(v.preset, v.baseUrl, v.apiKey),
-    onSuccess: invalidate,
+    // Its note isn't accepted yet, so the list of an earlier provider with the same id goes too
+    // (one removed from the command line, say).
+    onSuccess: () => refreshProviders(client, aiKeys.all),
     gcTime: 0,
   });
 }
 
 export function useUpdateModelProviderKey() {
   const api = useApi();
+  const client = useQueryClient();
   const invalidate = useInvalidateAi();
   return useMutation({
     mutationFn: (v: { providerId: string; apiKey: string }) =>
       api.updateModelProviderKey(v.providerId, v.apiKey),
-    onSuccess: invalidate,
+    onSuccess: (_record, { providerId }) => {
+      // Another key may offer other models. Cancelled first: a first list still on its way was
+      // asked for with the key before, and would be taken for the answer to this one. Not waited
+      // for: the key is stored, and the provider may take its time.
+      const list = { queryKey: aiKeys.models({ kind: "provider", provider_id: providerId }) };
+      void client.cancelQueries(list).then(() => client.invalidateQueries(list));
+      return invalidate();
+    },
     gcTime: 0,
   });
 }
 
 export function useRemoveModelProvider() {
   const api = useApi();
-  const invalidate = useInvalidateAi();
+  const client = useQueryClient();
   return useMutation({
     mutationFn: (providerId: string) => api.removeModelProvider(providerId),
-    onSuccess: invalidate,
+    onSuccess: () => refreshProviders(client, aiKeys.all),
   });
 }
 
@@ -182,6 +242,16 @@ export function useAcknowledgeAiDisclosure() {
   });
 }
 
+export function useAcknowledgeModelDisclosure() {
+  const api = useApi();
+  const invalidate = useInvalidateAi();
+  return useMutation({
+    mutationFn: (v: { backend: BackendRef; runsHere: boolean; version: number }) =>
+      api.acknowledgeModelDisclosure(v.backend, v.runsHere, v.version),
+    onSuccess: invalidate,
+  });
+}
+
 export function useAcknowledgeUnpricedModel() {
   const api = useApi();
   const invalidate = useInvalidateAi();
@@ -201,8 +271,12 @@ export function useSetMonthlyBudget() {
   });
 }
 
-/** Question (b). Changes the course views too, so it refreshes everything. */
-/** Answers are saved one after the other, so the student's last one is the one that stays. */
+/**
+ * Question (b). Changes the course views too, so it refreshes everything, and is done once that
+ * is. Answers are saved one after the other, so the student's last one is the one that stays.
+ * Codex's status is left out: no answer changes it, and it waits for a reading through the plan
+ * to finish, so a "no" given next, which stops that reading, would wait for it too.
+ */
 export function useSetCourseMaterialSharing() {
   const api = useApi();
   const client = useQueryClient();
@@ -210,8 +284,22 @@ export function useSetCourseMaterialSharing() {
     scope: { id: "material-sharing" },
     mutationFn: (v: { courseId: string; answer: MaterialSharing }) =>
       api.setCourseMaterialSharing(v.courseId, v.answer),
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.all }),
+    onSuccess: () =>
+      client.invalidateQueries({
+        queryKey: queryKeys.all,
+        predicate: (query) => !matchQuery({ queryKey: aiKeys.codex() }, query),
+      }),
   });
+}
+
+/**
+ * Whether an answer to question (b) is still being saved, or chosen and about to be, here or on
+ * another screen: until it is stored, a run would go by the answer before it.
+ */
+export function useSavingMaterialSharing(): boolean {
+  const chosen = useSharingAnswer((s) => s.chosen);
+  const saving = useIsMutating({ predicate: (m) => m.options.scope?.id === "material-sharing" });
+  return chosen || saving > 0;
 }
 
 export function useRemoveAllAiData() {
@@ -219,7 +307,10 @@ export function useRemoveAllAiData() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => api.removeAllAiData(),
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.all }),
+    // Also when it fails: a key the keychain kept leaves its provider, the rest is gone. Not
+    // waited for, so its end is said at once: `codex_status` waits for a Codex reading to finish,
+    // and that reading is just why it can end as busy.
+    onSettled: () => void refreshProviders(client, queryKeys.all),
   });
 }
 

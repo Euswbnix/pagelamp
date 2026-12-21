@@ -63,6 +63,7 @@ export function createTauriApi(): PageLampApi {
   let firstPageLoad: Promise<boolean> | null = null;
   return {
     status: () => call("status"),
+    activity: () => call("activity"),
     listSources: () => call("list_sources"),
     addCanvasSource: (baseUrl, token) => call("add_canvas_source", { baseUrl, token }),
     addFolderSource: (path, termStart, label) =>
@@ -128,6 +129,9 @@ export function createTauriApi(): PageLampApi {
     scanCourseCalendar: (courseId) => call("scan_course_calendar", { course: courseId }),
     acceptCalendarProposal: (proposalId, edits) =>
       call("accept_calendar_proposal", { proposalId, edits }),
+    saveProposalDates: (proposalId, dates) => call("save_proposal_dates", { proposalId, dates }),
+    previewCalendarProposal: (proposalId, edits) =>
+      call("preview_calendar_proposal", { proposalId, edits }),
     acceptPassingProposals: (proposalIds) => call("accept_passing_proposals", { proposalIds }),
     dismissCalendarProposal: (proposalId) => call("dismiss_calendar_proposal", { proposalId }),
     syllabusReadingOffers: () => call("syllabus_reading_offers"),
@@ -151,8 +155,7 @@ export function createTauriApi(): PageLampApi {
     setCourseMaterialSharing: (courseId, answer) =>
       call("set_course_material_sharing", { course: courseId, answer }),
 
-    // AI setup (M1). Most facade methods are stubs until schema v4 (after the alpha.1 tag), so
-    // AI_SETUP_ENABLED keeps these screens to mock mode until the backend says they're live.
+    // AI setup (M1).
     aiStatus: () => call("ai_status"),
     modelProviderPresets: () => call("model_provider_presets"),
     addModelProvider: (preset, baseUrl, apiKey) =>
@@ -167,6 +170,11 @@ export function createTauriApi(): PageLampApi {
     setFeatureModel: (feature, choice) => call("set_feature_model", { feature, choice }),
     acknowledgeAiDisclosure: (backend, version) =>
       call("acknowledge_ai_disclosure", { modelBackend: backend, version }),
+    modelRunsHere: (choice, ask) => call("model_runs_here", { choice, ask }),
+    modelDisclosure: (backend, runsHere) =>
+      call("model_disclosure", { modelBackend: backend, runsHere }),
+    acknowledgeModelDisclosure: (backend, runsHere, version) =>
+      call("acknowledge_model_disclosure", { modelBackend: backend, runsHere, version }),
     acknowledgeUnpricedModel: (backend, model) =>
       call("acknowledge_unpriced_model", { modelBackend: backend, model }),
     setMonthlyBudget: (microUsd) => call("set_monthly_budget", { microUsd }),

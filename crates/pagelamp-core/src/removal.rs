@@ -109,17 +109,63 @@ pub struct CourseSettings {
     pub keep_current_until: Option<NaiveDate>,
     /// The calendar in force, without labels or topics (material text).
     pub calendar: Option<CourseCalendar>,
+    /// PageLamp doubted that calendar (`CalendarInForce::in_doubt`): the restored one counts
+    /// weeks at Medium too.
+    pub calendar_in_doubt: bool,
+    /// The student had saved it (`CalendarInForce::saved`).
+    pub calendar_saved: bool,
     /// Where that calendar came from and its fingerprint, so a restore brings back the same
     /// kind of calendar: a 0.1 calendar the student never checked stays one (`legacy`). A
     /// record written before these were kept has `None`: it comes back as `restored`.
     pub calendar_origin: Option<CalendarOrigin>,
     pub calendar_fingerprint: Option<String>,
+    /// The materials the student added to or removed from its syllabus readings, as stored
+    /// (`courses.calendar_sources`: their ids with true or false, and the content hashes of
+    /// removed ones that are gone). Kept as text, so choices that can't be read stay that way
+    /// instead of turning into "nothing removed".
+    pub calendar_sources: Option<String>,
     /// Canvas listed the course as restricted by date, when it was removed or at a sync since
     /// then: a sync can't bring it back (a restore says so).
     pub access_restricted: bool,
 }
 
 impl CourseSettings {
+    /// The settings a tombstone's `settings_json` holds, field by field: one that can't be read
+    /// (damaged, or written by another version) doesn't cost the others. Where what is lost may
+    /// have kept AI out, the course comes back with AI out until the student says otherwise: AI
+    /// access off, or no calendar source read.
+    pub fn read(text: &str) -> CourseSettings {
+        type Fields = serde_json::Map<String, serde_json::Value>;
+        let stored: Option<Fields> = serde_json::from_str(text).ok();
+        let nothing_readable = stored.is_none();
+        let (readable, lost_fields): (Fields, Fields) =
+            stored.unwrap_or_default().into_iter().partition(|field| {
+                let alone = Fields::from_iter([(field.0.clone(), field.1.clone())]);
+                serde_json::from_value::<CourseSettings>(alone.into()).is_ok()
+            });
+        let mut settings: CourseSettings =
+            serde_json::from_value(readable.into()).unwrap_or_default();
+        let lost = |name: &str| nothing_readable || lost_fields.contains_key(name);
+        // Every record has these three.
+        let told = settings.ai_policy.is_some()
+            && settings.ai_access.is_some()
+            && settings.material_sharing.is_some();
+        if !told || lost("hidden") {
+            settings.ai_access = Some(false);
+        }
+        if lost("calendar_sources") {
+            // No JSON: `CandidateSignals::choices_unreadable`.
+            settings.calendar_sources = Some(String::new());
+        }
+        if nothing_readable || !lost_fields.is_empty() {
+            tracing::warn!(
+                fields = ?lost_fields.keys().collect::<Vec<_>>(),
+                "a removed course's record can't be read in full"
+            );
+        }
+        settings
+    }
+
     /// The student turned AI access off (not a sync).
     pub fn student_turned_ai_off(&self) -> bool {
         self.ai_access == Some(false) && self.ai_access_off_for.is_empty()
@@ -143,6 +189,7 @@ impl CourseSettings {
             || self.user_term_end.is_some()
             || self.keep_current_until.is_some()
             || self.calendar.is_some()
+            || self.calendar_sources.is_some()
     }
 }
 
@@ -164,8 +211,8 @@ pub struct SetAside {
 /// Settings key: a purge asked for the pre-update backup to go, and it isn't gone yet.
 pub const BACKUP_DELETION_KEY: &str = "removal.delete_backup";
 
-/// Set (`true`) by the transaction that deletes a source or a course's data, until the database
-/// file is rewritten without what was deleted (`Store::checkpoint_after_purge`). After a quit in
+/// Set (`true`) by the transaction that deletes a source, a course's data or all AI data, until
+/// the database file is rewritten without what was deleted (`Store::checkpoint_after_purge`). After a quit in
 /// between or a failure the next sync does it, or without any source, the next launch.
 pub const REWRITE_DUE_KEY: &str = "removal.rewrite_due";
 

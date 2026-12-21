@@ -3,8 +3,8 @@
 //!
 //! The folder's name is the course's identity, so a folder that isn't there says nothing about
 //! what the student wants: a course with `has_student_settings` keeps its row, with
-//! `enrollment_active = 0`, until its folder is back, the student removes it, or nothing the
-//! student set is left. Its materials go; `REMEMBERED_FILES_KEY` keeps what they contained, to
+//! `enrollment_active = 0`, until its folder is back, the student removes it, or nothing that
+//! counts there is left. Its materials go; `REMEMBERED_FILES_KEY` keeps what they contained, to
 //! know them again when they turn up in another folder.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,8 +38,9 @@ const EMPTY_FILE: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca49599
 const FOLLOWING_TABLES: [&str; 3] = ["events", "generations", "course_calendars"];
 
 /// The JSON columns that name courses, modules or materials by id.
-const JSON_WITH_IDS: [(&str, &str); 8] = [
+const JSON_WITH_IDS: [(&str, &str); 9] = [
     ("courses", "calendar_sources"),
+    ("course_calendars", "checks_json"),
     ("course_calendars", "evidence_json"),
     ("course_calendars", "manifest_json"),
     ("course_tombstones", "settings_json"),
@@ -53,10 +54,11 @@ impl Store {
     /// Whether the student set anything for the course that isn't its default: what a removal
     /// remembers (`CourseSettings::customised`, so not that a sync turned AI access off), hidden,
     /// the answer to a removal suggestion, a calendar accepted or turned down, the files chosen
-    /// for the calendar. What has no effect any more doesn't count: "I'm still taking this" and
-    /// "not now" until a day before `today`, and the calendar the upgrade made of dates from 0.1
-    /// (the dates count themselves, and clearing them leaves that calendar behind). `NotFound`
-    /// for an unknown course.
+    /// for the calendar. An AI's calendar proposal that waits counts too: the student paid for the
+    /// reading, while the scan finds its own again. What has no effect any more doesn't count:
+    /// "I'm still taking this" and "not now" until a day before `today`, and the calendar the
+    /// upgrade made of dates from 0.1 (the dates count themselves, and clearing them leaves that
+    /// calendar behind). `NotFound` for an unknown course.
     pub fn has_student_settings(&self, course_id: &str, today: NaiveDate) -> Result<bool> {
         let mut settings = self.course_settings(course_id)?;
         settings.keep_current_until = settings.keep_current_until.filter(|until| *until >= today);
@@ -70,7 +72,8 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM courses WHERE id = ?1
                             AND (removal_snoozed_until >= ?2 OR calendar_sources IS NOT NULL))
                  OR EXISTS (SELECT 1 FROM course_calendars WHERE course_id = ?1
-                            AND state IN ('accepted', 'dismissed') AND fingerprint <> ?3)",
+                            AND (state IN ('accepted', 'dismissed') AND fingerprint <> ?3
+                                 OR state = 'proposed' AND origin IN ('ai', 'ai_app')))",
             params![
                 course_id,
                 super::opt_date_text(Some(today)),
@@ -139,7 +142,8 @@ impl Store {
     /// Give a course a new id, for a folder with a new name: everything the student set stays
     /// with it, and what refers to it (events, calendars, generated items, the study plan,
     /// records in settings) follows. `prefixes` are the old and new start of the ids of its
-    /// modules and materials; their rows go, and the sync reads them again under the new ids.
+    /// modules and materials, and of the addresses of its files; their rows go, and the sync reads
+    /// them again under the new ids.
     /// `NotFound` for an unknown course; the new id must be free.
     pub fn change_course_id(
         &self,
@@ -151,6 +155,8 @@ impl Store {
         self.atomic(|| {
             // The rows that point to the course change after it: checked at the commit.
             self.conn.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
+            // (A file can have moved inside the folder too.)
+            self.keep_removals_by_content(old, "[]")?;
             self.conn
                 .execute("DELETE FROM materials WHERE course_id = ?1", [old])?;
             self.conn
@@ -278,10 +284,9 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        // These hold no ids: dates and labels, counts, a source's config, a probe, AI labels.
+        // These hold no ids: dates and labels, a source's config, a probe, AI labels.
         let without_ids = [
             ("course_calendars", "calendar_json"),
-            ("course_calendars", "checks_json"),
             ("model_providers", "last_probe_json"),
             ("sources", "config_json"),
             ("study_plans", "ai_label_json"),

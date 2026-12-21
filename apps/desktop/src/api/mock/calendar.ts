@@ -3,6 +3,8 @@
 // still taking this" and "These dates are right" behave plausibly in `pnpm dev:mock`. The real
 // rules live in pagelamp-core; nothing here is meant to match them beyond what the UI shows.
 
+import { breaksClash } from "@/lib/calendarInput";
+import { addDays, mondayOf, parseIso } from "@/lib/isoDate";
 import type { Confidence, CourseDatesInput, CourseTimeline } from "../generated";
 import type {
   CourseGroup,
@@ -12,6 +14,8 @@ import type {
   LifecycleState,
   TermResolution,
 } from "../types";
+
+export { addDays, mondayOf };
 
 export type CalendarFields = Pick<
   CourseTimeline,
@@ -37,26 +41,9 @@ export function isoOf(date: Date): string {
   return `${date.getFullYear()}-${m}-${d}`;
 }
 
-function parseIso(iso: string): Date {
-  const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
-  return new Date(y, m - 1, d);
-}
-
 /** Local calendar date `days` from `now`. */
 export function dayFrom(now: Date, days: number): string {
   return isoOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days));
-}
-
-export function addDays(iso: string, days: number): string {
-  const d = parseIso(iso);
-  return isoOf(new Date(d.getFullYear(), d.getMonth(), d.getDate() + days));
-}
-
-/** The Monday of the week containing `iso`. */
-export function mondayOf(iso: string): string {
-  const d = parseIso(iso);
-  const back = (d.getDay() + 6) % 7; // Monday = 0
-  return addDays(iso, -back);
 }
 
 /** The day teaching starts: the date itself, or the next Monday for a Saturday or Sunday. */
@@ -70,7 +57,7 @@ export function mondayFrom(now: Date, weeks: number): string {
   return addDays(mondayOf(isoOf(now)), weeks * 7);
 }
 
-function daysBetween(from: string, to: string): number {
+export function daysBetween(from: string, to: string): number {
   return Math.round((parseIso(to).getTime() - parseIso(from).getTime()) / DAY);
 }
 
@@ -97,6 +84,8 @@ export function resolution(partial: Partial<TermResolution> = {}): TermResolutio
     student_start: null,
     student_end: null,
     student_dates_confirmed: true,
+    own_calendar: false,
+    copied_calendar: false,
     ...partial,
   };
 }
@@ -168,21 +157,24 @@ export function defaultKeepUntil(timeline: CourseTimeline, today: string): strin
 /**
  * The timeline and lifecycle after the student saves the dates form (alpha.1: first and last
  * day of classes; the last day is an end-only anchor, design §6.6). Simplified: no breaks, no
- * other signals.
+ * other signals. `firstWeek`: the number of the first week of classes (form v2: "Week 0").
  */
 export function withStudentDates(
   base: CourseTimeline,
   start: string | null,
   end: string | null,
   today: string,
+  firstWeek = 1,
 ): { timeline: CourseTimeline; lifecycle: CourseLifecycle } {
   const monday = start ? mondayOf(start) : (base.term.week_one_monday ?? null);
   const term = resolution({
     ...base.term,
-    week_one_monday: monday,
+    week_one_monday: monday && addDays(monday, 7 * (1 - firstWeek)),
     teaching: monday
-      ? [{ first_class: start ?? monday, last_class: end, first_week_number: 1 }]
+      ? [{ first_class: start ?? monday, last_class: end, first_week_number: firstWeek }]
       : [],
+    breaks: [],
+    exams_end: null,
     anchor: "student_confirmed",
     anchor_confidence: "high",
     anchor_origin: "user",
@@ -195,10 +187,12 @@ export function withStudentDates(
     ...base.evidence_items.filter((item) => item.code === "term_looks_like_enrollment_window"),
   ];
   const week =
-    monday && today >= monday ? Math.floor(daysBetween(monday, mondayOf(today)) / 7) + 1 : null;
+    monday && today >= monday
+      ? Math.floor(daysBetween(monday, mondayOf(today)) / 7) + firstWeek
+      : null;
   // The English lines MCP shows (`evidence`), in the v0.1 style.
   const lines = start
-    ? [`Term start set to ${start} by you${week ? ` → week ${week}` : ""}`]
+    ? [`Term start set to ${start} by you${week !== null ? ` → week ${week}` : ""}`]
     : [`Last day of classes set to ${end} by you`];
   const fields = (partial: Partial<CalendarFields> & Pick<CalendarFields, "phase">) => ({
     ...base,
@@ -217,7 +211,7 @@ export function withStudentDates(
     };
   }
   if (end && today > end) {
-    const lastWeek = monday ? Math.floor(daysBetween(monday, mondayOf(end)) / 7) + 1 : null;
+    const lastWeek = monday ? Math.floor(daysBetween(monday, mondayOf(end)) / 7) + firstWeek : null;
     if (daysBetween(end, today) <= 21) {
       return {
         timeline: fields({
@@ -260,14 +254,15 @@ export function withStudentDates(
 
 /**
  * The timeline and lifecycle once the student's own dates are cleared: what the course's
- * source gave, minus any student dates (a v0.1 override the fixture started with).
+ * source gave, minus any student dates or accepted calendar the fixture started with.
  */
 export function withoutStudentDates(
   synced: CourseTimeline,
   syncedLifecycle: CourseLifecycle,
 ): { timeline: CourseTimeline; lifecycle: CourseLifecycle } {
-  const { term } = synced;
-  if (!term.student_start && !term.student_end) {
+  const { term, calendar } = synced;
+  const inForce = calendar === "accepted" || calendar === "accepted_stale";
+  if (!term.student_start && !term.student_end && !inForce) {
     return { timeline: synced, lifecycle: syncedLifecycle };
   }
   return {
@@ -292,6 +287,14 @@ export function withoutStudentDates(
   };
 }
 
+/** The dates with `day` for the final exam if they say nothing about it (the facade's or_final_exam). */
+export function orFinalExam(
+  input: CourseDatesInput,
+  day: string | null | undefined,
+): CourseDatesInput {
+  return input.final_exam_on || input.no_final_exam ? input : { ...input, final_exam_on: day };
+}
+
 /**
  * The timeline and lifecycle after the student saves the dates form v2: the first part as
  * `withStudentDates`, plus the end of exams, breaks and a second part (full-year courses). Only
@@ -305,12 +308,13 @@ export function withCourseDates(
 ): { timeline: CourseTimeline; lifecycle: CourseLifecycle } {
   const second = input.second_segment ?? null;
   const lastDay = second ? (second.last_class ?? null) : (input.last_class ?? null);
-  const next = withStudentDates(base, input.first_class ?? null, lastDay, today);
-  const monday = next.timeline.term.week_one_monday ?? null;
+  const firstWeek = input.first_week_number ?? 1;
+  const next = withStudentDates(base, input.first_class ?? null, lastDay, today, firstWeek);
+  const weekOne = next.timeline.term.week_one_monday ?? null;
   const first = next.timeline.term.teaching[0];
-  const firstWeeks =
-    monday && input.last_class
-      ? Math.floor(daysBetween(monday, mondayOf(input.last_class)) / 7) + 1
+  const firstPartEnds =
+    weekOne && input.last_class
+      ? Math.floor(daysBetween(weekOne, mondayOf(input.last_class)) / 7) + 1
       : 0;
   const teaching = first
     ? [
@@ -320,7 +324,8 @@ export function withCourseDates(
               {
                 first_class: second.first_class,
                 last_class: second.last_class ?? null,
-                first_week_number: second.restart_numbering ? 1 : firstWeeks + 1,
+                first_week_number:
+                  second.first_week_number ?? (second.restart_numbering ? 1 : firstPartEnds + 1),
               },
             ]
           : []),
@@ -339,7 +344,10 @@ export function withCourseDates(
       teaching,
       breaks,
       exams_end: input.exams_end ?? null,
+      final_exam_on: input.final_exam_on ?? null,
       anchor_origin: "user",
+      // The span the facade mirrors in the term dates: it ends with the exams when they're set.
+      student_end: input.exams_end ?? lastDay,
     },
   };
   let life = next.lifecycle;
@@ -361,4 +369,50 @@ export function withCourseDates(
     life = lifecycle({ state: "finishing", confidence: "high" });
   }
   return { timeline, lifecycle: life };
+}
+
+/**
+ * What is wrong with the dates of the form v2, in the facade's words (core's `DatesProblem`,
+ * joined as `set_course_dates` joins them), or null. All but the number of breaks, which the
+ * mock doesn't check.
+ */
+export function datesProblem(input: CourseDatesInput): string | null {
+  const first = input.first_class;
+  if (!first) return "Set the first day of classes.";
+  const second = input.second_segment ?? null;
+  const last = second ? (second.last_class ?? null) : (input.last_class ?? null);
+  const end = input.exams_end ?? last;
+  const problems = [
+    ((input.first_week_number ?? 1) > 36 ||
+      (second?.first_week_number ?? 0) > (input.first_week_number ?? 1) + 36) &&
+      "a first week's number is higher than a course can have",
+    input.last_class && input.last_class < first && "the last day of classes is before the first",
+    second &&
+      (!input.last_class || second.first_class <= input.last_class) &&
+      "the second half must start after the first half's last day of classes",
+    second?.last_class &&
+      second.last_class < second.first_class &&
+      "the second half's last day of classes is before its first",
+    last && daysBetween(first, last) + 1 > 252 && "the course is longer than 36 weeks",
+    input.exams_end && !last && "set the last day of classes before the end of exams",
+    input.exams_end &&
+      last &&
+      input.exams_end < last &&
+      "the end of exams is before the last day of classes",
+    input.exams_end &&
+      last &&
+      daysBetween(last, input.exams_end) > 87 &&
+      "exams end more than 12 weeks after the last class",
+    input.final_exam_on &&
+      (input.final_exam_on < first || (last && daysBetween(last, input.final_exam_on) > 87)) &&
+      "the final exam is before the first class or long after the last one",
+    input.breaks.some((b) => b.end < b.start) && "a break ends before it starts",
+    input.breaks.some((b) => b.start < first || (end && b.end > end)) &&
+      "a break lies outside the course's dates",
+    input.breaks.some((b) => daysBetween(b.start, b.end) + 1 > 35) &&
+      "a break is longer than 5 weeks",
+    input.breaks.some((b, i) => input.breaks.slice(i + 1).some((other) => breaksClash(b, other))) &&
+      "two breaks share the same days: make them one",
+  ].filter((problem): problem is string => !!problem);
+  return problems.length > 0 ? problems.join("; ") : null;
 }

@@ -90,6 +90,8 @@ export type {
   McpNoteCode,
   Module,
   NotReadable,
+  NotShown,
+  ProposalPreview,
   ProposedDate,
   PurgeReport,
   ReadCalendarOptions,
@@ -148,9 +150,6 @@ export type {
   WhatsNew,
   WhatsNewTopic,
 } from "./generated";
-
-// AiLabel.on_device until feat/course-ai merges (the augmentation lives there).
-import "./provisional/courseAi";
 
 import type { AiMaterialsState, AiPolicy, Course } from "./generated";
 

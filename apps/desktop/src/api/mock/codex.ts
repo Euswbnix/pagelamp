@@ -6,10 +6,20 @@
 // PROVISIONAL until the owner's A7 tests (by 2026-10-18): what `codex login status` says about the
 // plan type, whether `codex exec` works on Free/Go (exec_available), and the credits wording.
 
-import type { AiBackendStatus, DisclosureFacts, ModelInfo, UsageRow } from "../ai";
+import type {
+  AiBackendStatus,
+  ChatGptPlanType,
+  CodexStatus,
+  DisclosureFacts,
+  ModeAUsage,
+  ModelInfo,
+  RuntimeEvent,
+  UsageRow,
+} from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
-import type { ChatGptPlanType, CodexStatus, ModeAUsage } from "../provisional/codex";
+import type { MockActivity } from "./activity";
+import { SUGGESTED } from "./ai-fixtures";
 import type { MockScenario } from "./fixtures";
 
 type CodexApi = Pick<
@@ -32,7 +42,7 @@ export const MOCK_CODEX_DOWNLOAD_BYTES = 71_300_000;
 /** The proposed default weekly cap (design §2.3). */
 export const DEFAULT_WEEKLY_CAP = 40;
 export const MOCK_DEVICE_CODE = "PLMP-4821";
-export const CODEX_LABEL = "ChatGPT plan (Codex)";
+export const CODEX_LABEL = "ChatGPT plan (through OpenAI Codex)";
 
 /** The pin's supported models (codex-pin.toml): explicit `-m` from this list on every run. */
 export const MOCK_CODEX_MODELS: ModelInfo[] = [
@@ -43,7 +53,7 @@ export const MOCK_CODEX_MODELS: ModelInfo[] = [
     price_known: false,
     context_window: 400_000,
     reasoning_always_on: false,
-    suggested_for: ["study_plan", "weekly_note", "course_calendar"],
+    suggested_for: SUGGESTED,
   },
   {
     id: "gpt-6-sol",
@@ -52,7 +62,7 @@ export const MOCK_CODEX_MODELS: ModelInfo[] = [
     price_known: false,
     context_window: 400_000,
     reasoning_always_on: false,
-    suggested_for: ["weekly_explanation"],
+    suggested_for: [],
   },
 ];
 
@@ -71,7 +81,12 @@ export function codexFacts(plan: ChatGptPlanType): DisclosureFacts {
           how_to_turn_off_url: "https://chatgpt.demo.test/settings/data-controls",
         },
     retention: { kind: "provider_terms" },
-    admin_visibility: plan === "edu" || plan === "enterprise",
+    admin_visibility:
+      plan === "edu" || plan === "enterprise" || plan === "business"
+        ? "yes"
+        : plan === "unknown"
+          ? "unknown"
+          : "no",
     min_age: 13,
     guardian_permission: true,
     cost: "plan_credits",
@@ -133,16 +148,39 @@ function scenarioState(scenario: MockScenario): Scenario {
   }
 }
 
+/**
+ * Whether the mock offers the ChatGPT plan: only in the `codex-*` scenarios, which exist to show
+ * its screens. Everywhere else it's off, as in every build until OpenAI confirms in writing (the
+ * facade's CHATGPT_PLAN_OFFERED): no card, no ChatGPT copy, and every way into Codex refuses.
+ */
+export function chatgptPlanOfferedIn(scenario: MockScenario): boolean {
+  return scenario.startsWith("codex-");
+}
+
+/** The facade's refusal while the ChatGPT plan isn't offered. */
+export function chatgptPlanNotOffered(): ApiError {
+  return new ApiError(
+    "blocked",
+    "The ChatGPT plan isn't available in this version of PageLamp. Use an API key or a model on this computer.",
+    { blocked: "backend_disabled_in_this_build" },
+  );
+}
+
 export interface MockCodex {
   api: CodexApi;
-  /** The `codex` entry of ai_status, once the runtime is installed. */
-  backendStatus: (acknowledged: number | null) => AiBackendStatus | null;
+  /** This build offers the ChatGPT plan (`chatgptPlanOfferedIn`). */
+  offered: boolean;
+  /** Throws the facade's refusal unless the plan is offered. */
+  requireOffered: () => void;
+  /** The `codex` entry of ai_status, once Codex is installed or chosen for a feature. */
+  backendStatus: (acknowledged: number | null, chosen: boolean) => AiBackendStatus | null;
   /** Whether the scenario starts with the disclosure acknowledged. */
   initiallyAcknowledged: boolean;
   models: () => ModelInfo[];
   /** For the estimate: would a run be refused by the weekly cap? */
   capReached: () => boolean;
-  modeA: () => ModeAUsage | null;
+  /** Null until Codex is installed or chosen for a feature, like the facade. */
+  modeA: (chosen: boolean) => ModeAUsage | null;
   usageRows: () => [number, UsageRow][];
   signedIn: () => boolean;
   /** "Remove all AI data" runs `codex logout` first. */
@@ -153,9 +191,14 @@ export function createMockCodex(options: {
   scenario: MockScenario;
   delay: (extra?: number) => Promise<void>;
   stepMs: number;
+  activity: MockActivity;
 }): MockCodex {
   const { delay, stepMs } = options;
   const start = scenarioState(options.scenario);
+  const offered = chatgptPlanOfferedIn(options.scenario);
+  const requireOffered = () => {
+    if (!offered) throw chatgptPlanNotOffered();
+  };
   const state = {
     installed: start.installed,
     source: "managed" as CodexStatus["runtime"]["source"],
@@ -172,6 +215,8 @@ export function createMockCodex(options: {
 
   function status(): CodexStatus {
     return structuredClone({
+      // As `aiStatus` (mock/ai.ts). The rest still answers, for clean-up.
+      chatgpt_plan_offered: offered,
       runtime: {
         state: state.installed ? "installed" : "not_installed",
         source: state.source,
@@ -195,6 +240,43 @@ export function createMockCodex(options: {
     }
   }
 
+  /** Download, verify and install the pinned runtime; stops at the next step when cancelled. */
+  async function install(
+    installId: string,
+    onEvent: (event: RuntimeEvent) => void,
+  ): Promise<CodexStatus> {
+    await delay();
+    const total = MOCK_CODEX_DOWNLOAD_BYTES;
+    const check = () => {
+      if (cancelledInstalls.has(installId)) {
+        cancelledInstalls.delete(installId);
+        // The partial download is deleted, never resumed.
+        throw new ApiError("cancelled", "Download cancelled.");
+      }
+    };
+    onEvent({ type: "download_started", total_bytes: total });
+    for (const part of [0.2, 0.45, 0.7, 1]) {
+      await sleep(stepMs);
+      check();
+      onEvent({
+        type: "progress",
+        downloaded_bytes: Math.round(total * part),
+        total_bytes: total,
+      });
+    }
+    await sleep(stepMs);
+    check();
+    onEvent({ type: "verifying" });
+    await sleep(stepMs);
+    onEvent({ type: "installing" });
+    await sleep(stepMs);
+    state.installed = MOCK_CODEX_PIN;
+    state.source = "managed";
+    if (state.outdated === "install_pin") state.outdated = "none";
+    onEvent({ type: "done", version: MOCK_CODEX_PIN });
+    return status();
+  }
+
   const api: CodexApi = {
     codexStatus: async () => {
       await delay();
@@ -202,36 +284,9 @@ export function createMockCodex(options: {
     },
 
     installCodex: async (installId, onEvent) => {
-      await delay();
-      const total = MOCK_CODEX_DOWNLOAD_BYTES;
-      const check = () => {
-        if (cancelledInstalls.has(installId)) {
-          cancelledInstalls.delete(installId);
-          // The partial download is deleted, never resumed.
-          throw new ApiError("cancelled", "Download cancelled.");
-        }
-      };
-      onEvent({ type: "download_started", total_bytes: total });
-      for (const part of [0.2, 0.45, 0.7, 1]) {
-        await sleep(stepMs);
-        check();
-        onEvent({
-          type: "progress",
-          downloaded_bytes: Math.round(total * part),
-          total_bytes: total,
-        });
-      }
-      await sleep(stepMs);
-      check();
-      onEvent({ type: "verifying" });
-      await sleep(stepMs);
-      onEvent({ type: "installing" });
-      await sleep(stepMs);
-      state.installed = MOCK_CODEX_PIN;
-      state.source = "managed";
-      if (state.outdated === "install_pin") state.outdated = "none";
-      onEvent({ type: "done", version: MOCK_CODEX_PIN });
-      return status();
+      // Refused before the activity starts, like the facade.
+      requireOffered();
+      return options.activity.during("codex_install", {}, () => install(installId, onEvent));
     },
 
     cancelCodexInstall: async (installId) => {
@@ -247,6 +302,7 @@ export function createMockCodex(options: {
 
     codexLogin: async (method, onEvent) => {
       await delay();
+      requireOffered();
       requireInstalled();
       loginCancelled = false;
       if (method === "device_code") {
@@ -264,7 +320,9 @@ export function createMockCodex(options: {
         await sleep(stepMs);
         if (loginCancelled) throw new ApiError("cancelled", "Sign-in cancelled.");
       }
-      state.login = { state: "chatgpt", plan_type: start.login.plan_type ?? "plus" };
+      // Like the facade: `codex login status` doesn't say the plan type yet (until A7), so a
+      // fresh sign-in reports "unknown". Scenarios with a plan type preview what A7 may allow.
+      state.login = { state: "chatgpt", plan_type: start.login.plan_type ?? "unknown" };
       onEvent({ type: "done" });
       return status();
     },
@@ -281,6 +339,7 @@ export function createMockCodex(options: {
 
     setCodexSource: async (source) => {
       await delay();
+      requireOffered();
       if (source === "system") {
         throw new ApiError(
           "invalid",
@@ -288,10 +347,12 @@ export function createMockCodex(options: {
         );
       }
       state.source = source;
+      return status();
     },
 
     setModeAWeeklyCap: async (runs) => {
       await delay();
+      requireOffered();
       if (runs !== null && (!Number.isInteger(runs) || runs < 1)) {
         throw new ApiError("invalid", "The weekly cap must be a whole number of runs, at least 1.");
       }
@@ -301,36 +362,44 @@ export function createMockCodex(options: {
 
   return {
     api,
+    offered,
+    requireOffered,
     initiallyAcknowledged: start.acknowledged,
-    backendStatus: (acknowledged) => {
-      if (!state.installed) return null;
+    backendStatus: (acknowledged, chosen) => {
+      // Not offered: no Codex backend at all, like the facade.
+      if (!offered || (!state.installed && !chosen)) return null;
       const disclosure = codexFacts(state.login.plan_type ?? "unknown");
-      const signedIn = state.login.state !== "signed_out";
-      const changed = acknowledged !== null && acknowledged !== disclosure.version;
+      const problems: AiBackendStatus["problems"] = [];
+      if (!state.installed) problems.push("runtime_missing");
+      else if (state.login.state === "signed_out") problems.push("not_signed_in");
+      if (acknowledged !== null && acknowledged !== disclosure.version) {
+        problems.push("disclosure_changed");
+      }
+      const setUp =
+        state.installed && state.login.state !== "signed_out" && state.execAvailable !== false;
       return {
         backend: { kind: "codex" },
         label: CODEX_LABEL,
         kind: "codex",
-        state:
-          !signedIn || state.execAvailable === false
-            ? "needs_setup"
-            : acknowledged !== disclosure.version
-              ? "needs_disclosure"
-              : "ready",
-        problems: changed ? ["disclosure_changed"] : [],
-        provider: null,
+        state: !setUp
+          ? "needs_setup"
+          : acknowledged !== disclosure.version
+            ? "needs_disclosure"
+            : "ready",
+        problems,
         disclosure,
         disclosure_acknowledged: acknowledged,
       };
     },
     models: () => structuredClone(MOCK_CODEX_MODELS),
     capReached: () => state.cap !== null && state.runs >= state.cap,
-    modeA: () => (state.installed ? { runs_this_week: state.runs, weekly_cap: state.cap } : null),
+    modeA: (chosen) =>
+      state.installed || chosen ? { runs_this_week: state.runs, weekly_cap: state.cap } : null,
     usageRows: () =>
       start.runs > 0 && start.login.state !== "signed_out"
         ? [
-            [0, codexRow("weekly_explanation", 9)],
-            [0, codexRow("study_plan", 3)],
+            [0, codexRow("course_calendar", "gpt-6-luna", 9)],
+            [0, codexRow("course_calendar", "gpt-6-sol", 3)],
           ]
         : [],
     signedIn: () => state.login.state !== "signed_out",
@@ -341,14 +410,14 @@ export function createMockCodex(options: {
   };
 }
 
-function codexRow(feature: UsageRow["feature"], runs: number): UsageRow {
+function codexRow(feature: UsageRow["feature"], model: string, runs: number): UsageRow {
   return {
     backend_label: CODEX_LABEL,
     cost_basis: "plan",
-    model: feature === "weekly_explanation" ? "gpt-6-sol" : "gpt-6-luna",
+    model,
     feature,
     runs,
-    input_tokens: runs * (feature === "weekly_explanation" ? 41_000 : 7_000),
+    input_tokens: runs * 14_000,
     output_tokens: runs * 2_600,
     reasoning_tokens: runs * 900,
     micro_usd: null,

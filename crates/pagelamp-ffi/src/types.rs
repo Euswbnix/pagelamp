@@ -23,12 +23,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::SystemTime;
 
 use pagelamp_app::ai::{
-    AiBackendStatus, AiDoctor, AiProviderCheck, AiStatus, BackendKind, BackendProblem, BackendRef,
-    BackendState, BudgetStatus, CostBasis, CostEstimate, CostKind, DisclosureFacts,
-    EstimateRequest, FeatureRouting, GenEvent, GenNoticeCode, GenStage, GenerationMeta,
-    LocalServer, LocalServerKind, ModelChoice, ModelInfo, ModelProviderRecord, ProbeReport,
-    ProviderPreset, ProviderWire, Recipient, RemoveAiDataReport, RetentionFact, SentData,
-    StructuredOutputTier, TokenUsage, TrainingFact, UsageRow, UsageSummary,
+    AdminVisibility, AiBackendStatus, AiDoctor, AiProviderCheck, AiStatus, BackendKind,
+    BackendProblem, BackendRef, BackendState, BudgetStatus, ChatGptPlanType, CodexLogin,
+    CodexLoginMethod, CodexLoginState, CodexOutdatedAction, CodexRuntime, CodexRuntimeState,
+    CodexSource, CodexStatus, CostBasis, CostEstimate, CostKind, DisclosureFacts, EstimateRequest,
+    FeatureRouting, GenEvent, GenNoticeCode, GenStage, GenerationMeta, HeldCourse, LocalServer,
+    LocalServerKind, LoginEvent, ModeAUsage, ModelChoice, ModelInfo, ModelProviderRecord,
+    ProbeReport, ProviderPreset, ProviderWire, Recipient, RemoveAiDataReport, RetentionFact,
+    RuntimeEvent, SentData, StructuredOutputTier, SystemCodex, TokenUsage, TrainingFact, UsageRow,
+    UsageSummary,
 };
 use pagelamp_app::diagnostics::{
     CrashReport, DoctorReport, DoctorSource, ExtractWorkerCheck, ExtractWorkerStatus,
@@ -38,13 +41,14 @@ use pagelamp_app::{
     Activity, ActivityItem, ActivityKind, AppErrorKind, AppStatus, ApplyDatesReport,
     ApplySkipReason, AutoSync, AutoSyncTrigger, BackupInfo, BreakInput, CalendarBatchEvent,
     CalendarRunOutcome, CourseCalendarView, CourseDatesInput, CourseLifecycleEntry, FolderOutcome,
-    InstallKind, LifecycleSummary, LostAfterPurge, McpClient, McpClientConfig, McpLaunch,
-    McpNoteCode, PurgeReport, ReadCalendarOptions, RemovalPreview, RemovalPreviewItem,
-    RemovalReason, RemovalReport, RemoveOptions, RemovedCourse, ReplacedDates, RestoreFailure,
-    RestoreOutcome, SegmentInput, SessionCourse, SessionCourses, SkippedCourse, SourceFolder,
-    SourceRemoval, SourceRemovalPreview, SourceSyncResult, StartupTasks, SyllabusOffer, SyncDue,
-    SyncEvent, SyncPrefs, SyncRequest, SyncSummary, TemporaryLocation, TombstoneState,
-    UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord, UpdatePrefs, WhatsNew, WhatsNewTopic,
+    GivenDates, InstallKind, LifecycleSummary, LocalFileUse, LostAfterPurge, McpClient,
+    McpClientConfig, McpLaunch, McpNoteCode, ProposalPreview, PurgeReport, ReadCalendarOptions,
+    RemovalPreview, RemovalPreviewItem, RemovalReason, RemovalReport, RemoveOptions, RemovedCourse,
+    ReplacedDates, RestoreFailure, RestoreOutcome, SegmentInput, SessionCourse, SessionCourses,
+    SkippedCourse, SourceFolder, SourceRemoval, SourceRemovalPreview, SourceSyncResult,
+    StartupTasks, SyllabusOffer, SyncDue, SyncEvent, SyncPrefs, SyncRequest, SyncSummary,
+    TemporaryLocation, TombstoneState, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord,
+    UpdatePrefs, WhatsNew, WhatsNewTopic,
 };
 use pagelamp_core::ai::{AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind};
 use pagelamp_core::ai_gate::{ContextCourse, ContextSummary, LeftOutMaterial, LeftOutReason};
@@ -53,6 +57,7 @@ use pagelamp_core::calendar::assemble::{
     ProposedDate,
 };
 use pagelamp_core::calendar::candidates::{CalendarCandidate, CandidateLeftOut, CandidateReason};
+use pagelamp_core::calendar::proof::{NotShown, NotShownCode};
 use pagelamp_core::calendar::proposal::{AcceptedCalendar, CalendarProposal};
 use pagelamp_core::calendar::validate::{DateEvidence, DropCount, DropReason};
 use pagelamp_core::calendar::{CalendarWeek, CourseCalendar};
@@ -410,6 +415,8 @@ pub struct AiLabel {
     pub backend_label: String,
     pub model: String,
     pub created_at: Timestamp,
+    #[uniffi(default)]
+    pub on_device: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -447,6 +454,8 @@ pub struct TermResolution {
     pub teaching: Vec<TeachingSegment>,
     pub breaks: Vec<CalendarBreak>,
     pub exams_end: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub final_exam_on: Option<IsoDate>,
     pub anchor: TermAnchorSource,
     pub anchor_confidence: Confidence,
     pub anchor_origin: Option<CalendarOrigin>,
@@ -457,6 +466,10 @@ pub struct TermResolution {
     pub student_end: Option<IsoDate>,
     #[uniffi(default = true)]
     pub student_dates_confirmed: bool,
+    #[uniffi(default = false)]
+    pub own_calendar: bool,
+    #[uniffi(default = false)]
+    pub copied_calendar: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -497,6 +510,7 @@ pub enum EvidenceCode {
     DatesAgree,
     SameSessionDisagrees,
     SameSessionSplit,
+    SameSessionUnlent,
     PostedAfterEnd,
     DatesMayBeWrong,
     SessionWindow,
@@ -1193,6 +1207,7 @@ pub enum WhatsNewTopic {
     CanvasCoverage,
     CourseRemoval,
     TermDates,
+    SyllabusReading,
 }
 
 #[uniffi::remote(Record)]
@@ -1227,12 +1242,16 @@ pub struct UpdateCheckRecord {
 pub enum ActivityKind {
     Sync,
     Download,
+    CodexInstall,
+    Generation,
 }
 
 #[uniffi::remote(Record)]
 pub struct ActivityItem {
     pub kind: ActivityKind,
     pub source_id: Option<String>,
+    #[uniffi(default)]
+    pub generation_id: Option<String>,
     pub started_at: Timestamp,
 }
 
@@ -1259,7 +1278,10 @@ pub enum BlockReason {
     CourseAiTurnedOff,
     CourseHidden,
     NoReadableMaterials,
+    MaterialSharingUnanswered,
+    MaterialSharingNotSure,
     MaterialSharingNotAllowed,
+    SourceChoicesUnreadable,
     CodingPlanKey,
     DisclosureNotAcknowledged,
     NoModelChosen,
@@ -1274,6 +1296,7 @@ pub enum BlockReason {
 pub enum ModelErrorKind {
     NotSignedIn,
     AuthRejected,
+    KeyNeedsWorkspace,
     BillingOrQuota,
     UsageLimit,
     RateLimited,
@@ -1283,6 +1306,7 @@ pub enum ModelErrorKind {
     ContextTooLong,
     Refused,
     ContentFiltered,
+    CutOff,
     Network,
     Timeout,
     BadOutput,
@@ -1350,6 +1374,8 @@ pub enum BackendProblem {
     ServerNotRunning,
     ModelMissing,
     DisclosureChanged,
+    NotSignedIn,
+    RuntimeMissing,
 }
 
 #[uniffi::remote(Record)]
@@ -1361,6 +1387,10 @@ pub struct AiBackendStatus {
     pub problems: Vec<BackendProblem>,
     pub disclosure: DisclosureFacts,
     pub disclosure_acknowledged: Option<u32>,
+    #[uniffi(default = None)]
+    pub cloud_disclosure: Option<DisclosureFacts>,
+    #[uniffi(default = None)]
+    pub cloud_disclosure_acknowledged: Option<u32>,
 }
 
 #[uniffi::remote(Record)]
@@ -1369,6 +1399,8 @@ pub struct AiStatus {
     pub providers: Vec<ModelProviderRecord>,
     pub features: Vec<FeatureRouting>,
     pub budget: BudgetStatus,
+    #[uniffi(default)]
+    pub chatgpt_plan_offered: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -1385,12 +1417,19 @@ pub struct DisclosureFacts {
     pub recipient: Recipient,
     pub training: TrainingFact,
     pub retention: RetentionFact,
-    pub admin_visibility: bool,
+    pub admin_visibility: AdminVisibility,
     pub min_age: Option<u8>,
     pub guardian_permission: bool,
     pub cost: CostKind,
     pub on_device: bool,
     pub location: Option<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum AdminVisibility {
+    No,
+    Unknown,
+    Yes,
 }
 
 #[uniffi::remote(Enum)]
@@ -1528,6 +1567,18 @@ pub struct CostEstimate {
     pub repair_possible: bool,
     pub price_known: bool,
     pub would_block: Option<BlockReason>,
+    #[uniffi(default = 0)]
+    pub courses: u32,
+    #[uniffi(default)]
+    pub held: Vec<HeldCourse>,
+    #[uniffi(default = 0)]
+    pub awaiting_answer: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct HeldCourse {
+    pub course_id: String,
+    pub reason: BlockReason,
 }
 
 #[uniffi::remote(Record)]
@@ -1566,6 +1617,14 @@ pub struct UsageSummary {
     pub rows: Vec<UsageRow>,
     pub total_micro_usd: u64,
     pub budget: BudgetStatus,
+    #[uniffi(default)]
+    pub mode_a: Option<ModeAUsage>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ModeAUsage {
+    pub runs_this_week: u32,
+    pub weekly_cap: Option<u32>,
 }
 
 #[uniffi::remote(Record)]
@@ -1593,7 +1652,6 @@ pub enum GenNoticeCode {
     CoursesStructureOnly,
     MaterialsLeftOut,
     ApiKeyBilling,
-    MaterialSharingReminder,
 }
 
 #[uniffi::remote(Enum)]
@@ -1866,8 +1924,14 @@ pub struct PurgeReport {
 #[uniffi::remote(Record)]
 pub struct CourseDatesInput {
     pub first_class: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub first_week_number: Option<u32>,
     pub last_class: Option<IsoDate>,
     pub exams_end: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub final_exam_on: Option<IsoDate>,
+    #[uniffi(default = false)]
+    pub no_final_exam: bool,
     pub breaks: Vec<BreakInput>,
     pub second_segment: Option<SegmentInput>,
 }
@@ -1886,6 +1950,127 @@ pub struct SegmentInput {
     pub first_class: IsoDate,
     pub last_class: Option<IsoDate>,
     pub restart_numbering: bool,
+    #[uniffi(default = None)]
+    pub first_week_number: Option<u32>,
+}
+
+// ----- mode A: the ChatGPT plan through official Codex (M2) ------------------------------------
+
+#[uniffi::remote(Enum)]
+pub enum CodexRuntimeState {
+    NotInstalled,
+    Installed,
+    UnsupportedPlatform,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CodexSource {
+    Managed,
+    System,
+}
+
+#[uniffi::remote(Record)]
+pub struct CodexRuntime {
+    pub state: CodexRuntimeState,
+    pub source: CodexSource,
+    pub installed_version: Option<String>,
+    pub pinned_version: String,
+    pub download_bytes: u64,
+    pub untested_platform: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CodexOutdatedAction {
+    None,
+    InstallPin,
+    UpdatePagelamp,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CodexLoginState {
+    SignedOut,
+    Chatgpt,
+    ApiKey,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ChatGptPlanType {
+    Free,
+    Go,
+    Plus,
+    Pro,
+    Business,
+    Edu,
+    Enterprise,
+    Unknown,
+}
+
+#[uniffi::remote(Record)]
+pub struct CodexLogin {
+    pub state: CodexLoginState,
+    pub plan_type: Option<ChatGptPlanType>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SystemCodex {
+    pub version: String,
+    pub in_tested_range: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct CodexStatus {
+    pub runtime: CodexRuntime,
+    pub outdated_action: CodexOutdatedAction,
+    pub login: CodexLogin,
+    pub exec_available: Option<bool>,
+    pub weekly_cap: Option<u32>,
+    pub runs_this_week: u32,
+    pub system_codex: Option<SystemCodex>,
+    #[uniffi(default)]
+    pub chatgpt_plan_offered: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum RuntimeEvent {
+    DownloadStarted {
+        total_bytes: u64,
+    },
+    Progress {
+        downloaded_bytes: u64,
+        total_bytes: u64,
+    },
+    Verifying,
+    Installing,
+    Done {
+        version: String,
+    },
+}
+
+#[uniffi::remote(Enum)]
+pub enum CodexLoginMethod {
+    Browser,
+    DeviceCode,
+}
+
+#[uniffi::remote(Enum)]
+pub enum LoginEvent {
+    BrowserOpened {
+        url: Option<String>,
+    },
+    DeviceCode {
+        verification_url: String,
+        user_code: String,
+        expires_in_secs: Option<u32>,
+    },
+    Waiting,
+    Done,
+}
+
+/// What a shell will do with a material's local file (`material_local_file`).
+#[uniffi::remote(Enum)]
+pub enum LocalFileUse {
+    Open,
+    Reveal,
 }
 
 // ----- the courses of one session ("apply these dates to my other courses") ------------------
@@ -1895,6 +2080,12 @@ pub struct SessionCourses {
     pub session: Option<String>,
     pub campus: Option<u8>,
     pub courses: Vec<SessionCourse>,
+    #[uniffi(default = false)]
+    pub copy_refused: bool,
+    #[uniffi(default = false)]
+    pub starts_late: bool,
+    #[uniffi(default = false)]
+    pub copy_in_doubt: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -1906,6 +2097,8 @@ pub struct SessionCourse {
     pub own_dates: bool,
     pub student_start: Option<IsoDate>,
     pub student_end: Option<IsoDate>,
+    #[uniffi(default = false)]
+    pub own_calendar: bool,
     pub week_one_monday: Option<IsoDate>,
     pub anchor: TermAnchorSource,
 }
@@ -1915,7 +2108,9 @@ pub enum ApplySkipReason {
     NotSameSession,
     FromCourse,
     NoDates,
+    StartsLate,
     DatesNotConfirmed,
+    OwnCalendar,
     UnknownCourse,
 }
 
@@ -1932,6 +2127,18 @@ pub struct ReplacedDates {
     pub end: Option<IsoDate>,
     pub legacy: bool,
     pub copied_from: Option<String>,
+    #[uniffi(default = None)]
+    pub calendar_id: Option<i64>,
+    #[uniffi(default = None)]
+    pub given: Option<GivenDates>,
+}
+
+#[uniffi::remote(Record)]
+pub struct GivenDates {
+    pub from: String,
+    pub start: Option<IsoDate>,
+    pub end: Option<IsoDate>,
+    pub calendar_id: Option<i64>,
 }
 
 #[uniffi::remote(Record)]
@@ -2005,6 +2212,10 @@ pub struct AlternativeDate {
     pub end: Option<IsoDate>,
     pub label: String,
     pub evidence: Vec<DateEvidence>,
+    #[uniffi(default)]
+    pub numbered: Option<bool>,
+    #[uniffi(default)]
+    pub first_week_number: Option<u32>,
 }
 
 #[uniffi::remote(Record)]
@@ -2019,6 +2230,8 @@ pub struct ProposedDate {
     pub week: Option<u32>,
     pub break_kind: Option<BreakKind>,
     pub numbered: Option<bool>,
+    #[uniffi(default)]
+    pub from_institution: bool,
 }
 
 #[uniffi::remote(Enum)]
@@ -2037,6 +2250,35 @@ pub struct CalendarConflict {
     pub kind: DateKind,
     pub segment: u32,
     pub options: Vec<AlternativeDate>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum NotShownCode {
+    AnotherYear,
+    Year,
+    FirstClass,
+    LastClass,
+    FinalExam,
+    WeekNumbers,
+    WeekAfterBreak,
+    SecondHalfNumber,
+    BreakNotStated,
+    DaysOff,
+    WeekDoesNotFit,
+    ClassInReadingWeek,
+    UnreadDate,
+    DatesDontFit,
+    NotesDisagree,
+}
+
+#[uniffi::remote(Record)]
+pub struct NotShown {
+    pub code: NotShownCode,
+    pub segment: u32,
+    pub date: Option<IsoDate>,
+    pub end: Option<IsoDate>,
+    pub week: Option<u32>,
+    pub evidence: Vec<DateEvidence>,
 }
 
 #[uniffi::remote(Enum)]
@@ -2064,6 +2306,10 @@ pub enum ChangeCode {
     BreakAdded,
     BreakRemoved,
     ExamsEndMoved,
+    ExamsRemoved,
+    FinalExamMoved,
+    FinalExamRemoved,
+    FinalExamAdded,
     WeekTodayChanges,
     PhaseChanges,
 }
@@ -2082,11 +2328,16 @@ pub struct CalendarProposal {
     pub calendar: CourseCalendar,
     pub dates: Vec<ProposedDate>,
     pub conflicts: Vec<CalendarConflict>,
+    #[uniffi(default)]
+    pub not_shown: Vec<NotShown>,
+    #[uniffi(default)]
+    pub no_final_exam: Vec<DateEvidence>,
     pub dropped: Vec<DropCount>,
     pub low_quality: bool,
     pub passing: bool,
+    #[uniffi(default)]
+    pub lost_quotes_in: Vec<String>,
     pub ai_label: Option<AiLabel>,
-    pub sharing_reminder: bool,
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: CoursePhase,
     pub changes: Vec<CalendarChange>,
@@ -2104,6 +2355,10 @@ pub struct AcceptedCalendar {
     pub stale: bool,
     pub stale_since: Option<IsoDate>,
     pub changed_materials: Vec<String>,
+    #[uniffi(default)]
+    pub lost_quotes_in: Vec<String>,
+    #[uniffi(default)]
+    pub in_doubt: bool,
 }
 
 #[uniffi::remote(Enum)]
@@ -2118,6 +2373,7 @@ pub enum CandidateReason {
     Announcement,
     NamedInCourseToml,
     StudentAdded,
+    DatedParts,
 }
 
 #[uniffi::remote(Enum)]
@@ -2150,6 +2406,8 @@ pub struct CourseCalendarView {
     pub status: CalendarStatus,
     pub candidates: Vec<CalendarCandidate>,
     pub blocked: Option<BlockReason>,
+    #[uniffi(default)]
+    pub sources_unreadable: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -2173,6 +2431,20 @@ pub struct CalendarRunOutcome {
     pub passing: bool,
     pub blocked: Option<BlockReason>,
     pub error: Option<AppErrorKind>,
+    #[uniffi(default)]
+    pub model_error: Option<ModelErrorKind>,
+    #[uniffi(default)]
+    pub retry_after_secs: Option<u32>,
+    #[uniffi(default)]
+    pub not_tried: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposalPreview {
+    pub calendar: CourseCalendar,
+    pub resulting_week_today: Option<u32>,
+    pub resulting_phase: CoursePhase,
+    pub changes: Vec<CalendarChange>,
 }
 
 #[uniffi::remote(Enum)]

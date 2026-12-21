@@ -18,8 +18,16 @@ pub enum BlockReason {
     CourseAiTurnedOff,
     CourseHidden,
     NoReadableMaterials,
+    /// A cloud backend, and the student hasn't said yet whether the course's materials may be
+    /// shared: ask, nothing is sent before the answer.
+    MaterialSharingUnanswered,
+    /// A cloud backend, and the student answered "not sure" for the course.
+    MaterialSharingNotSure,
     /// A cloud backend, and the student answered "may not be shared" for the course.
     MaterialSharingNotAllowed,
+    /// Which materials the student removed from a syllabus reading can't be read back: nothing
+    /// is sent until they pick again.
+    SourceChoicesUnreadable,
     /// A coding-plan endpoint or key: its terms forbid use from other applications.
     CodingPlanKey,
     DisclosureNotAcknowledged,
@@ -35,12 +43,15 @@ pub enum BlockReason {
 }
 
 impl BlockReason {
-    pub const ALL: [BlockReason; 12] = [
+    pub const ALL: [BlockReason; 15] = [
         BlockReason::CoursePolicyProhibited,
         BlockReason::CourseAiTurnedOff,
         BlockReason::CourseHidden,
         BlockReason::NoReadableMaterials,
+        BlockReason::MaterialSharingUnanswered,
+        BlockReason::MaterialSharingNotSure,
         BlockReason::MaterialSharingNotAllowed,
+        BlockReason::SourceChoicesUnreadable,
         BlockReason::CodingPlanKey,
         BlockReason::DisclosureNotAcknowledged,
         BlockReason::NoModelChosen,
@@ -56,7 +67,10 @@ impl BlockReason {
             BlockReason::CourseAiTurnedOff => "course_ai_turned_off",
             BlockReason::CourseHidden => "course_hidden",
             BlockReason::NoReadableMaterials => "no_readable_materials",
+            BlockReason::MaterialSharingUnanswered => "material_sharing_unanswered",
+            BlockReason::MaterialSharingNotSure => "material_sharing_not_sure",
             BlockReason::MaterialSharingNotAllowed => "material_sharing_not_allowed",
+            BlockReason::SourceChoicesUnreadable => "source_choices_unreadable",
             BlockReason::CodingPlanKey => "coding_plan_key",
             BlockReason::DisclosureNotAcknowledged => "disclosure_not_acknowledged",
             BlockReason::NoModelChosen => "no_model_chosen",
@@ -65,6 +79,15 @@ impl BlockReason {
             BlockReason::WeeklyRunCapReached => "weekly_run_cap_reached",
             BlockReason::BackendDisabledInThisBuild => "backend_disabled_in_this_build",
         }
+    }
+
+    /// Whether the course waits for the student to answer question (b): not asked yet, or "not
+    /// sure" so far. ("Not allowed" is an answer.)
+    pub fn awaits_sharing_answer(self) -> bool {
+        matches!(
+            self,
+            BlockReason::MaterialSharingUnanswered | BlockReason::MaterialSharingNotSure
+        )
     }
 }
 
@@ -76,6 +99,9 @@ pub enum ModelErrorKind {
     NotSignedIn,
     /// The key or sign-in was refused (401/403).
     AuthRejected,
+    /// Anthropic: the key covers a whole organization, and PageLamp needs one that belongs to
+    /// one workspace.
+    KeyNeedsWorkspace,
     /// Out of credit or over a spend limit (402, quota 429s): never retried.
     BillingOrQuota,
     /// A plan's usage limit (Codex / Claude Code).
@@ -92,6 +118,8 @@ pub enum ModelErrorKind {
     Refused,
     /// The provider's content filter stopped the answer.
     ContentFiltered,
+    /// The answer reached the output limit and stops in the middle (thinking counts too).
+    CutOff,
     Network,
     Timeout,
     /// The answer could not be used (unparseable, failed validation after one repair).
@@ -107,9 +135,10 @@ pub enum ModelErrorKind {
 }
 
 impl ModelErrorKind {
-    pub const ALL: [ModelErrorKind; 18] = [
+    pub const ALL: [ModelErrorKind; 20] = [
         ModelErrorKind::NotSignedIn,
         ModelErrorKind::AuthRejected,
+        ModelErrorKind::KeyNeedsWorkspace,
         ModelErrorKind::BillingOrQuota,
         ModelErrorKind::UsageLimit,
         ModelErrorKind::RateLimited,
@@ -119,6 +148,7 @@ impl ModelErrorKind {
         ModelErrorKind::ContextTooLong,
         ModelErrorKind::Refused,
         ModelErrorKind::ContentFiltered,
+        ModelErrorKind::CutOff,
         ModelErrorKind::Network,
         ModelErrorKind::Timeout,
         ModelErrorKind::BadOutput,
@@ -132,6 +162,7 @@ impl ModelErrorKind {
         match self {
             ModelErrorKind::NotSignedIn => "not_signed_in",
             ModelErrorKind::AuthRejected => "auth_rejected",
+            ModelErrorKind::KeyNeedsWorkspace => "key_needs_workspace",
             ModelErrorKind::BillingOrQuota => "billing_or_quota",
             ModelErrorKind::UsageLimit => "usage_limit",
             ModelErrorKind::RateLimited => "rate_limited",
@@ -141,6 +172,7 @@ impl ModelErrorKind {
             ModelErrorKind::ContextTooLong => "context_too_long",
             ModelErrorKind::Refused => "refused",
             ModelErrorKind::ContentFiltered => "content_filtered",
+            ModelErrorKind::CutOff => "cut_off",
             ModelErrorKind::Network => "network",
             ModelErrorKind::Timeout => "timeout",
             ModelErrorKind::BadOutput => "bad_output",
@@ -214,8 +246,9 @@ impl AiFeature {
 }
 
 /// The student's answer to "May this course's materials be shared with an AI service?"
-/// (design §4.1, question (b); `courses.material_sharing`, schema v4). Only `not_allowed` stops
-/// material text from going to a cloud backend (owner decision D37, option 2).
+/// (design §4.1, question (b); `courses.material_sharing`, schema v4). Only `allowed` lets
+/// material text go to a cloud backend (decision D37, changed on 2026-12-18); the rule is
+/// `ai_gate::text_block`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MaterialSharing {
@@ -241,12 +274,6 @@ impl MaterialSharing {
             MaterialSharing::NotSure => "not_sure",
             MaterialSharing::NotAllowed => "not_allowed",
         }
-    }
-
-    /// Whether material text may go to a model at `destination`: everything but `not_allowed`
-    /// with a cloud model.
-    pub fn allows(self, destination: Destination) -> bool {
-        !(self == MaterialSharing::NotAllowed && destination == Destination::Cloud)
     }
 }
 
@@ -293,9 +320,13 @@ pub struct UsageRecord {
     pub micro_usd: Option<u64>,
     /// `priced`, `free_on_device`, `unpriced` or `plan`.
     pub cost_basis: String,
-    /// Counts estimated by PageLamp (a cancelled run).
+    /// Counts estimated by PageLamp, at least in part (a call was cancelled or broke off before
+    /// the provider reported them, or it is `unfinished`).
     pub estimated: bool,
-    /// `ok`, `failed` or `cancelled`.
+    /// `unfinished` while the run goes on, and if its process ended before it did; then `ok`,
+    /// `cancelled` or `failed`; an answer that came but can't be used: `cut_off` (at the
+    /// output limit), `refused`, `content_filtered` or `bad_output` (it ended for a reason
+    /// PageLamp doesn't know).
     pub outcome: String,
 }
 

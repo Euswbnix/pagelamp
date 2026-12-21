@@ -1,0 +1,34 @@
+about = "A full-year course in sentences: two halves, two reading weeks, the winter break"
+tags = ["full_year", "prose"]
+folder = "DEM230Y7 Forests"
+expected = "proposal"
+
+not_stated = ["final_exam", "weeks"]
+exam_period = { start = "2027-04-12", end = "2027-04-29", quote = "The final exam period is April 12 to April 29, 2027" }
+
+[[segment]]
+first_class = { date = "2026-09-09", quote = "Classes begin on Wednesday, September 9, 2026" }
+last_class = { date = "2026-12-02", quote = "the last fall class is on Wednesday, December 2, 2026" }
+
+[[segment]]
+first_class = { date = "2027-01-13", quote = "Winter classes begin on Wednesday, January 13, 2027" }
+last_class = { date = "2027-04-07", quote = "the last class of the course is on Wednesday,\nApril 7, 2027" }
+first_week = 13
+
+[[break]]
+label = "Fall reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "Fall reading week is October 26 to October 30, 2026"
+
+[[break]]
+label = "Winter break"
+start = "2026-12-23"
+end = "2027-01-08"
+quote = "The winter break is from December 23, 2026 to January 8, 2027"
+
+[[break]]
+label = "Winter reading week"
+start = "2027-02-15"
+end = "2027-02-19"
+quote = "Winter reading week is February 15 to February 19, 2027"
