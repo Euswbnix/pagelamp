@@ -33,9 +33,11 @@ use crate::timeline;
 use crate::{Error, Result};
 
 mod digest;
+mod exams;
 mod progress;
 
 pub use digest::{DigestCourse, DigestPlan, WeeklyDigest, weekly_digest};
+pub use exams::{ExamAhead, ExamAheadKind, ExamAheadState, exams_ahead};
 pub(crate) use progress::{PlanProgress, plan_progress};
 
 /// Window for "recent" materials/announcements in overviews.

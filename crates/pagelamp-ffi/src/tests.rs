@@ -161,6 +161,9 @@ const MIRRORED: &[&str] = &[
     "DoneMark",
     // pagelamp-core views / source
     "Deadline",
+    "ExamAhead",
+    "ExamAheadKind",
+    "ExamAheadState",
     "CourseCounts",
     "CourseSummary",
     "MaterialView",
@@ -454,6 +457,57 @@ impl SyncObserver for Collect {
     }
 }
 
+/// A course with its own final exam day ahead is a row of `exams_ahead`, through the bindings.
+#[test]
+fn exams_ahead_lists_a_course_with_its_own_final_exam() {
+    use pagelamp_core::calendar::{DatesDraft, calendar_from_dates};
+    use pagelamp_core::store::Store;
+    use pagelamp_core::views::{ExamAheadKind, ExamAheadState};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let courses = temp.path().join("Courses");
+    course_folder(&courses);
+    let lamp = block_on(PageLamp::open_with_memory_secrets(path_string(&data))).unwrap();
+    block_on(lamp.add_folder_source(path_string(&courses), None, None)).unwrap();
+    let summary =
+        block_on(lamp.sync_all(SyncRequest::default(), Arc::new(Collect::default()))).unwrap();
+    assert!(summary.ok, "{summary:?}");
+    let db = block_on(lamp.db_path()).unwrap();
+    let store = Store::open(std::path::Path::new(&db)).unwrap();
+    let course = store
+        .list_courses(true)
+        .unwrap()
+        .into_iter()
+        .find(|course| course.code.as_deref() == Some("DEMO101"))
+        .unwrap();
+    // (Ten days ahead: a run across midnight still has it ahead.)
+    let today = Local::now().date_naive();
+    let exam = today + TimeDelta::days(10);
+    let calendar = calendar_from_dates(&DatesDraft {
+        first_class: today - TimeDelta::days(60),
+        first_week_number: 1,
+        last_class: Some(today + TimeDelta::days(1)),
+        exams_end: None,
+        final_exam_on: Some(exam),
+        breaks: Vec::new(),
+        second_segment: None,
+    })
+    .unwrap();
+    store
+        .set_student_calendar(&course.id, Some(&calendar), Utc::now())
+        .unwrap();
+    let rows = block_on(lamp.exams_ahead(30)).unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].course_id, course.id);
+    assert_eq!(rows[0].course_code.as_deref(), Some("DEMO101"));
+    assert_eq!(rows[0].kind, ExamAheadKind::FinalExam);
+    assert_eq!((rows[0].starts_on, rows[0].ends_on), (exam, exam));
+    assert_eq!(rows[0].state, ExamAheadState::Upcoming);
+    assert!(!rows[0].in_doubt);
+    assert!(block_on(lamp.exams_ahead(0)).unwrap().is_empty());
+}
+
 #[test]
 fn folder_source_sync_and_views() {
     let temp = tempfile::tempdir().unwrap();
@@ -518,6 +572,8 @@ fn folder_source_sync_and_views() {
     );
     let unknown = block_on(lamp.set_deadline_done("folder:demo/event/none".into(), true));
     assert!(unknown.is_err());
+    // (No course has a calendar of its own yet.)
+    assert!(block_on(lamp.exams_ahead(30)).unwrap().is_empty());
     assert!(block_on(lamp.latest_study_plan()).unwrap().is_none());
 
     block_on(lamp.set_course_policy("DEMO202".into(), AiPolicy::Prohibited, Some("no AI".into())))

@@ -40,7 +40,7 @@ use pagelamp_core::calendar::proposal::CalendarProposal;
 use pagelamp_core::model::{
     AiPolicy, Course, CourseTimeline, SearchHit, SnoozeKind, SourceRecord, StoredStudyPlan,
 };
-use pagelamp_core::views::{CourseOverview, CourseSummary, Deadline, WeekMaterials};
+use pagelamp_core::views::{CourseOverview, CourseSummary, Deadline, ExamAhead, WeekMaterials};
 use tauri::State;
 use tauri::ipc::Channel;
 use tauri_plugin_opener::OpenerExt;
@@ -250,6 +250,17 @@ pub async fn set_deadline_done(
 ) -> CmdResult<Deadline> {
     backend
         .blocking(move |app| app.set_deadline_done(&event_id, done))
+        .await
+}
+
+/// The visible courses' final exam days and exam periods ahead (`App::exams_ahead`).
+#[tauri::command]
+pub async fn exams_ahead(
+    backend: State<'_, Backend>,
+    within_days: u32,
+) -> CmdResult<Vec<ExamAhead>> {
+    backend
+        .blocking(move |app| app.exams_ahead(within_days))
         .await
 }
 

@@ -852,6 +852,20 @@ export type EvidenceCode =
  */
 export type EvidenceSignal = ("module_unlock" | "recent_materials" | "latest_material") | "dates";
 /**
+ * What a row of exams ahead is. (In this order on the same day.)
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "ExamAheadKind".
+ */
+export type ExamAheadKind = "final_exam" | "exam_period" | "exams_end";
+/**
+ * Where today is for a row, so that the apps don't compare dates themselves.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "ExamAheadState".
+ */
+export type ExamAheadState = "upcoming" | "today" | "running";
+/**
  * Why a task isn't in the plan.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -1203,6 +1217,7 @@ export interface PageLampAppTypes {
   estimate_request: EstimateRequest;
   evidence_code: EvidenceCode;
   evidence_signal: EvidenceSignal;
+  exam_ahead: ExamAhead;
   explain_options: ExplainOptions;
   explanation_material: ExplanationMaterial;
   explanation_paragraph: ExplanationParagraph;
@@ -3195,6 +3210,38 @@ export interface DoctorSource {
 export interface UnreadableFiles {
   count: number;
   kind: TextErrorKind;
+}
+/**
+ * A course's final exam day, exam period or end of exams, from today on.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "ExamAhead".
+ */
+export interface ExamAhead {
+  course_code?: string | null;
+  course_id: string;
+  course_name: string;
+  /**
+   * Whole days from today to `starts_on`: 0 on the day, and while the exam period runs.
+   */
+  days_left: number;
+  /**
+   * The exam period's last day; `starts_on` for a final exam and for the end of exams.
+   */
+  ends_on: string;
+  /**
+   * PageLamp doubts these dates (`CalendarInForce::in_doubt`: a quote that is gone since, a
+   * disagreement, something the materials didn't show), or the exam period comes from another
+   * course's calendar that was copied (that course may have its exams when this one has
+   * none): "check the dates".
+   */
+  in_doubt: boolean;
+  kind: ExamAheadKind;
+  /**
+   * The final exam day, the exam period's first day, or the end of exams.
+   */
+  starts_on: string;
+  state: ExamAheadState;
 }
 /**
  * Options of one explanation run.

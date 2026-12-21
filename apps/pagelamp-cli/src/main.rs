@@ -175,9 +175,11 @@ enum Command {
         #[arg(long)]
         digest: bool,
     },
-    /// The deadlines ahead, numbered: open ones, or with --all the done ones too. --done N ticks
-    /// one done, --reopen N makes one open again (N from the listing with the same options, or an
-    /// event id from --json). Done ones are left out of reminders, the weekly note and plans.
+    /// The deadlines ahead, numbered: open ones, or with --all the done ones too, below the final
+    /// exams and exam periods of the same days from the courses' own dates. --done N ticks one
+    /// done, --reopen N makes one open again (N from the listing with the same options, or an
+    /// event id from --json, which lists the deadlines only). Done ones are left out of
+    /// reminders, the weekly note and plans.
     Deadlines {
         /// Days ahead (0: today).
         #[arg(long, default_value_t = 7)]
