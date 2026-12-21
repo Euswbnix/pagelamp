@@ -1123,14 +1123,15 @@ fn demo_course_folder(dir: &Path) -> std::path::PathBuf {
 }
 
 #[tokio::test]
-async fn sync_all_runs_calendar_feeds_after_the_sources_that_create_courses() {
+async fn sync_all_runs_calendar_feeds_first_and_links_them_to_courses_made_later() {
     let server = wiremock::MockServer::start().await;
     let temp = tempfile::tempdir().unwrap();
     let (app, _) = app_in(temp.path());
-    // "Calendar feed" sorts before "Courses": label order alone would sync the feed first,
-    // before DEMO101H1 exists.
+    // "Zeta feed" sorts after "Courses": label order alone would sync the folder first. Feeds go
+    // first, so that the look for a course's dates after its sync sees the feed's entries as
+    // this run read them; the feed's entry is linked to DEMO101H1 once the folder made it.
     let feed = app
-        .add_ical_source(&demo_feed(&server).await, Some("Calendar feed"))
+        .add_ical_source(&demo_feed(&server).await, Some("Zeta feed"))
         .await
         .unwrap();
     let folder = app
@@ -1148,7 +1149,7 @@ async fn sync_all_runs_calendar_feeds_after_the_sources_that_create_courses() {
         .await
         .unwrap();
     assert!(summary.ok, "{summary:?}");
-    assert_eq!(*events.lock().unwrap(), [folder.id, feed.id]);
+    assert_eq!(*events.lock().unwrap(), [feed.id, folder.id]);
     let deadlines = app.list_deadlines(Some("DEMO101H1"), 365 * 10, 0).unwrap();
     assert_eq!(deadlines.len(), 1, "{deadlines:?}");
     assert_eq!(deadlines[0].event.title, "Problem Set 1");

@@ -426,6 +426,9 @@ pub struct SourceStatus {
     /// with `stale` true: the modules and materials are old, the deadlines and announcements
     /// aren't.
     pub deadlines_stale: bool,
+    /// A calendar feed last read by an older version of PageLamp's feed reader: a sync reads its
+    /// entries anew (`auto_sync::FeedReads`). False for a feed whose last sync failed.
+    pub read_with_older_version: bool,
 }
 
 /// Data freshness overview (MCP `sync_status`, desktop status screen).
@@ -1147,6 +1150,7 @@ pub fn sync_status(store: &Store, at: AsOf) -> Result<SyncStatus> {
     let auto_sync = auto_sync::auto_sync(store)?;
     let stale_before = at.now - auto_sync.stale_after();
     let light = auto_sync::light_sync(store)?;
+    let reads = auto_sync::feed_reads(store)?;
     let sources: Vec<SourceStatus> = store
         .list_sources()?
         .into_iter()
@@ -1160,6 +1164,7 @@ pub fn sync_status(store: &Store, at: AsOf) -> Result<SyncStatus> {
                     || stale_at(auto_sync::known(source.last_synced_at, at.now)),
                 deadlines_stale: stale_at(light.deadlines_synced_at_by(&source, at.now)),
                 deadlines_synced_at,
+                read_with_older_version: reads.says_read_with_older(&source),
                 source,
             }
         })

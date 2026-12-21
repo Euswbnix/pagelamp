@@ -30,7 +30,7 @@
 //! their own in such a transaction, inside `in_transaction` in a SAVEPOINT (`Store::atomic`).
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -1837,6 +1837,28 @@ impl Store {
             params![ts_text(from), ts_text(to), course_id],
             event_from_row,
         )
+    }
+
+    /// The events of `source_id` that are linked to a course, by course id, each as one line of
+    /// what a read of the source may change: its kind, title and times. To tell which courses a
+    /// sync of a calendar feed changed.
+    pub fn event_lines_by_course(&self, source_id: &str) -> Result<BTreeMap<String, Vec<String>>> {
+        let rows: Vec<(String, String)> = self.query_list(
+            "SELECT course_id,
+                    id || char(9) || kind || char(9) || title || char(9) ||
+                    COALESCE(starts_at, '') || char(9) || COALESCE(ends_at, '') || char(9) ||
+                    COALESCE(due_at, '')
+             FROM events
+             WHERE source_id = ?1 AND course_id IS NOT NULL
+             ORDER BY course_id, id",
+            [source_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let mut by_course: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (course_id, line) in rows {
+            by_course.entry(course_id).or_default().push(line);
+        }
+        Ok(by_course)
     }
 
     /// Link the events that carry a `course_hint` (a calendar feed's) to the course that hint
