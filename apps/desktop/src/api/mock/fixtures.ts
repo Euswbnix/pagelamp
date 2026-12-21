@@ -726,7 +726,13 @@ function demo310(now: Date): MockCourse {
     modules: [],
     materials,
     announcements: [],
-    deadlines: [deadline(c, "Seminar presentation", "assignment_due", 9, now, 14, 0)],
+    // Handed in early: Canvas's planner says so (no tick of the student's).
+    deadlines: [
+      {
+        ...deadline(c, "Seminar presentation", "assignment_due", 9, now, 14, 0),
+        done: { by: "submitted" as const },
+      },
+    ],
   });
 }
 

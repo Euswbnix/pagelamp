@@ -625,6 +625,68 @@ fn read_views_include_hidden_courses_for_the_desktop() {
 }
 
 #[test]
+fn a_deadline_ticked_done_is_listed_as_done() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_in(temp.path());
+    seed(&app);
+    let source = "canvas:lms.example.edu";
+    let event = |id: &str, kind: EventKind, days: i64| Event {
+        id: format!("{source}/{id}"),
+        source_id: source.into(),
+        course_id: Some(format!("{source}/course/101")),
+        kind,
+        title: format!("Demo {id}"),
+        starts_at: None,
+        ends_at: None,
+        due_at: Some(Utc::now() + chrono::Duration::days(days)),
+        url: None,
+        updated_at: Utc::now(),
+        course_hint: None,
+    };
+    let store = Store::open(&app.db_path()).unwrap();
+    store
+        .replace_events(
+            source,
+            &[
+                event("assignment/1", EventKind::AssignmentDue, 2),
+                event("class/1", EventKind::ClassEvent, 3),
+            ],
+        )
+        .unwrap();
+    let assignment = format!("{source}/assignment/1");
+
+    let row = app.set_deadline_done(&assignment, true).unwrap();
+    assert_eq!(row.event.id, assignment);
+    assert_eq!(row.course_code.as_deref(), Some("DEMO101"));
+    assert_eq!(row.done.map(|mark| mark.by), Some(DoneBy::Student));
+    let listed = app.list_deadlines(None, 7, 0).unwrap();
+    let ticked = listed.iter().find(|d| d.event.id == assignment).unwrap();
+    assert_eq!(ticked.done, row.done);
+    let summary = app.list_courses().unwrap();
+    let demo = summary
+        .iter()
+        .find(|s| s.course.code.as_deref() == Some("DEMO101"));
+    assert_eq!(
+        demo.unwrap()
+            .next_deadline
+            .as_ref()
+            .map(|d| d.event.title.as_str()),
+        Some("Demo class/1")
+    );
+
+    let row = app.set_deadline_done(&assignment, false).unwrap();
+    assert_eq!(row.done, None);
+    assert_eq!(
+        kind(app.set_deadline_done(&format!("{source}/class/1"), true)),
+        AppErrorKind::Invalid
+    );
+    assert_eq!(
+        kind(app.set_deadline_done(&format!("{source}/assignment/404"), true)),
+        AppErrorKind::NotFound
+    );
+}
+
+#[test]
 fn course_settings_address_hidden_courses_by_code() {
     let temp = tempfile::tempdir().unwrap();
     let (app, _) = app_in(temp.path());

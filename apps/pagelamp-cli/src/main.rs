@@ -11,6 +11,7 @@
 
 mod ai;
 mod course;
+mod deadlines;
 mod features;
 mod text;
 
@@ -173,6 +174,26 @@ enum Command {
         /// Print the weekly digest now.
         #[arg(long)]
         digest: bool,
+    },
+    /// The deadlines ahead, numbered: open ones, or with --all the done ones too. --done N ticks
+    /// one done, --reopen N makes one open again (N from the listing with the same options, or an
+    /// event id from --json). Done ones are left out of reminders, the weekly note and plans.
+    Deadlines {
+        /// Days ahead (0: today).
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+        /// Only this course (code, name or id).
+        #[arg(long)]
+        course: Option<String>,
+        /// List the done ones too, with who says they are done.
+        #[arg(long)]
+        all: bool,
+        /// Tick this deadline done (its number, or its event id).
+        #[arg(long, value_name = "N", conflicts_with = "reopen")]
+        done: Option<String>,
+        /// Make this deadline open again (its number in the --all listing, or its event id).
+        #[arg(long, value_name = "N")]
+        reopen: Option<String>,
     },
     /// Search your course materials.
     Search {
@@ -1022,6 +1043,23 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Remind { digest } => {
             let app = open_app()?;
             features::remind(&app, digest, json)
+        }
+        Command::Deadlines {
+            days,
+            course,
+            all,
+            done,
+            reopen,
+        } => {
+            let app = open_app()?;
+            let args = deadlines::DeadlineArgs {
+                days,
+                course,
+                all,
+                done,
+                reopen,
+            };
+            deadlines::deadlines(&app, args, json)
         }
         Command::Search {
             query,

@@ -101,9 +101,9 @@ use pagelamp_core::diagnostics::redact;
 use pagelamp_core::lifecycle::is_active;
 use pagelamp_core::model::{
     AiLabel, AiMaterialsState, AiPolicy, BreakKind, CalendarOrigin, CalendarStatus, Confidence,
-    Course, CoursePhase, CourseTimeline, DownloadBlock, EventKind, LifecycleState, MaterialKind,
-    PlanOrigin, SourceErrorKind, SourceKind, StoreCounts, StudyPlan, TermAnchorSource, TextStatus,
-    Timestamp,
+    Course, CoursePhase, CourseTimeline, DoneBy, DownloadBlock, EventKind, LifecycleState,
+    MaterialKind, PlanOrigin, SourceErrorKind, SourceKind, StoreCounts, StudyPlan,
+    TermAnchorSource, TextStatus, Timestamp,
 };
 use pagelamp_core::store::Store;
 use pagelamp_core::views::{self, AsOf, Deadline, MaterialView};
@@ -1854,6 +1854,9 @@ struct DeadlineInfo {
     course: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
+    /// Done, and who says so: "student" or "canvas" (not why Canvas does).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    done: Option<&'static str>,
 }
 
 impl DeadlineInfo {
@@ -1870,6 +1873,10 @@ impl DeadlineInfo {
                 .clone()
                 .or_else(|| deadline.course_name.clone()),
             url: event.url.clone(),
+            done: deadline.done.map(|mark| match mark.by {
+                DoneBy::Student => "student",
+                DoneBy::Submitted | DoneBy::Excused | DoneBy::MarkedComplete => "canvas",
+            }),
         }
     }
 }

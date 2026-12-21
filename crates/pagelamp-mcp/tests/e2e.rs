@@ -475,7 +475,8 @@ async fn read_material_wraps_paginates_and_neutralises_injection() {
 #[tokio::test]
 async fn search_deadlines_announcements_and_status() {
     let temp = tempfile::tempdir().unwrap();
-    let client = connect(fixture(temp.path())).await;
+    let db = fixture(temp.path());
+    let client = connect(db.clone()).await;
 
     let hits = text_of(
         &call(
@@ -515,6 +516,40 @@ async fn search_deadlines_announcements_and_status() {
     )
     .await;
     assert!(!is_error(&huge), "absurd windows are clamped");
+    // A deadline that is done says so, and who says it, never why Canvas does.
+    assert!(later["deadlines"][0].get("done").is_none());
+    let a1 = format!("{SOURCE}/assignment/a1");
+    let a2 = format!("{SOURCE}/assignment/a2");
+    set(&db, |store| {
+        store.set_deadline_done(&a1, true, Utc::now()).unwrap();
+        store
+            .record_source_done(SOURCE, &[(a2.clone(), Some(SourceDone::Excused))])
+            .unwrap();
+    });
+    let marked = json_of(
+        &call(
+            &client,
+            "list_deadlines",
+            json!({"course": "DEMO101", "days_ahead": 60}),
+        )
+        .await,
+    );
+    let done: Vec<&str> = marked["deadlines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["done"].as_str().unwrap())
+        .collect();
+    assert_eq!(done, ["student", "canvas"]);
+    // The course's overview marks it too.
+    let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
+    let ticked = overview["upcoming_deadlines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["title"] == "Problem Set 1")
+        .unwrap();
+    assert_eq!(ticked["done"], "student");
 
     let news = text_of(&call(&client, "get_announcements", json!({"course": "DEMO101"})).await);
     assert!(news.contains("kind=\"announcement\"") && news.contains("The lab moves to room 2."));

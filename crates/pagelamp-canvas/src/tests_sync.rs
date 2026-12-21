@@ -1140,6 +1140,139 @@ async fn an_all_day_planner_event_keeps_its_date() {
     }
 }
 
+/// What the planner says of the student's work: handed in, marked done there, asked for again.
+/// Full and automatic syncs read it alike; a teacher's feedback in it is never kept.
+#[tokio::test]
+async fn the_planner_says_what_is_done_until_it_says_otherwise() {
+    let f = Fixture::new().await;
+    f.standard().await;
+    let due = (Utc::now() + TimeDelta::days(5)).to_rfc3339();
+    let soon = (Utc::now() + TimeDelta::days(2)).to_rfc3339();
+    let items = |redo: bool| {
+        json!([
+            {"plannable_id": 9, "plannable_type": "assignment", "course_id": 101,
+             "plannable_date": due, "plannable": {"title": "Problem Set 1"},
+             "submissions": {"submitted": true, "excused": false, "graded": true,
+                             "redo_request": redo, "has_feedback": true,
+                             "feedback": {"comment": "SECRET-FEEDBACK see me", "is_media": false}},
+             "planner_override": null},
+            {"plannable_id": 801, "plannable_type": "planner_note", "plannable_date": soon,
+             "plannable": {"title": "Buy a lab coat"}, "submissions": false,
+             "planner_override": {"marked_complete": !redo, "dismissed": false}}
+        ])
+    };
+    // The first read says done, every later one that the teacher asks for it again.
+    Mock::given(method("GET"))
+        .and(path("/api/v1/planner/items"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(items(false)))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&f.canvas)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/planner/items"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(items(true)))
+        .with_priority(2)
+        .mount(&f.canvas)
+        .await;
+    let assignment = format!("{}/assignment/9", f.source);
+    let note = format!("{}/planner/planner_note/801", f.source);
+    let done = |id: &str| {
+        pagelamp_core::views::one_deadline(&f.store(), id)
+            .unwrap()
+            .done
+            .map(|mark| mark.by)
+    };
+
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(done(&assignment), Some(DoneBy::Submitted));
+    assert_eq!(done(&note), Some(DoneBy::MarkedComplete));
+
+    // An automatic sync reads the planner again: asked for again, and unticked there.
+    let light = SyncOptions {
+        user_level_only: true,
+        automatic: true,
+        ..f.options(false)
+    };
+    f.sync(&light).await.unwrap();
+    assert_eq!(done(&assignment), None);
+    assert_eq!(done(&note), None);
+
+    let db = std::fs::read(&f.db).unwrap();
+    let wal = std::fs::read(f.db.with_extension("db-wal")).unwrap_or_default();
+    for bytes in [&db, &wal] {
+        let found = bytes.windows(15).any(|w| w == b"SECRET-FEEDBACK");
+        assert!(!found, "a teacher's feedback was stored");
+    }
+}
+
+/// A tick goes when Canvas answers; what Canvas said stays while its planner doesn't return the
+/// item (outside its window), until it answers again.
+#[tokio::test]
+async fn a_tick_goes_when_canvas_answers_and_an_answer_stays_until_canvas_says_otherwise() {
+    let f = Fixture::new().await;
+    f.standard().await;
+    let due = (Utc::now() + TimeDelta::days(5)).to_rfc3339();
+    let item = |submitted: bool, redo: bool| {
+        json!([
+            {"plannable_id": 9, "plannable_type": "assignment", "course_id": 101,
+             "plannable_date": due, "plannable": {"title": "Problem Set 1"},
+             "submissions": {"submitted": submitted, "excused": false, "graded": false,
+                             "redo_request": redo},
+             "planner_override": null}
+        ])
+    };
+    // One read each, in this order: not handed in; handed in; not returned; asked for again.
+    for (n, body) in [
+        item(false, false),
+        item(true, false),
+        json!([]),
+        item(true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/planner/items"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .up_to_n_times(1)
+            .with_priority(u8::try_from(n + 1).unwrap())
+            .mount(&f.canvas)
+            .await;
+    }
+    let assignment = format!("{}/assignment/9", f.source);
+    let done = |id: &str| {
+        pagelamp_core::views::one_deadline(&f.store(), id)
+            .unwrap()
+            .done
+            .map(|mark| mark.by)
+    };
+    let marks = || -> i64 {
+        f.store()
+            .conn()
+            .query_row("SELECT COUNT(*) FROM deadline_marks", [], |row| row.get(0))
+            .unwrap()
+    };
+
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(done(&assignment), None);
+    f.store()
+        .set_deadline_done(&assignment, true, Utc::now())
+        .unwrap();
+    assert_eq!(done(&assignment), Some(DoneBy::Student));
+
+    // Handed in: Canvas's answer, and the tick is gone.
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(done(&assignment), Some(DoneBy::Submitted));
+    assert_eq!(marks(), 0);
+    // The planner doesn't return it: still handed in.
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(done(&assignment), Some(DoneBy::Submitted));
+    // Asked for again: open.
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(done(&assignment), None);
+}
+
 /// A sync nobody is at the app for: Canvas may record a request for a course's modules, files,
 /// pages or assignments as the student's activity in that course, so none is made.
 #[tokio::test]

@@ -4,7 +4,8 @@
 //!
 //! Per visible, not removed course: for an active one (lifecycle `is_active`, calendar design
 //! §8.1) the default week and its materials (count and titles); for every one, whatever its
-//! lifecycle, the deadlines of the next 7 days (an inactive course without any is left out).
+//! lifecycle, the deadlines of the next 7 days that aren't done (an inactive course without any is
+//! left out).
 //! Plus the study plans' progress (`progress`): last week's items done and planned, and today's
 //! items of the latest one.
 
@@ -51,7 +52,7 @@ pub struct DigestCourse {
     pub material_count: u32,
     /// The first `DIGEST_MAX_TITLES` of them.
     pub material_titles: Vec<String>,
-    /// Due in the next `DIGEST_DEADLINE_DAYS` days, soonest first.
+    /// Due in the next `DIGEST_DEADLINE_DAYS` days and not done, soonest first.
     pub deadlines: Vec<Deadline>,
 }
 
@@ -70,7 +71,8 @@ pub fn weekly_digest(store: &Store, at: AsOf) -> Result<WeeklyDigest> {
     let lends = SessionLends::load(store, at, false, None)?;
     for summary in list_courses(store, false, at)? {
         let course = &summary.course;
-        let upcoming = deadlines(store, Some(&course.id), DIGEST_DEADLINE_DAYS, 0, false, at)?;
+        let mut upcoming = deadlines(store, Some(&course.id), DIGEST_DEADLINE_DAYS, 0, false, at)?;
+        upcoming.retain(Deadline::is_open);
         let active = is_active(&summary.lifecycle, at.today);
         if !active && upcoming.is_empty() {
             continue;
