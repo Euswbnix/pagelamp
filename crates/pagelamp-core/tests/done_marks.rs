@@ -261,6 +261,23 @@ fn only_deadlines_can_be_done() {
     canvas_says(&store, CLASS, Some(SourceDone::Submitted));
     assert_eq!(done(&store, CLASS), None);
     assert!(store.done_marks().unwrap().is_empty());
+    // Nor of another calendar entry, which can't be ticked either.
+    let mut events = canvas_events(&demo_of(&store));
+    events.push(event(CANVAS, "other/1", None, EventKind::Other, 2));
+    store.replace_events(CANVAS, &events).unwrap();
+    let other = "canvas:demo/other/1";
+    let err = store
+        .set_deadline_done(other, true, Utc::now())
+        .unwrap_err();
+    assert!(matches!(err, Error::Invalid(_)), "{err:?}");
+    canvas_says(&store, other, Some(SourceDone::MarkedComplete));
+    assert_eq!(done(&store, other), None);
+    assert!(store.done_marks().unwrap().is_empty());
+    assert_eq!(marks(&store), 0);
+}
+
+fn demo_of(store: &Store) -> String {
+    store.list_courses(true).unwrap()[0].id.clone()
 }
 
 #[test]
@@ -268,15 +285,21 @@ fn a_deadline_read_again_as_a_class_loses_its_marks() {
     let (store, demo) = setup();
     tick(&store, A1, true);
     canvas_says(&store, Q1, Some(SourceDone::Submitted));
+    // LATER stays a deadline, and keeps what Canvas says of it.
+    canvas_says(&store, LATER, Some(SourceDone::Excused));
     let as_classes: Vec<Event> = canvas_events(&demo)
         .into_iter()
         .map(|mut event| {
-            event.kind = EventKind::ClassEvent;
+            if event.id != LATER {
+                event.kind = EventKind::ClassEvent;
+            }
             event
         })
         .collect();
     store.replace_events(CANVAS, &as_classes).unwrap();
-    assert!(store.done_marks().unwrap().is_empty());
+    let left: Vec<String> = store.done_marks().unwrap().into_keys().collect();
+    assert_eq!(left, [LATER]);
+    assert_eq!(done(&store, LATER), Some(DoneBy::Excused));
     assert_eq!(marks(&store), 0);
     // A deadline again: open, until Canvas says otherwise.
     store.replace_events(CANVAS, &canvas_events(&demo)).unwrap();
@@ -301,6 +324,22 @@ fn a_course_waiting_for_removal_has_no_deadlines_to_tick_and_its_marks_go_with_i
     ));
     store.purge_course(&demo, Utc::now(), false).unwrap();
     assert_eq!(marks(&store), 0);
+}
+
+#[test]
+fn a_course_whose_removal_is_undone_keeps_its_marks() {
+    let (store, demo) = setup();
+    tick(&store, A1, true);
+    canvas_says(&store, Q1, Some(SourceDone::Submitted));
+    store
+        .remove_course(&demo, RemovalReason::Other, false, false, Utc::now())
+        .unwrap();
+    store.undo_removal(&demo).unwrap();
+    assert_eq!(done(&store, A1), Some(DoneBy::Student));
+    assert_eq!(done(&store, Q1), Some(DoneBy::Submitted));
+    assert_eq!(marks(&store), 1);
+    tick(&store, A1, false);
+    assert_eq!(done(&store, A1), None);
 }
 
 #[test]
@@ -384,10 +423,50 @@ fn marks_go_with_their_source_and_a_course_that_left() {
 }
 
 #[test]
+fn a_feed_tick_outlives_the_removed_source_of_its_course_while_its_deadline_is_there() {
+    let (store, demo) = setup();
+    source(&store, FEED, SourceKind::Ical);
+    let kept = event(FEED, "event/1", Some(&demo), EventKind::AssignmentDue, 4);
+    let dropped = event(FEED, "event/2", Some(&demo), EventKind::AssignmentDue, 5);
+    store
+        .replace_events(FEED, &[kept.clone(), dropped.clone()])
+        .unwrap();
+    tick(&store, &kept.id, true);
+    tick(&store, &dropped.id, true);
+    // The feed drops one; its tick is kept for now, with its course.
+    store
+        .replace_events(FEED, std::slice::from_ref(&kept))
+        .unwrap();
+    assert_eq!(marks(&store), 2);
+    store.remove_source(CANVAS).unwrap();
+    let left: Vec<(String, Option<String>)> = store
+        .conn()
+        .prepare("SELECT event_id, course_id FROM deadline_marks")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(left, [(kept.id.clone(), None)]);
+    assert_eq!(done(&store, &kept.id), Some(DoneBy::Student));
+    // The course added again and deleted: the feed's tick stays.
+    source(&store, CANVAS, SourceKind::Canvas);
+    assert_eq!(course(&store, "DEMO101"), demo);
+    store
+        .remove_course(&demo, RemovalReason::Other, false, false, Utc::now())
+        .unwrap();
+    store.purge_course(&demo, Utc::now(), false).unwrap();
+    assert_eq!(done(&store, &kept.id), Some(DoneBy::Student));
+    assert_eq!(marks(&store), 1);
+}
+
+#[test]
 fn a_mark_of_a_gone_deadline_is_kept_for_two_years() {
     let (store, demo) = setup();
     let long_ago = Utc::now() - Duration::days(MARKS_KEPT_DAYS + 1);
     store.set_deadline_done(A1, true, long_ago).unwrap();
+    // As old, but its deadline is still there: kept.
+    store.set_deadline_done(Q1, true, long_ago).unwrap();
     tick(&store, LATER, true);
     // Both gone from Canvas for now.
     let left: Vec<Event> = canvas_events(&demo)
@@ -397,13 +476,14 @@ fn a_mark_of_a_gone_deadline_is_kept_for_two_years() {
     store.replace_events(CANVAS, &left).unwrap();
     let kept: Vec<String> = store
         .conn()
-        .prepare("SELECT event_id FROM deadline_marks")
+        .prepare("SELECT event_id FROM deadline_marks ORDER BY event_id")
         .unwrap()
         .query_map([], |row| row.get(0))
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(kept, [LATER]);
+    assert_eq!(kept, [Q1, LATER]);
+    assert_eq!(done(&store, Q1), Some(DoneBy::Student));
     // Back again: its tick with it.
     store.replace_events(CANVAS, &canvas_events(&demo)).unwrap();
     assert_eq!(done(&store, LATER), Some(DoneBy::Student));
@@ -478,6 +558,42 @@ fn reminders_leave_out_what_is_done() {
         .collect();
     assert!(ids.iter().all(|id| !id.contains(A1)), "{ids:?}");
     assert!(ids.iter().any(|id| id.contains(Q1)), "{ids:?}");
+}
+
+#[test]
+fn the_weekly_digest_reminder_counts_only_open_deadlines() {
+    use pagelamp_core::reminders::{
+        DayOfWeek, ReminderInputs, ReminderKind, ReminderSettings, schedule,
+    };
+    let (store, _) = setup();
+    // Thursday Sep 24 now; the digest on Friday Sep 25 counts A1 (Sep 26) and Q1 (Sep 27).
+    let from = at().now;
+    let to = from + Duration::days(7);
+    let settings = ReminderSettings {
+        weekly_digest: true,
+        digest_day: DayOfWeek::Friday,
+        ..ReminderSettings::default()
+    };
+    let tz = pagelamp_core::dates::time_zone("UTC").unwrap();
+    let count = |store: &Store| {
+        let deadlines = views::deadlines_between(store, from, to + Duration::days(9)).unwrap();
+        let inputs = ReminderInputs {
+            deadlines: &deadlines,
+            plan: None,
+            has_courses: true,
+        };
+        let digests: Vec<Option<u32>> = schedule(&settings, tz, from, to, &inputs)
+            .into_iter()
+            .filter(|r| r.kind == ReminderKind::WeeklyDigest)
+            .map(|r| r.count)
+            .collect();
+        digests
+    };
+    assert_eq!(count(&store), [Some(2)]);
+    canvas_says(&store, A1, Some(SourceDone::Submitted));
+    assert_eq!(count(&store), [Some(1)]);
+    tick(&store, Q1, true);
+    assert_eq!(count(&store), [Some(0)]);
 }
 
 /// A version-4 database with a source, a course and an assignment.

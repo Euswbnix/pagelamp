@@ -98,7 +98,8 @@ pub fn course_overview_description() -> String {
     format!(
         "Everything happening in one course right now: current week with evidence, current \
          modules, materials and announcements of the last 14 days, deadlines of the next 21 \
-         days, AI policy. Use it to explain \"where the course is\" and to plan. A course whose \
+         days (done marks one that is done, as in list_deadlines: no work left to do), AI \
+         policy. Use it to explain \"where the course is\" and to plan. A course whose \
          lifecycle is ended, inactive or upcoming has no current week (current_week is null, \
          even if the evidence mentions a week of an old material): say where it stands from \
          lifecycle instead. The one exception is an upcoming course whose term dates the \

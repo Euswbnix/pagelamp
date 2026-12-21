@@ -810,10 +810,17 @@ impl Store {
                 let courses = self.plan_item_courses(&plan.plan.items)?;
                 plans.push((plan, courses));
             }
+            let courses: BTreeSet<String> = self
+                .query_list("SELECT id FROM courses WHERE source_id = ?1", [id], |row| {
+                    row.get(0)
+                })?
+                .into_iter()
+                .collect();
             let deleted = self
                 .conn
                 .execute("DELETE FROM sources WHERE id = ?1", [id])?;
             expect_changed(deleted, "source", id)?;
+            self.forget_marks_of_removed_courses(&courses)?;
             crate::downloads::remove_for_source(self, id)?;
             for (StoredStudyPlan { id, mut plan, .. }, before) in plans {
                 let after = self.plan_item_courses(&plan.items)?;

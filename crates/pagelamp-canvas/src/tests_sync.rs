@@ -1206,6 +1206,73 @@ async fn the_planner_says_what_is_done_until_it_says_otherwise() {
     }
 }
 
+/// A tick goes when Canvas answers; what Canvas said stays while its planner doesn't return the
+/// item (outside its window), until it answers again.
+#[tokio::test]
+async fn a_tick_goes_when_canvas_answers_and_an_answer_stays_until_canvas_says_otherwise() {
+    let f = Fixture::new().await;
+    f.standard().await;
+    let due = (Utc::now() + TimeDelta::days(5)).to_rfc3339();
+    let item = |submitted: bool, redo: bool| {
+        json!([
+            {"plannable_id": 9, "plannable_type": "assignment", "course_id": 101,
+             "plannable_date": due, "plannable": {"title": "Problem Set 1"},
+             "submissions": {"submitted": submitted, "excused": false, "graded": false,
+                             "redo_request": redo},
+             "planner_override": null}
+        ])
+    };
+    // One read each, in this order: not handed in; handed in; not returned; asked for again.
+    for (n, body) in [
+        item(false, false),
+        item(true, false),
+        json!([]),
+        item(true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/planner/items"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .up_to_n_times(1)
+            .with_priority(u8::try_from(n + 1).unwrap())
+            .mount(&f.canvas)
+            .await;
+    }
+    let assignment = format!("{}/assignment/9", f.source);
+    let done = |id: &str| {
+        pagelamp_core::views::one_deadline(&f.store(), id)
+            .unwrap()
+            .done
+            .map(|mark| mark.by)
+    };
+    let marks = || -> i64 {
+        f.store()
+            .conn()
+            .query_row("SELECT COUNT(*) FROM deadline_marks", [], |row| row.get(0))
+            .unwrap()
+    };
+
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(done(&assignment), None);
+    f.store()
+        .set_deadline_done(&assignment, true, Utc::now())
+        .unwrap();
+    assert_eq!(done(&assignment), Some(DoneBy::Student));
+
+    // Handed in: Canvas's answer, and the tick is gone.
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(done(&assignment), Some(DoneBy::Submitted));
+    assert_eq!(marks(), 0);
+    // The planner doesn't return it: still handed in.
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(done(&assignment), Some(DoneBy::Submitted));
+    // Asked for again: open.
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(done(&assignment), None);
+}
+
 /// A sync nobody is at the app for: Canvas may record a request for a course's modules, files,
 /// pages or assignments as the student's activity in that course, so none is made.
 #[tokio::test]

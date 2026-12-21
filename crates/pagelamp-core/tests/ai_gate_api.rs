@@ -955,6 +955,7 @@ fn deadlines_that_are_done_are_neither_sent_nor_planned_for() {
                 due("open", "Essay outline", Some(&demo), 3),
                 due("done", "Reading response", Some(&demo), 4),
                 due("loose", "Quiz 4 due", None, 5),
+                due("loose-open", "Lab sign-up due", None, 6),
             ],
         )
         .unwrap();
@@ -970,11 +971,15 @@ fn deadlines_that_are_done_are_neither_sent_nor_planned_for() {
     };
     let plan = plan_context(&store, &scope, at()).unwrap();
     let planned: Vec<&str> = plan.deadlines().iter().map(|d| d.title.as_str()).collect();
-    assert_eq!(planned, ["Essay outline"]);
+    // Open ones, linked to a course or not; neither done one.
+    assert_eq!(planned, ["Essay outline", "Lab sign-up due"]);
     for context in [plan, note_context(&store, at()).unwrap()] {
         let prompt = assemble("Plan.", &context, None);
         let text = prompt.user_text();
-        assert!(text.contains("Essay outline"), "{text}");
+        // Open ones are sent, linked to a course or not.
+        for open in ["Essay outline", "Lab sign-up due"] {
+            assert!(text.contains(open), "{open} is missing from\n{text}");
+        }
         for done in ["Reading response", "Quiz 4 due"] {
             assert!(!text.contains(done), "{done} is in\n{text}");
         }

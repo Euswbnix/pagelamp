@@ -12,7 +12,7 @@
 //!   course), when their event is no deadline any more, and when the event has been gone and the
 //!   mark is older than `MARKS_KEPT_DAYS`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use chrono::{Duration, Utc};
 use rusqlite::{OptionalExtension, params};
@@ -204,6 +204,15 @@ impl Store {
                 .execute("DELETE FROM deadline_marks WHERE course_id = ?1", [course])?;
         }
         Ok(())
+    }
+
+    /// After a source and its `courses` were deleted (`remove_source`; its own marks went with
+    /// it): a mark of another source's deadline that was linked to one of them (a feed's) stays
+    /// while its deadline is there, now with no course, like the deadline; one whose deadline is
+    /// gone too goes with the course, so that the course, added again, can't take it back.
+    pub(super) fn forget_marks_of_removed_courses(&self, courses: &BTreeSet<String>) -> Result<()> {
+        self.refresh_mark_courses(None)?;
+        self.forget_deadline_marks(|course| courses.contains(course))
     }
 
     /// What the course's site says of an event (`events.done_in_source`).

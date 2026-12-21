@@ -32,10 +32,15 @@ describe("mock API", () => {
     const notFound = await api.setDeadlineDone("demo/none", true).catch((e) => e);
     expect(notFound.kind).toBe("not_found");
     const lecture = listed.find((d) => d.kind === "class_event");
-    if (lecture) {
-      const invalid = await api.setDeadlineDone(lecture.id, true).catch((e) => e);
-      expect(invalid.kind).toBe("invalid");
-    }
+    if (!lecture) throw new Error("the demo has a class in the next 21 days");
+    const invalid = await api.setDeadlineDone(lecture.id, true).catch((e) => e);
+    expect(invalid.kind).toBe("invalid");
+
+    // The demo's row that Canvas says is done: "not done" hides that, "done" follows Canvas again.
+    const submitted = listed.find((d) => d.done?.by === "submitted");
+    if (!submitted) throw new Error("the demo has a deadline handed in on Canvas");
+    expect((await api.setDeadlineDone(submitted.id, false)).done ?? null).toBeNull();
+    expect((await api.setDeadlineDone(submitted.id, true)).done).toEqual({ by: "submitted" });
   });
 
   it("rejects expired Canvas tokens with kind auth and never echoes the token", async () => {

@@ -541,6 +541,15 @@ async fn search_deadlines_announcements_and_status() {
         .map(|d| d["done"].as_str().unwrap())
         .collect();
     assert_eq!(done, ["student", "canvas"]);
+    // The course's overview marks it too.
+    let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
+    let ticked = overview["upcoming_deadlines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["title"] == "Problem Set 1")
+        .unwrap();
+    assert_eq!(ticked["done"], "student");
 
     let news = text_of(&call(&client, "get_announcements", json!({"course": "DEMO101"})).await);
     assert!(news.contains("kind=\"announcement\"") && news.contains("The lab moves to room 2."));
