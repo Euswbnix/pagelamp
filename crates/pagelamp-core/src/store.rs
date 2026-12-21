@@ -820,7 +820,7 @@ impl Store {
                 .conn
                 .execute("DELETE FROM sources WHERE id = ?1", [id])?;
             expect_changed(deleted, "source", id)?;
-            self.forget_marks_of_removed_courses(&courses)?;
+            self.forget_marks_of_removed_courses(|course| courses.contains(course))?;
             crate::downloads::remove_for_source(self, id)?;
             for (StoredStudyPlan { id, mut plan, .. }, before) in plans {
                 let after = self.plan_item_courses(&plan.items)?;
@@ -1133,23 +1133,35 @@ impl Store {
         Ok(())
     }
     /// Delete courses of `source_id` whose id is not in `keep` (course dropped/ended), with
-    /// everything the student set for them (check `has_student_settings` first) and their
-    /// entries in the dates records and in "Not now" (`term::forget_dates_records`,
-    /// `snooze::forget_course_ids`). Returns the number of deleted courses (their
-    /// modules/materials/chunks cascade).
+    /// everything the student set for them (check `has_student_settings` first), the marks of
+    /// their own deadlines (a calendar feed's deadline that is still there keeps its tick:
+    /// `forget_marks_of_removed_courses`) and their entries in the dates records and in "Not now"
+    /// (`term::forget_dates_records`, `snooze::forget_course_ids`). Returns the number of deleted
+    /// courses (their modules/materials/chunks cascade; their events of `source_id` stay, with no
+    /// course, until the source's next read of its events).
     pub fn prune_courses(&self, source_id: &str, keep: &[String]) -> Result<usize> {
         // `keep` is bound as ONE JSON array and expanded by `json_each` — no SQL is built
         // from ids, and any number of ids fits in a single parameter.
         let keep_json = serde_json::to_string(keep)?;
         let prefix = format!("{source_id}/");
         self.atomic(|| {
+            // The ticks of a course's own deadlines go with it, also while their events are there.
+            self.refresh_mark_courses(Some(source_id))?;
+            self.conn.execute(
+                "DELETE FROM deadline_marks
+                 WHERE source_id = ?1
+                   AND course_id IN (SELECT id FROM courses
+                                     WHERE source_id = ?1
+                                       AND id NOT IN (SELECT value FROM json_each(?2)))",
+                params![source_id, keep_json],
+            )?;
             let deleted = self.conn.execute(
                 "DELETE FROM courses
                  WHERE source_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
                 params![source_id, keep_json],
             )?;
             let gone = |id: &str| id.starts_with(&prefix) && !keep.iter().any(|k| k == id);
-            self.forget_deadline_marks(gone)?;
+            self.forget_marks_of_removed_courses(gone)?;
             crate::term::forget_dates_records(self, gone)?;
             crate::snooze::forget_course_ids(self, gone)?;
             Ok(deleted)

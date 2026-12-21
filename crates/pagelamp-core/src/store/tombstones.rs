@@ -380,9 +380,9 @@ impl Store {
             crate::term::forget_dates_records(self, |id| id == course_id)?;
             crate::snooze::forget_course_ids(self, |id| id == course_id)?;
             self.forget_file_records(|id| id == course_id)?;
-            // And the deadlines the student ticked: feed events stay, but not what was said of
-            // them for this course.
-            self.forget_deadline_marks(|id| id == course_id)?;
+            // And the ticks of its deadlines: its own are gone; a calendar feed's deadline that is
+            // still there keeps its tick, with no course like the deadline.
+            self.forget_marks_of_removed_courses(|id| id == course_id)?;
             self.clean_up_after_delete()
         })
     }
