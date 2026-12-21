@@ -95,7 +95,7 @@
     "changed": "This changed since you last read it.",
     "gai": {
       "heading": "{{product}} uses generative AI",
-      "body": "When you ask it to, {{product}} uses a generative AI model to find a course's dates in its syllabus, write a study plan, explain a week's materials or write a weekly note. It also prepares a weekly note by itself on Mondays, if you turn that on. What the model writes is labelled AI-generated, with the service, the model and the date."
+      "body": "When you ask it to, {{product}} uses a generative AI model to find a course's dates in its syllabus, write a study plan, explain a week's materials or write a weekly note. If you turn on the weekly note for Mondays, it also writes one without a click the first time you open {{product}} on a Monday, with the model you chose for weekly notes. That model must use your own API key or run on this computer, and it gets what a weekly note sends (below), no text from your materials. What the model writes is labelled AI-generated, with the service, the model and the date."
     },
     "sent": {
       "heading": "What is sent, and to whom",

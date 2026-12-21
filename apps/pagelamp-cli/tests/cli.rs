@@ -129,6 +129,15 @@ fn folder_add_sync_and_read_commands() {
         ),
         "{stderr}"
     );
+    assert!(
+        stderr.contains(
+            "If you turn on the weekly note for Mondays, PageLamp writes it without a click the \
+             first time you open it on a Monday: it sends the titles and dates of your courses' \
+             materials and deadlines and how much of your study plan you've done, but no text \
+             from your materials, to the model you chose for weekly notes."
+        ),
+        "{stderr}"
+    );
     // …but only once.
     let again = pagelamp(&home, &["folder", "add", courses.to_str().unwrap()]);
     ok(&again);
