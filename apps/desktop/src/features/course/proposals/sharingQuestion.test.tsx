@@ -783,13 +783,13 @@ describe("the sharing question in Read syllabi for N courses", () => {
     expect(
       await within(region).findByRole("button", { name: "Read syllabi for 2 courses" }),
     ).toBeInTheDocument();
-    expect(list(region, "2 courses wait for your answer")).toEqual(["DEM240", "PHS110"]);
+    expect(list(region, "2 courses wait for your answer")).toEqual(["DEM240", "PHS170"]);
     expect(list(region, "1 course isn't read")).toEqual(["PHS160"]);
     const ask = within(region).getAllByRole("button", { name: /^Answer…/ });
     expect(ask).toHaveLength(2);
     expect(ask[0]).toHaveAccessibleName(/DEM240/);
     expect(ask[0]).toHaveAccessibleDescription("Not answered yet");
-    expect(ask[1]).toHaveAccessibleName(/PHS110/);
+    expect(ask[1]).toHaveAccessibleName(/PHS170/);
     expect(ask[1]).toHaveAccessibleDescription("You answered “Not sure”");
     expect(within(region).getByRole("link", { name: /^DEM240/ })).toHaveAttribute(
       "href",
@@ -805,11 +805,11 @@ describe("the sharing question in Read syllabi for N courses", () => {
       await within(region).findByRole("button", { name: "Read syllabi for 3 courses" }),
     ).toBeInTheDocument();
     expect(calls.answer.mock.calls).toEqual([[COURSE, "allowed"]]);
-    expect(list(region, "1 course waits for your answer")).toEqual(["PHS110"]);
+    expect(list(region, "1 course waits for your answer")).toEqual(["PHS170"]);
     expect(calls.readAll).not.toHaveBeenCalled();
     // On to the next course that waits.
     await waitFor(() =>
-      expect(within(region).getByRole("button", { name: /^Answer….*PHS110/ })).toHaveFocus(),
+      expect(within(region).getByRole("button", { name: /^Answer….*PHS170/ })).toHaveFocus(),
     );
   });
 
@@ -834,10 +834,10 @@ describe("the sharing question in Read syllabi for N courses", () => {
     const api = mock("sharing-batch");
     const { user } = renderRoute("/courses", { api });
     const region = await card();
-    const last = await within(region).findByRole("button", { name: /^Answer….*PHS110/ });
+    const last = await within(region).findByRole("button", { name: /^Answer….*PHS170/ });
     for (const close of ["Close without answering", "Not sure"]) {
       await user.click(last);
-      const sheet = await screen.findByRole("dialog", { name: /^Can PHS110/ });
+      const sheet = await screen.findByRole("dialog", { name: /^Can PHS170/ });
       await user.click(within(sheet).getByRole("button", { name: close }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       await waitFor(() => expect(last).toHaveFocus());

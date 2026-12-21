@@ -8,7 +8,7 @@ import { AiGeneratedLabel } from "@/components/common/AiGeneratedLabel";
 import { ErrorState } from "@/components/common/ErrorState";
 import { SentenceWithTime, WHEN } from "@/components/common/SentenceWithTime";
 import { Button } from "@/components/ui/button";
-import { AI_SETUP_ENABLED } from "@/lib/features";
+import { AI_WRITING_ENABLED } from "@/lib/features";
 import { formatIsoDate } from "@/lib/format";
 import { paths } from "@/lib/routes";
 import { isPlanStale } from "./lib/plan";
@@ -51,7 +51,7 @@ export function StudyPlanCard() {
           plan={plan.data.plan}
           courses={courses.data}
           onToggle={
-            AI_SETUP_ENABLED
+            AI_WRITING_ENABLED
               ? (itemIndex, done) => tick.mutate({ planId, itemIndex, done })
               : undefined
           }
@@ -75,7 +75,7 @@ export function StudyPlanCard() {
 /** M3: "Plan with PageLamp…" (design §7), next to the plan the student's AI app may have saved. */
 function PlanWithPageLamp() {
   const { t } = useTranslation("plan");
-  if (!AI_SETUP_ENABLED) return null;
+  if (!AI_WRITING_ENABLED) return null;
   return (
     <Button asChild variant="outline" size="sm">
       <Link to={paths.plan}>

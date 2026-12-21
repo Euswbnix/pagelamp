@@ -121,6 +121,23 @@ fn folder_add_sync_and_read_commands() {
         stderr.contains("stores nothing remotely"),
         "first add shows the disclosure: {stderr}"
     );
+    // The same sentence as in the app's `disclosure.full`.
+    assert!(
+        stderr.contains(
+            "It sends a course's materials to a cloud AI service only if you set one up, say that \
+             this is allowed for the course, and start the reading yourself."
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "If you turn on the weekly note for Mondays, PageLamp writes it without a click the \
+             first time you open it on a Monday: it sends the titles and dates of your courses' \
+             materials and deadlines and how much of your study plan you've done, but no text \
+             from your materials, to the model you chose for weekly notes."
+        ),
+        "{stderr}"
+    );
     // …but only once.
     let again = pagelamp(&home, &["folder", "add", courses.to_str().unwrap()]);
     ok(&again);
@@ -1719,6 +1736,7 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
             first_week_number: 1,
             last_class: Some(day(12, 5)),
             exams_end: Some(day(12, 20)),
+            final_exam_on: None,
             breaks: vec![pagelamp_core::model::CalendarBreak {
                 kind: pagelamp_core::model::BreakKind::ReadingWeek,
                 span: pagelamp_core::model::DateSpan {
@@ -1853,6 +1871,27 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
         "{calendar_now}"
     );
 
+    // Dates that start later than the term stay in their course: the listing says so instead of
+    // asking for courses, and a copy skips each of them.
+    calendar.segments[0].first_week_number = 3;
+    store
+        .set_student_calendar(&from.id, Some(&calendar), chrono::Utc::now())
+        .unwrap();
+    let listed = ok(&pagelamp(&home, &["course", "copy-dates", own]));
+    assert!(
+        listed.contains("dates start later than the term, so they stay in that course."),
+        "{listed}"
+    );
+    assert!(!listed.contains("Name the courses to copy to"), "{listed}");
+    let copy = ok(&pagelamp(&home, &["course", "copy-dates", own, target]));
+    assert!(copy.contains("No course got the dates of"), "{copy}");
+    assert!(
+        copy.contains(&format!(
+            "Skipped {target}: the dates of the course to copy from start later than the term"
+        )),
+        "{copy}"
+    );
+
     // A calendar without a first day of classes (nothing in PageLamp makes one): the listing
     // says why it can't be copied instead of asking for courses, and a copy is refused.
     calendar.segments.clear();
@@ -1889,6 +1928,85 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
     );
 }
 
+/// The outline names no reading week: the proposal has the one of the university's calendar, and
+/// says whose it is.
+#[test]
+fn a_proposal_says_which_reading_week_is_the_universitys() {
+    use pagelamp_core::model::{Chunk, MaterialKind, MaterialUpsert, TextStatus};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    ok(&pagelamp(&home, &["courses"]));
+    let store = Store::open(&db_path_in(&home)).unwrap();
+    let source = "canvas:q.utoronto.ca";
+    let (course, code) = (format!("{source}/course/1"), "DEM332H5 F LEC0101 20269");
+    store
+        .upsert_source(&SourceRecord {
+            id: source.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    store
+        .upsert_course(&CourseUpsert {
+            id: course.clone(),
+            source_id: source.into(),
+            external_id: "1".into(),
+            code: Some(code.into()),
+            name: "Demo".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: LmsCourseInfo::default(),
+        })
+        .unwrap();
+    let outline = format!("{source}/file/1");
+    store
+        .upsert_material(&MaterialUpsert {
+            id: outline.clone(),
+            course_id: course,
+            module_id: None,
+            kind: MaterialKind::File,
+            title: "Course outline.pdf".into(),
+            url: None,
+            local_path: None,
+            mime: None,
+            published_at: None,
+            week_hint: None,
+        })
+        .unwrap();
+    store
+        .set_text_state(&outline, TextStatus::Ok, None, Some("h1"))
+        .unwrap();
+    let words = "Classes begin Tuesday, September 8, 2026. Last day of classes: December 8, 2026.";
+    let chunk = Chunk {
+        material_id: outline.clone(),
+        ord: 0,
+        locator: None,
+        text: words.into(),
+    };
+    store.replace_chunks(&outline, &[chunk]).unwrap();
+    drop(store);
+
+    let said = ok(&pagelamp(&home, &["course", "calendar", code, "--scan"]))
+        + &ok(&pagelamp(&home, &["course", "calendar", code]));
+    let mut lines = said.lines().skip_while(|line| !line.contains("2026-10-26"));
+    assert!(
+        lines.next().is_some_and(|line| line.contains("2026-10-30")),
+        "{said}"
+    );
+    assert_eq!(
+        lines.next().unwrap_or_default().trim(),
+        "from the university's calendar; no dates for it in your materials",
+        "{said}"
+    );
+}
+
 /// `course calendar --accept` shows what the outline leaves open and waits for `--yes`; the
 /// weeks then count as an estimate until `--confirm`.
 #[test]
@@ -1910,6 +2028,8 @@ fn a_proposal_is_compared_with_the_outline_before_it_is_accepted() {
         )
     };
     let rows = (1..=13).map(|week| format!("Week {week} ({}): topic\n", words(on(week - 1))));
+    let exam = on(13);
+    let rows = rows.chain([format!("\nFinal exam: {}\n", words(exam))]);
     let file = |course: &str| format!("{course}/Course outline.md");
     write(
         &courses,
@@ -1988,4 +2108,40 @@ fn a_proposal_is_compared_with_the_outline_before_it_is_accepted() {
     // An outline that shows all of it.
     let accepted = ok(&calendar("DEMO202", &["--accept", &all]));
     assert!(!accepted.contains("--confirm"), "{accepted}");
+    let in_force = |day: NaiveDate| format!("\n  Final exam {}\n", day.format("%Y-%m-%d (%a)"));
+    assert!(accepted.contains(&in_force(exam)), "{accepted}");
+
+    // The final exam on two days: nothing is accepted without the student's answer.
+    let other = exam + Days::new(1);
+    let syllabus = format!("# Syllabus\n\nFinal exam: {}\n", words(other));
+    for course in ["DEMO303 Demo Methods", "DEMO404 Demo Theory"] {
+        write(&courses, &file(course), &whole);
+        write(&courses, &format!("{course}/Syllabus.md"), &syllabus);
+    }
+    ok(&pagelamp(&home, &["sync"]));
+    let (dated, without) = (proposal("DEMO303"), proposal("DEMO404"));
+    let refused = calendar("DEMO303", &["--accept", &dated, "--yes"]);
+    assert!(!refused.status.success());
+    let err = String::from_utf8(refused.stderr).unwrap();
+    let command = format!(
+        "pagelamp course calendar DEMO303 --accept {dated} --yes --final-exam <YYYY-MM-DD or none>"
+    );
+    assert!(err.contains(&command), "{err}");
+    let out = String::from_utf8(refused.stdout).unwrap();
+    assert!(
+        out.contains(&format!("final exam: {exam}, or {other}")),
+        "{out}"
+    );
+    assert!(ok(&calendar("DEMO303", &[])).contains("No calendar in force."));
+    let answer = |course: &str, id: &str, day: &str| {
+        calendar(course, &["--accept", id, "--yes", "--final-exam", day])
+    };
+    assert!(!answer("DEMO303", &dated, "tomorrow").status.success());
+    let accepted = ok(&answer("DEMO303", &dated, &other.to_string()));
+    assert!(accepted.contains(&in_force(other)), "{accepted}");
+    let accepted = ok(&answer("DEMO404", &without, "none"));
+    assert!(
+        accepted.contains("In force:") && !accepted.contains("\n  Final exam "),
+        "{accepted}"
+    );
 }

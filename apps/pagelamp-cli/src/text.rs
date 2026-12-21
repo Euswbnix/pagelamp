@@ -12,8 +12,14 @@ pub fn ai_disclosure() -> String {
     format!(
         "When you ask your AI app about a course, it reads that course's materials from \
          {PRODUCT_NAME} and sends them to your AI provider under your own account. \
-         {PRODUCT_NAME} itself stores nothing remotely. Follow each course's AI policy; you can \
-         turn sharing off per course (`{CLI_NAME} course ai-access <course> off`)."
+         {PRODUCT_NAME} itself stores nothing remotely. It sends a course's materials to a cloud \
+         AI service only if you set one up, say that this is allowed for the course, and start \
+         the reading yourself. If you turn on the weekly note for Mondays, {PRODUCT_NAME} writes \
+         it without a click the first time you open it on a Monday: it sends the titles and dates \
+         of your courses' materials and deadlines and how much of your study plan you've done, \
+         but no text from your materials, to the model you chose for weekly notes. Follow each \
+         course's AI policy; you can turn sharing off per course \
+         (`{CLI_NAME} course ai-access <course> off`)."
     )
 }
 
@@ -459,6 +465,9 @@ pub fn copy_skipped(reason: ApplySkipReason, course: &str) -> String {
         ApplySkipReason::NotSameSession => "not a course of the same session".to_string(),
         ApplySkipReason::FromCourse => "it is the course to copy from".to_string(),
         ApplySkipReason::NoDates => "the course to copy from has no dates you set".to_string(),
+        ApplySkipReason::StartsLate => {
+            "the dates of the course to copy from start later than the term".to_string()
+        }
         ApplySkipReason::DatesNotConfirmed => format!(
             "the dates of the course to copy from were set in {PRODUCT_NAME} 0.1 and never \
              confirmed: save them with `{CLI_NAME} course term` first"

@@ -99,7 +99,8 @@ export type MockScenario =
   | "all-past"
   // Removal (F2): some courses already removed, one waiting to be purged.
   | "removed"
-  // Calendar proposals (F3): an AI proposal with a conflict, a scan proposal, a stale calendar.
+  // Calendar proposals (F3): an AI proposal with a conflict, a scan proposal, a stale calendar,
+  // an AI proposal whose words are gone from the outline.
   | "proposals"
   // Reminders (M3): a deadline, the weekly digest and today's plan are due / running in the
   // background is on, but this system has no tray (Linux without an AppIndicator library).

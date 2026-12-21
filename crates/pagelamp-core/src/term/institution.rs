@@ -232,6 +232,14 @@ impl InstitutionTerm {
         self.segments[0].first_class
     }
 
+    /// Its reading weeks, without the holidays.
+    pub fn reading_weeks(&self) -> impl Iterator<Item = DateSpan> {
+        let weeks = self.breaks.iter();
+        weeks
+            .filter(|b| b.kind == BreakKind::ReadingWeek)
+            .map(|b| b.span)
+    }
+
     pub fn last_class(&self) -> Option<NaiveDate> {
         self.segments.last().and_then(|segment| segment.last_class)
     }
@@ -306,6 +314,7 @@ impl InstitutionCalendar {
                 first_week_number: 1,
                 last_class: Some(fall.last_class),
                 exams_end: winter.exams_end,
+                final_exam_on: None,
                 breaks: breaks_of(fall).chain(breaks_of(winter)).collect(),
                 second_segment: Some(SecondSegment {
                     first_class: winter.first_class,
@@ -325,6 +334,7 @@ impl InstitutionCalendar {
                 first_week_number: 1,
                 last_class: Some(dates.last_class),
                 exams_end: dates.exams_end,
+                final_exam_on: None,
                 breaks: breaks_of(dates).collect(),
                 second_segment: None,
             }

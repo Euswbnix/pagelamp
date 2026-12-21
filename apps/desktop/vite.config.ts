@@ -41,7 +41,7 @@ export default defineConfig(({ mode }) => {
       globals: true,
       setupFiles: ["./src/test/setup.ts"],
       // Tests always run against the in-memory mock API.
-      env: { VITE_API: "mock", VITE_TEST_ASYNC_TIMEOUT: process.env.CI ? "3000" : "1000" },
+      env: { VITE_API: "mock", VITE_TEST_ASYNC_TIMEOUT: process.env.CI ? "5000" : "1000" },
       css: false,
       include: ["src/**/*.test.{ts,tsx}"],
       // Windows CI runners take over 5 s for the larger page tests (a whole route in jsdom,

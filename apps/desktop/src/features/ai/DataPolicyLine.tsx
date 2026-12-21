@@ -42,9 +42,25 @@ export function DataPolicyLine({
 }) {
   const { t } = useTranslation("ai");
   return (
+    <PolicyText className={className}>{dataPolicyParts(facts, name, t).join(" · ")}</PolicyText>
+  );
+}
+
+/**
+ * The line of a server on this computer that runs its models here and passes its cloud models
+ * on (Ollama): what goes where, and what each costs.
+ */
+export function HereAndCloudPolicyLine({ name }: { name: string }) {
+  const { t } = useTranslation("ai");
+  return <PolicyText>{t("policy.hereAndCloud", { name })}</PolicyText>;
+}
+
+function PolicyText({ className, children }: { className?: string; children: string }) {
+  const { t } = useTranslation("ai");
+  return (
     <p className={cn("text-sm text-muted-foreground", className)}>
       <span className="sr-only">{t("policy.label")}: </span>
-      {dataPolicyParts(facts, name, t).join(" · ")}
+      {children}
     </p>
   );
 }

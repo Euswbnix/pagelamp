@@ -677,6 +677,7 @@ fn course_with_reading_week(numbered: bool) -> Store {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: Some(date("2026-12-22")),
+        final_exam_on: None,
         breaks: vec![
             a_break(BreakKind::Holiday, "2026-10-12", "2026-10-12"),
             CalendarBreak {
@@ -1174,6 +1175,7 @@ fn the_weeks_between_two_terms_are_a_break() {
             first_week_number: 1,
             last_class: Some(date("2026-12-04")),
             exams_end,
+            final_exam_on: None,
             breaks: vec![a_break(BreakKind::WinterBreak, "2026-12-21", "2027-01-01")],
             second_segment: Some(SecondSegment {
                 first_class: date("2027-01-07"),

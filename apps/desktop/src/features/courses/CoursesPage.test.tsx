@@ -6,7 +6,7 @@ import { createMockApi } from "@/api/mock";
 import { SOURCE_CANVAS } from "@/api/mock/fixtures";
 import { brand } from "@/brand";
 import i18n from "@/i18n";
-import { AI_SETUP_ENABLED } from "@/lib/features";
+import { AI_WRITING_ENABLED } from "@/lib/features";
 import { paths } from "@/lib/routes";
 import { useSyncStore } from "@/stores/sync";
 import { useUiStore } from "@/stores/ui";
@@ -71,6 +71,9 @@ describe("CoursesPage — course list", () => {
 
     const hidden = within(card(list, "DEMO099"));
     expect(hidden.getByText("Hidden")).toBeInTheDocument();
+    // Its materials too: its switch is on, but the AI app doesn't see the course.
+    expect(hidden.getByText("Hidden from your AI app")).toBeInTheDocument();
+    expect(hidden.queryByText(/materials readable by your AI app/)).toBeNull();
     expect(useUiStore.getState().showHiddenCourses).toBe(true);
     // Past courses go after the current ones.
     expect(within(list).getAllByRole("link").at(-1)?.textContent).toMatch(/^DEMO099/);
@@ -269,7 +272,7 @@ describe("CoursesPage — study plan", () => {
     const doneRow = within(plan).getByText("Skim Week 4 slides").closest("li") as HTMLElement;
     expect(within(doneRow).getByText("Done")).toBeInTheDocument();
     expect(within(plan).getByText("Midterm review: weeks 1–2")).toBeInTheDocument();
-    if (AI_SETUP_ENABLED) {
+    if (AI_WRITING_ENABLED) {
       // M3: items are ticked off here, each checkbox named after its task.
       expect(within(doneRow).getByRole("checkbox", { name: /Skim Week 4 slides$/ })).toBeChecked();
     } else {

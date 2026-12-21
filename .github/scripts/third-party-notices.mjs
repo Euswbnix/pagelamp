@@ -47,6 +47,14 @@ export const EXTRAS = [
     note: "trimmed into crates/pagelamp-llm/data/prices.json",
     files: ["crates/pagelamp-llm/data/models-dev.LICENSE"],
   },
+  {
+    name: "OpenAI Codex model catalog",
+    version: "",
+    license: "Apache-2.0",
+    repository: "https://github.com/openai/codex",
+    note: "entries copied into crates/pagelamp-llm/data/codex-models.json",
+    files: ["crates/pagelamp-llm/data/codex-models.NOTICE", "LICENSE"],
+  },
 ];
 
 /// A licence, notice or copyright file at a package's top level.

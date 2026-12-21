@@ -27,13 +27,23 @@
     "source": "{{title}}",
     "sourceAt": "{{title}}，{{locator}}",
     "derived": "根据课程安排表推算",
+    "fromSchool": "来自学校校历；{{product}} 没有在课程资料里找到它的日期。",
     "open": "打开 {{title}}",
     "choose": "不同资料给出的日期不一样。哪个是对的？",
     "chooseRight": "请选出正确的那个。",
     "checkOrEdit": "接受之前请检查这些日期，或先修改。",
+    "noFinalExam": "有公告说明这门课没有期末考试。",
+    "examStartDiffers": "不同资料给出的第一天不一样，{{product}} 会保存 {{date}}。请和课程大纲核对。",
     "optionFrom": "{{date}}——来自 {{title}}",
     "optionOwn": "{{date}}——来自 {{product}} 推算的日期",
+    "from": {
+      "disagrees_with_notes": "教授资料里的周数",
+      "disagrees_with_lms_dates": "Canvas 的课程日期",
+      "disagrees_with_class_event": "你日历里的上课时间",
+      "differs_from_institution_calendar": "学校校历"
+    },
     "optionNoBreak": "这几天没有假期",
+    "sameAsNow": "和你现在的日期一样",
     "weekDates": "各周日期",
     "dropped_one": "有 {{count}} 个日期没能和资料核对上，所以没有采用：",
     "dropped_other": "有 {{count}} 个日期没能和资料核对上，所以没有采用：",
@@ -60,6 +70,10 @@
       "last_class_moved_no_from": "最后一天上课：{{to}}",
       "exams_end_moved": "考试结束：{{from}} → {{to}}",
       "exams_end_moved_no_from": "考试结束：{{to}}",
+      "exams_removed": "移除考试期：{{start}} – {{end}}",
+      "final_exam_moved": "期末考试：{{from}} → {{to}}",
+      "final_exam_removed": "移除期末考试：{{from}}",
+      "final_exam_added": "新增期末考试：{{to}}",
       "break_added": "新增{{kind}}：{{start}} – {{end}}",
       "break_removed": "移除{{kind}}：{{start}} – {{end}}",
       "week_today_changes": "今天是第几周：{{from}} → {{to}}",
@@ -69,6 +83,7 @@
     "accept": "接受",
     "acceptChoices": "按我的选择接受",
     "chooseFirst": "请先为上面的每个问题选定一个日期。",
+    "chosenDontFit": "你选的这些日期放在一起说不通。请换一个选择，或者点“修改…”。",
     "edit": "修改…",
     "dismiss": "忽略",
     "accepted": "已接受这些日期",
@@ -115,14 +130,18 @@
     "break_not_stated": "课程大纲没有用文字写明 {{when}} 是假期。",
     "days_off": "课程大纲提到了停课的日子，{{product}} 没能和这些日期对上。",
     "week_does_not_fit": "课程大纲把 {{when}} 算在第 {{week}} 周，和这里的周数不一致。",
+    "week_after_the_end": "课程大纲里有第 {{week}} 周，而这里的日期在那之前就结束了。",
+    "class_in_reading_week": "学校校历在这一周是阅读周，而课程大纲在 {{when}} 有课。这里没有把这一周算作假期。",
     "unread_date": "课程大纲的这个地方有一个 {{product}} 读不出的日期。",
     "date_doesnt_fit": "{{when}} 和其他日期对不上。",
     "dates_dont_fit": "这些日期互相对不上。",
     "notes_disagree": "这门课的其他资料里写的周数和这里不一样。"
   },
   "stale": {
-    "title": "教学大纲在 {{date}} 有改动",
+    "title": "教学大纲有改动",
     "body": "{{materials}} 里已经找不到部分引用的原文。在你重新读取或修改之前，这些日期仍然有效。",
+    "bodyNoNames": "课程资料里已经找不到部分引用的原文。在你重新读取或修改之前，这些日期仍然有效。",
+    "proposed": "{{materials}} 里已经找不到部分引用的原文，所以这些日期可能已经过时。",
     "reread": "重新读取课程大纲"
   },
   "sources": {
@@ -130,6 +149,8 @@
     "description": "{{product}} 会挑出课程大纲和课程安排页面。如果挑错了，可以增减资料。",
     "listLabel": "候选资料",
     "none": "还没找到课程大纲或课程安排。",
+    "choicesUnreadable": "{{product}} 读不出你排除了哪些资料，所以什么都不会读取。请重新勾选要读取的资料。",
+    "noneToRead": "{{product}} 里还没有这门课的课程大纲或课程安排，所以没有可以读取的内容。你可以在下面的“课程日期”中自己填写日期。",
     "reason": {
       "syllabus": "教学大纲",
       "linked_from_syllabus": "教学大纲里链接的文件",
@@ -153,6 +174,7 @@
     "downloadLabel": "下载 {{title}}（在 Canvas 中算作查看）",
     "downloading": "正在下载…",
     "downloaded": "{{title}} 已下载",
+    "notDownloaded": "{{title}} 没有下载",
     "included": "扫描和 AI 会读取",
     "excluded": "已排除 {{title}}",
     "readded": "会重新读取 {{title}}",
@@ -165,14 +187,14 @@
       "open": "打开"
     },
     "blocked": {
-      "course_policy_prohibited": "这门课标记为“禁止 AI”，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
+      "course_policy_prohibited": "这门课标记为“禁止使用 AI”，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
       "course_ai_turned_off": "这门课的资料已关闭 AI 访问，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
       "course_hidden": "这门课已隐藏，所以 AI 不会读取它的教学大纲。",
-      "no_readable_materials": "还没有可读取的课程大纲或课程安排。请下载大纲文件，或在下面勾选一份资料。",
+      "no_readable_materials": "还没有可读取的课程大纲或课程安排。请在它的“教学进度”标签页的“从哪些资料读取日期”中下载大纲文件，或勾选一份资料。",
       "material_sharing_unanswered": "你还没有回答这门课的资料可不可以分享给云端 AI，所以 {{product}} 不会把它们发给云端 AI。在它的“教学进度”标签页中点“用 AI 读取课程大纲”时，会先问你这个问题。本机上的模型、扫描和日期表单不需要这个回答。",
       "material_sharing_not_sure": "你不确定这门课的资料可不可以分享给云端 AI，所以 {{product}} 不会把它们发给云端 AI。确认之后，请在它的“教学进度”标签页的“用 AI 读取”中回答。本机上的模型、扫描和日期表单仍然可用。",
       "material_sharing_not_allowed": "你说过这门课不允许把资料分享给云端 AI。本机上的模型、扫描和日期表单仍然可用。",
-      "source_choices_unreadable": "{{product}} 读不出你排除了哪些资料，所以什么都不会读取。请重新勾选要读取的资料。",
+      "source_choices_unreadable": "{{product}} 读不出你排除了哪些资料，所以什么都不会读取。请在它的“教学进度”标签页的“从哪些资料读取日期”中重新勾选要读取的资料。",
       "no_model_chosen": "请在“设置 → AI 模型”中设置用于读取教学大纲的 AI。"
     }
   },
@@ -202,6 +224,10 @@
     "done": "日期已读取，请在本页顶部查看建议。",
     "stopped": "已停止，没有做任何更改。",
     "failed": "没能读取课程大纲",
+    "noDates": "没有找到日期：回答里没有 {{product}} 能和课程资料核对上的日期，或者没有找到第一天上课的日期。请再试一次，或者自己填写日期。",
+    "busy": "这门课的课程大纲正在读取中，或者 {{product}} 正在安装更新。请等它完成后再试。",
+    "inBatch": "你从“课程”页开始的读取包括这门课。",
+    "toBatch": "查看进度",
     "setUp": "设置 AI 来读取课程大纲",
     "runningOnDevice": "正在本机用 {{backend}} · {{model}} 读取",
     "withoutCloud": {
@@ -235,12 +261,18 @@
     "finished_other": "完成：有 {{count}} 门课的日期需要核对。",
     "stopped_one": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读完。",
     "stopped_other": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读完。",
+    "endedEarly_one": "提前结束。有 {{count}} 门课的日期需要核对，有的课没有开始读取。",
+    "endedEarly_other": "提前结束。有 {{count}} 门课的日期需要核对，有的课没有开始读取。",
     "outcome": {
       "compare": "找到了日期，请和课程大纲核对。",
       "notShown": "找到了日期，但课程大纲没有全部写明。请打开这门课查看。",
       "accepted": "日期已确认",
+      "gone": "这些日期已不在等待确认。请打开这门课查看它的日期。",
+      "removed": "这门课已移除。",
       "stopped": "已停止，没有读完",
       "failed": "没能读取",
+      "failedWhy": "没能读取。{{reason}}",
+      "notTried": "没有开始",
       "nothing": "没有找到日期"
     },
     "dates": {
@@ -251,6 +283,9 @@
       "noBreaks": "没有找到",
       "break": "{{kind}}：{{days}}",
       "breakNumbered": "{{kind}}：{{days}}（那一周算周数）",
+      "fromSchool": "{{text}}，来自学校校历",
+      "exams": "考试期",
+      "finalExam": "期末考试",
       "today": "今天"
     },
     "question": "资料里的日期不一致：有一个问题要你回答。",
@@ -263,6 +298,7 @@
     "failed": "没能读取课程大纲",
     "notNow": "暂不处理",
     "notNowLabel": "暂不处理：用 AI 读取教学大纲",
-    "snoozed": "两周后再提醒你。"
+    "snoozed": "两周后再提醒你。",
+    "startOver": "重新开始"
   }
 }

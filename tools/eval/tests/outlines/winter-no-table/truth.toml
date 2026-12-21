@@ -1,0 +1,113 @@
+about = "A full-year course with a table for the fall only; the winter half is a few sentences, and it goes on at week 13"
+tags = ["full_year", "week_table", "html"]
+folder = "DEM262Y7 Everyday Chemistry"
+expected = "proposal"
+
+# Week 13 is stated in a sentence, not in the table. It is the only winter week with a topic: any later week with a topic is made up.
+# Must not be proposed: an exam period (the April exam period is named, but its days are not).
+
+not_stated = ["exam_period", "final_exam"]
+week_header = "Days Week Topic Wednesday"
+stated_term = { text = "2026-2027", quote = "DEM262Y7, section L01, 2026-2027" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "Tuesday, September 8, 2026" }
+last_class = { date = "2026-12-03", quote = "Thursday, December 3, 2026" }
+first_week = 1
+
+[[segment]]
+first_class = { date = "2027-01-12", quote = "The winter half starts on Tuesday, January 12, 2027" }
+last_class = { date = "2027-04-08", quote = "its last lecture is on Thursday, April 8" }
+first_week = 13
+
+[[break]]
+label = "Break week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "Oct 26–30 – Break week: no lectures, no labs"
+
+[[break]]
+label = "Winter break week"
+start = "2027-02-15"
+end = "2027-02-19"
+numbered = false
+quote = "Winter break week is February 15 to 19"
+
+[[week]]
+week = 1
+date = "2026-09-08"
+topic = "Soap"
+quote = "Sep 8–11 1 Soap Tutorial"
+
+[[week]]
+week = 2
+date = "2026-09-14"
+topic = "Salt and ice"
+quote = "Sep 14–18 2 Salt and ice Lab 1"
+
+[[week]]
+week = 3
+date = "2026-09-21"
+topic = "Bread and yeast"
+quote = "Sep 21–25 3 Bread and yeast Tutorial"
+
+[[week]]
+week = 4
+date = "2026-09-28"
+topic = "Rust"
+quote = "Sep 28 – Oct 2 4 Rust Lab 2"
+
+[[week]]
+week = 5
+date = "2026-10-05"
+topic = "Vinegar"
+quote = "Oct 5–9 5 Vinegar Tutorial"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+topic = "Candles"
+quote = "Oct 13–16 6 Candles Lab 3"
+
+[[week]]
+week = 7
+date = "2026-10-19"
+topic = "Glass"
+quote = "Oct 19–23 7 Glass Tutorial"
+
+[[week]]
+week = 8
+date = "2026-11-02"
+topic = "Paint"
+quote = "Nov 2–6 8 Paint Lab 4"
+
+[[week]]
+week = 9
+date = "2026-11-09"
+topic = "Paper"
+quote = "Nov 9–13 9 Paper Tutorial"
+
+[[week]]
+week = 10
+date = "2026-11-16"
+topic = "Batteries"
+quote = "Nov 16–20 10 Batteries Lab 5"
+
+[[week]]
+week = 11
+date = "2026-11-23"
+topic = "Perfume"
+quote = "Nov 23–27 11 Perfume Tutorial"
+
+[[week]]
+week = 12
+date = "2026-11-30"
+topic = "Review"
+quote = "Nov 30 – Dec 4 12 Review Lab test"
+
+[[week]]
+week = 13
+date = "2027-01-11"
+topic = "Dyes"
+quote = "The week of January 11 is week 13 of the course, and its topic is Dyes"

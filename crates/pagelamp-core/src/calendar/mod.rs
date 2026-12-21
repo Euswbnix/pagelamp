@@ -5,11 +5,21 @@
 //! accepted calendar as its first anchor. This module starts with the types and
 //! `legacy_calendar`, which the schema-v4 migration calls for PageLamp 0.1 term overrides.
 
+pub mod answered;
 pub mod app_proposal;
 pub mod assemble;
 pub mod candidates;
+#[cfg(test)]
+mod close_texts;
+mod exam_days;
+#[cfg(test)]
+mod exam_texts;
 pub mod extraction;
 mod forms;
+#[cfg(test)]
+mod list_texts;
+mod lists;
+mod loose;
 #[cfg(test)]
 mod no_wrong_pass;
 mod numbering;
@@ -17,6 +27,11 @@ pub mod proof;
 pub mod proposal;
 pub mod reading;
 pub mod scan;
+pub mod schedule;
+#[cfg(test)]
+mod side_texts;
+#[cfg(test)]
+mod table_texts;
 pub mod text;
 pub mod validate;
 mod wording;
@@ -25,8 +40,9 @@ use chrono::{Datelike, NaiveDate, Weekday};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::dates::{add_days, days_between};
-use crate::term::phase::teaching_week_on;
+use crate::dates::{add_days, days_between, monday_of};
+use crate::term::institution::InstitutionTerm;
+use crate::term::phase::{makes_break_week, teaching_week_on};
 use crate::term::{
     AiLabel, CalendarBreak, CalendarOrigin, DateSpan, MAX_YEAR_TERM_DAYS, MIN_TERM_DAYS,
     TeachingSegment, TermResolution,
@@ -63,6 +79,40 @@ impl CourseCalendar {
                 .iter()
                 .all(|b| b.numbered || !crate::term::phase::skips_a_week(b))
     }
+
+    /// Whether a proposal with `self`'s dates would change nothing about `in_force`: the same
+    /// classes, week numbers, breaks and end of exams. Two readers name a break differently, a day
+    /// off takes no week, whether or not a schedule has a row for it, and the dates form knows
+    /// neither the first day of exams (the day after the last class stands for it) nor a schedule's
+    /// topics: none of these makes other dates. Nor does a final exam that only one of them has.
+    pub fn same_dates(&self, in_force: &CourseCalendar) -> bool {
+        let breaks = |calendar: &CourseCalendar| -> Vec<(DateSpan, bool)> {
+            let mut days: Vec<_> = calendar
+                .breaks
+                .iter()
+                .map(|b| (b.span, b.numbered && crate::term::phase::skips_a_week(b)))
+                .collect();
+            days.sort_by_key(|(span, _)| (span.start, span.end));
+            days
+        };
+        let last_class = in_force.segments.last().and_then(|s| s.last_class);
+        let same_exams = match (self.exam_period, in_force.exam_period) {
+            (None, None) => true,
+            (Some(own), Some(other)) => {
+                let typed = last_class.is_some_and(|last| other.start == add_days(last, 1));
+                own.end == other.end && (own.start == other.start || typed)
+            }
+            _ => false,
+        };
+        let same_final = match (self.final_exam_on, in_force.final_exam_on) {
+            (Some(own), Some(other)) => own == other,
+            _ => true,
+        };
+        self.segments == in_force.segments
+            && breaks(self) == breaks(in_force)
+            && same_exams
+            && same_final
+    }
 }
 
 /// One row of a schedule table.
@@ -93,6 +143,11 @@ pub struct CalendarInForce {
     pub stale: bool,
     /// A copy of another course's calendar (`Store::copy_calendar`), not saved here since.
     pub copied: bool,
+    /// Read from the materials, and then saved or changed by the student: the breaks it has or
+    /// doesn't have are theirs.
+    pub saved: bool,
+    /// The school's reading weeks were known when it was proposed (`CalendarChecks`).
+    pub school_weeks_known: bool,
 }
 
 impl CalendarInForce {
@@ -103,6 +158,45 @@ impl CalendarInForce {
     pub fn in_doubt(&self) -> bool {
         self.disagrees_with_notes || self.not_shown || self.stale
     }
+
+    /// Whether a reading week may be missing: a reader found no break at all, the student took
+    /// the dates as they were, and the school's calendar has a reading week inside the course
+    /// that no row of the week table lies in. Not when the reader knew the school's weeks: then
+    /// it took them, or the materials have classes then.
+    pub(crate) fn may_miss_a_break(&self, school: Option<&InstitutionTerm>) -> bool {
+        let read = matches!(
+            self.origin,
+            CalendarOrigin::Scan | CalendarOrigin::Ai | CalendarOrigin::AiApp
+        );
+        let settled = self.saved || self.school_weeks_known;
+        if !read || settled || !self.calendar.breaks.is_empty() {
+            return false;
+        }
+        let exams = self.calendar.exam_period.map(|exams| exams.start);
+        let has_class = |week: &DateSpan| {
+            let mut rows = self.calendar.weeks.iter();
+            rows.any(|row| makes_break_week(week, monday_of(row.starts_on)))
+        };
+        let mut weeks = school.into_iter().flat_map(InstitutionTerm::reading_weeks);
+        weeks.any(|week| {
+            let mut halves = self.calendar.segments.iter().rev();
+            let half = halves.find(|half| half.first_class <= week.start);
+            let inside = |half: &TeachingSegment| {
+                within_classes(half.first_class, half.last_class.or(exams), &week)
+            };
+            half.is_some_and(inside) && !has_class(&week)
+        })
+    }
+}
+
+/// Whether a week off lies between a half's first class and its end (its last class, or the
+/// exams).
+pub(crate) fn within_classes(
+    first_class: NaiveDate,
+    end: Option<NaiveDate>,
+    week: &DateSpan,
+) -> bool {
+    first_class < week.start && end.is_none_or(|end| week.end < end)
 }
 
 /// The course dates form, as core validates it (the facade's `CourseDatesInput`).
@@ -114,6 +208,8 @@ pub struct DatesDraft {
     pub first_week_number: u32,
     pub last_class: Option<NaiveDate>,
     pub exams_end: Option<NaiveDate>,
+    /// The day of the final exam, if the course has one.
+    pub final_exam_on: Option<NaiveDate>,
     pub breaks: Vec<CalendarBreak>,
     pub second_segment: Option<SecondSegment>,
 }
@@ -142,6 +238,8 @@ pub enum DatesProblem {
     ExamsEndWithoutLastClass,
     /// The exams end more than 12 weeks after the last class.
     ExamsTooLong,
+    /// The final exam is before the first class, or more than 12 weeks after the last one.
+    FinalExamOutsideCourse,
     /// The course (both halves) is longer than 36 weeks.
     CourseTooLong,
     /// The second half starts before the first half ends (or the first has no end).
@@ -155,6 +253,8 @@ pub enum DatesProblem {
     BreakTooLong,
     /// More than 4 breaks of 3 or more weekdays.
     TooManyBreaks,
+    /// Two breaks share a day: their weeks would be counted out twice.
+    BreaksOverlap,
     /// The first week has a number past the longest course (36 weeks), or the second half's
     /// first week one more than 36 past that.
     FirstWeekTooHigh,
@@ -171,6 +271,9 @@ impl DatesProblem {
                 "set the last day of classes before the end of exams"
             }
             DatesProblem::ExamsTooLong => "exams end more than 12 weeks after the last class",
+            DatesProblem::FinalExamOutsideCourse => {
+                "the final exam is before the first class or long after the last one"
+            }
             DatesProblem::CourseTooLong => "the course is longer than 36 weeks",
             DatesProblem::SecondSegmentOverlaps => {
                 "the second half must start after the first half's last day of classes"
@@ -182,6 +285,7 @@ impl DatesProblem {
             DatesProblem::BreakOutsideCourse => "a break lies outside the course's dates",
             DatesProblem::BreakTooLong => "a break is longer than 5 weeks",
             DatesProblem::TooManyBreaks => "more than 4 breaks of 3 or more weekdays",
+            DatesProblem::BreaksOverlap => "two breaks share the same days: make them one",
             DatesProblem::FirstWeekTooHigh => {
                 "a first week's number is higher than a course can have"
             }
@@ -303,6 +407,13 @@ fn from_dates(
             }))
         }
     };
+    // (It can be on a day of class, and after the exam period that the form has.)
+    if let Some(exam) = draft.final_exam_on
+        && (exam < draft.first_class
+            || course_last.is_some_and(|last| days_between(last, exam) > MAX_EXAM_DAYS))
+    {
+        problems.push(DatesProblem::FinalExamOutsideCourse);
+    }
     let course_span_end = draft.exams_end.or(course_last);
     let mut long_breaks = 0;
     let mut breaks = Vec::new();
@@ -332,11 +443,19 @@ fn from_dates(
     if long_breaks > MAX_BREAKS {
         problems.push(DatesProblem::TooManyBreaks);
     }
+    breaks.sort_by_key(|b| b.span.start);
+    let clash = breaks.iter().enumerate().any(|(i, one)| {
+        breaks[i + 1..]
+            .iter()
+            .any(|other| take_the_same_week(one.span, other.span))
+    });
+    if clash {
+        problems.push(DatesProblem::BreaksOverlap);
+    }
     problems.dedup();
     if !problems.is_empty() {
         return Err(problems);
     }
-    breaks.sort_by_key(|b| b.span.start);
     // A second half that continues the numbering starts after the first half's last week.
     if let Some(second) = &draft.second_segment
         && !second.restart_numbering
@@ -354,9 +473,21 @@ fn from_dates(
         segments,
         breaks,
         exam_period,
-        final_exam_on: None,
+        final_exam_on: draft.final_exam_on,
         weeks: Vec::new(),
     })
+}
+
+/// Whether two breaks both decide about one week (one may say that it has a number, the other
+/// that it hasn't), or are the same days. A holiday in a reading week (Family Day) isn't: a day
+/// or two take no week out of the count.
+fn take_the_same_week(one: DateSpan, other: DateSpan) -> bool {
+    let (from, to) = (one.start.max(other.start), one.end.min(other.end));
+    let mut shared = (0..)
+        .map(|week| add_days(monday_of(from), 7 * week))
+        .take_while(|monday| *monday <= to);
+    one == other
+        || shared.any(|monday| makes_break_week(&one, monday) && makes_break_week(&other, monday))
 }
 
 /// The number a second half's first week gets when the numbers go on from `first_half`. Only
@@ -449,6 +580,48 @@ mod tests {
         }
     }
 
+    /// The day of the final exam is saved with the other dates. It can be on any day from the first
+    /// class to 12 weeks after the last one, also outside the exam period.
+    #[test]
+    fn the_day_of_the_final_exam_is_saved() {
+        let (first, last) = (date(2026, 9, 8), date(2026, 12, 8));
+        let draft = |exam: NaiveDate, last_class| DatesDraft {
+            first_class: first,
+            first_week_number: 1,
+            last_class,
+            exams_end: last_class.map(|_| date(2026, 12, 21)),
+            final_exam_on: Some(exam),
+            breaks: Vec::new(),
+            second_segment: None,
+        };
+        let far = add_days(last, MAX_EXAM_DAYS);
+        for (exam, last_class, fits) in [
+            (date(2026, 12, 14), Some(last), true),
+            (date(2026, 12, 23), Some(last), true),
+            (first, Some(last), true),
+            (add_days(first, -1), Some(last), false),
+            (far, Some(last), true),
+            (add_days(far, 1), Some(last), false),
+            (add_days(far, 1), None, true),
+        ] {
+            let problem = vec![DatesProblem::FinalExamOutsideCourse];
+            let saved = calendar_from_dates(&draft(exam, last_class));
+            let saved = saved.map(|calendar| calendar.final_exam_on);
+            let expected = if fits { Ok(Some(exam)) } else { Err(problem) };
+            assert_eq!(saved, expected, "{exam}");
+        }
+        // In the second half it counts from that one's last class.
+        let mut year = draft(date(2027, 4, 20), Some(last));
+        year.exams_end = None;
+        year.second_segment = Some(SecondSegment {
+            first_class: date(2027, 1, 11),
+            last_class: Some(date(2027, 4, 9)),
+            restart_numbering: false,
+            first_week_number: None,
+        });
+        assert!(calendar_from_dates(&year).is_ok());
+    }
+
     /// Answers to a proposal's questions don't have to fill what it leaves open.
     #[test]
     fn choices_may_leave_open_what_the_proposal_does() {
@@ -468,6 +641,7 @@ mod tests {
             first_week_number: 1,
             last_class: None,
             exams_end: Some(exams.end),
+            final_exam_on: None,
             breaks: Vec::new(),
             second_segment: None,
         };
@@ -489,6 +663,7 @@ mod tests {
         ];
         let draft = DatesDraft {
             exams_end: None,
+            final_exam_on: None,
             second_segment: Some(SecondSegment {
                 first_class: january,
                 last_class: Some(april),
@@ -525,6 +700,7 @@ mod tests {
             first_week_number: 1,
             last_class: Some(last),
             exams_end: Some(end),
+            final_exam_on: None,
             breaks: Vec::new(),
             second_segment: None,
         };

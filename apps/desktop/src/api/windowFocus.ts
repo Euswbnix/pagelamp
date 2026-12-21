@@ -4,18 +4,19 @@ import { aiKeys } from "./ai-queries";
 import { useApi } from "./context";
 import { queryKeys, removingCourses } from "./queries";
 
-/** Of the AI setup, what isn't asked again by itself: Codex, and the calls to the model servers. */
-const ASKED_ON_PURPOSE: readonly QueryKey[] = [
-  aiKeys.codex(),
-  [...aiKeys.all, "models"],
-  aiKeys.localServers(),
-];
+/**
+ * Of the AI setup, what isn't asked again by itself: Codex, and the model servers on this
+ * computer. (The providers' model lists aren't under `aiKeys.all` at all.)
+ */
+const ASKED_ON_PURPOSE: readonly QueryKey[] = [aiKeys.codex(), aiKeys.localServers()];
 
 /**
  * The AI app saves study plans (and the CLI may sync, remove or restore courses, write or delete
- * weekly notes and explanations, choose another model or answer for a course) while PageLamp's window is in the background, and the student may
- * have looked into a download folder, so refresh what that changes when the student comes back to
- * the window. Queries refetch only if something shows them. Mount once, in the app shell.
+ * weekly notes and explanations, choose another model or answer for a course, set its dates or
+ * decide about the dates proposed for it) while PageLamp's window is in the background, and the
+ * student may have looked into a download folder, so refresh what that changes when the student
+ * comes back to the window. Queries refetch only if something shows them. Mount once, in the app
+ * shell.
  */
 export function useRefreshOnWindowFocus() {
   const api = useApi();
@@ -41,9 +42,20 @@ export function useRefreshOnWindowFocus() {
           [...queryKeys.all, "weekly-notes"],
           [...queryKeys.all, "explanations"],
           [...queryKeys.all, "explanation-materials"],
+          // Every open course's calendar with its proposals, what accepting one with the answers
+          // given would change, the courses to read syllabi for, and the courses a course's dates
+          // also serve.
+          [...queryKeys.all, "course-calendar"],
+          [...queryKeys.all, "calendar-preview"],
+          [...queryKeys.all, "syllabus-offers"],
+          [...queryKeys.all, "session-courses"],
         ]) {
           void client.invalidateQueries({ queryKey });
         }
+        // A status that no screen shows now is dropped, not kept as an old one: Settings would
+        // open with it and ask every provider ready in it for its models. One that was removed
+        // and added again on the command line isn't ready any more.
+        client.removeQueries({ queryKey: aiKeys.status(), type: "inactive" });
         void client.invalidateQueries({
           queryKey: aiKeys.all,
           predicate: (query) =>

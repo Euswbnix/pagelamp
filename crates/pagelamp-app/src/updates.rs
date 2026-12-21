@@ -472,9 +472,9 @@ fn topics_since(since: Option<&str>) -> Vec<WhatsNewTopic> {
 /// `topics_since` as `shell` shows them. A row shows only in a shell that does the thing and
 /// has the row: the Mac app never gets the update-check topic (Sparkle updates it), nor the
 /// automatic sync one for as long as it doesn't run the timer, nor the Canvas coverage, course
-/// removal and term dates ones while it has no entry for them (it isn't part of the releases
-/// that introduce them, and doesn't show what a sync didn't read, remove courses, or copy dates
-/// to other courses, yet).
+/// removal, term dates and syllabus reading ones while it has no entry for them (it isn't part
+/// of the releases that introduce them, and doesn't show what a sync didn't read, remove
+/// courses, copy dates to other courses, or read a syllabus, yet).
 fn topics_for(shell: Shell, since: Option<&str>) -> Vec<WhatsNewTopic> {
     let mut topics = topics_since(since);
     if shell != Shell::Desktop {
@@ -486,6 +486,7 @@ fn topics_for(shell: Shell, since: Option<&str>) -> Vec<WhatsNewTopic> {
                     | WhatsNewTopic::CanvasCoverage
                     | WhatsNewTopic::CourseRemoval
                     | WhatsNewTopic::TermDates
+                    | WhatsNewTopic::SyllabusReading
             )
         });
     }
@@ -560,7 +561,7 @@ mod tests {
         assert_eq!(topics_for(Shell::Desktop, None), all);
         assert_eq!(
             topics_for(Shell::Mac, None),
-            [CourseWeeks, SyllabusReading, AiWriting, Reminders]
+            [CourseWeeks, AiWriting, Reminders]
         );
     }
 

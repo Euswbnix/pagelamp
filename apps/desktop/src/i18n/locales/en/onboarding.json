@@ -44,7 +44,7 @@
   },
   "aiOffer": {
     "title": "Let {{product}} write plans and explanations",
-    "body": "With a model you choose, {{product}} can plan your study week and explain a week's materials, citing the pages it read. {{product}} sends nothing to an AI service until you set one up and read what it receives.",
+    "body": "With a model you choose, {{product}} can plan your study week and explain a week's materials, citing the pages it read. {{product}} sends no course data to an AI service until you set one up and accept the note about what it receives.",
     "setUp": "Set up a model",
     "notNow": "Not now",
     "later": "You can set one up any time in Settings → AI models."

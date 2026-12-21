@@ -1,14 +1,16 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { type ApiError, toApiError } from "@/api/errors";
-import { useConfirmCourseDates } from "@/api/queries";
+import { queryKeys, useConfirmCourseDates } from "@/api/queries";
 import { useSetCourseDates } from "@/api/removalQueries";
 import type {
   BreakKind,
   Course,
   CourseDatesInput,
+  CourseOverview,
   CourseTimeline,
   TermResolution,
 } from "@/api/types";
@@ -28,6 +30,9 @@ import {
 } from "@/components/ui/select";
 import { addDays } from "@/features/courses/lib/plan";
 import { TechnicalDetails } from "@/features/sources/TechnicalDetails";
+import { breaksClash } from "@/lib/calendarInput";
+import { formatIsoDate } from "@/lib/format";
+import { firstWeekMonday, weeksBetween } from "@/lib/isoDate";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { SameSessionCourses, useApplyToSession, useSameSession } from "./SameSessionCourses";
 
@@ -48,6 +53,7 @@ interface DatesState {
   firstWeek: number;
   last: string;
   examsEnd: string;
+  finalExam: string;
   breaks: BreakRow[];
   hasSecond: boolean;
   secondFirst: string;
@@ -82,6 +88,7 @@ function initialState(term: TermResolution): DatesState {
     firstWeek: first?.first_week_number ?? 1,
     last: first?.last_class ?? "",
     examsEnd: term.exams_end ?? "",
+    finalExam: term.final_exam_on ?? "",
     breaks,
     hasSecond: !!second,
     secondFirst: second?.first_class ?? "",
@@ -136,6 +143,18 @@ function isFilledIn(shown: DatesState, term: TermResolution): boolean {
   return others.some(Boolean);
 }
 
+/**
+ * The number of the first week. One above 1 that the form was filled with belongs to the first
+ * day it came with, and the form doesn't show it: it moves with that day by whole weeks, down to
+ * 1. "Week 0" and week 1 are the first week's own, whatever day it starts on.
+ */
+function firstWeekNumber(s: DatesState, initial: DatesState): number {
+  if (s.firstWeek <= 1 || s.firstWeek !== initial.firstWeek) return s.firstWeek;
+  if (!s.first || !initial.first) return s.firstWeek;
+  const moved = weeksBetween(firstWeekMonday(initial.first), firstWeekMonday(s.first));
+  return Math.max(1, s.firstWeek + moved);
+}
+
 /** What the number after the first part's last week follows from. */
 function firstPart(s: DatesState): string {
   const breaks = s.breaks
@@ -169,6 +188,7 @@ type Missing =
   | "needsFirstLast"
   | "needsSecondFirst"
   | "needsLast"
+  | "needsFinalExam"
   | "needsBreakDates";
 
 /** The first date that is missing for the others to be saved, or null. */
@@ -198,16 +218,29 @@ function inOrder(s: DatesState): boolean {
   ].filter(Boolean);
   const chainOk = chain.every((d, i) => i === 0 || (chain[i - 1] ?? d) <= d);
   const secondOk = !s.hasSecond || !s.last || !s.secondFirst || s.secondFirst > s.last;
-  return chainOk && secondOk && s.breaks.every((b) => b.start <= b.end);
+  const examOk = !s.finalExam || s.finalExam >= s.first;
+  return chainOk && secondOk && examOk && s.breaks.every((b) => b.start <= b.end);
 }
 
-/** `initial`: what the form was filled with, for the numbering the student left as it was. */
-function toInput(s: DatesState, initial: DatesState): CourseDatesInput {
+function breaksOverlap({ breaks }: DatesState): boolean {
+  return breaks.some((one, i) => breaks.slice(i + 1).some((other) => breaksClash(one, other)));
+}
+
+/**
+ * `initial`: what the form was filled with, for the numbering the student left as it was. A final
+ * exam left as it was is no answer either to a proposal that adds one or takes it away: the dates
+ * then say nothing about it, and the day in force stays. (`accepts`: they are a proposal's own
+ * dates, which say all that it has.)
+ */
+function toInput(s: DatesState, initial: DatesState, accepts = false): CourseDatesInput {
+  const saysExam = accepts || s.finalExam !== initial.finalExam;
   return {
     first_class: s.first || null,
-    first_week_number: s.firstWeek,
+    first_week_number: firstWeekNumber(s, initial),
     last_class: s.last || null,
     exams_end: s.examsEnd || null,
+    final_exam_on: (saysExam && s.finalExam) || null,
+    no_final_exam: saysExam && !s.finalExam,
     breaks: s.breaks.map((b) => ({
       kind: b.kind,
       start: b.start,
@@ -228,7 +261,7 @@ function toInput(s: DatesState, initial: DatesState): CourseDatesInput {
 }
 
 /**
- * The course dates form v2 (calendar design §7.10; F2): first and last day of classes, end of
+ * "Course dates" (calendar design §7.10, form v2): first and last day of classes, end of
  * exams, breaks, and a second part for full-year courses. Prefilled from the resolver; saving
  * writes the student's calendar (the top authority), "Clear my dates" removes it.
  *
@@ -253,6 +286,10 @@ export function CourseDatesForm({
    */
   edit?: {
     term: TermResolution;
+    /** The days that the materials give for the final exam, while the student hasn't chosen one. */
+    examDays: string[];
+    /** The student's answers changed the first part: the second one's weeks are counted again. */
+    recountSecond?: boolean;
     title: string;
     saveLabel: string;
     savedMessage: string;
@@ -260,7 +297,7 @@ export function CourseDatesForm({
     onCancel: () => void;
   };
 }) {
-  const { t } = useTranslation("calendar");
+  const { t, i18n } = useTranslation("calendar");
   const { t: tc } = useTranslation();
   const errorText = useApiErrorText();
   const ids = {
@@ -270,6 +307,8 @@ export function CourseDatesForm({
     last: useId(),
     exams: useId(),
     examsHint: useId(),
+    finalExam: useId(),
+    finalExamHint: useId(),
     breaks: useId(),
     second: useId(),
     secondFirst: useId(),
@@ -294,20 +333,29 @@ export function CourseDatesForm({
   const unconfirmed = !term.student_dates_confirmed;
   // A calendar PageLamp isn't sure about (read from materials that don't show all of it, or
   // copied): saving the dates here, as they are too, is the student's word for them.
-  const inDoubt =
-    !edit && term.own_calendar && term.teaching.length > 0 && term.anchor_confidence !== "high";
-  const session = useSameSession(course.id, { ownCalendar: false });
-  const applyToSession = useApplyToSession(course.id, { changedInApp: true });
+  const inForce = !edit && term.own_calendar && term.teaching.length > 0;
+  const inDoubt = inForce && term.anchor_confidence !== "high";
+  // Or one without a break where the school has a reading week: saved as it is, it has none.
+  const breaksUnknown =
+    inForce && timeline.evidence_items.some(({ code }) => code === "breaks_unknown");
+  const client = useQueryClient();
+  const session = useSameSession(course.id);
+  const applyToSession = useApplyToSession(course.id);
 
-  const initial = initialState(term);
+  // Which day of several the final exam is on, only the student knows.
+  const examDays = edit?.examDays ?? [];
+  const asksExam = examDays.length > 0;
+  const filled = initialState(term);
+  const initial = edit?.recountSecond ? { ...filled, secondWeek: null } : filled;
   const initialDates = datesOf(initial);
   const [state, setState] = useState(initial);
   const [shown, setShown] = useState(initialDates);
-  /** What the form found wrong before sending anything: a missing date, or the order. */
-  const [problem, setProblem] = useState<Missing | "invalid" | null>(null);
-  /** Why the save here failed; `applyError`: why the copy to the others did, after the save. */
+  /** What the form found wrong before sending anything: a missing date, the order, two breaks. */
+  const [problem, setProblem] = useState<Missing | "invalid" | "breaksOverlap" | null>(null);
+  /** Why the save here failed. */
   const [saveError, setSaveError] = useState<ApiError | null>(null);
-  const [applyError, setApplyError] = useState<ApiError | null>(null);
+  /** Why the copy to the others failed after the save, and the dates in force here by then. */
+  const [copyFailed, setCopyFailed] = useState<{ error: ApiError; dates: string } | null>(null);
   const [pending, setPending] = useState(false);
   // When the dates in force change (saved, cleared, synced), start again from them. A break that
   // is still there keeps its row, so focus stays in it after Enter.
@@ -323,26 +371,29 @@ export function CourseDatesForm({
         return { ...row, key: kept?.key ?? firstFree + i };
       }),
     });
-    // What was wrong with the dates typed before goes with them. (A copy that failed is said
-    // until the next change here: it comes right after the save that changed these dates.)
+    // What was wrong with the dates typed before goes with them. A copy that failed is said on
+    // after the save that came before it, until these dates change again, here or elsewhere.
     setProblem(null);
     setSaveError(null);
+    if (copyFailed?.dates !== initialDates) setCopyFailed(null);
   }
+  // It says that the student's dates are saved here: not any more once they are cleared.
+  const applyError = own ? copyFailed?.error : undefined;
 
   // A proposal can be accepted as shown; the student's own dates only once changed.
   const changed = !!edit || datesOf(state) !== initialDates;
   // What goes to the courses ticked: what is saved here, or else the dates the student already
   // has (not a calendar the facade can't copy).
   const applying = !edit && session.ticked.length > 0 && (changed || (own && !session.copyRefused));
-  const canSave = changed || applying || inDoubt;
+  const canSave = changed || applying || inDoubt || breaksUnknown;
   // Saved as the dates form's calendar; else Save only confirms or gives on what there is.
-  const savesDates = changed || inDoubt;
+  const savesDates = changed || inDoubt || breaksUnknown;
   const invalid = problem !== null || saveError?.kind === "invalid";
 
   function clearErrors() {
     setProblem(null);
     setSaveError(null);
-    setApplyError(null);
+    setCopyFailed(null);
   }
 
   function update(patch: Partial<DatesState>) {
@@ -386,6 +437,12 @@ export function CourseDatesForm({
     }
   }
 
+  /** Read from what the save left behind: this form may not have been told of it yet. */
+  function datesInForce(): string {
+    const read = client.getQueryData<CourseOverview>(queryKeys.course(course.id));
+    return read ? datesOf(initialState(read.timeline.term)) : initialDates;
+  }
+
   // Saved here, then given to the courses ticked; one toast says what happened to both.
   async function saveAndApply() {
     const saving = savesDates || unconfirmed;
@@ -398,7 +455,7 @@ export function CourseDatesForm({
       const applied = await applyToSession(session.ticked, {
         saved: saving,
         afterUndo: session.offerAgain,
-        failed: (error) => setApplyError(toApiError(error)),
+        failed: (error) => setCopyFailed({ error: toApiError(error), dates: datesInForce() }),
       });
       if (applied) session.untick(applied);
     } catch (error) {
@@ -412,7 +469,9 @@ export function CourseDatesForm({
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!canSave || pending) return;
-    const missing = savesDates ? missingDate(state) : null;
+    const missing = savesDates
+      ? (missingDate(state) ?? (asksExam && !state.finalExam ? "needsFinalExam" : null))
+      : null;
     if (missing) {
       setProblem(missing);
       document.getElementById(missingField[missing] ?? "")?.focus();
@@ -423,8 +482,12 @@ export function CourseDatesForm({
       setProblem("invalid");
       return;
     }
+    if ((savesDates || unconfirmed) && breaksOverlap(state)) {
+      setProblem("breaksOverlap");
+      return;
+    }
     if (applying) void saveAndApply();
-    else void save(toInput(state, initial), edit ? edit.savedMessage : t("form.saved"));
+    else void save(toInput(state, initial, !!edit), edit ? edit.savedMessage : t("form.saved"));
   }
 
   // A missing date is said on its own field; anything else can be any date's.
@@ -434,9 +497,11 @@ export function CourseDatesForm({
     needsFirstLast: ids.last,
     needsSecondFirst: ids.secondFirst,
     needsLast: state.hasSecond ? ids.secondLast : ids.last,
+    needsFinalExam: ids.finalExam,
     needsBreakDates: half ? breakId(half.key, half.start ? "end" : "start") : null,
   };
-  const missingId = problem && problem !== "invalid" ? missingField[problem] : null;
+  const missingId =
+    problem && problem !== "invalid" && problem !== "breaksOverlap" ? missingField[problem] : null;
   const datesInvalid = invalid && !missingId;
   const isInvalid = (id: string) => datesInvalid || id === missingId || undefined;
   const describedBy = (...extra: (string | false)[]) =>
@@ -492,6 +557,8 @@ export function CourseDatesForm({
           <p className="text-sm text-muted-foreground">
             {t(term.copied_calendar ? "form.copyInDoubt" : "form.inDoubt")}
           </p>
+        ) : breaksUnknown ? (
+          <p className="text-sm text-muted-foreground">{t("form.breaksUnknown")}</p>
         ) : null}
       </div>
 
@@ -515,6 +582,22 @@ export function CourseDatesForm({
             hint: ids.examsHint,
           })}
           <FieldDescription id={ids.examsHint}>{t("form2.examsHint")}</FieldDescription>
+        </Field>
+        <Field data-invalid={isInvalid(ids.finalExam)}>
+          <FieldLabel htmlFor={ids.finalExam}>
+            {t(asksExam ? "form2.finalExamAsked" : "form2.finalExam")}
+          </FieldLabel>
+          {dateInput(ids.finalExam, state.finalExam, (finalExam) => update({ finalExam }), {
+            min: state.first,
+            hint: asksExam ? ids.finalExamHint : undefined,
+          })}
+          {asksExam ? (
+            <FieldDescription id={ids.finalExamHint}>
+              {t("form2.finalExamHint", {
+                days: examDays.map((on) => formatIsoDate(on, i18n.language)).join(", "),
+              })}
+            </FieldDescription>
+          ) : null}
         </Field>
       </div>
 
