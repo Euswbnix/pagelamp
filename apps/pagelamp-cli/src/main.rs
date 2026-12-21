@@ -863,6 +863,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             println!("Automatic sync: {}.", text::auto_sync(status.auto_sync));
             for source in &status.sources {
                 println!("  {}", source_line(source));
+                if status.read_with_older_version.contains(&source.id) {
+                    println!("    Read with an older version. Sync to read it again.");
+                }
             }
             Ok(())
         }

@@ -988,6 +988,8 @@ pub struct AppStatus {
     pub deadlines_synced_at: SyncTimes,
     #[uniffi(default)]
     pub backup_deletion_failed: bool,
+    #[uniffi(default)]
+    pub read_with_older_version: Vec<String>,
 }
 
 /// How often PageLamp syncs by itself while it runs.
