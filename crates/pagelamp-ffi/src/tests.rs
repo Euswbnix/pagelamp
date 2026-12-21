@@ -939,8 +939,63 @@ fn the_dates_form_rules_cross_and_fill_the_form_from_the_saved_dates() {
     let saved = dates_form_fields(timeline.term.clone(), None);
     assert_eq!(saved.last_class, Some(last));
     assert_eq!(saved.breaks.len(), 1);
-    let status = dates_form_status(timeline, None, saved.clone(), saved.clone(), none);
+    let status = dates_form_status(
+        timeline.clone(),
+        None,
+        saved.clone(),
+        saved.clone(),
+        none.clone(),
+    );
     assert!(status.own_dates && !status.can_save && !status.filled_in);
+
+    // A proposal edited in the form: its own dates, and the day of the final exam to choose.
+    let proposal = DatesFormProposal {
+        term: TermResolution {
+            own_calendar: false,
+            student_start: None,
+            student_end: None,
+            anchor: pagelamp_core::model::TermAnchorSource::NoAnchor,
+            ..timeline.term.clone()
+        },
+        exam_days: vec![last + TimeDelta::days(10), last + TimeDelta::days(12)],
+        recount_second: false,
+    };
+    let proposed = dates_form_fields(timeline.term.clone(), Some(proposal.clone()));
+    assert_eq!(proposed.last_class, Some(last));
+    let ticking = DatesFormOthers {
+        ticked: 1,
+        copy_refused: false,
+    };
+    let status = dates_form_status(
+        timeline.clone(),
+        Some(proposal.clone()),
+        proposed.clone(),
+        proposed.clone(),
+        ticking.clone(),
+    );
+    assert!(status.can_save && status.changed && !status.applies && status.doubt.is_none());
+    let plan = dates_form_submit(
+        timeline.clone(),
+        Some(proposal),
+        proposed.clone(),
+        proposed,
+        ticking,
+    );
+    assert_eq!(plan.problem, Some(DatesFormProblem::NeedsFinalExam));
+    assert_eq!(round_trip(plan.clone()).unwrap(), plan);
+
+    // A calendar PageLamp isn't sure about: the form says so, and Save saves it as it is.
+    let doubted = CourseTimeline {
+        term: TermResolution {
+            anchor_confidence: pagelamp_core::model::Confidence::Medium,
+            ..timeline.term.clone()
+        },
+        ..timeline
+    };
+    let status = dates_form_status(doubted, None, saved.clone(), saved.clone(), none);
+    assert_eq!(status.doubt, Some(DatesFormDoubt::InDoubt));
+    assert!(status.can_save && status.saves_dates);
+    assert_eq!(round_trip(status.clone()).unwrap(), status);
     assert_eq!(dates_form_week_zero(saved.clone(), true), 0);
     assert_eq!(dates_form_week_zero(saved, false), 1);
 
