@@ -46,15 +46,17 @@ use pagelamp_app::{
     Activity, ActivityItem, ActivityKind, AppErrorKind, AppStatus, ApplyDatesReport,
     ApplySkipReason, AutoSync, AutoSyncTrigger, BackupInfo, BreakInput, CalendarBatchEvent,
     CalendarExport, CalendarExportOptions, CalendarRunOutcome, CourseCalendarView,
-    CourseDatesInput, CourseLifecycleEntry, DayOfWeek, FolderOutcome, GivenDates, InstallKind,
-    LifecycleSummary, LocalFileUse, LostAfterPurge, McpClient, McpClientConfig, McpLaunch,
-    McpNoteCode, ProposalPreview, PurgeReport, ReadCalendarOptions, Reminder, ReminderKind,
-    ReminderSettings, RemovalPreview, RemovalPreviewItem, RemovalReason, RemovalReport,
-    RemoveOptions, RemovedCourse, ReplacedDates, RestoreFailure, RestoreOutcome, SegmentInput,
-    SessionCourse, SessionCourses, SkippedCourse, SourceFolder, SourceRemoval,
-    SourceRemovalPreview, SourceSyncResult, StartupTasks, SyllabusOffer, SyncDue, SyncEvent,
-    SyncPrefs, SyncRequest, SyncSummary, TemporaryLocation, TombstoneState, UpdateChannel,
-    UpdateCheckOutcome, UpdateCheckRecord, UpdatePrefs, WhatsNew, WhatsNewTopic,
+    CourseDatesInput, CourseLifecycleEntry, DatesFormBreak, DatesFormDoubt, DatesFormFields,
+    DatesFormHalfBreak, DatesFormOthers, DatesFormPlan, DatesFormProblem, DatesFormProposal,
+    DatesFormStatus, DayOfWeek, FolderOutcome, GivenDates, InstallKind, LifecycleSummary,
+    LocalFileUse, LostAfterPurge, McpClient, McpClientConfig, McpLaunch, McpNoteCode,
+    ProposalPreview, PurgeReport, ReadCalendarOptions, Reminder, ReminderKind, ReminderSettings,
+    RemovalPreview, RemovalPreviewItem, RemovalReason, RemovalReport, RemoveOptions, RemovedCourse,
+    ReplacedDates, RestoreFailure, RestoreOutcome, SegmentInput, SessionCourse, SessionCourses,
+    SkippedCourse, SourceFolder, SourceRemoval, SourceRemovalPreview, SourceSyncResult,
+    StartupTasks, SyllabusOffer, SyncDue, SyncEvent, SyncPrefs, SyncRequest, SyncSummary,
+    TemporaryLocation, TombstoneState, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord,
+    UpdatePrefs, WhatsNew, WhatsNewTopic,
 };
 use pagelamp_core::ai::{AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind};
 use pagelamp_core::ai_gate::{ContextCourse, ContextSummary, LeftOutMaterial, LeftOutReason};
@@ -2339,6 +2341,127 @@ pub struct SegmentInput {
     pub restart_numbering: bool,
     #[uniffi(default = None)]
     pub first_week_number: Option<u32>,
+}
+
+// ----- the course dates form's rules (`dates_form_*` in lib.rs) -------------------------------
+
+#[uniffi::remote(Record)]
+pub struct DatesFormFields {
+    #[uniffi(default = None)]
+    pub first_class: Option<IsoDate>,
+    #[uniffi(default = 1)]
+    pub first_week_number: u32,
+    #[uniffi(default = None)]
+    pub last_class: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub exams_end: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub final_exam_on: Option<IsoDate>,
+    #[uniffi(default = [])]
+    pub breaks: Vec<DatesFormBreak>,
+    #[uniffi(default = false)]
+    pub has_second_part: bool,
+    #[uniffi(default = None)]
+    pub second_first_class: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub second_last_class: Option<IsoDate>,
+    #[uniffi(default = false)]
+    pub restart_numbering: bool,
+    #[uniffi(default = None)]
+    pub second_week_number: Option<u32>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormBreak {
+    pub kind: BreakKind,
+    #[uniffi(default = None)]
+    pub start: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub end: Option<IsoDate>,
+    #[uniffi(default = false)]
+    pub numbered: bool,
+    #[uniffi(default = "")]
+    pub label: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormProposal {
+    pub term: TermResolution,
+    #[uniffi(default = [])]
+    pub exam_days: Vec<IsoDate>,
+    #[uniffi(default = false)]
+    pub recount_second: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormOthers {
+    #[uniffi(default = 0)]
+    pub ticked: u32,
+    #[uniffi(default = false)]
+    pub copy_refused: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DatesFormDoubt {
+    InDoubt,
+    CopyInDoubt,
+    BreaksUnknown,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormStatus {
+    #[uniffi(default = false)]
+    pub can_save: bool,
+    #[uniffi(default = false)]
+    pub changed: bool,
+    #[uniffi(default = false)]
+    pub saves_dates: bool,
+    #[uniffi(default = false)]
+    pub applies: bool,
+    #[uniffi(default = false)]
+    pub own_dates: bool,
+    #[uniffi(default = false)]
+    pub filled_in: bool,
+    #[uniffi(default = None)]
+    pub doubt: Option<DatesFormDoubt>,
+    #[uniffi(default = true)]
+    pub gives_calendar: bool,
+    #[uniffi(default = 1)]
+    pub restart_week_number: u32,
+    #[uniffi(default = None)]
+    pub exams_from: Option<IsoDate>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DatesFormProblem {
+    NeedsFirst,
+    NeedsFirstLast,
+    NeedsSecondFirst,
+    NeedsLast,
+    NeedsFinalExam,
+    NeedsBreakDates,
+    Invalid,
+    BreaksOverlap,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormHalfBreak {
+    pub index: u32,
+    pub start_missing: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormPlan {
+    #[uniffi(default = None)]
+    pub problem: Option<DatesFormProblem>,
+    #[uniffi(default = None)]
+    pub half_break: Option<DatesFormHalfBreak>,
+    #[uniffi(default = None)]
+    pub dates: Option<CourseDatesInput>,
+    #[uniffi(default = false)]
+    pub confirm: bool,
+    #[uniffi(default = false)]
+    pub apply: bool,
 }
 
 // ----- mode A: the ChatGPT plan through official Codex (M2) ------------------------------------

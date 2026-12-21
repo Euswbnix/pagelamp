@@ -943,6 +943,152 @@ fn course_lifecycle_calls_and_constants() {
     ));
 }
 
+/// The course dates form's rules over FFI: the fields a course's term gives, what Save sends,
+/// and the form over the dates saved with it (the rules' own cases are pagelamp-app's).
+#[test]
+fn the_dates_form_rules_cross_and_fill_the_form_from_the_saved_dates() {
+    let temp = tempfile::tempdir().unwrap();
+    let courses = temp.path().join("Courses");
+    let term_start = course_folder(&courses);
+    let lamp = block_on(PageLamp::open_with_memory_secrets(path_string(
+        &temp.path().join("data"),
+    )))
+    .unwrap();
+    block_on(lamp.add_folder_source(path_string(&courses), None, None)).unwrap();
+    let observer = Arc::new(Collect::default());
+    assert!(
+        block_on(lamp.sync_all(SyncRequest::default(), observer))
+            .unwrap()
+            .ok
+    );
+
+    // `course.toml`'s term start: PageLamp's, so nothing to save without a change.
+    let timeline = block_on(lamp.course_timeline("DEMO101".into())).unwrap();
+    let initial = dates_form_fields(timeline.term.clone(), None);
+    assert_eq!(initial.first_class, Some(term_start));
+    let none = DatesFormOthers {
+        ticked: 0,
+        copy_refused: false,
+    };
+    let status = dates_form_status(
+        timeline.clone(),
+        None,
+        initial.clone(),
+        initial.clone(),
+        none.clone(),
+    );
+    assert!(!status.can_save && !status.own_dates);
+
+    let last = term_start + TimeDelta::days(81);
+    let mut fields = DatesFormFields {
+        last_class: Some(last),
+        exams_end: Some(last + TimeDelta::days(18)),
+        ..initial.clone()
+    };
+    let mut row = dates_form_new_break();
+    row.start = Some(term_start + TimeDelta::days(49));
+    fields.breaks.push(row);
+    let plan = dates_form_submit(
+        timeline.clone(),
+        None,
+        fields.clone(),
+        initial.clone(),
+        none.clone(),
+    );
+    assert_eq!(plan.problem, Some(DatesFormProblem::NeedsBreakDates));
+    let half = plan.half_break.unwrap();
+    assert_eq!((half.index, half.start_missing), (0, false));
+    assert_eq!(
+        dates_form_problem_name(DatesFormProblem::NeedsBreakDates),
+        "needsBreakDates"
+    );
+    // The plan crosses the boundary as it is.
+    assert_eq!(round_trip(plan.clone()).unwrap(), plan);
+
+    fields.breaks[0].end = Some(term_start + TimeDelta::days(53));
+    let plan = dates_form_submit(timeline, None, fields, initial.clone(), none.clone());
+    let dates = plan.dates.clone().unwrap();
+    assert!(plan.problem.is_none() && !plan.apply && !plan.confirm);
+    assert_eq!(dates.first_week_number, Some(1));
+    assert_eq!(round_trip(plan.clone()).unwrap(), plan);
+    block_on(lamp.set_course_dates("DEMO101".into(), Some(dates))).unwrap();
+
+    // Opened again: the student's calendar, whole, and Week 0 on its own number.
+    let timeline = block_on(lamp.course_timeline("DEMO101".into())).unwrap();
+    let saved = dates_form_fields(timeline.term.clone(), None);
+    assert_eq!(saved.last_class, Some(last));
+    assert_eq!(saved.breaks.len(), 1);
+    let status = dates_form_status(
+        timeline.clone(),
+        None,
+        saved.clone(),
+        saved.clone(),
+        none.clone(),
+    );
+    assert!(status.own_dates && !status.can_save && !status.filled_in);
+
+    // A proposal edited in the form: its own dates, and the day of the final exam to choose.
+    let proposal = DatesFormProposal {
+        term: TermResolution {
+            own_calendar: false,
+            student_start: None,
+            student_end: None,
+            anchor: pagelamp_core::model::TermAnchorSource::NoAnchor,
+            ..timeline.term.clone()
+        },
+        exam_days: vec![last + TimeDelta::days(10), last + TimeDelta::days(12)],
+        recount_second: false,
+    };
+    let proposed = dates_form_fields(timeline.term.clone(), Some(proposal.clone()));
+    assert_eq!(proposed.last_class, Some(last));
+    let ticking = DatesFormOthers {
+        ticked: 1,
+        copy_refused: false,
+    };
+    let status = dates_form_status(
+        timeline.clone(),
+        Some(proposal.clone()),
+        proposed.clone(),
+        proposed.clone(),
+        ticking.clone(),
+    );
+    assert!(status.can_save && status.changed && !status.applies && status.doubt.is_none());
+    let plan = dates_form_submit(
+        timeline.clone(),
+        Some(proposal),
+        proposed.clone(),
+        proposed,
+        ticking,
+    );
+    assert_eq!(plan.problem, Some(DatesFormProblem::NeedsFinalExam));
+    assert_eq!(round_trip(plan.clone()).unwrap(), plan);
+
+    // A calendar PageLamp isn't sure about: the form says so, and Save saves it as it is.
+    let doubted = CourseTimeline {
+        term: TermResolution {
+            anchor_confidence: pagelamp_core::model::Confidence::Medium,
+            ..timeline.term.clone()
+        },
+        ..timeline
+    };
+    let status = dates_form_status(doubted, None, saved.clone(), saved.clone(), none);
+    assert_eq!(status.doubt, Some(pagelamp_app::DatesFormDoubt::InDoubt));
+    assert!(status.can_save && status.saves_dates);
+    assert_eq!(round_trip(status.clone()).unwrap(), status);
+    assert_eq!(dates_form_week_zero(saved.clone(), true), 0);
+    assert_eq!(dates_form_week_zero(saved, false), 1);
+
+    // "Also use these dates in": the listing's courses as the form ticks them.
+    let listed = block_on(lamp.session_courses("DEMO101".into())).unwrap();
+    for course in listed.courses {
+        assert!(dates_form_can_tick(course.clone()));
+        assert_eq!(
+            dates_form_ticked_at_first(course.clone()),
+            !course.own_dates
+        );
+    }
+}
+
 // ----- model runs, observers and the rest of the lane (Part 2) -----------------------------------
 
 use pagelamp_app::ai::{
