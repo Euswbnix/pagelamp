@@ -5,6 +5,12 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Changed
+- In a Canvas course that hides its *Pages* list, the course's Home page can now be one of the
+  *Materials to read dates from* (as *Course home page*), once PageLamp has read it. Before, only
+  the *Pages* list could say which page that is. A Home page PageLamp couldn't read, or one that a
+  module asks you to view and that it never read, can't.
+
 ### Fixed
 - After an update that reads calendar feeds differently, a feed read by the older version no
   longer keeps its old entries until its next sync: the next automatic sync reads it again right
