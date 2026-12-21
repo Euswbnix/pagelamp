@@ -154,6 +154,12 @@
     }
   },
   {
+    "cmd": "exams_ahead",
+    "args": {
+      "withinDays": 30
+    }
+  },
+  {
     "cmd": "search",
     "args": {
       "query": "sampling",

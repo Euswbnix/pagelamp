@@ -80,7 +80,9 @@ use pagelamp_core::secrets::{KeychainSecrets, SecretBackend};
 pub use pagelamp_core::source::SyncStage;
 use pagelamp_core::source::{CourseSyncSummary, SourceError};
 use pagelamp_core::store::Store;
-use pagelamp_core::views::{self, AsOf, CourseOverview, CourseSummary, Deadline, WeekMaterials};
+use pagelamp_core::views::{
+    self, AsOf, CourseOverview, CourseSummary, Deadline, ExamAhead, WeekMaterials,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -1019,6 +1021,14 @@ impl App {
         Ok(views::one_deadline(&store, event_id)?)
     }
 
+    /// The final exam days and exam periods of the visible courses, from their own calendars in
+    /// force: those starting within `within_days` days from today, and every exam period that
+    /// runs today, soonest first (`views::exams_ahead`). The apps ask for about 30 days.
+    pub fn exams_ahead(&self, within_days: u32) -> Result<Vec<ExamAhead>> {
+        let store = self.read_store()?;
+        Ok(views::exams_ahead(&store, AsOf::now_local(), within_days)?)
+    }
+
     /// The student's own search over every non-hidden course (whatever its AI access).
     pub fn search(&self, query: &str, course: Option<&str>, limit: u32) -> Result<Vec<SearchHit>> {
         Ok(views::search(&self.read_store()?, query, course, limit)?)
@@ -1296,6 +1306,7 @@ struct AppTypes {
     course_overview: CourseOverview,
     week_materials: WeekMaterials,
     deadline: Deadline,
+    exam_ahead: ExamAhead,
     search_hit: SearchHit,
     stored_study_plan: StoredStudyPlan,
     ai_policy: AiPolicy,

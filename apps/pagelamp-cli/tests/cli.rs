@@ -1396,6 +1396,64 @@ fn deadlines_are_numbered_and_ticked_by_number_or_id() {
 }
 
 #[test]
+fn deadlines_start_with_the_exams_ahead() {
+    use chrono::{Local, TimeDelta};
+    use pagelamp_core::calendar::{DatesDraft, calendar_from_dates};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let store = pagelamp_core::Store::open(&home.join("pagelamp.db")).unwrap();
+    let course = store
+        .list_courses(true)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.code.as_deref() == Some("DEMO101"))
+        .unwrap();
+    let today = Local::now().date_naive();
+    let exam = today + TimeDelta::days(3);
+    let calendar = calendar_from_dates(&DatesDraft {
+        first_class: today - TimeDelta::days(60),
+        first_week_number: 1,
+        last_class: Some(today + TimeDelta::days(1)),
+        exams_end: None,
+        final_exam_on: Some(exam),
+        breaks: Vec::new(),
+        second_segment: None,
+    })
+    .unwrap();
+    store
+        .set_student_calendar(&course.id, Some(&calendar), chrono::Utc::now())
+        .unwrap();
+
+    let listed = ok(&pagelamp(&home, &["deadlines"]));
+    let line = format!(
+        "Exams ahead: DEMO101 final exam {}, in 3 days",
+        exam.format("%a %b %-d")
+    );
+    assert!(listed.starts_with(&line), "{listed}");
+    assert!(listed.contains("Nothing open is due."), "{listed}");
+    // Not beyond the days asked for, nor for another course.
+    let sooner = ok(&pagelamp(&home, &["deadlines", "--days", "2"]));
+    assert!(!sooner.contains("Exams ahead"), "{sooner}");
+    let other = ok(&pagelamp(&home, &["deadlines", "--course", "DEMO202"]));
+    assert!(!other.contains("Exams ahead"), "{other}");
+    let own = ok(&pagelamp(&home, &["deadlines", "--course", "DEMO101"]));
+    assert!(own.starts_with(&line), "{own}");
+    // --json lists the deadlines only.
+    assert_eq!(
+        json_out(&pagelamp(&home, &["deadlines", "--json"])),
+        serde_json::json!([])
+    );
+}
+
+#[test]
 fn courses_are_grouped_by_lifecycle_with_timeline_and_keep() {
     use chrono::{Datelike, Local, TimeDelta};
 

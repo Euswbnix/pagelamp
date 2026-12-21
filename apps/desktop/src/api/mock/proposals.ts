@@ -1142,6 +1142,8 @@ export function createProposalsMock(deps: {
     hasReadableOutline: (courseId: string) =>
       unreadable(candidatesOf(findCourse(courseId))) === null,
     codexReads,
+    /** The course's calendar in force, if any. */
+    acceptedOf: (courseId: string) => stateOf(courseId).accepted ?? null,
   };
 }
 

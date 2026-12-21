@@ -16,6 +16,10 @@ On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
   Canvas's planner says counts too: a deadline you handed in, were excused from or marked done there
   is done, until Canvas says otherwise (a teacher asks for it again, say). Done deadlines are left
   out of reminders, the weekly digest and note, study plans and the courses' next deadline.
+- Exams ahead: each course's final exam day, or else its exam period, from the course's own dates
+  (read from its materials, typed in or copied), above the deadlines in `pagelamp deadlines`. When
+  you gave only the end of exams, that end is shown. Dates PageLamp doubts, or copied from another
+  course, say to check them.
 
 ### Changed
 - After its 7 days, a removed course's data can be deleted at any time, at the latest when PageLamp

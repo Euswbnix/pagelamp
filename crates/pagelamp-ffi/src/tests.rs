@@ -161,6 +161,9 @@ const MIRRORED: &[&str] = &[
     "DoneMark",
     // pagelamp-core views / source
     "Deadline",
+    "ExamAhead",
+    "ExamAheadKind",
+    "ExamAheadState",
     "CourseCounts",
     "CourseSummary",
     "MaterialView",
@@ -518,6 +521,8 @@ fn folder_source_sync_and_views() {
     );
     let unknown = block_on(lamp.set_deadline_done("folder:demo/event/none".into(), true));
     assert!(unknown.is_err());
+    // (No course has a calendar of its own yet.)
+    assert!(block_on(lamp.exams_ahead(30)).unwrap().is_empty());
     assert!(block_on(lamp.latest_study_plan()).unwrap().is_none());
 
     block_on(lamp.set_course_policy("DEMO202".into(), AiPolicy::Prohibited, Some("no AI".into())))
