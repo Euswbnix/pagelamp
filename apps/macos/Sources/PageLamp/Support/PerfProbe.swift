@@ -1,4 +1,5 @@
-// Performance probe (a debug tool; does nothing unless PAGELAMP_PERF_PROBE is set).
+// Performance probe (a debug tool; does nothing unless PAGELAMP_PERF_PROBE is set, and only on
+// mock data: PerfProbe+Gate.swift).
 //
 // PAGELAMP_PERF_PROBE=inspector | sidebar | navigate | courses | enter | all opens a course and
 // repeats the interaction exactly as the UI does it (the inspector button, the sidebar toggle,
@@ -75,12 +76,34 @@ final class PerfProbe: NSObject {
     }
 
     static func runIfRequested(model: AppModel) async {
-        let known: Set<String> = ["inspector", "navigate", "sidebar", "courses", "enter", "capsule", "segment", "status", "noop", "sheet", "scroll", "idle", "dates", "all"]
-        // One mode, or several in one launch ("sidebar,inspector,idle").
-        guard let modes = ProcessInfo.processInfo.environment["PAGELAMP_PERF_PROBE"]?.split(separator: ","),
-              !modes.isEmpty, modes.allSatisfy({ known.contains(String($0)) }) else { return }
-        let probe = PerfProbe()
-        await probe.run(model: model)
+        // One mode, or several in one launch ("sidebar,inspector,idle"); on mock data only.
+        switch PerfProbeGate.decide(requestedMode, dataMode: model.dataMode, known: PerfProbeGate.mainModes) {
+        case .notRequested:
+            return
+        case .refused:
+            Self.refuse()
+        case .run:
+            let probe = PerfProbe()
+            probe.gateModel = model
+            await probe.run(model: model)
+        }
+    }
+
+    /// The model whose data the probe checks before every interaction (mock data only).
+    private weak var gateModel: AppModel?
+
+    /// Whether the probe may go on: the model is still on mock data. Once it isn't (the data
+    /// switched to live while it ran), every interaction is skipped and the probe ends without
+    /// quitting the app.
+    private func onMockData() -> Bool {
+        guard let gateModel else { return false }
+        return PerfProbeGate.allows(gateModel.dataMode)
+    }
+
+    /// The refusal, once: the runner reads it, and the app goes on as it is.
+    private static func refuse() {
+        print(PerfProbeGate.refusal)
+        fflush(stdout)
     }
 
     private var cpuStamps: [(CFTimeInterval, Double)] = []
@@ -241,6 +264,7 @@ final class PerfProbe: NSObject {
         let odd = counts.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)
         report["longPerToggleEven"] = even.reduce(0, +) / Double(max(even.count, 1))
         report["longPerToggleOdd"] = odd.reduce(0, +) / Double(max(odd.count, 1))
+        guard onMockData() else { return Self.refuse() }
         let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
         print("PAGELAMP_PERF " + (data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"))
         fflush(stdout)
@@ -256,9 +280,17 @@ final class PerfProbe: NSObject {
 
     /// The welcome mode, from the welcome window once its model is loaded. In a task of its own:
     /// the window's `.task` can be cancelled under it (then every sleep returns at once).
-    static func runWelcomeIfRequested(welcome: WelcomeModel) {
-        guard requestedMode == "welcome" else { return }
-        Task { await PerfProbe().runWelcome(welcome) }
+    static func runWelcomeIfRequested(welcome: WelcomeModel, model: AppModel) {
+        switch PerfProbeGate.decide(requestedMode, dataMode: model.dataMode, known: PerfProbeGate.welcomeModes) {
+        case .notRequested:
+            return
+        case .refused:
+            Self.refuse()
+        case .run:
+            let probe = PerfProbe()
+            probe.gateModel = model
+            Task { await probe.runWelcome(welcome) }
+        }
     }
 
     /// The step push both ways (Get Started, Back), without acknowledging anything.
@@ -301,6 +333,7 @@ final class PerfProbe: NSObject {
             "welcomeBack": Self.summarise(back),
             "longFramesAtMs": Self.longFrames,
         ]
+        guard onMockData() else { return Self.refuse() }
         let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
         print("PAGELAMP_PERF " + (data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"))
         fflush(stdout)
@@ -333,6 +366,8 @@ final class PerfProbe: NSObject {
 
     /// One interaction: run `change`, watch frames for `seconds`.
     func measure(for seconds: Double = 0.9, watchWindows: Bool = false, _ change: () -> Void) async -> [String: Double] {
+        // Never on the student's own data: no change, nothing measured.
+        guard onMockData() else { return [:] }
         stamps.removeAll()
         cpuStamps.removeAll()
         let watch = watchWindows ? WindowServerWatch() : nil
@@ -702,6 +737,7 @@ extension PerfProbe {
         trackedModel = model
         var results: [[String: Any]] = []
         for step in steps {
+            guard onMockData() else { break }  // its input goes to a window over the student's data
             if let reset = step.reset, model.destination != reset {
                 model.destination = reset
                 await sleep(0.7)
@@ -1057,6 +1093,7 @@ extension PerfProbe {
         trackedModel = model
         var results: [[String: Any]] = []
         for step in steps {
+            guard onMockData() else { break }  // its input goes to a window over the student's data
             if let reset = step.reset, ui.section != reset || model.destination != .course(courseId) {
                 model.destination = .course(courseId)
                 ui.section = reset
