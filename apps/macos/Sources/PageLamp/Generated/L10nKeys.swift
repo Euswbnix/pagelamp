@@ -1843,6 +1843,7 @@ nonisolated enum L10nKeys {
         "sources.card.folderPath",
         "sources.card.kindConnectedAs",
         "sources.card.lastSynced",
+        "sources.card.readWithOlderVersion",
         "sources.card.termStart",
         "sources.chooser.canvas.badge",
         "sources.chooser.canvas.description",

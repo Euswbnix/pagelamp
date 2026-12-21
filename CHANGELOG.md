@@ -3,6 +3,17 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Fixed
+- After an update that reads calendar feeds differently, a feed read by the older version no
+  longer keeps its old entries until its next sync: the next automatic sync reads it again right
+  away, and with automatic sync off, *Sources* (and `pagelamp status`) asks you to sync it. A
+  sync now reads calendar feeds before course folders and Canvas, and when a feed's entries of a
+  course change, a card about the course's dates that waits for you is checked again (also one
+  read by AI, without asking the model again). So a card no longer asks "This disagrees with the
+  class times in your calendar" because of entries the older version read as classes.
+
 ## [0.3.0-alpha.3] — 2026-12-21
 
 The third pre-release of v0.3.

@@ -391,10 +391,40 @@ impl ReadingInputs {
         store: &Store,
         context: &GatedContext,
     ) -> crate::Result<HashMap<String, SourceMaterial>> {
+        let handles = context.citations();
+        self.sources_for(
+            store,
+            handles.map(|(handle, target)| (handle.to_string(), target.material_id.as_str())),
+        )
+    }
+
+    /// `sources_by_handle` for a reading made before, by the manifest it was stored with: the
+    /// context numbered its handles (`c1`, `c2`…) over the chunks of that manifest, in order
+    /// (`ai_gate::builders::push_chunks`). The materials are read as they are now; a material
+    /// that is gone has no handle any more.
+    pub fn sources_by_manifest(
+        &self,
+        store: &Store,
+        manifest: &[ManifestEntry],
+    ) -> crate::Result<HashMap<String, SourceMaterial>> {
+        let chunks = manifest.iter().flat_map(|entry| {
+            let id = entry.material_id.as_str();
+            entry.chunk_ords.iter().map(move |_| id)
+        });
+        let handles = chunks
+            .enumerate()
+            .map(|(index, id)| (format!("c{}", index + 1), id));
+        self.sources_for(store, handles)
+    }
+
+    fn sources_for<'a>(
+        &self,
+        store: &Store,
+        handles: impl Iterator<Item = (String, &'a str)>,
+    ) -> crate::Result<HashMap<String, SourceMaterial>> {
         let mut extra: HashMap<String, SourceMaterial> = HashMap::new();
         let mut by_handle = HashMap::new();
-        for (handle, target) in context.citations() {
-            let id = &target.material_id;
+        for (handle, id) in handles {
             let source = match self.sources.get(id) {
                 Some(source) => source.clone(),
                 None => match extra.get(id) {
@@ -404,18 +434,18 @@ impl ReadingInputs {
                             continue;
                         };
                         let source = SourceMaterial {
-                            material_id: id.clone(),
+                            material_id: id.to_string(),
                             title: material.title.clone(),
                             url: material.url.clone(),
                             published_at: material.published_at,
                             parts: calendar_parts(&store.get_chunks(id, 0, None)?),
                         };
-                        extra.insert(id.clone(), source.clone());
+                        extra.insert(id.to_string(), source.clone());
                         source
                     }
                 },
             };
-            by_handle.insert(handle.to_string(), source);
+            by_handle.insert(handle, source);
         }
         Ok(by_handle)
     }

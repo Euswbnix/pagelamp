@@ -10,7 +10,7 @@
 //!   `Store`; its progress travels back over a channel because the caller's `on_event` is not
 //!   `'static`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{NaiveDate, Utc};
 use pagelamp_canvas::{CanvasConfig, SyncOptions, Trash};
@@ -59,9 +59,11 @@ struct Counts {
 }
 
 impl App {
-    /// Sync every source: course-creating sources (folder, Canvas) first, then calendar
-    /// feeds, so feed events can be matched to their courses in the same run; otherwise in
-    /// `list_sources` order. Holds `sync.lock` for the whole run (`Busy` if taken).
+    /// Sync every source: calendar feeds first, then the course-creating sources (folder,
+    /// Canvas), so that the look for a course's dates after its sync (`scan_after_sync`) sees the
+    /// feed's entries as this run read them; otherwise in `list_sources` order. The entries of a
+    /// course that this run creates are linked to it right after its sync (`relink_events`).
+    /// Holds `sync.lock` for the whole run (`Busy` if taken).
     ///
     /// With `req.automatic` (a run PageLamp starts by itself; `auto_sync`): an empty summary
     /// when no run is due any more; else the attempt is counted first, only the sources that
@@ -91,6 +93,9 @@ impl App {
             (req, None)
         };
         let _lock = self.acquire_sync_lock()?;
+        if let Some(only) = &only_sources {
+            self.feeds_tried_again(only, Utc::now());
+        }
         // S8: due purges first (and files a failed Trash move left).
         let purge_warning = self.purge_due_at_sync_start();
         self.prune_ai_records_at_sync_start();
@@ -102,7 +107,7 @@ impl App {
             sources.retain(|source| only.contains(&source.id));
         }
         // Stable: keeps the label order within each group.
-        sources.sort_by_key(|source| source.kind == SourceKind::Ical);
+        sources.sort_by_key(|source| source.kind != SourceKind::Ical);
         let mut results = Vec::with_capacity(sources.len());
         let extractor = self.extractor(cancel.flag());
         for source in &sources {
@@ -321,6 +326,8 @@ impl App {
         });
         self.list_text_to_read_again();
         let progress = |p: SyncProgress| on_event(progress_event(&source.id, p));
+        let feed = source.kind == SourceKind::Ical;
+        let entries_before = feed.then(|| self.feed_entries(&source.id)).flatten();
         let outcome = match source.kind {
             SourceKind::Folder => self.run_folder(source, extractor, &progress).await,
             SourceKind::Ical => self.run_ical(source, &progress).await,
@@ -335,6 +342,18 @@ impl App {
                 self.settle_text_to_read_again(source, req, counts);
                 self.scan_after_sync(&source.id);
             }
+        }
+        // What waits for the student about a course whose entries this read changed is checked
+        // again: a look for its dates before (in this run or an earlier one) had the old ones.
+        if let Some(before) = entries_before {
+            let after = self.feed_entries(&source.id).unwrap_or_default();
+            let changed: BTreeSet<String> = before
+                .keys()
+                .chain(after.keys())
+                .filter(|course| before.get(*course) != after.get(*course))
+                .cloned()
+                .collect();
+            self.check_again_after_feed(&changed);
         }
         self.remember_course_names();
         let finished_at = Utc::now();
@@ -408,8 +427,12 @@ impl App {
                 }
                 Ok(())
             });
-            if let Err(err) = recorded {
-                tracing::warn!(source = %source.id, "could not record sync outcome: {err}");
+            match recorded {
+                Err(err) => {
+                    tracing::warn!(source = %source.id, "could not record sync outcome: {err}");
+                }
+                Ok(()) if feed && error.is_none() => self.feed_was_read(&source.id, finished_at),
+                Ok(()) => {}
             }
             if canvas {
                 self.light_error_superseded(&source.id);
@@ -472,6 +495,18 @@ impl App {
             course_summaries: Vec::new(),
             requests: None,
         }
+    }
+
+    /// A feed's entries by course (`Store::event_lines_by_course`); `None` when they can't be
+    /// read, and then nothing is checked again.
+    fn feed_entries(&self, source_id: &str) -> Option<BTreeMap<String, Vec<String>>> {
+        let read = self
+            .read_store()
+            .and_then(|store| Ok(store.event_lines_by_course(source_id)?));
+        read.inspect_err(|err| {
+            tracing::warn!(target: "pagelamp::sync", "could not read the feed's entries: {err}");
+        })
+        .ok()
     }
 
     /// Link calendar events synced before their course existed (local, no network). Runs

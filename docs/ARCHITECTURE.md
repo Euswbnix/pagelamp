@@ -237,8 +237,13 @@ Additions agreed 2026-09-26 (release audit):
 - Versions: `[workspace.package] version` carries the pre-release (`0.1.0-beta.1`) and is what users
   see (`--version`, About, reports, MCP `serverInfo`); `tauri.conf.json` keeps the numeric part
   (MSI rejects pre-releases). `release.yml` refuses a tag that doesn't match.
-- `sync_all` syncs course-creating sources (folder, Canvas) before calendar feeds, and re-links
-  unmatched calendar events after each course-creating sync.
+- `sync_all` syncs calendar feeds before the course-creating sources (folder, Canvas), so the look
+  for a course's dates after its sync sees the feed's entries as the run read them, and re-links
+  unmatched calendar events after each course-creating sync. A feed read that changes a course's
+  entries checks what waits for the student about that course again (no network, no model).
+- `pagelamp_core::calendar_entry::READER_VERSION` is raised by hand when what a feed entry becomes
+  changes; a feed last read by a lower version (`ical.read_with`) is read again by the next
+  automatic run at once, or Sources asks the student to sync it.
 
 ## 6. Desktop app (frontend) baseline
 

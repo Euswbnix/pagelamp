@@ -314,6 +314,56 @@ impl App {
         }
     }
 
+    /// A calendar feed's read changed the entries of `course_ids` (hidden and withheld courses
+    /// too): what waits for the student about each of them is checked again, on this computer and
+    /// without a model, since a look for its dates before had the old entries. A waiting proposal
+    /// of the scan is the scan's again (`scan_course`); one of a reading by AI is assembled again
+    /// from its stored answer with the course's materials and entries as they are now, and gets
+    /// the checks that gives while its dates stay the same (`assemble_again`). A proposal whose
+    /// answer is gone stays as it is. Problems never fail the sync, and those of one course leave
+    /// the others alone.
+    pub(crate) fn check_again_after_feed(&self, course_ids: &BTreeSet<String>) {
+        if course_ids.is_empty() {
+            return;
+        }
+        let result = (|| -> Result<(usize, usize)> {
+            let store = self.write_store()?;
+            let at = AsOf::now_local();
+            let mut courses = store.list_courses(true)?;
+            courses.retain(|course| course_ids.contains(&course.id));
+            Ok(scan_each(&courses, |course| {
+                // (The text of an earlier version's reader: `read_again`.)
+                if store.course_waits(&course.id)? {
+                    return Ok(false);
+                }
+                let waiting = |origin| -> Result<Vec<CalendarRow>> {
+                    let mut rows = store.calendars_from(&course.id, origin)?;
+                    rows.retain(|row| row.state == CalendarState::Proposed);
+                    Ok(rows)
+                };
+                let mut changed = false;
+                if !waiting(CalendarOrigin::Scan)?.is_empty() {
+                    changed |= scan_course(&store, course, at, true)?.is_some();
+                }
+                for row in waiting(CalendarOrigin::Ai)? {
+                    changed |= assemble_again(&store, course, &row, at)?;
+                }
+                Ok(changed)
+            }))
+        })();
+        match result {
+            Ok((changed, failed)) => tracing::info!(
+                target: "pagelamp::calendar",
+                "check after a feed's read: {changed} course(s) changed, {failed} failed"
+            ),
+            Err(err) => tracing::warn!(
+                target: "pagelamp::calendar",
+                "check after a feed's read failed: {:?}",
+                err.kind
+            ),
+        }
+    }
+
     /// The course dates form: `Some` puts the student's own calendar in force (the week
     /// numbering is computed here), `None` clears it and the student's term dates ("Undo").
     /// Either way the course's dates are no longer ones copied from another course. The day of
@@ -1609,6 +1659,51 @@ fn finds_the_same(row: &CalendarRow, found: &Assembled) -> bool {
         && checks.conflicts == found.conflicts
         && checks.not_shown == found.not_shown
         && checks.passing == found.passing
+}
+
+/// A waiting proposal of a reading by AI, assembled again from the reading's stored answer with
+/// the course's materials and entries as they are now, as the reading did (no model): it gets the
+/// checks that gives, as long as the dates stay those of the proposal (not when the student
+/// changed them in its form, or the materials now give others). Whether its checks changed. A
+/// proposal whose answer is gone ("Remove all AI data") or can't be read stays as it is.
+fn assemble_again(store: &Store, course: &Course, row: &CalendarRow, at: AsOf) -> Result<bool> {
+    let reading = row.provenance.as_ref();
+    let Some(id) = reading.and_then(|reading| reading.generation_id.as_deref()) else {
+        return Ok(false);
+    };
+    let answer = store
+        .generation(id)?
+        .and_then(|generation| generation.output_json);
+    let answer = answer.and_then(|json| serde_json::from_str::<CalendarExtraction>(&json).ok());
+    let Some(answer) = answer else {
+        return Ok(false);
+    };
+    let signals = store.calendar_signals(&course.id)?;
+    if signals.choices_unreadable {
+        return Ok(false);
+    }
+    let inputs = reading_inputs(store, course, at, &signals)?;
+    let by_handle = inputs.sources_by_manifest(store, &row.manifest)?;
+    let current = store.accepted_calendar(&course.id)?.map(|row| row.calendar);
+    let Ok(assembled) = inputs.propose(&answer, &by_handle, current.as_ref()) else {
+        return Ok(false);
+    };
+    if assembled.calendar != row.calendar {
+        return Ok(false);
+    }
+    let mut checks = checks_of(&assembled, &inputs);
+    // As the reading: what it read isn't passed over.
+    let is_read = |text: &pagelamp_core::ai_gate::ManifestEntry| {
+        let mut read = row.manifest.iter();
+        read.any(|read| read.material_id == text.material_id)
+    };
+    checks.passed_over.retain(|text| !is_read(text));
+    checks.saved = row.checks.saved;
+    if checks == row.checks {
+        return Ok(false);
+    }
+    store.set_calendar_checks(row.id, &checks)?;
+    Ok(true)
 }
 
 /// The checks a proposal is stored with.
