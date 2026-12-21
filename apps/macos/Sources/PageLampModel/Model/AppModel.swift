@@ -196,6 +196,9 @@ public final class AppModel {
     /// the model is now, which the command just set, not what an older window stored.
     @ObservationIgnored public var restoredWindowState = false
     @ObservationIgnored private var courseStates: [String: CourseUIState] = [:]
+    /// The course page on screen (its view sets it): a refresh reads the page's parts with the
+    /// course list and lands both in one change, so a sync or a Save draws the page once.
+    @ObservationIgnored public weak var shownCourse: CourseDetailModel?
 
     /// The detail column caught up with `destination`.
     public func showDestinationPage() {
@@ -488,7 +491,10 @@ public final class AppModel {
         async let plan = Self.load { () async throws(PageLampFailure) in try await service.latestStudyPlan() }
         async let crash = Self.load { () async throws(PageLampFailure) in try await service.lastCrash() }
         async let launch = Self.load { () async throws(PageLampFailure) in try await service.mcpLaunch(pagelampBinary: sidecar) }
+        let page = shownCourse
+        async let pageParts = page?.readParts(using: self)
         let loaded = await (courses, deadlines, plan, crash, launch)
+        let parts = await pageParts
         guard isLatestRefresh(sequence, generation) else { return }
 
         self.status = status
@@ -512,6 +518,7 @@ public final class AppModel {
         }
         if case .success(let value) = loaded.3 { lastCrash = value }
         if case .success(let value) = loaded.4 { temporaryLocation = value.temporaryLocation }
+        if let page, let parts { page.land(parts, summary: course(id: page.courseId), using: self) }
         sectionErrors = errors
         phase = .ready
         updateAttention()

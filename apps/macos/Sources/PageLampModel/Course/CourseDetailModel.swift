@@ -1,6 +1,8 @@
 // The course detail page's data (spec §2.8, §3.2; M1 read-only): the overview (recent
-// announcements), the displayed week's materials and the course's deadlines, each loaded on its
-// own so one failure never blanks the page (S14 section errors).
+// announcements), the displayed week's materials and the course's deadlines, each its own result
+// so one failure never blanks the page (S14 section errors). They are read together and land in
+// one change: a refresh reads them with the course list (`AppModel.shownCourse`), so a sync or a
+// Save draws the page once, not once per answer.
 //
 // The page's section and week live in `CourseUIState` (AppModel, kept for the session); this
 // model lives as long as the page does.
@@ -66,79 +68,148 @@ public final class CourseDetailModel {
     @ObservationIgnored private var weekGeneration = 0
     @ObservationIgnored private var overviewGeneration = 0
     @ObservationIgnored private var deadlinesGeneration = 0
+    /// The course list's summary the overview and deadlines on screen were read with: the page
+    /// reads them again when it changes.
+    @ObservationIgnored private var partsFor: CourseSummary?
 
     public init(courseId: String) {
         self.courseId = courseId
         self.dates = CourseDatesModel(courseId: courseId)
     }
 
-    /// Loads everything the page shows (snapshots and tests; the page loads parts on their own).
+    /// What one read of the page's parts found, for `land`. Each part keeps the generation it was
+    /// read in: a part another read overtook since (the student stepped on, the data changed
+    /// again) doesn't land.
+    public struct Parts: Sendable {
+        fileprivate var overview: (generation: Int, result: CourseLoadable<CourseOverview>)?
+        fileprivate var deadlines: (generation: Int, result: CourseLoadable<CourseDeadlines>)?
+        fileprivate var week: (generation: Int, result: CourseLoadable<WeekMaterials>)?
+    }
+
+    /// The page's task (the course's summary and the displayed week): reads what is out of date
+    /// and lands it at once. Nothing when a refresh read the parts with this summary already;
+    /// only the week for another week.
+    public func load(for summary: CourseSummary, using model: AppModel) async {
+        let requested = model.ui(for: courseId).selectedWeek
+        let weekShown = week.value.map { $0.requestedWeek == requested } ?? false
+        let data = summary != partsFor
+        guard data || !weekShown else { return }
+        let parts = await readParts(overviewAndDeadlines: data, using: model)
+        land(parts, summary: summary, using: model)
+    }
+
+    /// Loads everything the page shows (snapshots and tests).
     public func loadAll(using model: AppModel) async {
-        async let week: Void = loadWeek(using: model)
-        async let rest: Void = loadOverviewAndDeadlines(using: model)
-        _ = await (week, rest)
+        let parts = await readParts(overviewAndDeadlines: true, using: model)
+        land(parts, summary: model.course(id: courseId), using: model)
     }
 
-    /// What depends on the course's data but not on the displayed week.
-    public func loadOverviewAndDeadlines(using model: AppModel) async {
-        async let overview: Void = loadOverview(using: model)
-        async let deadlines: Void = loadDeadlines(using: model)
-        _ = await (overview, deadlines)
-    }
-
-    /// Loads the week the course's `CourseUIState` selects (nil = the current week). A stale
-    /// answer (the student stepped on meanwhile) is dropped.
-    public func loadWeek(using model: AppModel) async {
+    /// Reads the parts (the week the course's `CourseUIState` selects, nil = the current week)
+    /// without changing what is shown, except that a week other than the one on screen dims it
+    /// while it loads.
+    public func readParts(overviewAndDeadlines: Bool = true, using model: AppModel) async -> Parts {
         weekGeneration += 1
-        let generation = weekGeneration
-        // Only another week dims the one on screen. The page reloads each time it appears; dimming
-        // for a reload of the same week re-rendered the page twice for nothing.
+        let weekGeneration = self.weekGeneration
+        // Only another week dims the one on screen: dimming for a reload of the same week
+        // re-rendered the page twice for nothing.
         let requested = model.ui(for: courseId).selectedWeek
         if week.value?.requestedWeek != requested || week.value == nil { isLoadingWeek = true }
-        let result: CourseLoadable<WeekMaterials>
-        do throws(PageLampFailure) {
-            result = .loaded(try await model.weekMaterials(for: courseId))
-        } catch {
-            result = .failed(error)
+        guard overviewAndDeadlines else {
+            return Parts(week: (weekGeneration, await readWeek(requested, using: model)))
         }
-        guard generation == weekGeneration else { return }
-        week = result
-        isLoadingWeek = false
+        overviewGeneration += 1
+        deadlinesGeneration += 1
+        let generations = (overview: overviewGeneration, deadlines: deadlinesGeneration)
+        async let week = readWeek(requested, using: model)
+        async let overview = readOverview(using: model)
+        async let deadlines = readDeadlines(using: model)
+        let read = await (week, overview, deadlines)
+        return Parts(
+            overview: (generations.overview, read.1),
+            deadlines: (generations.deadlines, read.2),
+            week: (weekGeneration, read.0)
+        )
     }
 
+    /// Shows what `parts` read, all in this one change, except the parts read again since.
+    /// `summary`: the course list's summary they go with (nil: the course is gone).
+    public func land(_ parts: Parts, summary: CourseSummary?, using model: AppModel) {
+        if let read = parts.week, read.generation == weekGeneration {
+            if let shown = read.result.value {
+                model.ui(for: courseId).update(availableWeeks: shown.availableWeeks, currentWeek: shown.timeline.currentWeek)
+            }
+            week = read.result
+            isLoadingWeek = false
+        }
+        var landed = false
+        if let read = parts.overview, read.generation == overviewGeneration {
+            overview = read.result
+            landed = true
+        }
+        if let read = parts.deadlines, read.generation == deadlinesGeneration {
+            deadlines = read.result
+            landed = true
+        }
+        if landed { partsFor = summary }
+    }
+
+    /// The week again (Try Again on its error).
+    public func loadWeek(using model: AppModel) async {
+        let parts = await readParts(overviewAndDeadlines: false, using: model)
+        land(parts, summary: nil, using: model)
+    }
+
+    /// The overview again (Try Again on its error).
     public func loadOverview(using model: AppModel) async {
         overviewGeneration += 1
         let generation = overviewGeneration
-        let service = model.service
-        let courseId = self.courseId
-        let result: CourseLoadable<CourseOverview>
-        do throws(PageLampFailure) {
-            result = .loaded(try await service.courseOverview(course: courseId))
-        } catch {
-            result = .failed(error)
-        }
+        let result = await readOverview(using: model)
         guard generation == overviewGeneration else { return }
         overview = result
     }
 
+    /// The deadlines again (Try Again on their error).
     public func loadDeadlines(using model: AppModel) async {
         deadlinesGeneration += 1
         let generation = deadlinesGeneration
+        let result = await readDeadlines(using: model)
+        guard generation == deadlinesGeneration else { return }
+        deadlines = result
+    }
+
+    private func readWeek(_ requested: UInt32?, using model: AppModel) async -> CourseLoadable<WeekMaterials> {
         let service = model.service
         let courseId = self.courseId
-        let result: CourseLoadable<CourseDeadlines>
+        do throws(PageLampFailure) {
+            return .loaded(try await service.weekMaterials(course: courseId, week: requested))
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    private func readOverview(using model: AppModel) async -> CourseLoadable<CourseOverview> {
+        let service = model.service
+        let courseId = self.courseId
+        do throws(PageLampFailure) {
+            return .loaded(try await service.courseOverview(course: courseId))
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    private func readDeadlines(using model: AppModel) async -> CourseLoadable<CourseDeadlines> {
+        let service = model.service
+        let courseId = self.courseId
         do throws(PageLampFailure) {
             let list = try await service.listDeadlines(
                 course: courseId,
                 daysAhead: CourseDeadlines.daysAhead,
                 daysBack: CourseDeadlines.daysBack
             )
-            result = .loaded(CourseDeadlines(list, now: model.clock()))
+            return .loaded(CourseDeadlines(list, now: model.clock()))
         } catch {
-            result = .failed(error)
+            return .failed(error)
         }
-        guard generation == deadlinesGeneration else { return }
-        deadlines = result
     }
 
     /// The Explain section's model, made on first use (and again for a new service: Debug ▸
