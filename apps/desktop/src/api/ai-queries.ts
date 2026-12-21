@@ -143,13 +143,15 @@ export function useDebouncedValue<T>(value: T, ms: number): T {
 }
 
 /**
- * "≈ $x" before Generate. Debounced (the request changes as the student edits the form); the
- * previous estimate stays on screen meanwhile. `req` null = nothing to estimate yet.
+ * "≈ $x" before Generate. Debounced (the request changes as the student edits the form), but for
+ * the first request: nothing is on screen before it. The previous estimate stays on screen
+ * meanwhile. `req` null = nothing to estimate yet.
  */
 export function useCostEstimate(req: EstimateRequest | null) {
   const api = useApi();
   // Keyed by content, so a new object with the same fields doesn't restart the debounce.
-  const settled = useDebouncedValue(req ? JSON.stringify(req) : null, 300);
+  const key = req ? JSON.stringify(req) : null;
+  const settled = useDebouncedValue(key, 300) ?? key;
   const request = settled ? (JSON.parse(settled) as EstimateRequest) : null;
   return useQuery({
     queryKey: request ? aiKeys.estimate(request) : [...aiKeys.all, "estimate", null],

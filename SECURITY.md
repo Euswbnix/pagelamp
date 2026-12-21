@@ -11,15 +11,22 @@ Include steps to reproduce with **synthetic** data only — never real tokens, c
 course materials.
 
 We aim to acknowledge reports within 7 days. During the 0.x series we fix security problems in
-the latest stable release (now v0.1.0) and in the latest pre-release (now v0.3.0-alpha.2). Tell us
+the latest stable release (now v0.1.0) and in the latest pre-release (now v0.3.0-alpha.3). Tell us
 which one you use.
 
 ## In scope
 
-- Anything that could leak a Canvas token or calendar-feed link (logs, database, MCP output, errors).
+- Anything that could leak a Canvas token, a calendar-feed link or an AI provider's API key (logs,
+  database, MCP output, errors, diagnostic reports), or send a key anywhere but to the address it
+  was added for.
 - Any way for course content (e.g. a malicious page or PDF) to make PageLamp write to Canvas, run
   commands, reach the network from the MCP server, or escape the `<course_material>` wrapper.
 - Material text reaching an AI app for a course whose AI access is off or policy is "No AI".
+- From v0.3.0-alpha.3, where PageLamp can read a syllabus with AI: material text reaching any model
+  for a course that is hidden, has AI access off or is marked "No AI", or a model in the cloud
+  without your answer that sharing is allowed for the course; a cloud model treated as one on your
+  computer; and any way for course content to have dates accepted without you, or to make PageLamp
+  do more than propose dates.
 - From v0.3: a link address in stored text, or in anything PageLamp gives an AI app, that still
   carries a parameter which, as far as we can tell, opens a file (`verifier`, `sf_verifier`,
   `access_token`). v0.1.0 keeps such addresses; that is known (see PRIVACY.md), and v0.3 removes
@@ -29,8 +36,8 @@ which one you use.
 
 ## Out of scope
 
-What your AI app or AI provider does with the data you choose to show it, and vulnerabilities in
-third-party AI apps.
+What your AI app or AI provider does with the data you choose to show it, vulnerabilities in
+third-party AI apps, and a model that reads a date wrongly (please open an issue for that).
 
 ## Verifying downloads
 

@@ -9,9 +9,8 @@ import { paths } from "@/lib/routes";
 import { keepLegacyDates } from "@/test/legacyDates";
 import { DEMO101, DEMO310, openCourse } from "../testing";
 
-// These tests cover the dates form a real alpha.1 build shows (v1: first and last day of
-// classes). Form v2 is behind DATES_V2_UI (CourseDatesForm.test.tsx).
-vi.mock("./availability", () => ({ DATES_V2_UI: false, datesV2UiEnabled: () => false }));
+// The Timeline tab: the week and why, the course's status, and its dates form with the other
+// courses of the session. The form's own fields and messages are in CourseDatesForm.test.tsx.
 
 /** "YYYY-MM-DD" shifted by whole days (UTC arithmetic, so no DST surprises). */
 function shiftIso(date: string, days: number): string {
@@ -48,14 +47,6 @@ const othersGroup = () => screen.findByRole("group", { name: "Also use these dat
 function notUsed(courses: string[], why: string): RegExp {
   const escaped = why.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`^Not used in ${courses.map((c) => `${c}[^,:]*`).join(", ")}: ${escaped}$`);
-}
-
-/** The innermost element whose whole text matches `re` (a sentence may hold a code element). */
-function sentence(re: RegExp) {
-  return (_: string, element: Element | null) =>
-    !!element &&
-    re.test(element.textContent ?? "") &&
-    ![...element.children].some((child) => re.test(child.textContent ?? ""));
 }
 
 /** Only this course: every other course of the session unticked. */
@@ -124,32 +115,39 @@ describe("Timeline tab — where this course is", () => {
 });
 
 describe("Timeline tab — course dates form", () => {
-  it("saves only the field the student changed", async () => {
+  it("saves the dates shown: the one typed, and the prefilled one with it", async () => {
     const { user, api, end, start, overview } = await openTimeline(FITTED, "uoft-fall");
     await untickOthers(user);
-    const setTerm = vi.spyOn(api, "setCourseTerm");
+    const setDates = vi.spyOn(api, "setCourseDates");
     const monday = overview.timeline.term.week_one_monday ?? todayIso();
     const lastDay = shiftIso(monday, 12 * 7 + 4);
     await user.type(end, lastDay);
     await user.click(screen.getByRole("button", { name: "Save dates" }));
 
-    // The prefilled start was not touched, so it is not saved as the student's own date.
-    expect(setTerm).toHaveBeenCalledWith(FITTED, null, lastDay);
+    expect(setDates).toHaveBeenCalledWith(
+      FITTED,
+      expect.objectContaining({ first_class: monday, last_class: lastDay }),
+    );
     expect(await screen.findByText("Course dates saved")).toBeInTheDocument();
     expect(end).toHaveValue(lastDay);
     expect(start).toHaveValue(monday);
+    // Both are the student's own now, so the form no longer says that PageLamp filled them in.
+    expect(screen.queryByText("Filled in with the dates PageLamp is using now.")).toBeNull();
   });
 
   it("keeps the student's own untouched date when saving the other one", async () => {
     const { user, api, end, overview } = await openTimeline(LEGACY, "uoft-fall");
     await untickOthers(user);
-    const setTerm = vi.spyOn(api, "setCourseTerm");
+    const setDates = vi.spyOn(api, "setCourseDates");
     const own = overview.timeline.term.student_start;
     expect(own).toBeTruthy();
     const lastDay = shiftIso(own ?? todayIso(), 12 * 7);
     await user.type(end, lastDay);
     await user.click(screen.getByRole("button", { name: "Save dates" }));
-    expect(setTerm).toHaveBeenCalledWith(LEGACY, own, lastDay);
+    expect(setDates).toHaveBeenCalledWith(
+      LEGACY,
+      expect.objectContaining({ first_class: own, last_class: lastDay }),
+    );
   });
 
   it("saves with Enter and keeps focus in the date field", async () => {
@@ -167,30 +165,16 @@ describe("Timeline tab — course dates form", () => {
     );
   });
 
-  it("shows an inline error when classes end before they start", async () => {
-    const { user, start, end } = await openTimeline(DEMO101);
-    await user.clear(end);
-    await user.type(end, "2000-01-01");
-    expect(start).not.toHaveValue("");
-    await user.click(screen.getByRole("button", { name: "Save dates" }));
-
-    expect(
-      await screen.findByText("These dates don't work. Check that classes end after they start."),
-    ).toBeInTheDocument();
-    expect(end).toHaveAttribute("aria-invalid", "true");
-    expect(start).toHaveAttribute("aria-invalid", "true");
-  });
-
   it("offers to clear only the student's own dates", async () => {
     const { user, api, start } = await openTimeline(DEMO310);
-    const setTerm = vi.spyOn(api, "setCourseTerm");
+    const setDates = vi.spyOn(api, "setCourseDates");
     expect(screen.queryByRole("button", { name: "Clear my dates" })).not.toBeInTheDocument();
 
     await user.type(start, shiftIso(todayIso(), -21));
     await user.click(screen.getByRole("button", { name: "Save dates" }));
     await user.click(await screen.findByRole("button", { name: "Clear my dates" }));
 
-    expect(setTerm).toHaveBeenLastCalledWith(DEMO310, null, null);
+    expect(setDates).toHaveBeenLastCalledWith(DEMO310, null);
     expect(await screen.findByText("Your dates were cleared")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Clear my dates" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save dates" })).toHaveFocus();
@@ -320,28 +304,6 @@ describe("Timeline tab — also use these dates in", () => {
     expect(box).toHaveAttribute("aria-checked", "true");
   });
 
-  it("gives the dates saved here to the courses ticked, and says so once", async () => {
-    const { user, api, start, end } = await openTimeline(FITTED, "uoft-fall");
-    await othersGroup();
-    const apply = vi.spyOn(api, "applyCourseDatesTo");
-    await user.clear(start);
-    await user.type(start, "2026-09-08");
-    await user.type(end, "2026-12-04");
-    await user.click(screen.getByRole("button", { name: "Save dates" }));
-
-    expect(await screen.findByText("Saved, and used in 1 other course")).toBeInTheDocument();
-    expect(screen.queryByText("Course dates saved")).toBeNull();
-    expect(apply).toHaveBeenCalledWith(FITTED, [UNLABELLED]);
-    // There they are the student's own now; the course with dates of its own kept them.
-    const there = await api.courseOverview(UNLABELLED);
-    expect(there.timeline.term).toMatchObject({
-      anchor: "student_confirmed",
-      student_start: "2026-09-08",
-      student_end: "2026-12-04",
-    });
-    expect((await api.courseOverview(LEGACY)).timeline.term.student_start).not.toBe("2026-09-08");
-  });
-
   it("gives them to no course the student unticked", async () => {
     const { user, api, end, overview } = await openTimeline(FITTED, "uoft-fall");
     await untickOthers(user);
@@ -394,35 +356,7 @@ describe("Timeline tab — also use these dates in", () => {
     expect(checkbox(group, /DEM205H5/)).toHaveAttribute("aria-checked", "false");
   });
 
-  it("gives the student's own dates to the courses ticked without a change here", async () => {
-    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "uoft-fall" });
-    await api.setCourseTerm(FITTED, "2026-09-08", "2026-12-04");
-    const { user } = await openCourse(FITTED, { query: "tab=timeline", api });
-    expect(checkbox(await othersGroup(), /DEM240H5/)).toHaveAttribute("aria-checked", "true");
-    const setTerm = vi.spyOn(api, "setCourseTerm");
-    await user.click(screen.getByRole("button", { name: "Save dates" }));
-    expect(await screen.findByText("Saved, and used in 1 other course")).toBeInTheDocument();
-    // Nothing to save here: the dates are already the student's.
-    expect(setTerm).not.toHaveBeenCalled();
-    expect((await api.courseOverview(UNLABELLED)).timeline.term.student_start).toBe("2026-09-08");
-  });
-
-  it("confirms dates kept from version 0.1 here before giving them to the others", async () => {
-    // Unconfirmed here, they would arrive confirmed there: Save confirms them here first.
-    const { user, api, overview } = await openTimeline(LEGACY, "uoft-fall");
-    await othersGroup();
-    const own = overview.timeline.term.student_start;
-    const setTerm = vi.spyOn(api, "setCourseTerm");
-    await user.click(screen.getByRole("button", { name: "Save dates" }));
-    expect(await screen.findByText("Saved, and used in 2 other courses")).toBeInTheDocument();
-    expect(setTerm).toHaveBeenCalledWith(LEGACY, own, null);
-    expect((await api.courseOverview(LEGACY)).timeline.term).toMatchObject({
-      anchor_origin: "user",
-      student_dates_confirmed: true,
-    });
-  });
-
-  it("confirms a last day of classes kept alone from version 0.1 before giving it on", async () => {
+  it("asks to check a last day kept alone from version 0.1, until a Save confirms it", async () => {
     // No anchor of its own says "legacy" for an end alone: the term says it isn't confirmed.
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "uoft-fall" });
     // An end after week 1, whatever today is: the form shows both and refuses a start after it.
@@ -432,46 +366,22 @@ describe("Timeline tab — also use these dates in", () => {
     const { user } = await openCourse(FITTED, { query: "tab=timeline", api });
     expect(screen.getByText("Check this course's dates")).toBeInTheDocument();
     expect(checkbox(await othersGroup(), /DEM240H5/)).toHaveAttribute("aria-checked", "true");
-    const setTerm = vi.spyOn(api, "setCourseTerm");
+    const confirm = vi.spyOn(api, "confirmCourseDates");
     await user.click(screen.getByRole("button", { name: "Save dates" }));
     expect(await screen.findByText("Saved, and used in 1 other course")).toBeInTheDocument();
-    expect(setTerm).toHaveBeenCalledWith(FITTED, null, end);
-    expect((await api.courseOverview(FITTED)).timeline.term.student_dates_confirmed).toBe(true);
-    expect((await api.courseOverview(UNLABELLED)).timeline.term.student_end).toBe(end);
+    expect(confirm).toHaveBeenCalledWith(FITTED);
     await waitFor(() => expect(screen.queryByText("Check this course's dates")).toBeNull());
-  });
-
-  it("takes one Save at a time, while the dates go to the other courses too", async () => {
-    const { user, api, start } = await openTimeline(FITTED, "uoft-fall");
-    await othersGroup();
-    let finish: () => void = () => {};
-    const apply = vi.spyOn(api, "applyCourseDatesTo").mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finish = () => resolve({ applied: [], skipped: [], replaced: [] });
-        }),
-    );
-    await user.clear(start);
-    await user.type(start, "2026-09-08");
-    await user.click(screen.getByRole("button", { name: "Save dates" }));
-    const saving = await screen.findByRole("button", { name: "Saving…" });
-    expect(saving).toHaveAttribute("aria-disabled", "true");
-    await user.click(saving);
-    await user.keyboard("{Enter}");
-    expect(apply).toHaveBeenCalledTimes(1);
-    finish();
-    await screen.findByRole("button", { name: "Save dates" });
   });
 
   it("keeps the list as it is while a Save runs: the courses ticked then get the dates", async () => {
     const { user, api, start } = await openTimeline(FITTED, "uoft-fall");
     const group = await othersGroup();
-    const setTerm = api.setCourseTerm;
+    const setDates = api.setCourseDates;
     let finish: () => void = () => {};
-    vi.spyOn(api, "setCourseTerm").mockImplementation(
+    vi.spyOn(api, "setCourseDates").mockImplementation(
       (...args) =>
         new Promise((resolve, reject) => {
-          finish = () => void setTerm(...args).then(resolve, reject);
+          finish = () => void setDates(...args).then(resolve, reject);
         }),
     );
     // The copy that follows takes a while too.
@@ -507,10 +417,11 @@ describe("Timeline tab — also use these dates in", () => {
     const { user, api, start } = await openTimeline(FITTED, "uoft-fall");
     await othersGroup();
     // The save reads the listing again, and that fails.
-    const setTerm = api.setCourseTerm;
-    vi.spyOn(api, "setCourseTerm").mockImplementation(async (...args) => {
-      await setTerm(...args);
+    const setDates = api.setCourseDates;
+    vi.spyOn(api, "setCourseDates").mockImplementation(async (...args) => {
+      const saved = await setDates(...args);
       vi.spyOn(api, "sessionCourses").mockRejectedValue(new Error("Synthetic failure"));
+      return saved;
     });
     const apply = vi.spyOn(api, "applyCourseDatesTo");
     await user.clear(start);
@@ -532,15 +443,17 @@ describe("Timeline tab — also use these dates in", () => {
     // In DEM240H5, the student sets its own dates (and gives them to no other course).
     await act(() => router.navigate(`${paths.course(UNLABELLED)}?tab=timeline`));
     await untickOthers(user);
-    await user.type(await screen.findByLabelText("Last day of classes (optional)"), "2026-12-04");
+    await user.type(screen.getByLabelText("First day of classes"), "2026-09-08");
     await user.click(screen.getByRole("button", { name: "Save dates" }));
     await screen.findByText("Course dates saved");
-    // Back in this course: DEM240H5 has dates of its own now, so it comes unticked.
+    // Back in this course: DEM240H5 has a calendar of its own now, so it comes unticked.
     await act(() => router.navigate(`${paths.course(FITTED)}?tab=timeline`));
     await waitFor(() =>
       expect(
         checkbox(screen.getByRole("group", { name: "Also use these dates in" }), /DEM240H5/),
-      ).toHaveAccessibleDescription("Has its own dates: they would be replaced."),
+      ).toHaveAccessibleDescription(
+        "Counts its weeks from a calendar of its own: a copy leaves it alone.",
+      ),
     );
     expect(checkbox(await othersGroup(), /DEM240H5/)).toHaveAttribute("aria-checked", "false");
   });
@@ -667,16 +580,6 @@ describe("Timeline tab — also use these dates in", () => {
     expect((await api.courseOverview(UNLABELLED)).timeline.term.student_start ?? null).toBeNull();
   });
 
-  it("gives nothing when this course has no dates of the student's: a prefill isn't theirs", async () => {
-    const { user, api } = await openTimeline(FITTED, "uoft-fall");
-    await othersGroup();
-    const apply = vi.spyOn(api, "applyCourseDatesTo");
-    const save = screen.getByRole("button", { name: "Save dates" });
-    expect(save).toHaveAttribute("aria-disabled", "true");
-    await user.click(save);
-    expect(apply).not.toHaveBeenCalled();
-  });
-
   it("clears only this course's dates", async () => {
     const { user, api } = await openTimeline(LEGACY, "uoft-fall");
     await othersGroup();
@@ -684,22 +587,6 @@ describe("Timeline tab — also use these dates in", () => {
     await user.click(screen.getByRole("button", { name: "Clear my dates" }));
     await screen.findByText("Your dates were cleared");
     expect(apply).not.toHaveBeenCalled();
-  });
-
-  it("says when the other courses weren't changed, with this course's dates saved", async () => {
-    const { user, api, start } = await openTimeline(FITTED, "uoft-fall");
-    await othersGroup();
-    vi.spyOn(api, "applyCourseDatesTo").mockRejectedValue(new Error("Synthetic failure"));
-    await user.clear(start);
-    await user.type(start, "2026-09-08");
-    await user.click(screen.getByRole("button", { name: "Save dates" }));
-    const failed = "Your dates are saved for this course. The other courses weren't changed.";
-    expect(await screen.findByText(failed)).toBeInTheDocument();
-    expect((await api.courseOverview(FITTED)).timeline.term.student_start).toBe("2026-09-08");
-    // Clearing the dates here ends that message: it isn't true any more.
-    await user.click(screen.getByRole("button", { name: "Clear my dates" }));
-    await screen.findByText("Your dates were cleared");
-    expect(screen.queryByText(failed)).toBeNull();
   });
 
   // Every reason the facade can give, with what it says for one course: a reason added in Rust
@@ -730,9 +617,9 @@ describe("Timeline tab — also use these dates in", () => {
       other: "the dates here aren't confirmed yet. Save them, then try again.",
     },
     own_calendar: {
-      one: "it counts its weeks from a calendar of its own. Change that calendar with the pagelamp course calendar command.",
+      one: "it counts its weeks from a calendar of its own. Change that calendar under Course dates, on that course's Timeline tab.",
       other:
-        "they count their weeks from calendars of their own. Change those calendars with the pagelamp course calendar command.",
+        "they count their weeks from calendars of their own. Change those calendars under Course dates, on each course's Timeline tab.",
     },
   };
 
@@ -756,7 +643,7 @@ describe("Timeline tab — also use these dates in", () => {
     await user.type(start, "2026-09-08");
     await user.click(screen.getByRole("button", { name: "Save dates" }));
     expect(
-      await screen.findByText(sentence(notUsed(courses, SKIP_REASONS[reason][form]))),
+      await screen.findByText(notUsed(courses, SKIP_REASONS[reason][form])),
     ).toBeInTheDocument();
     // This course's dates were saved all the same.
     expect(screen.getByText("Course dates saved")).toBeInTheDocument();
@@ -800,13 +687,13 @@ describe("Timeline tab — also use these dates in", () => {
     expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  /** A calendar of its own for `courseId`, saved with the dates form v2 (exams after classes). */
+  /** A calendar of its own for `courseId`, saved in its dates form: a break, and exams after. */
   const ownCalendar = (api: ReturnType<typeof createMockApi>, courseId: string) =>
     api.setCourseDates(courseId, {
       first_class: "2026-09-08",
       last_class: "2026-12-04",
       exams_end: "2026-12-22",
-      breaks: [],
+      breaks: [{ kind: "reading_week", start: "2026-10-26", end: "2026-10-30", numbered: false }],
     });
 
   it("offers a course with a calendar of its own unticked and fixed, and gives it nothing", async () => {
@@ -823,7 +710,7 @@ describe("Timeline tab — also use these dates in", () => {
     // The usual hint: another course can still get the dates.
     expect(
       within(group).getByText(
-        "Other courses of this term. Untick any you want to leave as they are.",
+        "Other courses of this term. The breaks, the week numbers and the end of exams go along. Untick any you want to leave as they are.",
       ),
     ).toBeInTheDocument();
     await user.click(checkbox(group, /DEM205H5/));
@@ -853,83 +740,45 @@ describe("Timeline tab — also use these dates in", () => {
     expect(apply).not.toHaveBeenCalled();
   });
 
-  it("shows a course's own calendar read-only, with no Save, and says where it's changed", async () => {
-    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "uoft-fall" });
-    await ownCalendar(api, FITTED);
-    const { user } = await openCourse(FITTED, { query: "tab=timeline", api });
-    const code = await screen.findByText("pagelamp course calendar", { selector: "code" });
-    expect(code.parentElement?.textContent).toBe(
-      "These dates come from this course's own calendar, which counts its weeks: they can't be changed here. Change that calendar with the pagelamp course calendar command.",
-    );
-    // The calendar's days of classes, not its mirrored span (which ends with the exams).
-    const start = screen.getByLabelText("First day of classes");
-    const end = screen.getByLabelText("Last day of classes (optional)");
-    expect(start).toHaveValue("2026-09-08");
-    expect(end).toHaveValue("2026-12-04");
-    expect(start).toHaveAttribute("readonly");
-    expect(end).toHaveAttribute("readonly");
-    expect(start).toHaveAccessibleDescription(expect.stringContaining("own calendar"));
-    expect(screen.queryByRole("button", { name: "Save dates" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Clear my dates" })).toBeNull();
-    // Nothing here says otherwise: no invitation to set dates, no three weeks of exams (the
-    // calendar has its own end of exams), also not read out with the field.
-    expect(screen.queryByText(/^If the week shown is wrong/)).toBeNull();
-    expect(screen.queryByText("The three weeks after it count as the exam period.")).toBeNull();
-    expect(end).not.toHaveAccessibleDescription(expect.stringContaining("three weeks"));
-    // Typing changes nothing.
-    const setTerm = vi.spyOn(api, "setCourseTerm");
-    await user.type(start, "2026-09-20");
-    expect(start).toHaveValue("2026-09-08");
-    expect(setTerm).not.toHaveBeenCalled();
-  });
-
   describe("over a calendar copied from another course", () => {
     /** FITTED's calendar, with a break and exams, copied to UNLABELLED. */
-    async function openCopy(scenario: "uoft-fall" | "proposals" = "uoft-fall", from = FITTED) {
-      const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario });
-      if (scenario === "uoft-fall") await ownCalendar(api, from);
-      await api.applyCourseDatesTo(from, [UNLABELLED]);
-      const term = async () => (await api.courseOverview(UNLABELLED)).timeline.term;
+    async function openCopy() {
+      const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "uoft-fall" });
+      await ownCalendar(api, FITTED);
+      await api.applyCourseDatesTo(FITTED, [UNLABELLED]);
+      const term = async (id = UNLABELLED) => (await api.courseOverview(id)).timeline.term;
       const copy = await term();
-      const result = await openCourse(UNLABELLED, { query: "tab=timeline", api });
-      const start = screen.getByLabelText("First day of classes");
-      const end = screen.getByLabelText("Last day of classes (optional)");
-      return { ...result, api, start, end, term, copy };
-    }
-    const REPLACES =
-      "These dates come from a calendar copied from another course. Saving here replaces that copy, its breaks, week numbers and end of exams included, with the two dates below.";
-    const IN_DOUBT =
-      "PageLamp isn't sure about this calendar, which was copied from another course. Check that the week shown is right.";
-    const save = () => screen.getByRole("button", { name: "Save dates" });
-
-    it("can be changed, and says that a Save replaces the copy", async () => {
-      const { user, start, end, term, copy } = await openCopy();
-      await othersGroup();
       expect(copy).toMatchObject({ own_calendar: true, copied_calendar: true });
       expect(copy.exams_end).toBe("2026-12-22");
-      expect(screen.getByText(REPLACES)).toBeInTheDocument();
-      // Not the course's own calendar, which a command changes.
-      expect(screen.queryByText("pagelamp course calendar", { selector: "code" })).toBeNull();
-      expect(screen.queryByText("pagelamp course copy-dates", { selector: "code" })).toBeNull();
-      expect(screen.queryByText(IN_DOUBT)).toBeNull();
-      expect(start).not.toHaveAttribute("readonly");
-      expect(start).toHaveValue("2026-09-08");
-      // The last day of classes, not the end of exams the term dates mirror.
-      expect(end).toHaveValue("2026-12-04");
+      expect(copy.breaks).toHaveLength(1);
+      const result = await openCourse(UNLABELLED, { query: "tab=timeline", api });
+      return { ...result, api, term, copy };
+    }
+    const save = () => screen.getByRole("button", { name: "Save dates" });
+
+    it("changes a date and keeps the rest of it: the calendar is the course's own then", async () => {
+      const { user, term, copy } = await openCopy();
       await untickOthers(user);
+      const start = screen.getByLabelText("First day of classes");
+      expect(start).toHaveValue("2026-09-08");
+      expect(screen.getByLabelText("Last day of classes (optional)")).toHaveValue("2026-12-04");
+      expect(screen.getByLabelText("End of exams (optional)")).toHaveValue("2026-12-22");
       expect(save()).toHaveAttribute("aria-disabled", "true");
       await user.clear(start);
       await user.type(start, "2026-09-14");
       await user.click(save());
       expect(await screen.findByText("Course dates saved")).toBeInTheDocument();
-      // The field left alone is saved as it was shown.
-      expect(await term()).toMatchObject({
-        student_start: "2026-09-14",
-        student_end: "2026-12-04",
-        own_calendar: false,
+      const saved = await term();
+      expect(saved).toMatchObject({
+        own_calendar: true,
         copied_calendar: false,
+        exams_end: "2026-12-22",
       });
-      await waitFor(() => expect(screen.queryByText(REPLACES)).toBeNull());
+      expect(saved.teaching[0]).toMatchObject({
+        first_class: "2026-09-14",
+        last_class: "2026-12-04",
+      });
+      expect(saved.breaks).toEqual(copy.breaks);
     });
 
     it("can be cleared", async () => {
@@ -939,144 +788,61 @@ describe("Timeline tab — also use these dates in", () => {
       expect(await term()).toMatchObject({ own_calendar: false, student_start: null });
     });
 
-    it("gives the others the two dates shown, saved here first", async () => {
-      const { user, api, term } = await openCopy();
+    it("gives the others the whole calendar, without a change here", async () => {
+      const { user, api, term, copy } = await openCopy();
       await untickOthers(user);
-      await user.click(within(await othersGroup()).getByRole("checkbox", { name: /DEM205H5/ }));
+      await user.click(checkbox(await othersGroup(), /DEM205H5/));
+      const setDates = vi.spyOn(api, "setCourseDates");
       await user.click(save());
       expect(await screen.findByText("Saved, and used in 1 other course")).toBeInTheDocument();
-      for (const dates of [await term(), (await api.courseOverview(LEGACY)).timeline.term]) {
-        expect(dates).toMatchObject({
-          student_start: "2026-09-08",
-          student_end: "2026-12-04",
-          own_calendar: false,
-        });
-      }
-    });
-
-    it("says when PageLamp isn't sure about it, and offers no Save that would lose its breaks", async () => {
-      // DEM205's syllabus changed since its calendar was accepted.
-      const { user, start, term, copy } = await openCopy("proposals", LEGACY);
-      expect(copy.anchor_confidence).toBe("medium");
-      expect(copy.breaks).not.toHaveLength(0);
-      expect(screen.getByText(IN_DOUBT)).toBeInTheDocument();
-      expect(screen.queryByText(/save them/)).toBeNull();
-      await untickOthers(user);
-      // As it is, the copy stays: its two dates alone would drop its breaks and week numbers.
-      expect(save()).toHaveAttribute("aria-disabled", "true");
-      await user.click(save());
+      expect(setDates).not.toHaveBeenCalled();
       expect(await term()).toEqual(copy);
-      // A date changed here is the student's word for both.
-      await user.clear(start);
-      await user.type(start, "2026-09-14");
-      expect(save()).toHaveAttribute("aria-disabled", "false");
-      await user.click(save());
-      expect(await screen.findByText("Course dates saved")).toBeInTheDocument();
-      expect(await term()).toMatchObject({
-        anchor_confidence: "high",
-        student_start: "2026-09-14",
-        copied_calendar: false,
-      });
-      await waitFor(() => expect(screen.queryByText(IN_DOUBT)).toBeNull());
+      const there = await term(LEGACY);
+      expect(there).toMatchObject({ copied_calendar: true, exams_end: "2026-12-22" });
+      expect(there.breaks).toEqual(copy.breaks);
     });
   });
 
-  it("says with the command that a calendar it would copy is in doubt", async () => {
-    const note =
-      "PageLamp isn't sure about this calendar, so the weeks of the courses it is copied to will be estimates too. Check the dates first.";
-    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
-    const { unmount } = await openCourse(LEGACY, { query: "tab=timeline", api });
-    await screen.findByText("pagelamp course copy-dates", { selector: "code" });
-    expect(screen.getByText(note)).toBeInTheDocument();
-    unmount();
-    await ownCalendar(api, LEGACY);
-    await openCourse(LEGACY, { query: "tab=timeline", api });
-    await screen.findByText("pagelamp course copy-dates", { selector: "code" });
-    expect(screen.queryByText(note)).toBeNull();
-  });
-
-  it("drops what was typed and its message when the course turns to a calendar of its own", async () => {
-    const { user, api, start, end, queryClient } = await openTimeline(FITTED, "uoft-fall");
-    await othersGroup();
+  it("drops a refused save's message when the course's dates change elsewhere", async () => {
+    const { user, api, start, queryClient } = await openTimeline(FITTED, "uoft-fall");
     await untickOthers(user);
-    await user.clear(start);
-    await user.type(start, "2026-09-20");
-    await user.type(end, "2026-09-10");
-    await user.click(screen.getByRole("button", { name: "Save dates" }));
-    const invalid = "These dates don't work. Check that classes end after they start.";
-    expect(await screen.findByText(invalid)).toBeInTheDocument();
-    // Its calendar is saved elsewhere (the CLI), and the course is read again.
-    await ownCalendar(api, FITTED);
-    await act(() => queryClient.invalidateQueries());
-    await screen.findByText("pagelamp course calendar", { selector: "code" });
-    expect(screen.queryByText(invalid)).toBeNull();
-    expect(start).toHaveValue("2026-09-08");
-    expect(end).toHaveValue("2026-12-04");
-    expect(start).not.toHaveAttribute("aria-invalid");
-  });
-
-  it("starts clean when the course turns back from a calendar of its own", async () => {
-    const { user, api, start, end, queryClient } = await openTimeline(FITTED, "uoft-fall");
-    await othersGroup();
-    await untickOthers(user);
-    const invalid = "These dates don't work. Check that classes end after they start.";
-    /** Its calendar saved elsewhere (the CLI), then cleared there, and the course read again. */
-    async function thereAndBack() {
-      await ownCalendar(api, FITTED);
-      await act(() => queryClient.invalidateQueries());
-      await screen.findByText("pagelamp course calendar", { selector: "code" });
-      await api.setCourseDates(FITTED, null);
-      await act(() => queryClient.invalidateQueries());
-      await screen.findByRole("button", { name: "Save dates" });
-    }
-    // The form's own check of the dates.
-    await user.clear(start);
-    await user.type(start, "2026-09-20");
-    await user.type(end, "2026-09-10");
-    await user.click(screen.getByRole("button", { name: "Save dates" }));
-    expect(await screen.findByText(invalid)).toBeInTheDocument();
-    await thereAndBack();
-    expect(screen.queryByText(invalid)).toBeNull();
-    expect(start).not.toHaveAttribute("aria-invalid");
-    // A save the facade refused.
-    vi.spyOn(api, "setCourseTerm").mockRejectedValueOnce(
+    vi.spyOn(api, "setCourseDates").mockRejectedValueOnce(
       new ApiError("invalid", "These dates are out of order."),
     );
     await user.clear(start);
     await user.type(start, "2026-09-15");
     await user.click(screen.getByRole("button", { name: "Save dates" }));
-    expect(await screen.findByText(invalid)).toBeInTheDocument();
-    await thereAndBack();
-    expect(screen.queryByText(invalid)).toBeNull();
+    const refused = /^These dates can't be saved as they are\./;
+    expect(await screen.findByText(refused)).toBeInTheDocument();
+    expect(start).toHaveAttribute("aria-invalid", "true");
+    // Its calendar is saved elsewhere (the CLI), and the course is read again.
+    await ownCalendar(api, FITTED);
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(start).toHaveValue("2026-09-08"));
+    expect(screen.queryByText(refused)).toBeNull();
     expect(start).not.toHaveAttribute("aria-invalid");
-    // A copy to the others that failed (the ticks chosen stay through the flips).
-    const failed = "Your dates are saved for this course. The other courses weren't changed.";
-    await user.click(within(await othersGroup()).getByRole("checkbox", { name: /DEM240H5/ }));
-    vi.spyOn(api, "applyCourseDatesTo").mockRejectedValueOnce(new Error("Synthetic failure"));
-    await user.clear(start);
-    await user.type(start, "2026-09-16");
-    await user.click(screen.getByRole("button", { name: "Save dates" }));
-    expect(await screen.findByText(failed)).toBeInTheDocument();
-    await thereAndBack();
-    expect(screen.queryByText(failed)).toBeNull();
   });
 
-  it.each([
-    ["while the session listing is still read", () => new Promise<never>(() => {})],
-    ["when the session listing fails", () => Promise.reject(new Error("Synthetic failure"))],
-  ])("shows a course's own calendar read-only %s", async (_, listing) => {
+  it("doesn't wait for the other courses: its calendar can be changed while they are read", async () => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "uoft-fall" });
     await ownCalendar(api, FITTED);
-    vi.spyOn(api, "sessionCourses").mockImplementation(listing);
-    await openCourse(FITTED, { query: "tab=timeline", api });
-    await screen.findByText("pagelamp course calendar", { selector: "code" });
-    expect(screen.getByLabelText("First day of classes")).toHaveAttribute("readonly");
-    expect(screen.getByLabelText("Last day of classes (optional)")).toHaveValue("2026-12-04");
-    expect(screen.queryByRole("button", { name: "Save dates" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Clear my dates" })).toBeNull();
-    // Nothing about the other courses: nothing goes to them from here, listed or not.
-    expect(screen.queryByText(/couldn't be listed/)).toBeNull();
-    expect(screen.queryByText("pagelamp course copy-dates", { selector: "code" })).toBeNull();
+    const listed = vi.spyOn(api, "sessionCourses").mockReturnValue(new Promise(() => {}));
+    const { user } = await openCourse(FITTED, { query: "tab=timeline", api });
+    expect(listed).toHaveBeenCalled();
+    const end = screen.getByLabelText("Last day of classes (optional)");
+    expect(end).toHaveValue("2026-12-04");
+    const save = screen.getByRole("button", { name: "Save dates" });
+    // Nothing to give yet, and nothing changed.
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    await user.clear(end);
+    await user.type(end, "2026-12-08");
+    expect(save).toHaveAttribute("aria-disabled", "false");
+    const setDates = vi.spyOn(api, "setCourseDates");
+    await user.click(save);
+    expect(setDates).toHaveBeenCalledWith(
+      FITTED,
+      expect.objectContaining({ last_class: "2026-12-08", exams_end: "2026-12-22" }),
+    );
   });
 
   it("doesn't ask to check 0.1 dates on a course with a calendar of its own", async () => {
@@ -1084,58 +850,22 @@ describe("Timeline tab — also use these dates in", () => {
     await ownCalendar(api, FITTED);
     // Not a state the facade makes (a calendar accepted or saved confirms its dates, and Undo
     // leaves such a course alone); should unconfirmed dates sit under one, its weeks still come
-    // from the calendar, and the form there is read-only.
+    // from the calendar.
     const overview = api.courseOverview;
+    let own_calendar = true;
     vi.spyOn(api, "courseOverview").mockImplementation(async (id) => {
       const real = await overview(id);
       if (id !== FITTED) return real;
-      const term = { ...real.timeline.term, student_dates_confirmed: false };
+      const term = { ...real.timeline.term, student_dates_confirmed: false, own_calendar };
       return { ...real, timeline: { ...real.timeline, term } };
     });
-    await openCourse(FITTED, { query: "tab=timeline", api });
-    await screen.findByText("pagelamp course calendar", { selector: "code" });
+    const { queryClient } = await openCourse(FITTED, { query: "tab=timeline", api });
+    expect(screen.getByLabelText("First day of classes")).toHaveValue("2026-09-08");
     expect(screen.queryByText("Check this course's dates")).toBeNull();
-  });
-
-  it("shows the own calendar read-only in a course of no session too", async () => {
-    const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
-    await ownCalendar(api, DEMO101);
-    await openCourse(DEMO101, { query: "tab=timeline", api });
-    await screen.findByText("pagelamp course calendar", { selector: "code" });
-    expect(screen.getByLabelText("First day of classes")).toHaveAttribute("readonly");
-    expect(screen.queryByRole("button", { name: "Save dates" })).toBeNull();
-  });
-
-  it("offers no list from a course with a calendar of its own, and says how to copy its dates", async () => {
-    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "uoft-fall" });
-    await ownCalendar(api, FITTED);
-    const listed = vi.spyOn(api, "sessionCourses");
-    await openCourse(FITTED, { query: "tab=timeline", api });
-    const code = await screen.findByText("pagelamp course copy-dates", { selector: "code" });
-    expect(code.parentElement?.textContent).toBe(
-      "This course counts its weeks from a calendar of its own, which isn't given to other courses from here. Copy it, breaks and exams included, with the pagelamp course copy-dates command.",
-    );
-    expect(listed).toHaveBeenCalled();
-    expect(screen.queryByRole("group", { name: "Also use these dates in" })).toBeNull();
-  });
-
-  it("offers no command for a calendar that can't be copied", async () => {
-    // Without a first day of classes: nothing in the app makes one, a damaged record can be one.
-    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "uoft-fall" });
-    await ownCalendar(api, FITTED);
-    const listing = api.sessionCourses;
-    vi.spyOn(api, "sessionCourses").mockImplementation(async (courseId) => ({
-      ...(await listing(courseId)),
-      copy_refused: true,
-    }));
-    await openCourse(FITTED, { query: "tab=timeline", api });
-    expect(
-      await screen.findByText(
-        "This course's calendar has no first day of classes, so it can't be given to other courses.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("pagelamp course copy-dates", { selector: "code" })).toBeNull();
-    expect(screen.queryByRole("group", { name: "Also use these dates in" })).toBeNull();
+    // The same dates without a calendar: the question comes.
+    own_calendar = false;
+    await act(() => queryClient.invalidateQueries());
+    expect(await screen.findByText("Check this course's dates")).toBeInTheDocument();
   });
 
   it("says so when every other course has a calendar of its own, and copies to none", async () => {
@@ -1163,74 +893,6 @@ describe("Timeline tab — also use these dates in", () => {
     await user.click(save);
     expect(await screen.findByText("Course dates saved")).toBeInTheDocument();
     expect(apply).not.toHaveBeenCalled();
-  });
-
-  it("shows the command a course's own calendar is changed with in code style", async () => {
-    const { user, api, start } = await openTimeline(FITTED, "uoft-fall");
-    await user.click(checkbox(await othersGroup(), /DEM205H5/));
-    const apply = vi.spyOn(api, "applyCourseDatesTo");
-    for (const skipped of [[UNLABELLED], [UNLABELLED, LEGACY]]) {
-      apply.mockResolvedValueOnce({
-        applied: [],
-        skipped: skipped.map((course_id) => ({ course_id, reason: "own_calendar" })),
-        replaced: [],
-      });
-      await user.clear(start);
-      await user.type(start, skipped.length === 1 ? "2026-09-08" : "2026-09-09");
-      await user.click(screen.getByRole("button", { name: "Save dates" }));
-    }
-    // Both messages, the second one too.
-    await waitFor(() =>
-      expect(screen.getAllByText("pagelamp course calendar", { selector: "code" })).toHaveLength(2),
-    );
-    const commands = screen.getAllByText("pagelamp course calendar", { selector: "code" });
-    // Newest first: each sentence is looked for on its own.
-    const texts = commands.map((code) => code.parentElement?.textContent ?? "");
-    const one = notUsed(
-      ["DEM240H5"],
-      "it counts its weeks from a calendar of its own. Change that calendar with the pagelamp course calendar command.",
-    );
-    const other = notUsed(
-      ["DEM240H5", "DEM205H5"],
-      "they count their weeks from calendars of their own. Change those calendars with the pagelamp course calendar command.",
-    );
-    expect(texts.filter((text) => one.test(text))).toHaveLength(1);
-    expect(texts.filter((text) => other.test(text))).toHaveLength(1);
-  });
-
-  it("keeps a course's name as text in that sentence, whatever it holds", async () => {
-    // A code from the LMS with placeholders, nesting, markup and the sentence's own marker.
-    const hostile =
-      'Lab {{command}} {{courses}} $t(common:errors.internal) <p>x</p> <code style="color:red">X</code> \u0000 end';
-    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "uoft-fall" });
-    const listing = api.sessionCourses;
-    vi.spyOn(api, "sessionCourses").mockImplementation(async (courseId) => {
-      const listed = await listing(courseId);
-      return {
-        ...listed,
-        courses: listed.courses.map((c) =>
-          c.course_id === UNLABELLED ? { ...c, code: hostile } : c,
-        ),
-      };
-    });
-    vi.spyOn(api, "applyCourseDatesTo").mockResolvedValue({
-      applied: [],
-      skipped: [{ course_id: UNLABELLED, reason: "own_calendar" }],
-      replaced: [],
-    });
-    const { user } = await openCourse(FITTED, { query: "tab=timeline", api });
-    await othersGroup();
-    await user.clear(screen.getByLabelText("First day of classes"));
-    await user.type(screen.getByLabelText("First day of classes"), "2026-09-08");
-    await user.click(screen.getByRole("button", { name: "Save dates" }));
-    const code = await screen.findByText("pagelamp course calendar", { selector: "code" });
-    const sentence = code.parentElement?.textContent ?? "";
-    expect(sentence).toBe(
-      `Not used in ${hostile.replace("\u0000", "\uFFFD")}: it counts its weeks from a calendar of its own. Change that calendar with the pagelamp course calendar command.`,
-    );
-    // Its markup stayed text: one code element (the command's), no paragraph made from it.
-    expect(code.parentElement?.querySelectorAll("code")).toHaveLength(1);
-    expect(code.parentElement?.querySelector("p")).toBeNull();
   });
 
   it("says in the other course where its dates came from", async () => {

@@ -40,9 +40,9 @@ assignments; PageLamp drops it and never stores it, and it never opens an assign
 never reads your university password.
 
 **(alpha.3)** After each sync of a course folder or a Canvas source, also an automatic one, PageLamp
-looks through the syllabus and schedule of its courses for dates, on your computer and without AI:
-nothing is sent for it. It does this for hidden and "No AI" courses too. What it finds is a proposal
-on the course's *Timeline* tab, and nothing changes until you accept it.
+looks through the syllabus, schedule and announcements of its courses for dates, on your computer and
+without AI: nothing is sent for it. It does this for hidden and "No AI" courses too. What it finds is
+a proposal on the course's *Timeline* tab, and nothing changes until you accept it.
 
 **(v0.3)** A link address in a Canvas page, announcement or syllabus can carry a parameter
 (`verifier`, `sf_verifier`, `access_token`) that, as far as we can tell, opens a file for whoever
@@ -99,14 +99,14 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     *Yes, it's allowed* to the question whether this course's materials may be shared with AI
     services. A model on this computer can read a course whatever you answered. No model reads a
     course that is hidden, that is marked "No AI", or whose AI access is off.
-  - **What is sent.** The text of the materials most likely to hold the dates, and of those you add,
-    as far as they fit, and passages with dates from other materials, each with the material's title
-    and place. *Materials to read dates from* on the *Timeline* tab lists them before anything is
-    sent, and you can leave any of them out. With the text go the course's name, today's date, its
-    term and session with their dates, the names and unlock dates of its modules, the titles and
-    posting dates of its week-numbered materials (also ones whose text isn't read), and the titles
-    and dates of its class events (these can include a deadline that PageLamp doesn't recognize as
-    an assignment, a quiz or an exam).
+  - **What is sent.** The text of the materials most likely to hold the dates (announcements among
+    them), and of those you add, as far as they fit, and passages with dates from other materials,
+    each with the material's title and place. *Materials to read dates from* on the *Timeline* tab
+    lists them before anything is sent, and you can leave any of them out. With the text go the
+    course's name, today's date, its term and session with their dates, the names and unlock dates
+    of its modules, the titles and posting dates of its week-numbered materials (also ones whose
+    text isn't read), and the titles and dates of its class events (these can include a deadline
+    that PageLamp doesn't recognize as an assignment, a quiz or an exam).
   - **To whom, with an API key.** To that provider (for example OpenAI, Anthropic or Google) under
     your API account and its terms. What it keeps or uses for training depends on those terms and
     your settings with it; on the free tier of Google's Gemini API, Google may use what is sent to

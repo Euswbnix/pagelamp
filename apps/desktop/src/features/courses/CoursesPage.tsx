@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { useCourses } from "@/api/queries";
 import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
-import { CALENDAR_UI } from "@/features/course/proposals/availability";
 import { ReadSyllabiBatch } from "@/features/course/proposals/ReadSyllabiBatch";
 import { LifecycleBanner } from "@/features/course/removal/LifecycleBanner";
 import { COURSE_LIST_HEADING, CourseList } from "./CourseList";
@@ -43,9 +42,7 @@ export function CoursesPage() {
         <LifecycleBanner />
         <ThisWeek />
         <StudyPlanCard />
-        {CALENDAR_UI ? (
-          <ReadSyllabiBatch focusWhenGone={() => document.getElementById(COURSE_LIST_HEADING)} />
-        ) : null}
+        <ReadSyllabiBatch focusWhenGone={() => document.getElementById(COURSE_LIST_HEADING)} />
         <CourseList courses={courses.data} />
       </div>
     );

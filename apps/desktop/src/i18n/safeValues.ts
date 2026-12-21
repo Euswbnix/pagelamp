@@ -5,8 +5,8 @@
 // doesn't prevent that. So every value is neutralised on the way in (i18next's `escape` hook,
 // called for each value) and restored after interpolation and nesting (a post-processor):
 // "{{" and "$t(" become private-use characters in between, which nothing in a template matches.
-// A marker's character inside a value is replaced too: <SentenceWithTime> and
-// <SentenceWithCode> split the sentence on it (SlotMarker below).
+// A marker's character inside a value is replaced too: <SentenceWithTime> splits the sentence on
+// it (SlotMarker below).
 // HTML needs no escaping here: React escapes text, and no translation is rendered as HTML.
 
 import type { PostProcessorModule } from "i18next";
@@ -15,11 +15,11 @@ const OPEN = ""; // stands in for "{{"
 const NEST = ""; // stands in for "$t("
 
 /**
- * A slot a component fills in a translated sentence (<SentenceWithTime>'s time,
- * <SentenceWithCode>'s code): passed to t() as a value, it puts its character in the sentence,
- * where the component splits it. Only a marker can: the same character inside any other value,
- * or as the whole of one (a course code from the LMS can be anything), becomes U+FFFD. With
- * `useRawValueToEscape` the escape hook sees the marker itself, not its text.
+ * A slot a component fills in a translated sentence (<SentenceWithTime>'s time): passed to t() as
+ * a value, it puts its character in the sentence, where the component splits it. Only a marker
+ * can: the same character inside any other value, or as the whole of one (a course code from the
+ * LMS can be anything), becomes U+FFFD. With `useRawValueToEscape` the escape hook sees the marker
+ * itself, not its text.
  */
 export class SlotMarker {
   constructor(readonly char: string) {}

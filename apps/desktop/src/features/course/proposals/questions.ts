@@ -38,6 +38,8 @@ export interface Question {
   required: boolean;
   /** "No break then" is an answer too (`NO_BREAK`). */
   orNone: boolean;
+  /** The answer that the course's dates have now, if it is one of these. */
+  now: string | null;
 }
 
 /** Dates the student reads and compares; `code` null: the materials give different ones. */
@@ -98,8 +100,13 @@ function weekdaysOf(start: string, end: string): string {
   return `${addDays(start, from > 4 ? 7 - from : 0)}/${addDays(end, to > 4 ? 4 - to : 0)}`;
 }
 
-/** Whether a calendar has this date. */
-function hasDate(calendar: CourseCalendar, kind: DateKind, option: AlternativeDate) {
+/** Whether a calendar has this date. A first or last class counts in these `parts` of the year. */
+function hasDate(
+  calendar: CourseCalendar,
+  parts: CourseCalendar["segments"],
+  kind: DateKind,
+  option: AlternativeDate,
+) {
   const { date, end } = option;
   if (kind === "break_span") {
     const days = weekdaysOf(date, end ?? date);
@@ -107,17 +114,22 @@ function hasDate(calendar: CourseCalendar, kind: DateKind, option: AlternativeDa
   }
   if (kind === "exam_period") return calendar.exam_period?.end === optionKey(kind, option);
   if (kind === "final_exam") return calendar.final_exam_on === date;
-  // (The last class of a year stands in the first part while no start of a second one is known.)
-  return calendar.segments.some(
+  return parts.some(
     (part) => date === (kind === "first_class" ? part.first_class : part.last_class),
   );
 }
+
+/** Whether a calendar has no break on any of these days. */
+const isFree = ({ breaks }: CourseCalendar, options: AlternativeDate[]) =>
+  !breaks.some(({ span }) =>
+    options.some(({ date, end }) => span.start <= (end ?? date) && date <= span.end),
+  );
 
 const isSource = (code: ConflictCode): code is DateSource =>
   code !== "syllabus_from_another_year" && code !== "inconsistent";
 
 /** What one reason asks, before the questions about the same date become one. */
-type Asked = Omit<Question, "key">;
+type Asked = Omit<Question, "key" | "now">;
 
 /**
  * The questions about a proposal. A date can be asked about for several reasons (the materials
@@ -176,15 +188,27 @@ export function questionsOf(
       : [...questions, merged];
   }
   return questions.map((question) => {
-    const { kind, segment } = question;
+    const { kind, segment, orNone } = question;
     const options = distinct(kind, question.options);
     // Its date is what it asks, whatever the reasons: an answer stays when one of them goes.
     const own = options.find((option) => isOwn(kind, segment, option)) ?? options[0];
     const key = kind === "break_span" && own ? optionKey(kind, own) : segment;
-    const isInForce = (option: Option) => !!inForce && hasDate(inForce, kind, option);
-    const moves = !!own && !isInForce(own) && options.some(isInForce);
-    const required = question.required || moves;
-    return { ...question, key: `${kind}-${key}`, options, required };
+    const isIn = (parts: CourseCalendar["segments"]) => (option: Option) =>
+      !!inForce && hasDate(inForce, parts, kind, option);
+    // (The last class of a year stands in the first part while no start of a second one is known.
+    // But the day that the question's own part has now goes first.)
+    const all = inForce?.segments ?? [];
+    const inPart = isIn(all.slice(segment, segment + 1));
+    const isInForce = options.some(inPart) ? inPart : isIn(all);
+    const same = own && isInForce(own) ? own : options.find(isInForce);
+    const none = orNone && inForce && isFree(inForce, options) ? NO_BREAK : null;
+    return {
+      ...question,
+      key: `${kind}-${key}`,
+      options,
+      required: question.required || (!!same && same !== own),
+      now: same ? optionKey(kind, same) : none,
+    };
   });
 }
 

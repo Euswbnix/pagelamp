@@ -2936,13 +2936,15 @@ fn a_question_can_be_answered_where_the_last_class_is_open() {
     let temp = tempfile::tempdir().unwrap();
     let app = app_with_courses(temp.path());
     let store = Store::open(&app.db_path()).unwrap();
-    let (start, end) = (day(75), day(85));
+    // The schedule's last row is 58 to 64 days ahead, by the day of the week: the exam period
+    // starts more than two weeks after it, so that the row is no last class on any day.
+    let (start, end) = (day(80), day(90));
     let text = format!(
         "{}\nFinal exam period: {} to {}.\nFinal exam: {}.\n{}",
         first_class_words(),
         spoken(start),
         spoken(end),
-        spoken(day(78)),
+        spoken(day(83)),
         week_rows()
     );
     let other = format!("Classes begin {}.", spoken(day(-12)));
@@ -2971,7 +2973,7 @@ fn a_question_can_be_answered_where_the_last_class_is_open() {
 
     let accept = |id, first_class| {
         let mut answer = answer(first_class);
-        answer.final_exam_on = Some(day(78));
+        answer.final_exam_on = Some(day(83));
         let view = app.accept_calendar_proposal(id, Some(answer));
         view.unwrap().accepted.unwrap().calendar
     };

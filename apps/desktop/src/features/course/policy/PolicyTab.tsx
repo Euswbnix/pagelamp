@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
-import { AI_SETUP_ENABLED } from "@/lib/features";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { AiAccessSection } from "./AiAccessSection";
 import { MaterialSharingSection } from "./MaterialSharingSection";
@@ -38,9 +37,7 @@ export function PolicyTab({
     <div className="space-y-8">
       <PolicyForm course={course} />
       <AiAccessSection course={course} state={aiMaterials} offFor={aiAccessOffFor} />
-      {AI_SETUP_ENABLED ? (
-        <MaterialSharingSection course={course} aiMaterials={aiMaterials} />
-      ) : null}
+      <MaterialSharingSection course={course} aiMaterials={aiMaterials} />
     </div>
   );
 }

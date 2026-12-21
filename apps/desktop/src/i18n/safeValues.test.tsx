@@ -1,6 +1,5 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { CODE, SentenceWithCode } from "@/components/common/SentenceWithCode";
 import { SentenceWithTime, WHEN, WHEN_2 } from "@/components/common/SentenceWithTime";
 import i18n from "@/i18n";
 
@@ -86,19 +85,5 @@ describe("interpolated values are data, never template", () => {
       "2026-10-01T12:00:00Z",
       "2026-10-02T12:00:00Z",
     ]);
-  });
-
-  it("puts a command in code where the sentence says, whatever a course is called", () => {
-    const calendar = i18n.getFixedT("en", "calendar");
-    const text = calendar("sameSession.skipped.own_calendar", {
-      count: 1,
-      courses: "\u0000",
-      command: CODE,
-    });
-    const { container } = render(<SentenceWithCode text={text} code="pagelamp course calendar" />);
-    expect(container.textContent).toBe(
-      "Not used in \uFFFD: it counts its weeks from a calendar of its own. Change that calendar with the pagelamp course calendar command.",
-    );
-    expect(container.querySelector("code")?.textContent).toBe("pagelamp course calendar");
   });
 });

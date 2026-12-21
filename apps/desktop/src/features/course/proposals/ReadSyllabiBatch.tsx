@@ -62,7 +62,9 @@ export function ReadSyllabiBatch({
     ids.length > 0 ? { feature: "course_calendar", courses: ids } : null;
   const estimate = useCostEstimate(request);
   const quiet = state.phase === "idle";
-  // What the estimate leaves out, in the order offered; nothing known yet = nothing left out.
+  // Neither an answer nor a failure yet. (After a failure it is asked again: no reason to go.)
+  const unknown = estimate.data === undefined && !estimate.isFetched;
+  // What the estimate leaves out, in the order offered; nothing known = nothing left out.
   const offered = new Set(ids);
   const held = estimate.data?.held.filter((h) => offered.has(h.course_id)) ?? [];
   const waiting = held.filter((h) => awaitsSharingAnswer(h.reason));
@@ -72,7 +74,9 @@ export function ReadSyllabiBatch({
   const noCard =
     quiet &&
     // §7.12: no model, no nagging on the home screen (each Timeline tab says how to set it up).
-    (estimate.data?.would_block === "no_model_chosen" ||
+    // Only the estimate tells, so until then no card either: it would move the course list twice.
+    (unknown ||
+      estimate.data?.would_block === "no_model_chosen" ||
       // Nor with nothing to read and nothing to ask (e.g. every course "not allowed").
       (reads.length === 0 && waiting.length === 0));
 

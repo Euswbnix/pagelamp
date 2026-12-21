@@ -20,6 +20,7 @@ import type {
 } from "@/api/types";
 import { AiGeneratedLabel } from "@/components/common/AiGeneratedLabel";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -419,6 +420,9 @@ function ChoiceQuestion({
     ...(first?.title ? [first.title] : []),
     ...sources.map((source) => t(`card.from.${source}`)),
   ];
+  /** Beside the answer that changes nothing: the student may not know their dates by heart. */
+  const markOf = (answer: string) =>
+    answer === question.now ? <Badge variant="outline">{t("card.sameAsNow")}</Badge> : null;
   return (
     <fieldset className="space-y-2 rounded-row bg-muted p-3">
       <legend id={legendId} className="px-1 text-sm font-medium">
@@ -427,15 +431,17 @@ function ChoiceQuestion({
       <RadioGroup aria-labelledby={legendId} value={value ?? ""} onValueChange={onChange}>
         {question.options.map((option, i) => {
           const id = `${legendId}-${i}`;
+          const answer = optionKey(question.kind, option);
           const from = list.format(fromOf(option));
           return (
             <div key={id} className="space-y-1.5">
               <div className="flex items-center gap-2">
-                <RadioGroupItem id={id} value={optionKey(question.kind, option)} />
-                <Label htmlFor={id} className="font-normal">
+                <RadioGroupItem id={id} value={answer} />
+                <Label htmlFor={id} className="flex-wrap font-normal">
                   {from
                     ? t("card.optionFrom", { date: when(option), title: from })
                     : t("card.optionOwn", { date: when(option) })}
+                  {markOf(answer)}
                 </Label>
               </div>
               <div className="pl-6">
@@ -449,8 +455,9 @@ function ChoiceQuestion({
         {question.orNone ? (
           <div className="flex items-center gap-2">
             <RadioGroupItem id={`${legendId}-none`} value={NO_BREAK} />
-            <Label htmlFor={`${legendId}-none`} className="font-normal">
+            <Label htmlFor={`${legendId}-none`} className="flex-wrap font-normal">
               {t("card.optionNoBreak")}
+              {markOf(NO_BREAK)}
             </Label>
           </div>
         ) : null}
