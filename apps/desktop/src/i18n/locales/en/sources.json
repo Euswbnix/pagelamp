@@ -42,7 +42,8 @@
     "feed": "Feed address",
     "feedPrivate": "Private feed address (stored in your keychain)",
     "lastSynced": "Last synced",
-    "deadlinesChecked": "Deadlines and announcements checked {{when}}"
+    "deadlinesChecked": "Deadlines and announcements checked {{when}}",
+    "readWithOlderVersion": "Read with an older version. Sync to read it again."
   },
   "status": {
     "label": "Status",

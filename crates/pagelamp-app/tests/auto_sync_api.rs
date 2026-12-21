@@ -286,10 +286,10 @@ async fn an_automatic_run_is_counted_first_stays_quiet_and_leaves_what_needs_the
         })
         .await
         .unwrap();
-    // The missing folder was left alone; the feed failed and the folder synced.
-    assert_eq!(*tried.lock().unwrap(), [folder.id.clone(), feed.id.clone()]);
+    // The missing folder was left alone; the feed (first) failed and the folder synced.
+    assert_eq!(*tried.lock().unwrap(), [feed.id.clone(), folder.id.clone()]);
     assert!(!summary.ok);
-    let feed_result = &summary.results[1];
+    let feed_result = &summary.results[0];
     assert_eq!(feed_result.error_kind, Some(SourceErrorKind::Network));
     // Quiet: the feed isn't marked failed (nothing asks for the student's attention), and it
     // is still as old as it was.

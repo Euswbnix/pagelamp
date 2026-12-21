@@ -117,6 +117,9 @@ pub fn sync_folder(
     )
 }
 
+/// The calendar feed reader's version (see `pagelamp_core::calendar_entry::READER_VERSION`).
+pub use pagelamp_core::calendar_entry::READER_VERSION;
+
 /// Parse iCalendar text into events (pure; used by `sync_ical` and tests). All-day and
 /// floating times use the machine's local time zone.
 pub fn parse_ical(
