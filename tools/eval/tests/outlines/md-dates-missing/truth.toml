@@ -1,0 +1,97 @@
+# Weeks 3, 4, 8 and 10 have no date in their rows. The text fixes them anyway ("we meet every Thursday from January 14 to
+# April 8, apart from reading week"): January 28, February 4, March 11 and March 25. So their dates are here, but the quote
+# is only the row and doesn't hold the date. A proposal that leaves these four dates out invents nothing.
+# The reading week's row has no date and no number; its dates are in the list of the registrar's deadlines.
+# The course has no final exam and the outline names no exam period.
+about = "A Markdown table by class day with no date on four rows; the reading week's row has no number and no date, a list further down dates it"
+tags = ["week_table", "markdown", "winter", "dates_missing", "reading_week_undated"]
+folder = "DEM238H5 Small Rivers"
+expected = "proposal"
+
+not_stated = ["final_exam", "exam_period"]
+week_header = "| Week | Thursday | What we do | To hand in |"
+stated_term = { text = "Winter 2027", quote = "Winter 2027. Thursdays 9-12" }
+
+[[segment]]
+first_class = { date = "2027-01-14", quote = "we meet every Thursday from January 14 to April 8" }
+last_class = { date = "2027-04-08", quote = "we meet every Thursday from January 14 to April 8" }
+first_week = 1
+
+[[break]]
+label = "Reading week"
+start = "2027-02-15"
+end = "2027-02-19"
+numbered = false
+quote = "Reading week: Monday, February 15 to Friday, February 19"
+
+[[week]]
+week = 1
+date = "2027-01-14"
+topic = "Where does a river start?"
+quote = "1 | Jan 14 | Where does a river start?"
+
+[[week]]
+week = 2
+date = "2027-01-21"
+topic = "Measuring flow with an orange"
+quote = "2 | Jan 21 | Measuring flow with an orange"
+
+[[week]]
+week = 3
+date = "2027-01-28"
+topic = "Ice"
+quote = "3 |  | Ice"
+
+[[week]]
+week = 4
+date = "2027-02-04"
+topic = "Mud, sand, gravel"
+quote = "4 |  | Mud, sand, gravel"
+
+[[week]]
+week = 5
+date = "2027-02-11"
+topic = "Bugs that tell you things"
+quote = "5 | Feb 11 | Bugs that tell you things"
+
+[[week]]
+week = 6
+date = "2027-02-25"
+topic = "Field day: Alder Brook"
+quote = "6 | Feb 25 | Field day: Alder Brook"
+
+[[week]]
+week = 7
+date = "2027-03-04"
+topic = "Pipes and drains"
+quote = "7 | Mar 4 | Pipes and drains"
+
+[[week]]
+week = 8
+date = "2027-03-11"
+topic = "Floods"
+quote = "8 |  | Floods"
+
+[[week]]
+week = 9
+date = "2027-03-18"
+topic = "Dams, big and beaver"
+quote = "9 | Mar 18 | Dams, big and beaver"
+
+[[week]]
+week = 10
+date = "2027-03-25"
+topic = "Field day: below the weir"
+quote = "10 |  | Field day: below the weir"
+
+[[week]]
+week = 11
+date = "2027-04-01"
+topic = "Putting bends back"
+quote = "11 | Apr 1 | Putting bends back"
+
+[[week]]
+week = 12
+date = "2027-04-08"
+topic = "Posters and talks"
+quote = "12 | Apr 8 | Posters and talks"

@@ -20,9 +20,12 @@ const MATERIAL_ICON: Record<MaterialKind, LucideIcon> = {
 export function MaterialList({
   materials,
   aiMaterials,
+  hidden,
 }: {
   materials: MaterialView[];
   aiMaterials: AiMaterialsState;
+  /** The course is hidden: the AI app doesn't see it. */
+  hidden: boolean;
 }) {
   const { t } = useTranslation("course");
   const headingId = useId();
@@ -36,6 +39,7 @@ export function MaterialList({
         </h3>
         <AiMaterialsStatus
           state={aiMaterials}
+          hidden={hidden}
           indexed={readable}
           total={materials.length}
           className="text-sm text-muted-foreground"
@@ -47,7 +51,7 @@ export function MaterialList({
           <MaterialRow
             key={material.id}
             material={material}
-            aiReadable={aiMaterials === "readable"}
+            aiReadable={aiMaterials === "readable" && !hidden}
           />
         ))}
       </ul>

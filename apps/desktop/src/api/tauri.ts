@@ -133,6 +133,8 @@ export function createTauriApi(): PageLampApi {
     acceptCalendarProposal: (proposalId, edits) =>
       call("accept_calendar_proposal", { proposalId, edits }),
     saveProposalDates: (proposalId, dates) => call("save_proposal_dates", { proposalId, dates }),
+    previewCalendarProposal: (proposalId, edits) =>
+      call("preview_calendar_proposal", { proposalId, edits }),
     acceptPassingProposals: (proposalIds) => call("accept_passing_proposals", { proposalIds }),
     dismissCalendarProposal: (proposalId) => call("dismiss_calendar_proposal", { proposalId }),
     syllabusReadingOffers: () => call("syllabus_reading_offers"),
@@ -186,8 +188,7 @@ export function createTauriApi(): PageLampApi {
     setCourseMaterialSharing: (courseId, answer) =>
       call("set_course_material_sharing", { course: courseId, answer }),
 
-    // AI setup (M1). The commands are real; AI_SETUP_ENABLED (lib/features.ts) keeps the screens
-    // that call them out of release builds until the release that ships them.
+    // AI setup (M1).
     aiStatus: () => call("ai_status"),
     modelProviderPresets: () => call("model_provider_presets"),
     addModelProvider: (preset, baseUrl, apiKey) =>

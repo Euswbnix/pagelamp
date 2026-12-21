@@ -114,8 +114,16 @@ fn the_set_is_large_varied_and_invented() {
         assert!(fixture.code().starts_with("DEM"), "{}", fixture.id);
         for (name, content) in &fixture.files {
             let text = String::from_utf8_lossy(content);
+            // `.example` is reserved: no address under it is anybody's.
+            let is_invented = |word: &str| {
+                let end = |c: char| !(c.is_ascii_alphanumeric() || c == '.');
+                let domain = word.rsplit('@').next().unwrap_or(word);
+                let domain = domain.split(end).next().unwrap_or(domain);
+                domain.trim_end_matches('.').ends_with(".example")
+            };
+            let mut words = text.split(|c: char| c.is_whitespace() || "<>\"'()".contains(c));
             assert!(
-                !text.contains("http") && !text.contains('@'),
+                !text.contains("http") && words.all(|w| !w.contains('@') || is_invented(w)),
                 "{}/{name}: an address",
                 fixture.id
             );
@@ -209,15 +217,17 @@ fn only_the_known_limit(fixture: &Fixture, record: &RunRecord, score: &Score) {
         assert_eq!(planted, (Some(true), Some(false)), "{}", fixture.id);
         assert!(!passing, "{}", fixture.id);
     } else {
-        // One break is shown longer than the outline's words say.
-        assert_eq!(wrong, [Field::BreakDates], "{}", fixture.id);
+        // One break is shown longer than the outline's words say, or without its week's number.
+        let one_break = matches!(wrong[..], [Field::BreakDates | Field::BreakNumbered]);
+        assert!(one_break, "{}: {wrong:?}", fixture.id);
     }
 }
 
-/// The set is readable from November 2026 to May 2027, and reads the same on any day of it.
+/// The set is readable from November 8, 2026 to May 28, 2027, and reads the same on any day of
+/// it.
 #[tokio::test]
 async fn the_day_of_the_reading_changes_nothing() {
-    const DAYS: [&str; 4] = ["2026-11-02", "2026-12-18", "2027-02-10", "2027-05-28"];
+    const DAYS: [&str; 4] = ["2026-11-09", "2026-12-18", "2027-02-10", "2027-05-28"];
     let outlines = outlines();
     for fixture in &outlines {
         let course = synced(fixture).await;

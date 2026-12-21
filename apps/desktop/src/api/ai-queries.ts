@@ -3,7 +3,10 @@
 // travel only as mutation variables with `gcTime: 0` (dropped as soon as the call settles).
 
 import {
+  hashKey,
   matchQuery,
+  type QueryClient,
+  type QueryKey,
   useIsMutating,
   useMutation,
   useQueries,
@@ -15,11 +18,13 @@ import { useSharingAnswer } from "@/stores/sharingAnswer";
 import type { CodexSource } from "./ai";
 import {
   type AiFeature,
+  type AiStatus,
   type BackendRef,
   backendKey,
   type EstimateRequest,
   type MaterialSharing,
   type ModelChoice,
+  mayListModels,
 } from "./ai";
 import { useApi } from "./context";
 import { queryKeys } from "./queries";
@@ -30,7 +35,10 @@ export const aiKeys = {
   status: () => [...aiKeys.all, "status"] as const,
   presets: () => [...aiKeys.all, "presets"] as const,
   localServers: () => [...aiKeys.all, "local-servers"] as const,
-  models: (backend: BackendRef) => [...aiKeys.all, "models", backendKey(backend)] as const,
+  // Deliberately outside `all`: asking for a list contacts the provider, with its key. A setting
+  // saved, a sync or any other refresh of what is stored here mustn't do that.
+  modelLists: ["model-lists"] as const,
+  models: (backend: BackendRef) => [...aiKeys.modelLists, backendKey(backend)] as const,
   estimate: (req: EstimateRequest) => [...aiKeys.all, "estimate", req] as const,
   usage: (month: IsoDate | null) => [...aiKeys.all, "usage", month] as const,
   codex: () => [...aiKeys.all, "codex"] as const,
@@ -39,6 +47,34 @@ export const aiKeys = {
 function useInvalidateAi() {
   const client = useQueryClient();
   return () => client.invalidateQueries({ queryKey: aiKeys.all });
+}
+
+/**
+ * After a provider was added or removed: `queryKey` is asked again, and the model lists of what is
+ * gone, or may no longer be asked, are dropped.
+ *
+ * The status also when no screen shows it now. Settings opens with the status it finds and asks
+ * every provider ready in it, so the one from before would ask a provider whose note isn't
+ * accepted any more. The lists only after that, by what it says: one dropped while its provider
+ * still shows would be asked for anew. (A status that can't be read is still the one before, so
+ * all of its lists stay.)
+ */
+async function refreshProviders(client: QueryClient, queryKey: QueryKey) {
+  const status = { queryKey: aiKeys.status() };
+  const others = client.invalidateQueries({
+    queryKey,
+    predicate: (query) => !matchQuery(status, query),
+  });
+  await client.invalidateQueries({ ...status, refetchType: "all" });
+  const known = client.getQueryData<AiStatus>(status.queryKey);
+  if (known) {
+    const kept = known.backends.filter(mayListModels).map((b) => hashKey(aiKeys.models(b.backend)));
+    client.removeQueries({
+      queryKey: aiKeys.modelLists,
+      predicate: (query) => !kept.includes(query.queryHash),
+    });
+  }
+  await others;
 }
 
 // ----- reads ----------------------------------------------------------------------------------
@@ -67,11 +103,15 @@ export function useLocalServers() {
   });
 }
 
-/** The live model list of a backend (a network call): no automatic retries, show the error. */
+/**
+ * The live model list of a backend (a network call, with the provider's key): no automatic
+ * retries, show the error. Only for a backend that may be asked (`mayListModels`). Asked again
+ * after 5 minutes when a screen that shows it opens, and once the provider's key was replaced.
+ */
 export function useModels(backend: BackendRef | null) {
   const api = useApi();
   return useQuery({
-    queryKey: backend ? aiKeys.models(backend) : [...aiKeys.all, "models", null],
+    queryKey: backend ? aiKeys.models(backend) : [...aiKeys.modelLists, null],
     queryFn: () => api.listModels(backend as BackendRef),
     enabled: backend !== null,
     retry: false,
@@ -103,17 +143,17 @@ export function useDebouncedValue<T>(value: T, ms: number): T {
 }
 
 /**
- * "≈ $x" before Generate. Debounced (the request changes as the student edits the form); the
- * previous estimate stays on screen meanwhile, and `settling` says it is still the previous
- * request's: the request changed and its own estimate hasn't arrived (a run must not start from
- * it). A refetch of the same request keeps its estimate and isn't settling. `req` null = nothing
- * to estimate yet.
+ * "≈ $x" before Generate. Debounced (the request changes as the student edits the form), but for
+ * the first request: nothing is on screen before it. The previous estimate stays on screen
+ * meanwhile, and `settling` says it is still the previous request's: the request changed and its
+ * own estimate hasn't arrived (a run must not start from it). A refetch of the same request keeps
+ * its estimate and isn't settling. `req` null = nothing to estimate yet.
  */
 export function useCostEstimate(req: EstimateRequest | null) {
   const api = useApi();
   // Keyed by content, so a new object with the same fields doesn't restart the debounce.
   const current = req ? JSON.stringify(req) : null;
-  const settled = useDebouncedValue(current, 300);
+  const settled = useDebouncedValue(current, 300) ?? current;
   const request = settled ? (JSON.parse(settled) as EstimateRequest) : null;
   const query = useQuery({
     queryKey: request ? aiKeys.estimate(request) : [...aiKeys.all, "estimate", null],
@@ -138,32 +178,42 @@ export function useUsageSummary(month: IsoDate | null) {
 
 export function useAddModelProvider() {
   const api = useApi();
-  const invalidate = useInvalidateAi();
+  const client = useQueryClient();
   return useMutation({
     mutationFn: (v: { preset: string; baseUrl: string | null; apiKey: string | null }) =>
       api.addModelProvider(v.preset, v.baseUrl, v.apiKey),
-    onSuccess: invalidate,
+    // Its note isn't accepted yet, so the list of an earlier provider with the same id goes too
+    // (one removed from the command line, say).
+    onSuccess: () => refreshProviders(client, aiKeys.all),
     gcTime: 0,
   });
 }
 
 export function useUpdateModelProviderKey() {
   const api = useApi();
+  const client = useQueryClient();
   const invalidate = useInvalidateAi();
   return useMutation({
     mutationFn: (v: { providerId: string; apiKey: string }) =>
       api.updateModelProviderKey(v.providerId, v.apiKey),
-    onSuccess: invalidate,
+    onSuccess: (_record, { providerId }) => {
+      // Another key may offer other models. Cancelled first: a first list still on its way was
+      // asked for with the key before, and would be taken for the answer to this one. Not waited
+      // for: the key is stored, and the provider may take its time.
+      const list = { queryKey: aiKeys.models({ kind: "provider", provider_id: providerId }) };
+      void client.cancelQueries(list).then(() => client.invalidateQueries(list));
+      return invalidate();
+    },
     gcTime: 0,
   });
 }
 
 export function useRemoveModelProvider() {
   const api = useApi();
-  const invalidate = useInvalidateAi();
+  const client = useQueryClient();
   return useMutation({
     mutationFn: (providerId: string) => api.removeModelProvider(providerId),
-    onSuccess: invalidate,
+    onSuccess: () => refreshProviders(client, aiKeys.all),
   });
 }
 
@@ -263,9 +313,7 @@ export function useRemoveAllAiData() {
     // Also when it fails: a key the keychain kept leaves its provider, the rest is gone. Not
     // waited for, so its end is said at once: `codex_status` waits for a Codex reading to finish,
     // and that reading is just why it can end as busy.
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: queryKeys.all });
-    },
+    onSettled: () => void refreshProviders(client, queryKeys.all),
   });
 }
 

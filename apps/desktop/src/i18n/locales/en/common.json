@@ -165,8 +165,8 @@
   },
   "disclosure": {
     "title": "Privacy",
-    "short": "{{product}} keeps your courses on this computer. Your AI app reads them only when you ask.",
-    "full": "When you ask your AI app about a course, it reads that course's materials from {{product}} and sends them to your AI provider under your own account. {{product}} itself stores nothing remotely. You're responsible for following each course's AI policy — and you can turn sharing off for any course.",
+    "short": "{{product}} keeps your courses on this computer. AI reads them only when you ask.",
+    "full": "When you ask your AI app about a course, it reads that course's materials from {{product}} and sends them to your AI provider under your own account. {{product}} itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. You're responsible for following each course's AI policy — and you can turn sharing off for any course.",
     "acknowledge": "I understand",
     "acknowledgedOn": "You confirmed this on {{date}}."
   },
@@ -185,7 +185,8 @@
     "readable_other": "{{indexed}} of {{count}} materials readable by your AI app",
     "readableNone": "No materials yet",
     "turned_off": "AI access to materials is off",
-    "withheld_by_policy": "Materials not shared (No AI course)"
+    "withheld_by_policy": "Materials not shared (No AI course)",
+    "hidden": "Hidden from your AI app"
   },
   "punctuation": {
     "colon": ": "

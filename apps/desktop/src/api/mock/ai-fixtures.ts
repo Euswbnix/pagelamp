@@ -287,7 +287,8 @@ function row(
 /**
  * The usage ledger per scenario: `[monthsAgo, row]`, with rows of the features this build runs
  * (AI_FEATURES), as the facade's has. This month's API-key rows add up to the budget use the
- * scenario describes (40% of US$5 for ai-key, 99% for ai-budget, so its next costly run goes over).
+ * scenario describes (40% of US$5 for ai-key, 99% for ai-budget, so its next costly run goes over;
+ * one small reading, under a cent in all, for proposals).
  */
 export function mockUsage(scenario: MockScenario): [number, UsageRow][] {
   switch (scenario) {
@@ -303,6 +304,9 @@ export function mockUsage(scenario: MockScenario): [number, UsageRow][] {
         [0, row("OpenAI", "api_key", "gpt-6-luna", "study_plan", 10, 650_000)],
         [0, row("OpenAI", "api_key", "gpt-5.4-mini", "weekly_explanation", 38, 4_310_000)],
       ];
+    case "proposals":
+      // What one syllabus costs with a small model, by MOCK_PRICES.
+      return [[0, row("OpenAI", "api_key", "gpt-6-luna", "course_calendar", 1, 2_380)]];
     case "ai-unpriced":
       return [
         [0, row("OpenAI", "api_key", "gpt-6-luna", "study_plan", 4, 260_000)],

@@ -1,0 +1,113 @@
+# The topic of a week is its theme; the two columns after it are the single lectures.
+# The last class is the Wednesday of week 14, only said in that row.
+about = "HTML, ranges of days, two lectures a week in two columns, Labor Day, a whole week off at Thanksgiving"
+tags = ["week_table", "html", "holiday", "two_lectures"]
+folder = "DEM253 Maps That Lie"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+week_header = "Week Dates Theme Monday Wednesday"
+stated_term = { text = "Fall 2026", quote = "Fall 2026, 3 credits" }
+exam_period = { start = "2026-12-14", end = "2026-12-18", quote = "Finals week is December 14–18" }
+
+[[segment]]
+first_class = { date = "2026-08-31", quote = "We first meet on Monday, August 31" }
+last_class = { date = "2026-12-09", quote = "Last class (Dec 9)" }
+first_week = 1
+
+[[break]]
+label = "Labor Day"
+start = "2026-09-07"
+end = "2026-09-07"
+quote = "No class on Monday, September 7 (Labor Day)"
+
+[[break]]
+label = "Thanksgiving recess"
+start = "2026-11-23"
+end = "2026-11-27"
+numbered = false
+quote = "Nov 23–27 Thanksgiving recess, no classes all week"
+
+[[week]]
+week = 1
+date = "2026-08-31"
+topic = "What maps do"
+quote = "1 Aug 31 – Sep 4 What maps do"
+
+[[week]]
+week = 2
+date = "2026-09-07"
+topic = "Flattening a ball"
+quote = "2 Sep 7–11 Flattening a ball"
+
+[[week]]
+week = 3
+date = "2026-09-14"
+topic = "Leaving things out"
+quote = "3 Sep 14–18 Leaving things out"
+
+[[week]]
+week = 4
+date = "2026-09-21"
+topic = "Color"
+quote = "4 Sep 21–25 Color"
+
+[[week]]
+week = 5
+date = "2026-09-28"
+topic = "Names on the land"
+quote = "5 Sep 28 – Oct 2 Names on the land"
+
+[[week]]
+week = 6
+date = "2026-10-05"
+topic = "Borders"
+quote = "6 Oct 5–9 Borders"
+
+[[week]]
+week = 7
+date = "2026-10-12"
+topic = "Looking back"
+quote = "7 Oct 12–16 Looking back"
+
+[[week]]
+week = 8
+date = "2026-10-19"
+topic = "Maps that sell"
+quote = "8 Oct 19–23 Maps that sell"
+
+[[week]]
+week = 9
+date = "2026-10-26"
+topic = "Maps at war"
+quote = "9 Oct 26–30 Maps at war"
+
+[[week]]
+week = 10
+date = "2026-11-02"
+topic = "Maps and votes"
+quote = "10 Nov 2–6 Maps and votes"
+
+[[week]]
+week = 11
+date = "2026-11-09"
+topic = "Data on maps"
+quote = "11 Nov 9–13 Data on maps"
+
+[[week]]
+week = 12
+date = "2026-11-16"
+topic = "Phones know where you are"
+quote = "12 Nov 16–20 Phones know where you are"
+
+[[week]]
+week = 13
+date = "2026-11-30"
+topic = "Maps of things that aren't there"
+quote = "13 Nov 30 – Dec 4 Maps of things that aren't there"
+
+[[week]]
+week = 14
+date = "2026-12-07"
+topic = "Showing our own maps"
+quote = "14 Dec 7–11 Showing our own maps"

@@ -31,20 +31,6 @@
 			<string>最多保存 %1$ld 天</string>
 		</dict>
 	</dict>
-	<key>calendar.sameSession.ownCalendarThere</key>
-	<dict>
-		<key>NSStringLocalizedFormatKey</key>
-		<string>%2$#@count@</string>
-		<key>count</key>
-		<dict>
-			<key>NSStringFormatSpecTypeKey</key>
-			<string>NSStringPluralRuleType</string>
-			<key>NSStringFormatValueTypeKey</key>
-			<string>ld</string>
-			<key>other</key>
-			<string>未用于 %1$@：按自己的日历计算周数。请在相应课程的“教学进度”标签页里，用“课程日期”修改它的日历。</string>
-		</dict>
-	</dict>
 	<key>calendar.sameSession.saved</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -118,7 +104,7 @@
 	<key>calendar.sameSession.skipped.own_calendar</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
-		<string>%3$#@count@</string>
+		<string>%2$#@count@</string>
 		<key>count</key>
 		<dict>
 			<key>NSStringFormatSpecTypeKey</key>
@@ -126,7 +112,21 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>other</key>
-			<string>未用于 %1$@：按自己的日历计算周数。请用 %2$@ 命令修改相应课程的日历。</string>
+			<string>未用于 %1$@：按自己的日历计算周数。请在相应课程的“教学进度”标签页里，用“课程日期”修改它的日历。</string>
+		</dict>
+	</dict>
+	<key>calendar.sameSession.skipped.starts_late</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>未用于 %1$@：这里的日期比学期开始得晚。</string>
 		</dict>
 	</dict>
 	<key>calendar.sameSession.skipped.unknown_course</key>
@@ -701,6 +701,20 @@
 			<string>ld</string>
 			<key>other</key>
 			<string>有 %1$ld 门课还没有确认过日期。AI 可以读取它们的课程大纲，提出日期建议供你核对。</string>
+		</dict>
+	</dict>
+	<key>proposals.batch.endedEarly</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>提前结束。有 %1$ld 门课的日期需要核对，有的课没有开始读取。</string>
 		</dict>
 	</dict>
 	<key>proposals.batch.finished</key>

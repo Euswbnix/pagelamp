@@ -127,6 +127,7 @@ export function CourseCard({ summary, sourceError, headingLevel = "h3" }: Course
         {summary.structure_pending || materialsMissing ? null : (
           <AiMaterialsStatus
             state={summary.ai_materials}
+            hidden={course.hidden}
             indexed={counts.indexed_materials}
             total={counts.materials}
             className="items-center gap-1.5 [&>svg]:mt-0 [&>svg]:size-3.5"

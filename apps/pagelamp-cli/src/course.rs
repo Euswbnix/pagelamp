@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use chrono::NaiveDate;
 use pagelamp_app::ai::GenEvent;
 use pagelamp_app::{
-    App, CourseCalendarView, PurgeReport, PurgeTargets, ReadCalendarOptions, RemovalPreview,
-    RemovalPreviewItem, RemoveOptions, RemovedCourse, RestoreFailure, TombstoneState,
+    App, CourseCalendarView, CourseDatesInput, PurgeReport, PurgeTargets, ReadCalendarOptions,
+    RemovalPreview, RemovalPreviewItem, RemoveOptions, RemovedCourse, RestoreFailure, TombstoneState,
 };
 use pagelamp_core::ai::{AiFeature, BlockReason, MaterialSharing};
 use pagelamp_core::brand::CLI_NAME;
@@ -452,12 +452,30 @@ pub enum CalendarAction {
     Accept {
         id: i64,
         yes: bool,
+        final_exam: Option<ExamDay>,
     },
     Dismiss(i64),
     Confirm,
 }
 
-/// `pagelamp course calendar <course> [--scan|--read|--accept N [--yes]|--dismiss N|--confirm]`
+/// The student's answer to when the final exam is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExamDay {
+    On(NaiveDate),
+    NoExam,
+}
+
+/// `--final-exam`: a day, or "none".
+pub fn exam_day(text: &str) -> Result<ExamDay, String> {
+    if text.eq_ignore_ascii_case("none") {
+        return Ok(ExamDay::NoExam);
+    }
+    let day = text.parse().map(ExamDay::On);
+    day.map_err(|_| "expected a day like 2026-12-15, or \"none\"".to_string())
+}
+
+/// `pagelamp course calendar <course> [--scan|--read|--accept N [--yes] [--final-exam DAY]
+/// |--dismiss N|--confirm]`
 pub async fn calendar(
     app: &App,
     course: &str,
@@ -518,20 +536,40 @@ pub async fn calendar(
                 println!("Proposal #{} read by AI.", proposal.id);
             }
         }
-        CalendarAction::Accept { id, yes } => {
+        CalendarAction::Accept {
+            id,
+            yes,
+            final_exam,
+        } => {
             let proposal = waiting_proposal(app, course, id)?;
-            if !proposal.passing && !yes {
+            let asks_exam = proposal.asks_final_exam();
+            if (!proposal.passing && !yes) || (asks_exam && final_exam.is_none()) {
                 if !json {
                     print_proposal(&proposal);
                 }
+                let exam = match asks_exam {
+                    true => " --final-exam <YYYY-MM-DD or none>",
+                    false => "",
+                };
                 let command = format!(
                     "The outline doesn't show all of proposal #{id}. Compare its dates with the \
                      outline; if they match: `{CLI_NAME} course calendar <course> --accept {id} \
-                     --yes`"
+                     --yes{exam}`"
                 );
                 anyhow::bail!(crate::text::for_course(&command, course));
             }
-            app.accept_calendar_proposal(id, None)?;
+            let edits = final_exam.map(|answer| {
+                let day = match answer {
+                    ExamDay::On(day) => Some(day),
+                    ExamDay::NoExam => None,
+                };
+                CourseDatesInput {
+                    final_exam_on: day,
+                    no_final_exam: day.is_none(),
+                    ..CourseDatesInput::from(&proposal.calendar)
+                }
+            });
+            app.accept_calendar_proposal(id, edits)?;
         }
         CalendarAction::Dismiss(id) => {
             waiting_proposal(app, course, id)?;
@@ -750,6 +788,9 @@ fn print_proposal(proposal: &CalendarProposal) {
             None => day(date.date),
         };
         println!("  {:<11} {when}", kind_word(date.kind));
+        if date.from_institution {
+            println!("      from the university's calendar; no dates for it in your materials");
+        }
         print_quotes(&date.evidence);
     }
     for question in questions {
@@ -758,6 +799,17 @@ fn print_proposal(proposal: &CalendarProposal) {
     for what in &proposal.not_shown {
         println!("  {:<11} {}", "not shown", not_shown(what));
         print_quotes(&what.evidence);
+    }
+    if !proposal.no_final_exam.is_empty() {
+        println!("  {:<11} none, an announcement says", "final exam");
+        print_quotes(&proposal.no_final_exam);
+    }
+    if !proposal.lost_quotes_in.is_empty() {
+        println!(
+            "  {:<11} some of these words can't be found in {} any more",
+            "changed",
+            proposal.lost_quotes_in.join(", ")
+        );
     }
     let dropped: u32 = proposal.dropped.iter().map(|d| d.count).sum();
     if dropped > 0 {
@@ -801,6 +853,9 @@ fn print_course_calendar(calendar: &CourseCalendar, indent: &str) {
     }
     if let Some(exams) = calendar.exam_period {
         println!("{indent}Exams {} – {}", exams.start, exams.end);
+    }
+    if let Some(exam) = calendar.final_exam_on {
+        println!("{indent}Final exam {}", day(exam));
     }
 }
 
@@ -860,9 +915,15 @@ fn not_shown(what: &NotShown) -> String {
         NotShownCode::BreakNotStated => format!("in words, that {days} is a break"),
         NotShownCode::DaysOff => "when these days off are".to_string(),
         NotShownCode::WeekDoesNotFit => match what.week {
+            Some(week) if what.date.is_none() => {
+                format!("the same count: it has a week {week}, after these dates end")
+            }
             Some(week) => format!("the same count: it has {days} in week {week}"),
             None => format!("the same count for {days}"),
         },
+        NotShownCode::ClassInReadingWeek => {
+            format!("the university's reading week: it has a class on {days}")
+        }
         NotShownCode::UnreadDate => "a date PageLamp can read here".to_string(),
         NotShownCode::DatesDontFit => format!("dates that fit each other: {days}"),
         NotShownCode::NotesDisagree => {
@@ -1009,6 +1070,8 @@ pub fn copy_dates(
                 "{from_name}'s calendar has no first day of classes, so it can't be copied: set \
                  its dates first."
             );
+        } else if session.starts_late {
+            println!("{from_name}'s dates start later than the term, so they stay in that course.");
         } else {
             if has_calendar {
                 println!(

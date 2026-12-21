@@ -1,0 +1,96 @@
+# The first class is the Wednesday lecture, the last one the Friday tutorial; the outline says both.
+# Not first or last classes: September 18 (survey due), September 25 (first tutorial, quiz 1), December 9 (letter due).
+# Week 7 is listed here as the break, not as a [[week]]. There is a final exam,
+# but the outline gives no date for it and doesn't mention an exam period.
+about = "Tabs, week and range in one cell; quizzes and due dates in capitals in the topics, also in week 1; week 7 is reading week, without a date"
+tags = ["week_table", "tabs", "reading_week_numbered", "reading_week_undated", "due_dates_in_topics"]
+folder = "DEM296H1 Numbers in the News"
+expected = "proposal"
+
+not_stated = ["final_exam", "exam_period"]
+week_header = "Week\tWhat happens\tPages"
+stated_term = { text = "Fall 2026", quote = "DEM296H1 F - Numbers in the News - Fall 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-16", quote = "The first class is the lecture on Wednesday, September 16" }
+last_class = { date = "2026-12-11", quote = "The last class is the tutorial on Friday, December 11" }
+first_week = 1
+
+[[break]]
+label = "Fall reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = true
+quote = "Fall reading week (October 26 to\n30)"
+
+[[week]]
+week = 1
+date = "2026-09-14"
+topic = "A number on page one"
+quote = "1 (Sept 14-18)\tA number on page one"
+
+[[week]]
+week = 2
+date = "2026-09-21"
+topic = "Percent and percentage points"
+quote = "2 (Sept 21-25)\tPercent and percentage points"
+
+[[week]]
+week = 3
+date = "2026-09-28"
+topic = "Averages"
+quote = "3 (Sept 28-Oct 2)\tAverages"
+
+[[week]]
+week = 4
+date = "2026-10-05"
+topic = "Graphs that shout"
+quote = "4 (Oct 5-9)\tGraphs that shout"
+
+[[week]]
+week = 5
+date = "2026-10-12"
+topic = "Polls"
+quote = "5 (Oct 12-16)\tPolls"
+
+[[week]]
+week = 6
+date = "2026-10-19"
+topic = "MIDTERM"
+quote = "6 (Oct 19-23)\tMIDTERM"
+
+[[week]]
+week = 8
+date = "2026-11-02"
+topic = "Risk: one in a million"
+quote = "8 (Nov 2-6)\tRisk: one in a million"
+
+[[week]]
+week = 9
+date = "2026-11-09"
+topic = "Cause or coincidence?"
+quote = "9 (Nov 9-13)\tCause or coincidence?"
+
+[[week]]
+week = 10
+date = "2026-11-16"
+topic = "Money over time, in prices of 1990 and of today"
+quote = "10 (Nov 16-20)\tMoney over time, in prices of 1990 and of today"
+
+[[week]]
+week = 11
+date = "2026-11-23"
+topic = "Rankings"
+quote = "11 (Nov 23-27)\tRankings"
+
+[[week]]
+week = 12
+date = "2026-11-30"
+topic = "Forecasts"
+quote = "12 (Nov 30-Dec 4)\tForecasts"
+
+[[week]]
+week = 13
+date = "2026-12-07"
+topic = "Write to the editor"
+quote = "13 (Dec 7-11)\tWrite to the editor"

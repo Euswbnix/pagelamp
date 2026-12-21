@@ -164,6 +164,7 @@ impl Store {
                 .as_ref()
                 .map(|(calendar, ..)| dates_only(calendar.clone())),
             calendar_in_doubt: accepted.is_some() && self.calendar_in_doubt(course_id)?,
+            calendar_saved: self.calendar_saved(course_id),
             calendar_origin: accepted.as_ref().and_then(|(_, origin, _)| *origin),
             calendar_fingerprint: accepted.map(|(.., fingerprint)| fingerprint),
             calendar_sources: self
@@ -383,8 +384,8 @@ impl Store {
         })
     }
 
-    /// After a purge or a source's removal, outside any transaction, so that nothing of what was
-    /// deleted stays in the files. First the database file is rewritten with what it still holds
+    /// After a purge, a source's removal or that of all AI data, outside any transaction, so that
+    /// nothing of what was deleted stays in the files. First the database file is rewritten with what it still holds
     /// (`VACUUM`, if `REWRITE_DUE_KEY` says so): zeroed or not, SQLite leaves copies of rows
     /// where it moved them within or between pages, and of text that a sync replaced. Then the
     /// WAL is emptied. Best effort: a rewrite that fails (another program is writing, or there
@@ -526,6 +527,7 @@ impl Store {
                 let checks = CalendarChecks {
                     // Whatever the doubt was about: the quotes of `not_shown` aren't kept.
                     disagrees_with_notes: s.calendar_in_doubt,
+                    saved: s.calendar_saved,
                     ..CalendarChecks::default()
                 };
                 let fingerprint = match s.calendar_fingerprint.as_deref() {

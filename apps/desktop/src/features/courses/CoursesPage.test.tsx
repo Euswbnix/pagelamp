@@ -71,6 +71,9 @@ describe("CoursesPage — course list", () => {
 
     const hidden = within(card(list, "DEMO099"));
     expect(hidden.getByText("Hidden")).toBeInTheDocument();
+    // Its materials too: its switch is on, but the AI app doesn't see the course.
+    expect(hidden.getByText("Hidden from your AI app")).toBeInTheDocument();
+    expect(hidden.queryByText(/materials readable by your AI app/)).toBeNull();
     expect(useUiStore.getState().showHiddenCourses).toBe(true);
     // Past courses go after the current ones.
     expect(within(list).getAllByRole("link").at(-1)?.textContent).toMatch(/^DEMO099/);

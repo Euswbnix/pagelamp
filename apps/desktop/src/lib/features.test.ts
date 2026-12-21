@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AI_SETUP_ENABLED, aiSetupEnabled, mockScreensEnabled } from "./features";
+import { AI_WRITING_ENABLED, aiWritingEnabled, mockScreensEnabled } from "./features";
 
 // Vitest runs from apps/desktop (vite.config.ts), where the .env files live.
 const desktopDir = process.cwd();
@@ -17,22 +17,22 @@ describe("mock-only screens", () => {
   });
 });
 
-describe("the AI setup switch", () => {
+describe("the AI writing switch", () => {
   it("is off in a production build, on in mock mode, and a test build can turn it on", () => {
-    expect(aiSetupEnabled({ MODE: "production", PROD: true })).toBe(false);
-    expect(aiSetupEnabled({ MODE: "development", VITE_API: "tauri" })).toBe(false);
-    expect(aiSetupEnabled({ MODE: "mock", VITE_API: "mock" }, "")).toBe(true);
-    expect(aiSetupEnabled({ MODE: "production", VITE_PAGELAMP_AI_SETUP: "1" })).toBe(true);
-    // Its own switch: another screen's doesn't turn it on.
-    expect(aiSetupEnabled({ MODE: "production", VITE_PAGELAMP_CALENDAR_UI: "1" })).toBe(false);
+    expect(aiWritingEnabled({ MODE: "production", PROD: true })).toBe(false);
+    expect(aiWritingEnabled({ MODE: "development", VITE_API: "tauri" })).toBe(false);
+    expect(aiWritingEnabled({ MODE: "mock", VITE_API: "mock" }, "")).toBe(true);
+    expect(aiWritingEnabled({ MODE: "production", VITE_PAGELAMP_AI_WRITING: "1" })).toBe(true);
+    // Only its own variable: the one of the AI settings, which have no switch now, doesn't.
+    expect(aiWritingEnabled({ MODE: "production", VITE_PAGELAMP_AI_SETUP: "1" })).toBe(false);
     // Tests run against the mock without ?shipped, so the screens are tested.
-    expect(AI_SETUP_ENABLED).toBe(true);
+    expect(AI_WRITING_ENABLED).toBe(true);
   });
 
   it("is off in the mock as the release ships it (?shipped)", () => {
-    expect(aiSetupEnabled({ VITE_API: "mock" }, "?shipped")).toBe(false);
-    expect(aiSetupEnabled({ VITE_API: "mock", VITE_PAGELAMP_SHIPPED: "1" }, "")).toBe(false);
-    expect(aiSetupEnabled({ VITE_API: "mock" }, "?scenario=demo")).toBe(true);
+    expect(aiWritingEnabled({ VITE_API: "mock" }, "?shipped")).toBe(false);
+    expect(aiWritingEnabled({ VITE_API: "mock", VITE_PAGELAMP_SHIPPED: "1" }, "")).toBe(false);
+    expect(aiWritingEnabled({ VITE_API: "mock" }, "?scenario=demo")).toBe(true);
   });
 
   it("isn't turned on by any env file a real build reads, nor by a workflow", () => {
@@ -45,7 +45,9 @@ describe("the AI setup switch", () => {
       ...workflows.map((f) => join(workflowsDir, f)),
     ];
     // Not named at all, so no way of writing "on" slips through.
-    const naming = files.filter((f) => readFileSync(f, "utf8").includes("VITE_PAGELAMP_AI_SETUP"));
+    const naming = files.filter((f) =>
+      readFileSync(f, "utf8").includes("VITE_PAGELAMP_AI_WRITING"),
+    );
     expect(naming).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type BackendRef, backendKey, providerOf } from "@/api/ai";
+import { type BackendRef, backendKey, providerOf, sameBackend } from "@/api/ai";
 import { useAiStatus } from "@/api/ai-queries";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,6 +14,7 @@ import { ChatGptCard } from "./codex/ChatGptCard";
 import { DisclosureDialog, ModelDisclosureDialog, noteChanged } from "./DisclosureDialog";
 import { FeatureModels } from "./FeatureModels";
 import { LocalServers } from "./LocalServers";
+import { hasApiKey } from "./lib/backend";
 import { RemoveAllAiData } from "./RemoveAllAiData";
 import { useAiErrorText } from "./useAiErrorText";
 
@@ -97,6 +98,9 @@ export function AiModelsSection() {
                   key={backendKey(backend.backend)}
                   status={backend}
                   provider={providerOf(status.data, backend)}
+                  chosen={status.data.features.some(
+                    ({ choice }) => !!choice && sameBackend(choice.backend, backend.backend),
+                  )}
                   onShowDisclosure={(note) => showDisclosure(backend.backend, false, note)}
                   onReplaceKey={(provider) => setKeyDialog({ kind: "replace", provider })}
                 />
@@ -111,11 +115,13 @@ export function AiModelsSection() {
           <LocalServers onAdded={(record) => showAdded(record.provider_id)} />
 
           {backends.length > 0 ? (
-            <FeatureModels backends={backends} features={status.data.features} />
+            <FeatureModels
+              backends={backends}
+              providers={status.data.providers}
+              features={status.data.features}
+            />
           ) : null}
-          {backends.some((b) => b.kind === "api_key") ? (
-            <BudgetField budget={status.data.budget} />
-          ) : null}
+          {hasApiKey(backends) ? <BudgetField budget={status.data.budget} /> : null}
           <RemoveAllAiData />
         </div>
       )}

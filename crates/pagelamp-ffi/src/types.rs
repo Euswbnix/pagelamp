@@ -47,7 +47,7 @@ use pagelamp_app::{
     ApplySkipReason, AutoSync, AutoSyncTrigger, BackupInfo, BreakInput, CalendarBatchEvent,
     CalendarRunOutcome, CourseCalendarView, CourseDatesInput, CourseLifecycleEntry, DayOfWeek,
     FolderOutcome, GivenDates, InstallKind, LifecycleSummary, LocalFileUse, LostAfterPurge,
-    McpClient, McpClientConfig, McpLaunch, McpNoteCode, PurgeReport, ReadCalendarOptions, Reminder,
+    McpClient, McpClientConfig, McpLaunch, McpNoteCode, ProposalPreview, PurgeReport, ReadCalendarOptions, Reminder,
     ReminderKind, ReminderSettings, RemovalPreview, RemovalPreviewItem, RemovalReason,
     RemovalReport, RemoveOptions, RemovedCourse, ReplacedDates, RestoreFailure, RestoreOutcome,
     SegmentInput, SessionCourse, SessionCourses, SkippedCourse, SourceFolder, SourceRemoval,
@@ -460,6 +460,8 @@ pub struct TermResolution {
     pub teaching: Vec<TeachingSegment>,
     pub breaks: Vec<CalendarBreak>,
     pub exams_end: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub final_exam_on: Option<IsoDate>,
     pub anchor: TermAnchorSource,
     pub anchor_confidence: Confidence,
     pub anchor_origin: Option<CalendarOrigin>,
@@ -2258,6 +2260,10 @@ pub struct CourseDatesInput {
     pub first_week_number: Option<u32>,
     pub last_class: Option<IsoDate>,
     pub exams_end: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub final_exam_on: Option<IsoDate>,
+    #[uniffi(default = false)]
+    pub no_final_exam: bool,
     pub breaks: Vec<BreakInput>,
     pub second_segment: Option<SegmentInput>,
 }
@@ -2409,6 +2415,8 @@ pub struct SessionCourses {
     #[uniffi(default = false)]
     pub copy_refused: bool,
     #[uniffi(default = false)]
+    pub starts_late: bool,
+    #[uniffi(default = false)]
     pub copy_in_doubt: bool,
 }
 
@@ -2432,6 +2440,7 @@ pub enum ApplySkipReason {
     NotSameSession,
     FromCourse,
     NoDates,
+    StartsLate,
     DatesNotConfirmed,
     OwnCalendar,
     UnknownCourse,
@@ -2553,6 +2562,8 @@ pub struct ProposedDate {
     pub week: Option<u32>,
     pub break_kind: Option<BreakKind>,
     pub numbered: Option<bool>,
+    #[uniffi(default)]
+    pub from_institution: bool,
 }
 
 #[uniffi::remote(Enum)]
@@ -2586,6 +2597,7 @@ pub enum NotShownCode {
     BreakNotStated,
     DaysOff,
     WeekDoesNotFit,
+    ClassInReadingWeek,
     UnreadDate,
     DatesDontFit,
     NotesDisagree,
@@ -2626,6 +2638,10 @@ pub enum ChangeCode {
     BreakAdded,
     BreakRemoved,
     ExamsEndMoved,
+    ExamsRemoved,
+    FinalExamMoved,
+    FinalExamRemoved,
+    FinalExamAdded,
     WeekTodayChanges,
     PhaseChanges,
 }
@@ -2646,9 +2662,13 @@ pub struct CalendarProposal {
     pub conflicts: Vec<CalendarConflict>,
     #[uniffi(default)]
     pub not_shown: Vec<NotShown>,
+    #[uniffi(default)]
+    pub no_final_exam: Vec<DateEvidence>,
     pub dropped: Vec<DropCount>,
     pub low_quality: bool,
     pub passing: bool,
+    #[uniffi(default)]
+    pub lost_quotes_in: Vec<String>,
     pub ai_label: Option<AiLabel>,
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: CoursePhase,
@@ -2667,6 +2687,8 @@ pub struct AcceptedCalendar {
     pub stale: bool,
     pub stale_since: Option<IsoDate>,
     pub changed_materials: Vec<String>,
+    #[uniffi(default)]
+    pub lost_quotes_in: Vec<String>,
     #[uniffi(default)]
     pub in_doubt: bool,
 }
@@ -2741,6 +2763,20 @@ pub struct CalendarRunOutcome {
     pub passing: bool,
     pub blocked: Option<BlockReason>,
     pub error: Option<AppErrorKind>,
+    #[uniffi(default)]
+    pub model_error: Option<ModelErrorKind>,
+    #[uniffi(default)]
+    pub retry_after_secs: Option<u32>,
+    #[uniffi(default)]
+    pub not_tried: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposalPreview {
+    pub calendar: CourseCalendar,
+    pub resulting_week_today: Option<u32>,
+    pub resulting_phase: CoursePhase,
+    pub changes: Vec<CalendarChange>,
 }
 
 #[uniffi::remote(Enum)]

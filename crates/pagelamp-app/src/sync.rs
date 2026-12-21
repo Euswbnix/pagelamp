@@ -319,6 +319,7 @@ impl App {
             source_id: source.id.clone(),
             label: source.label.clone(),
         });
+        self.list_text_to_read_again();
         let progress = |p: SyncProgress| on_event(progress_event(&source.id, p));
         let outcome = match source.kind {
             SourceKind::Folder => self.run_folder(source, extractor, &progress).await,
@@ -330,7 +331,8 @@ impl App {
         };
         if matches!(source.kind, SourceKind::Folder | SourceKind::Canvas) {
             self.relink_events();
-            if outcome.is_ok() {
+            if let Ok(counts) = &outcome {
+                self.settle_text_to_read_again(source, req, counts);
                 self.scan_after_sync(&source.id);
             }
         }
@@ -594,6 +596,38 @@ impl App {
             read_courses: report.read_courses,
             unread_courses: report.unread_courses,
         })
+    }
+
+    /// After an update, note what is to be read again (`read_again`). Best effort: without the list
+    /// the stored text stays as it is until the course changes it.
+    fn list_text_to_read_again(&self) {
+        let listed = self
+            .write_store()
+            .and_then(|store| Ok(store.list_text_to_read_again(AsOf::now_local())?));
+        if let Err(err) = listed {
+            tracing::warn!(target: "pagelamp::sync", "no list of texts to read again: {:?}", err.kind);
+        }
+    }
+
+    /// What this sync should have read again and didn't is tried once more, then left alone, also
+    /// in a course that Canvas no longer lists. (A light run asks for no course's content, and one
+    /// limited to some courses for theirs only.)
+    fn settle_text_to_read_again(&self, source: &SourceRecord, req: &SyncRequest, counts: &Counts) {
+        let canvas = source.kind == SourceKind::Canvas;
+        let settled = self.write_store().and_then(|store| {
+            let tried = if canvas && (is_light(req) || !req.only_courses.is_empty()) {
+                let courses = counts.read_courses.iter().chain(&counts.unread_courses);
+                courses.cloned().collect()
+            } else {
+                let courses = store.list_courses(true)?.into_iter();
+                let own = courses.filter(|course| course.source_id == source.id);
+                own.map(|course| course.id).collect()
+            };
+            Ok(store.settle_text_to_read_again(&tried)?)
+        });
+        if let Err(err) = settled {
+            tracing::warn!(target: "pagelamp::sync", "texts to read again not settled: {:?}", err.kind);
+        }
     }
 
     /// The source's secret, or an auth error telling the student to enter it again.

@@ -821,6 +821,8 @@ fn a_restored_calendar_in_doubt_stays_in_doubt() {
         (r#"{"disagrees_with_notes":true}"#.to_string(), true),
         (format!(r#"{{"passing":false,"not_shown":[{open}]}}"#), true),
         (r#"{"disagrees_with_notes":false}"#.to_string(), false),
+        // So does that the student saved it.
+        (r#"{"saved":true}"#.to_string(), false),
     ] {
         store
             .conn()
@@ -852,6 +854,7 @@ fn a_restored_calendar_in_doubt_stays_in_doubt() {
         let restored = calendar_of(&store, id).unwrap().unwrap();
         assert!(restored.copied);
         assert_eq!(restored.in_doubt(), doubted);
+        assert_eq!(restored.saved, checks.contains("saved"));
     }
 }
 

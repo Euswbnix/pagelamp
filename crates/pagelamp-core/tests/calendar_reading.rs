@@ -12,7 +12,7 @@ use pagelamp_core::ai_gate::{
     note_context, plan_context,
 };
 use pagelamp_core::calendar::CalendarWeek;
-use pagelamp_core::calendar::assemble::{ConflictCode, DateKind};
+use pagelamp_core::calendar::assemble::{ConflictCode, DateKind, resolution_of};
 use pagelamp_core::calendar::candidates::{
     CandidateLeftOut, CandidateReason, CandidateSignals, course_candidates, course_sources,
 };
@@ -24,6 +24,7 @@ use pagelamp_core::calendar::reading::reading_inputs;
 use pagelamp_core::calendar::validate::DropReason;
 use pagelamp_core::model::*;
 use pagelamp_core::store::{CalendarChecks, NewCalendarRow, Store};
+use pagelamp_core::term::phase::teaching_week_on;
 use pagelamp_core::views::{self, AsOf, weekly_digest};
 use serde_json::json;
 
@@ -144,6 +145,34 @@ fn demo_store() -> (Store, Course) {
     (store, course)
 }
 
+/// Two dates side by side of which the second may look like a French weekday ("Mar 25"), in a
+/// file that is looked into because it is named like the course, or in the outline itself: the
+/// reading goes on.
+#[test]
+fn two_winter_dates_side_by_side_stop_no_reading() {
+    for words in [
+        "Censuses were taken on Feb 11 and Mar 25.",
+        "Quizzes: Mar 2, Mar 16 and Mar 30.",
+        "Mar 23, Mar 25",
+    ] {
+        let (store, course) = demo_store();
+        let notes = "canvas:lms.example.edu/file/notes";
+        let title = "Intro to Demo Studies.pdf";
+        add_material(&store, notes, MaterialKind::File, title, words, "h3");
+        let signals = CandidateSignals::default();
+        let inputs = reading_inputs(&store, &course, as_of(), &signals).unwrap();
+        let assembled = inputs.scan(None).expect("the syllabus states its dates");
+        let segment = &assembled.calendar.segments[0];
+        assert_eq!(segment.first_class, date("2026-09-08"), "{words}");
+
+        let outline = format!("{OUTLINE_TEXT}\n{words}");
+        let title = "Course outline.pdf";
+        add_material(&store, OUTLINE, MaterialKind::File, title, &outline, "h4");
+        let inputs = reading_inputs(&store, &course, as_of(), &signals).unwrap();
+        assert!(inputs.scan(None).is_some(), "{words}");
+    }
+}
+
 #[test]
 fn the_scan_reads_the_candidates_into_a_passing_proposal() {
     let (store, course) = demo_store();
@@ -258,6 +287,89 @@ fn work_to_hand_in_is_not_the_first_class() {
     let (first, read) = first_class(&[&work[..], &[lecture]].concat());
     assert_eq!(first, Some(date("2026-10-02")));
     assert!(!read.passing);
+}
+
+/// The days, weeks and words in the address of a link are nothing the page says about the course,
+/// wherever the link is in a schedule: the same page without links gives the same proposal.
+#[test]
+fn the_address_of_a_link_gives_no_dates() {
+    let days = [
+        "Sept 8", "Sept 15", "Sept 22", "Sept 29", "Oct 6", "Oct 13", "Oct 20", "Oct 27", "Nov 3",
+        "Nov 10", "Nov 17", "Nov 24", "Dec 1", "Dec 8",
+    ];
+    let page = |link: &dyn Fn(&str, usize) -> String| {
+        let mut rows = String::new();
+        for (at, day) in days.iter().enumerate() {
+            let (week, topic) = match at {
+                7 => (String::new(), "Reading week"),
+                0..7 => ((at + 1).to_string(), "Maps"),
+                _ => (at.to_string(), "Towns"),
+            };
+            let cells = [week, day.to_string(), topic.to_string()];
+            let cells = cells
+                .iter()
+                .enumerate()
+                .map(|(column, cell)| match &cell[..] {
+                    "" => String::new(),
+                    cell => format!("{cell}{}", link(cell, column)),
+                });
+            rows += &format!("{}\n", cells.collect::<Vec<_>>().join("\t"));
+        }
+        format!("DEMO101, Fall 2026\n\nWeek\tDate\tTopic\n{rows}\nLast class: December 8, 2026.")
+    };
+    let read = |outline: &str| {
+        let (store, course) = demo_store();
+        let title = "Course outline.pdf";
+        add_material(&store, OUTLINE, MaterialKind::File, title, outline, "h3");
+        add_material(
+            &store,
+            SYLLABUS,
+            MaterialKind::Syllabus,
+            "Syllabus",
+            "",
+            "h4",
+        );
+        reading_inputs(&store, &course, as_of(), &CandidateSignals::default()).unwrap()
+    };
+    let without = read(&page(&|_, _| String::new()));
+    let expected = without.scan(None).unwrap();
+    assert!(expected.passing, "{:?}", expected.not_shown);
+    assert_eq!(expected.calendar.breaks.len(), 1);
+    for address in [
+        "https://example.edu/courses/101/files/12?wrap=1",
+        "https://example.edu/2026/10/12/notes.pdf",
+        "https://example.edu/fall-2025/no-class-oct-14",
+        "/courses/101/pages/week-3-no-class",
+    ] {
+        for of in 0..3 {
+            let link = |_: &str, column| match column == of {
+                true => format!(" ({address})"),
+                false => String::new(),
+            };
+            let page = page(&link);
+            let inputs = read(&page);
+            assert_eq!(inputs.scan(None).unwrap(), expected, "{page}");
+            // A model is given the addresses, and quotes them or leaves them out.
+            let row = |line: &str| line.starts_with("1") && line.contains("Sept 8");
+            let row = page.lines().find(|line| row(line)).unwrap();
+            let last = "Last class: December 8, 2026.";
+            for quote in [row, "1\tSept 8\tMaps"] {
+                let answer = CalendarExtraction {
+                    claims: vec![
+                        claim(ClaimKind::FirstClass, "09-08", None, quote, OUTLINE),
+                        claim(ClaimKind::LastClass, "2026-12-08", None, last, OUTLINE),
+                    ],
+                    weeks: vec![],
+                    not_found: vec![],
+                    stated_term: StatedTerm::default(),
+                };
+                let found = inputs.propose(&answer, &inputs.sources, None).unwrap();
+                assert!(found.dropped.is_empty(), "{quote} {:?}", found.dropped);
+                let first = &found.dates[0].evidence[0];
+                assert_eq!(first.quote.as_deref(), Some("1\tSept 8\tMaps"));
+            }
+        }
+    }
 }
 
 #[test]
@@ -1409,5 +1521,77 @@ fn a_past_folder_course_is_checked_against_its_own_term() {
             .dropped
             .iter()
             .any(|d| d.reason == DropReason::OutsideFrame)
+    );
+}
+
+/// The school's calendar reaches a proposal: its reading week where the outline names none, and its
+/// first day of classes. After accepting, the weeks stay as the school's calendar counted them.
+#[test]
+fn a_course_of_a_known_session_takes_the_schools_reading_week() {
+    const SCHOOL: &str = "canvas:q.utoronto.ca";
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_source(&SourceRecord {
+            id: SCHOOL.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    let id = format!("{SCHOOL}/course/332");
+    store
+        .upsert_course(&CourseUpsert {
+            id: id.clone(),
+            source_id: SCHOOL.into(),
+            external_id: "332".into(),
+            code: Some("DEM332H5 F LEC0101 20269".into()),
+            name: "DEM332H5 F LEC0101 20269 Demo Methods".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+    let outline = format!("{SCHOOL}/file/outline");
+    let words = "Classes begin Tuesday, September 8, 2026. Last day of classes: December 8, 2026.";
+    store
+        .upsert_material(&MaterialUpsert {
+            id: outline.clone(),
+            course_id: id.clone(),
+            module_id: None,
+            kind: MaterialKind::File,
+            title: "Course outline.pdf".into(),
+            url: None,
+            local_path: None,
+            mime: None,
+            published_at: None,
+            week_hint: None,
+        })
+        .unwrap();
+    store
+        .set_text_state(&outline, TextStatus::Ok, None, Some("h1"))
+        .unwrap();
+    let chunk = Chunk {
+        material_id: outline.clone(),
+        ord: 0,
+        locator: None,
+        text: words.into(),
+    };
+    store.replace_chunks(&outline, &[chunk]).unwrap();
+    let course = store.get_course(&id).unwrap().unwrap();
+    let inputs = reading_inputs(&store, &course, as_of(), &CandidateSignals::default()).unwrap();
+    assert_eq!(inputs.checks.school_first_class, Some(date("2026-09-08")));
+    let proposal = inputs.scan(None).unwrap();
+    let term = resolution_of(&proposal.calendar);
+    assert_eq!(teaching_week_on(&term, date("2026-10-28")), None);
+    assert_eq!(teaching_week_on(&term, date("2026-11-02")), Some(8));
+    let school = proposal.dates.iter().filter(|date| date.from_institution);
+    assert_eq!(
+        school.map(|week| (week.date, week.end)).collect::<Vec<_>>(),
+        [(date("2026-10-26"), Some(date("2026-10-30")))]
     );
 }

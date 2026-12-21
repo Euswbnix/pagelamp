@@ -27,7 +27,7 @@ use pagelamp_app::{
 use pagelamp_app::{ApplyDatesReport, ReplacedDates, SessionCourses};
 use pagelamp_app::{
     CalendarBatchEvent, CalendarRunOutcome, CourseCalendarView, CourseDatesInput, LifecycleSummary,
-    ReadCalendarOptions, SyllabusOffer,
+    ProposalPreview, ReadCalendarOptions, SyllabusOffer,
 };
 use pagelamp_app::{
     PurgeReport, RemovalPreview, RemovalReport, RemoveOptions, RemovedCourse, RestoreOutcome,
@@ -590,6 +590,18 @@ pub async fn save_proposal_dates(
 ) -> CmdResult<CourseCalendarView> {
     backend
         .blocking(move |app| app.save_proposal_dates(proposal_id, dates))
+        .await
+}
+
+/// What accepting a proposal with the student's answers would put in force (nothing is stored).
+#[tauri::command]
+pub async fn preview_calendar_proposal(
+    backend: State<'_, Backend>,
+    proposal_id: i64,
+    edits: Option<CourseDatesInput>,
+) -> CmdResult<ProposalPreview> {
+    backend
+        .blocking(move |app| app.preview_calendar_proposal(proposal_id, edits))
         .await
 }
 

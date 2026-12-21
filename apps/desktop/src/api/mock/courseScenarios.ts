@@ -637,7 +637,7 @@ function scenarioCourses(now: Date, scenario: CalendarScenario): MockCourse[] {
       return [summer, lastFall, ended, inactive];
     case "proposals":
       // proposals.ts adds the outlines, schedules and proposals.
-      return [fitted, unlabelled, legacy, summer, lastFall];
+      return [fitted, unlabelled, legacy, summer, lastFall, unknownWithSignal];
     case "sharing-unanswered":
       return answered("unanswered", fitted, unlabelled);
     case "sharing-not-sure":
@@ -647,10 +647,11 @@ function scenarioCourses(now: Date, scenario: CalendarScenario): MockCourse[] {
     case "sharing-allowed":
       return answered("allowed", fitted, unlabelled);
     case "sharing-batch":
+      // Courses without dates of the student's own: the others aren't offered.
       return [
-        ...answered("allowed", fitted, legacy),
+        ...answered("allowed", fitted, conflicting),
         ...answered("unanswered", unlabelled),
-        ...answered("not_sure", teaching),
+        ...answered("not_sure", unknownWithSignal),
         ...answered("not_allowed", upcoming),
       ];
     case "removed":

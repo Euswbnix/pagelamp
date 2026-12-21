@@ -49,12 +49,11 @@ export function renderRoute(path: string, options: RenderRouteOptions = {}) {
 }
 
 /**
- * Render one component (not a route) with every provider and a router around it — for
- * components no screen uses yet, e.g. the M1 AI building blocks.
+ * Render one component (not a route) with every provider and a router around it.
  */
 export function renderWithProviders(ui: ReactElement, options: RenderRouteOptions = {}) {
   const api = options.api ?? createMockApi({ latencyMs: 0, syncStepMs: 0, ...options });
-  const queryClient = testQueryClient();
+  const queryClient = options.queryClient ?? testQueryClient();
   const router = createMemoryRouter([{ path: "*", element: ui }], { initialEntries: ["/"] });
   const user = userEvent.setup();
   const result = render(
