@@ -1485,6 +1485,88 @@ fn deadlines_start_with_the_exams_ahead() {
 }
 
 #[test]
+fn the_calendar_file_goes_to_stdout_or_to_a_file() {
+    use chrono::{Local, TimeDelta};
+    use pagelamp_core::calendar::{DatesDraft, calendar_from_dates};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let store = pagelamp_core::Store::open(&home.join("pagelamp.db")).unwrap();
+    let course = store
+        .list_courses(true)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.code.as_deref() == Some("DEMO101"))
+        .unwrap();
+    let today = Local::now().date_naive();
+    let exam = today + TimeDelta::days(3);
+    let calendar = calendar_from_dates(&DatesDraft {
+        first_class: today - TimeDelta::days(60),
+        first_week_number: 1,
+        last_class: Some(today + TimeDelta::days(1)),
+        exams_end: None,
+        final_exam_on: Some(exam),
+        breaks: Vec::new(),
+        second_segment: None,
+    })
+    .unwrap();
+    store
+        .set_student_calendar(&course.id, Some(&calendar), chrono::Utc::now())
+        .unwrap();
+
+    let printed = pagelamp(&home, &["export", "ics"]);
+    let ics = ok(&printed);
+    assert!(ics.starts_with("BEGIN:VCALENDAR\r\n"), "{ics}");
+    assert!(ics.ends_with("END:VCALENDAR\r\n"), "{ics}");
+    assert!(ics.contains("SUMMARY:DEMO101: Final exam\r\n"), "{ics}");
+    assert!(
+        ics.contains(&format!("DTSTART;VALUE=DATE:{}\r\n", exam.format("%Y%m%d"))),
+        "{ics}"
+    );
+    let told = String::from_utf8_lossy(&printed.stderr);
+    assert!(
+        told.contains("0 deadlines, 1 exam, 0 plan tasks."),
+        "{told}"
+    );
+
+    let file = temp.path().join("PageLamp.ics");
+    let written = pagelamp(
+        &home,
+        &[
+            "export",
+            "ics",
+            "-o",
+            file.to_str().unwrap(),
+            "--lang",
+            "zh-CN",
+        ],
+    );
+    assert_eq!(ok(&written), "");
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("SUMMARY:DEMO101: 期末考试\r\n"), "{saved}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    let counted = json_out(&pagelamp(&home, &["export", "ics", "--no-exams", "--json"]));
+    assert_eq!(counted["exams"], 0);
+    assert!(!counted["ics"].as_str().unwrap().contains("Final exam"));
+    // The language in any case.
+    let lower = pagelamp(&home, &["export", "ics", "--lang", "zh-cn"]);
+    assert!(ok(&lower).contains("SUMMARY:DEMO101: 期末考试\r\n"));
+}
+
+#[test]
 fn courses_are_grouped_by_lifecycle_with_timeline_and_keep() {
     use chrono::{Datelike, Local, TimeDelta};
 

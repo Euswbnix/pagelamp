@@ -12,6 +12,7 @@
 mod ai;
 mod course;
 mod deadlines;
+mod export;
 mod features;
 mod text;
 
@@ -197,6 +198,9 @@ enum Command {
         #[arg(long, value_name = "N")]
         reopen: Option<String>,
     },
+    /// Export to a calendar app.
+    #[command(subcommand)]
+    Export(ExportCommand),
     /// Search your course materials.
     Search {
         /// Words to look for (any of them; best matches first).
@@ -521,6 +525,36 @@ impl From<PolicyArg> for AiPolicy {
 enum OnOff {
     On,
     Off,
+}
+
+#[derive(Subcommand)]
+enum ExportCommand {
+    /// A calendar file (.ics) of the deadlines, final exams and exam periods, and study plan
+    /// tasks from today on, to import into a calendar app: on stdout, or written to --out.
+    /// Titles, dates and links only, never material text. What is in it goes to stderr.
+    Ics {
+        /// Write the file here (replaced whole, readable by you alone) instead of stdout.
+        #[arg(short, long, value_name = "FILE")]
+        out: Option<PathBuf>,
+        /// Leave the deadlines out.
+        #[arg(long)]
+        no_deadlines: bool,
+        /// Leave the final exams and exam periods out.
+        #[arg(long)]
+        no_exams: bool,
+        /// Leave the study plan's tasks out.
+        #[arg(long)]
+        no_plan: bool,
+        /// Done deadlines and plan tasks too.
+        #[arg(long)]
+        done: bool,
+        /// A calendar feed's deadlines too (your calendar app has them already).
+        #[arg(long)]
+        feeds: bool,
+        /// The language of the words PageLamp adds ("Final exam", "check the dates"); any case.
+        #[arg(long, value_enum, ignore_case = true, default_value = "en")]
+        lang: export::LangArg,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1062,6 +1096,27 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 reopen,
             };
             deadlines::deadlines(&app, args, json)
+        }
+        Command::Export(ExportCommand::Ics {
+            out,
+            no_deadlines,
+            no_exams,
+            no_plan,
+            done,
+            feeds,
+            lang,
+        }) => {
+            let app = open_app()?;
+            let args = export::IcsArgs {
+                out,
+                no_deadlines,
+                no_exams,
+                no_plan,
+                done,
+                feeds,
+                lang,
+            };
+            export::export_ics(&app, args, json)
         }
         Command::Search {
             query,

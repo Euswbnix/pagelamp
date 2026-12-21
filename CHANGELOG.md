@@ -20,6 +20,11 @@ On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
   (read from its materials, typed in or copied), above the deadlines in `pagelamp deadlines`. When
   you gave only the end of exams, that end is shown. Dates PageLamp doubts, or copied from another
   course, say to check them.
+- Export to a calendar app: `pagelamp export ics` writes an iCalendar file of the open deadlines,
+  the exams ahead and the study plan's tasks from today on, to import into the calendar app you
+  use; importing a newer file updates the same events. A calendar feed's deadlines, which your
+  calendar has already, and done ones go in only when you ask. No material text goes in, and
+  PageLamp doesn't update or delete the file.
 
 ### Changed
 - After its 7 days, a removed course's data can be deleted at any time, at the latest when PageLamp

@@ -32,6 +32,8 @@ export type {
   CalendarCandidate,
   CalendarChange,
   CalendarConflict,
+  CalendarExport,
+  CalendarExportOptions,
   CalendarOrigin,
   CalendarProposal,
   CalendarRunOutcome,

@@ -91,6 +91,7 @@ export function createTauriApi(): PageLampApi {
       call("list_deadlines", { course: courseId, daysAhead, daysBack }),
     setDeadlineDone: (eventId, done) => call("set_deadline_done", { eventId, done }),
     examsAhead: (withinDays) => call("exams_ahead", { withinDays }),
+    exportCalendarIcs: (options) => call("export_calendar_ics", { options }),
     search: (query, courseId, limit) => call("search", { query, course: courseId, limit }),
     latestStudyPlan: () => call("latest_study_plan"),
 
