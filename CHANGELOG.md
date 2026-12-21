@@ -89,6 +89,12 @@ The third pre-release of v0.3.
 - When you copy a course's dates to others of its session, dates that start later than the term,
   because you joined the course late or it begins later, stay in that course.
 
+### Security
+- The library that unpacks the Codex runtime is updated for a published advisory
+  (RUSTSEC-2026-0344: a crafted file could make it use too much memory). PageLamp checks the
+  download against its known checksum before unpacking it, so earlier versions were not open to
+  this in practice.
+
 ### Upgrading from 0.3.0-alpha.2
 - The database keeps its format (4), so no copy is made and the one from your last update stays.
   v0.3.0-alpha.2 can open it too, but knows only the first day of classes and the end of exams of
