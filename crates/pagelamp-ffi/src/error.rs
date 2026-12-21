@@ -1,45 +1,71 @@
 //! `PageLampError`: the one error every export throws in Swift.
 //!
 //! The facade's `AppError` is a struct (`kind` + `message`); Swift wants an enum it can
-//! `switch` over, so each `AppErrorKind` becomes a case carrying the message. One case is
-//! added by this crate:
+//! `switch` over, so each `AppErrorKind` becomes a case carrying the message, and the folders
+//! of downloads a failed `remove_source` had already moved (`folders`, empty otherwise). One
+//! case is added by this crate:
 //! - `Panic`: a bug made the Rust side of the call panic (caught at the task boundary; the
 //!   panic hook installed by `init_diagnostics` records it as the last crash).
 //!
 //! Messages are user-presentable English and never contain secrets; UIs branch on the case
 //! and localise by case, never by message.
 
-use pagelamp_app::{AppError, AppErrorKind};
+use pagelamp_app::{AppError, AppErrorKind, SourceFolder};
 use pagelamp_core::ai::{BlockReason, ModelErrorKind};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum PageLampError {
     /// Token/feed URL rejected (expired, revoked, wrong).
     #[error("{message}")]
-    Auth { message: String },
+    Auth {
+        message: String,
+        /// `remove_source` that failed after moving folders of downloads: where each one is now.
+        /// The kind is whatever step failed, so every case the facade maps carries them. (No
+        /// default: UniFFI takes no `#[uniffi(default)]` on an error's fields.)
+        folders: Vec<SourceFolder>,
+    },
     /// Could not reach the server (DNS, TLS, timeout, refused).
     #[error("{message}")]
-    Network { message: String },
+    Network {
+        message: String,
+        folders: Vec<SourceFolder>,
+    },
     /// Bad input (malformed URL/date, folder is not a directory, …).
     #[error("{message}")]
-    Invalid { message: String },
+    Invalid {
+        message: String,
+        folders: Vec<SourceFolder>,
+    },
     /// Course/source/material does not exist.
     #[error("{message}")]
-    NotFound { message: String },
+    NotFound {
+        message: String,
+        folders: Vec<SourceFolder>,
+    },
     /// A course reference matched several courses; `message` lists them.
     #[error("{message}")]
-    Ambiguous { message: String },
+    Ambiguous {
+        message: String,
+        folders: Vec<SourceFolder>,
+    },
     /// Another window or command is syncing (`sync.lock` is held).
     #[error("{message}")]
-    Busy { message: String },
+    Busy {
+        message: String,
+        folders: Vec<SourceFolder>,
+    },
     /// The database schema is newer than this build understands, or older and not migrated.
     #[error("{message}")]
-    Schema { message: String },
+    Schema {
+        message: String,
+        folders: Vec<SourceFolder>,
+    },
     /// A model call was refused before anything was sent.
     #[error("{message}")]
     Blocked {
         message: String,
         reason: Option<BlockReason>,
+        folders: Vec<SourceFolder>,
     },
     /// A model call failed.
     #[error("{message}")]
@@ -47,13 +73,20 @@ pub enum PageLampError {
         message: String,
         kind: Option<ModelErrorKind>,
         retry_after_secs: Option<u32>,
+        folders: Vec<SourceFolder>,
     },
     /// The call was cancelled (a sync, a generation, a download).
     #[error("{message}")]
-    Cancelled { message: String },
+    Cancelled {
+        message: String,
+        folders: Vec<SourceFolder>,
+    },
     /// Anything else (database, keychain, I/O).
     #[error("{message}")]
-    Internal { message: String },
+    Internal {
+        message: String,
+        folders: Vec<SourceFolder>,
+    },
     /// The Rust side panicked (a bug).
     #[error("{message}")]
     Panic { message: String },
@@ -61,7 +94,7 @@ pub enum PageLampError {
 
 impl From<AppError> for PageLampError {
     fn from(err: AppError) -> Self {
-        // With a line for each of its `folders`.
+        // With a line for each of its `folders` too (the English text names them).
         let message = err.to_string();
         let AppError {
             kind,
@@ -69,29 +102,33 @@ impl From<AppError> for PageLampError {
             blocked,
             model_error,
             retry_after_secs,
-            folders: _,
+            folders,
         } = err;
         // Exhaustive on purpose: a new `AppErrorKind` must be mapped here.
         match kind {
-            AppErrorKind::Auth => Self::Auth { message },
-            AppErrorKind::Network => Self::Network { message },
-            AppErrorKind::Invalid => Self::Invalid { message },
-            AppErrorKind::NotFound => Self::NotFound { message },
-            AppErrorKind::Ambiguous => Self::Ambiguous { message },
-            AppErrorKind::Busy => Self::Busy { message },
+            AppErrorKind::Auth => Self::Auth { message, folders },
+            AppErrorKind::Network => Self::Network { message, folders },
+            AppErrorKind::Invalid => Self::Invalid { message, folders },
+            AppErrorKind::NotFound => Self::NotFound { message, folders },
+            AppErrorKind::Ambiguous => Self::Ambiguous { message, folders },
+            AppErrorKind::Busy => Self::Busy { message, folders },
             // One Swift case for both for now; the shell splits them later.
-            AppErrorKind::SchemaTooNew | AppErrorKind::SchemaTooOld => Self::Schema { message },
+            AppErrorKind::SchemaTooNew | AppErrorKind::SchemaTooOld => {
+                Self::Schema { message, folders }
+            }
             AppErrorKind::Blocked => Self::Blocked {
                 message,
                 reason: blocked,
+                folders,
             },
             AppErrorKind::Model => Self::Model {
                 message,
                 kind: model_error,
                 retry_after_secs,
+                folders,
             },
-            AppErrorKind::Cancelled => Self::Cancelled { message },
-            AppErrorKind::Internal => Self::Internal { message },
+            AppErrorKind::Cancelled => Self::Cancelled { message, folders },
+            AppErrorKind::Internal => Self::Internal { message, folders },
         }
     }
 }
@@ -101,6 +138,7 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for PageLampError {
     fn from(err: uniffi::UnexpectedUniFFICallbackError) -> Self {
         Self::Internal {
             message: format!("unexpected error in a Swift callback: {}", err.reason),
+            folders: Vec::new(),
         }
     }
 }
@@ -123,6 +161,7 @@ pub(crate) fn join_error(err: tokio::task::JoinError) -> PageLampError {
     } else {
         PageLampError::Internal {
             message: "the operation was cancelled because PageLamp is shutting down".to_string(),
+            folders: Vec::new(),
         }
     }
 }
@@ -152,43 +191,106 @@ mod tests {
             let expected = match kind {
                 AppErrorKind::Auth => PageLampError::Auth {
                     message: message.into(),
+                    folders: Vec::new(),
                 },
                 AppErrorKind::Network => PageLampError::Network {
                     message: message.into(),
+                    folders: Vec::new(),
                 },
                 AppErrorKind::Invalid => PageLampError::Invalid {
                     message: message.into(),
+                    folders: Vec::new(),
                 },
                 AppErrorKind::NotFound => PageLampError::NotFound {
                     message: message.into(),
+                    folders: Vec::new(),
                 },
                 AppErrorKind::Ambiguous => PageLampError::Ambiguous {
                     message: message.into(),
+                    folders: Vec::new(),
                 },
                 AppErrorKind::Busy => PageLampError::Busy {
                     message: message.into(),
+                    folders: Vec::new(),
                 },
                 AppErrorKind::SchemaTooNew | AppErrorKind::SchemaTooOld => PageLampError::Schema {
                     message: message.into(),
+                    folders: Vec::new(),
                 },
                 AppErrorKind::Blocked => PageLampError::Blocked {
                     message: message.into(),
                     reason: None,
+                    folders: Vec::new(),
                 },
                 AppErrorKind::Model => PageLampError::Model {
                     message: message.into(),
                     kind: None,
                     retry_after_secs: None,
+                    folders: Vec::new(),
                 },
                 AppErrorKind::Cancelled => PageLampError::Cancelled {
                     message: message.into(),
+                    folders: Vec::new(),
                 },
                 AppErrorKind::Internal => PageLampError::Internal {
                     message: message.into(),
+                    folders: Vec::new(),
                 },
             };
             assert_eq!(mapped, expected);
             assert_eq!(mapped.to_string(), message, "Display is the message");
+        }
+    }
+
+    /// A removal that failed after moving folders: whatever the kind, Swift gets them.
+    #[test]
+    fn every_case_carries_the_moved_folders() {
+        use pagelamp_app::FolderOutcome;
+        let folder = SourceFolder {
+            name: "DEMO303-303".into(),
+            outcome: FolderOutcome::InTrash,
+            path: None,
+        };
+        let kinds = [
+            AppErrorKind::Auth,
+            AppErrorKind::Network,
+            AppErrorKind::Invalid,
+            AppErrorKind::NotFound,
+            AppErrorKind::Ambiguous,
+            AppErrorKind::Busy,
+            AppErrorKind::SchemaTooNew,
+            AppErrorKind::SchemaTooOld,
+            AppErrorKind::Blocked,
+            AppErrorKind::Model,
+            AppErrorKind::Cancelled,
+            AppErrorKind::Internal,
+        ];
+        for kind in kinds {
+            let err = AppError {
+                folders: vec![folder.clone()],
+                ..AppError::new(kind, "database or disk is full")
+            };
+            let mapped = PageLampError::from(err);
+            let folders = match &mapped {
+                PageLampError::Auth { folders, .. }
+                | PageLampError::Network { folders, .. }
+                | PageLampError::Invalid { folders, .. }
+                | PageLampError::NotFound { folders, .. }
+                | PageLampError::Ambiguous { folders, .. }
+                | PageLampError::Busy { folders, .. }
+                | PageLampError::Schema { folders, .. }
+                | PageLampError::Blocked { folders, .. }
+                | PageLampError::Model { folders, .. }
+                | PageLampError::Cancelled { folders, .. }
+                | PageLampError::Internal { folders, .. } => folders,
+                PageLampError::Panic { .. } => panic!("{kind:?} became a panic"),
+            };
+            assert_eq!(folders, std::slice::from_ref(&folder), "{kind:?}");
+            assert_eq!(
+                mapped.to_string(),
+                "database or disk is full\nDEMO303-303: in the Trash",
+                "the English text names them too"
+            );
         }
     }
 
@@ -200,6 +302,7 @@ mod tests {
             PageLampError::Blocked {
                 message: "not allowed".into(),
                 reason: Some(BlockReason::MaterialSharingNotAllowed),
+                folders: Vec::new(),
             }
         );
         let mut error = pagelamp_llm::ModelError::new(ModelErrorKind::RateLimited, "slow down");
@@ -211,6 +314,7 @@ mod tests {
                 message: "slow down".into(),
                 kind: Some(ModelErrorKind::RateLimited),
                 retry_after_secs: Some(7),
+                folders: Vec::new(),
             }
         );
     }
@@ -229,7 +333,13 @@ mod tests {
         ] {
             let text = core.to_string();
             let mapped = PageLampError::from(AppError::from(core));
-            assert_eq!(mapped, PageLampError::Schema { message: text });
+            assert_eq!(
+                mapped,
+                PageLampError::Schema {
+                    message: text,
+                    folders: Vec::new()
+                }
+            );
         }
     }
 
@@ -269,7 +379,7 @@ mod tests {
         let err = uniffi::UnexpectedUniFFICallbackError::new("swift blew up");
         assert!(matches!(
             PageLampError::from(err),
-            PageLampError::Internal { message } if message.contains("swift blew up")
+            PageLampError::Internal { message, .. } if message.contains("swift blew up")
         ));
     }
 }

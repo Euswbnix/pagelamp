@@ -275,11 +275,20 @@ struct AddSourceTests {
         #expect(!model.sources.contains { $0.id == canvas.id })
     }
 
-    @Test("A facade error maps every case; the folders stay empty until the FFI carries them")
+    @Test("A facade error brings the folders a failed removal moved, whatever its case")
     func failureFromFacade() {
-        let failure = PageLampFailure(PageLampError.Internal(message: "disk full\nDEMO205-205: in the Trash"))
-        #expect(failure.kind == .internal)
-        #expect(failure.folders.isEmpty)
+        let folder = SourceFolder(name: "DEMO205-205", outcome: .inTrash, path: nil)
+        let message = "database or disk is full\nDEMO205-205: in the Trash"
+        let errors: [PageLampError] = [
+            .Internal(message: message, folders: [folder]),
+            .NotFound(message: message, folders: [folder]),
+            .Blocked(message: message, reason: nil, folders: [folder]),
+            .Model(message: message, kind: nil, retryAfterSecs: nil, folders: [folder]),
+        ]
+        for error in errors {
+            #expect(PageLampFailure(error).folders == [folder])
+        }
+        #expect(PageLampFailure(PageLampError.Busy(message: "b", folders: [])).folders.isEmpty)
     }
 
     @Test("Remove while a sync runs fails with busy, shown in the sheet")
