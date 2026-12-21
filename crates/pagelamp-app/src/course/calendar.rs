@@ -314,15 +314,17 @@ impl App {
         }
     }
 
-    /// A calendar feed's read changed the entries of `course_ids` (hidden and withheld courses
-    /// too): what waits for the student about each of them is checked again, on this computer and
-    /// without a model, since a look for its dates before had the old entries. A waiting proposal
-    /// of the scan is the scan's again (`scan_course`); one of a reading by AI is assembled again
-    /// from its stored answer with the course's materials and entries as they are now, and gets
-    /// the checks that gives while its dates stay the same (`assemble_again`). A proposal whose
-    /// answer is gone stays as it is. Problems never fail the sync, and those of one course leave
-    /// the others alone.
-    pub(crate) fn check_again_after_feed(&self, course_ids: &BTreeSet<String>) {
+    /// What waits for the student about each of `course_ids` (hidden and withheld courses too) is
+    /// checked again, on this computer and without a model: after a calendar feed's read changed
+    /// their entries, since a look for their dates before had the old ones; and after a sync read
+    /// their text again, which they waited for (`read_again`: they aren't checked while they wait,
+    /// as their text is an older reader's). A waiting proposal of the scan is the scan's again
+    /// (`scan_course`); one of a reading by AI is assembled again from its stored answer with the
+    /// course's materials and entries as they are now, and gets the checks that gives while its
+    /// dates stay the same (`assemble_again`). A proposal whose answer is gone stays as it is, and
+    /// so do the cards the student answered. Problems never fail the sync, and those of one course
+    /// leave the others alone.
+    pub(crate) fn check_waiting_again(&self, course_ids: &BTreeSet<String>) {
         if course_ids.is_empty() {
             return;
         }
@@ -354,11 +356,11 @@ impl App {
         match result {
             Ok((changed, failed)) => tracing::info!(
                 target: "pagelamp::calendar",
-                "check after a feed's read: {changed} course(s) changed, {failed} failed"
+                "check of what waits: {changed} course(s) changed, {failed} failed"
             ),
             Err(err) => tracing::warn!(
                 target: "pagelamp::calendar",
-                "check after a feed's read failed: {:?}",
+                "check of what waits failed: {:?}",
                 err.kind
             ),
         }
@@ -10154,6 +10156,61 @@ mod tests {
         assert_eq!(sent, listed);
         assert_eq!(scanned, listed);
         assert_eq!(listed.len(), 8, "{listed:?}");
+    }
+
+    /// A stored reading's manifest names each handle's text as the context it was made with did:
+    /// the course's outline (one chunk) and two documents of three chunks and two, numbered on
+    /// from one to the next.
+    #[test]
+    fn a_readings_manifest_gives_its_handles_the_texts_of_its_context() {
+        let (store, course) = demo();
+        let texts = [
+            ("Course schedule.pdf", 3, "Classes begin September 8, 2026."),
+            (
+                "Course information.pdf",
+                2,
+                "The last class is on December 4, 2026.",
+            ),
+        ];
+        for (title, parts, said) in texts {
+            let id = material(&format!("file/{title}"));
+            put(
+                &store,
+                &format!("file/{title}"),
+                MaterialKind::File,
+                title,
+                said,
+                "2026-09-01",
+            );
+            let chunks: Vec<Chunk> = (0..parts)
+                .map(|ord| Chunk {
+                    material_id: id.clone(),
+                    ord,
+                    locator: Some(format!("p. {}", ord + 1)),
+                    text: format!("{said} Part {} of {title}.", ord + 1),
+                })
+                .collect();
+            store.replace_chunks(&id, &chunks).unwrap();
+        }
+        let signals = store.calendar_signals(COURSE).unwrap();
+        let inputs = reading_inputs(&store, &course, at(), &signals).unwrap();
+        let place = Destination::OnDevice;
+        let budget = calendar_budget(place);
+        let context = calendar_context(&store, COURSE, at(), place, budget, &signals).unwrap();
+        let manifest = &context.manifest().materials;
+        let parts: Vec<usize> = manifest.iter().map(|m| m.chunk_ords.len()).collect();
+        assert_eq!(parts, [1, 3, 2], "{manifest:?}");
+        type ByHandle =
+            std::collections::HashMap<String, pagelamp_core::calendar::validate::SourceMaterial>;
+        let ids = |by_handle: ByHandle| -> BTreeMap<String, String> {
+            let ids = by_handle.into_iter();
+            ids.map(|(handle, source)| (handle, source.material_id))
+                .collect()
+        };
+        let made = ids(inputs.sources_by_handle(&store, &context).unwrap());
+        let stored = ids(inputs.sources_by_manifest(&store, manifest).unwrap());
+        assert_eq!(made.len(), 6);
+        assert_eq!(stored, made);
     }
 
     /// The list on the screen, the scan and an AI reading have the same announcements, also one

@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDate, SubsecRound, TimeDelta, Utc};
 use pagelamp_app::ai::{BackendRef, ModelChoice};
@@ -14,11 +15,13 @@ use pagelamp_core::auto_sync::{
     AUTO_SYNC_ATTEMPTS_KEY, AutoSyncAttempts, FEED_READS_KEY, FeedRead, FeedReads,
 };
 use pagelamp_core::calendar::assemble::{CalendarConflict, ConflictCode};
+use pagelamp_core::calendar::proposal::CalendarProposal;
 use pagelamp_core::calendar_entry::READER_VERSION;
 use pagelamp_core::dates::{days_between, week_one_monday};
 use pagelamp_core::model::*;
+use pagelamp_core::read_again::READ_AGAIN_KEY;
 use pagelamp_core::secrets::MemorySecrets;
-use pagelamp_core::store::Store;
+use pagelamp_core::store::{CalendarState, Store};
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -285,7 +288,7 @@ async fn a_feed_read_by_an_older_reader_is_read_again_at_once_and_only_once() {
             FeedRead {
                 version: READER_VERSION,
                 synced_at: Some(earlier),
-                tried_at: None,
+                ..FeedRead::default()
             },
         )]
         .into(),
@@ -298,9 +301,17 @@ async fn a_feed_read_by_an_older_reader_is_read_again_at_once_and_only_once() {
         .await
         .unwrap();
     assert!(!run.ok && run.results.len() == 1, "{run:?}");
-    assert!(reads(&app).0[&feed].tried_at.is_some());
+    let tried = reads(&app);
+    assert!(tried.0[&feed].tried_at.is_some());
+    assert_eq!(tried.0[&feed].tried_version, READER_VERSION);
     assert!(!due(&app), "the one try was made");
     assert_eq!(says_older(&app), std::slice::from_ref(&feed));
+    // A try made for an older reader leaves this one its own.
+    let mut for_older = tried.clone();
+    for_older.0.get_mut(&feed).unwrap().tried_version = READER_VERSION - 1;
+    store(&app).set_setting(FEED_READS_KEY, &for_older).unwrap();
+    assert!(due(&app));
+    store(&app).set_setting(FEED_READS_KEY, &tried).unwrap();
 
     // With automatic sync off nothing is read; Sources says it, and the student's Sync reads it.
     app.set_sync_prefs(SyncPrefs {
@@ -370,6 +381,95 @@ async fn a_run_refused_while_whats_new_waits_leaves_the_feed_its_try() {
     assert!(run.ok && run.results.len() == 1, "{run:?}");
     assert_eq!(kinds(&app), [EventKind::AssignmentDue]);
     assert!(says_older(&app).is_empty());
+}
+
+/// The feed server, answering with the lab's feed after a second and a half.
+async fn serve_slowly(server: &MockServer) {
+    server.reset().await;
+    let body = feed_body("event-assignment-1", "Lab 1 [DEMO101]", 0);
+    let answer = ResponseTemplate::new(200)
+        .set_body_string(body)
+        .set_delay(Duration::from_millis(1500));
+    Mock::given(method("GET"))
+        .and(path("/feed.ics"))
+        .respond_with(answer)
+        .mount(server)
+        .await;
+}
+
+async fn asked(server: &MockServer) -> usize {
+    server.received_requests().await.unwrap().len()
+}
+
+/// Two feeds to read again, and the student stops the run while it reads the first: the second
+/// keeps its try.
+#[tokio::test]
+async fn a_stop_during_one_feed_leaves_the_next_feed_its_try() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_course(temp.path());
+    let (one, first) = add_feed(&app).await;
+    let (other, second) = add_feed(&app).await;
+    for feed in [&first, &second] {
+        as_an_older_reader_left_it(&app, feed);
+        // (The two entries are alike.)
+        let events = store(&app)
+            .list_events(DateTime::<Utc>::MIN_UTC, DateTime::<Utc>::MAX_UTC, None)
+            .unwrap();
+        assert_eq!(events.len(), 2);
+    }
+    serve_slowly(&one).await;
+    serve_slowly(&other).await;
+    assert!(due(&app));
+    let (run, ()) = tokio::join!(
+        app.sync_all(automatic(AutoSyncTrigger::Unattended), |_| {}),
+        async {
+            while asked(&one).await + asked(&other).await == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            app.cancel_sync();
+        }
+    );
+    assert!(run.is_err(), "{run:?}");
+    assert_eq!(asked(&one).await + asked(&other).await, 1);
+    let reads = reads(&app);
+    let sources = store(&app).list_sources().unwrap();
+    let again = reads.to_read_again(&sources, READER_VERSION, Utc::now());
+    // The one it read is read (or tried); the other has no record and is still to read again.
+    assert_eq!(again.len(), 1, "{reads:?}");
+    let left = again.first().unwrap();
+    assert!([&first, &second].contains(&left));
+    assert_eq!(reads.0.get(left), None);
+    let read = if *left == first { &second } else { &first };
+    assert!(reads.0.contains_key(read), "{reads:?}");
+}
+
+/// A card of a reading by AI that the student answered stays as it is: a dismissed one, and one
+/// put in force (with its answer, assembled again, it would no longer ask).
+#[tokio::test]
+async fn cards_the_student_answered_are_left_as_they_are() {
+    for accept in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_a_course(temp.path());
+        let (_server, feed) = add_feed(&app).await;
+        as_an_older_reader_left_it(&app, &feed);
+        let (_model, proposal) = read_by_a_model(&app).await;
+        if accept {
+            app.accept_calendar_proposal(proposal.id, None).unwrap();
+        } else {
+            app.dismiss_calendar_proposal(proposal.id).unwrap();
+        }
+        let answered = store(&app).calendar_row(proposal.id).unwrap().unwrap();
+        assert_ne!(answered.state, CalendarState::Proposed);
+
+        let run = app
+            .sync_all(automatic(AutoSyncTrigger::Unattended), |_| {})
+            .await
+            .unwrap();
+        assert!(run.ok, "{run:?}");
+        assert_eq!(kinds(&app), [EventKind::AssignmentDue]);
+        let row = store(&app).calendar_row(proposal.id).unwrap().unwrap();
+        assert_eq!(row, answered, "accepted: {accept}");
+    }
 }
 
 #[tokio::test]
@@ -500,12 +600,10 @@ async fn chats(server: &MockServer) -> usize {
         .count()
 }
 
-#[tokio::test]
-async fn a_waiting_ai_proposal_is_assembled_again_from_its_answer_without_the_model() {
-    let temp = tempfile::tempdir().unwrap();
-    let app = app_with_a_course(temp.path());
-    let (feed_server, feed) = add_feed(&app).await;
-    as_an_older_reader_left_it(&app, &feed);
+/// The course's dates read by Ollama (on a local mock server): its answer gives the first and the
+/// last class, quoting the syllabus. The proposal asks about class times (the feed's entry is a
+/// class to an older reader).
+async fn read_by_a_model(app: &App) -> (MockServer, CalendarProposal) {
     let model = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/tags"))
@@ -527,7 +625,7 @@ async fn a_waiting_ai_proposal_is_assembled_again_from_its_answer_without_the_mo
         })))
         .mount(&model)
         .await;
-    with_ollama_at(&app, &model.uri());
+    with_ollama_at(app, &model.uri());
     let proposal = app
         .read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
         .await
@@ -535,18 +633,29 @@ async fn a_waiting_ai_proposal_is_assembled_again_from_its_answer_without_the_mo
     assert_eq!(proposal.origin, CalendarOrigin::Ai);
     assert!(asks_about_class_times(&proposal.conflicts), "{proposal:?}");
     assert_eq!(chats(&model).await, 1);
+    (model, proposal)
+}
+
+fn ai_card(app: &App) -> CalendarProposal {
+    let view = app.course_calendar("DEMO101").unwrap();
+    let mut cards = view.proposals.into_iter();
+    cards.find(|p| p.origin == CalendarOrigin::Ai).unwrap()
+}
+
+#[tokio::test]
+async fn a_waiting_ai_proposal_is_assembled_again_from_its_answer_without_the_model() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_course(temp.path());
+    let (feed_server, feed) = add_feed(&app).await;
+    as_an_older_reader_left_it(&app, &feed);
+    let (model, proposal) = read_by_a_model(&app).await;
 
     let run = app
         .sync_all(automatic(AutoSyncTrigger::Unattended), |_| {})
         .await
         .unwrap();
     assert!(run.ok, "{run:?}");
-    let view = app.course_calendar("DEMO101").unwrap();
-    let now = view
-        .proposals
-        .iter()
-        .find(|p| p.origin == CalendarOrigin::Ai)
-        .unwrap();
+    let now = ai_card(&app);
     assert_eq!(now.id, proposal.id);
     assert_eq!(
         (&now.calendar, &now.dates),
@@ -574,4 +683,97 @@ async fn a_waiting_ai_proposal_is_assembled_again_from_its_answer_without_the_mo
         .unwrap();
     assert_eq!(kinds(&app), [EventKind::ClassEvent]);
     assert_eq!(store.calendar_row(proposal.id).unwrap().unwrap(), before);
+}
+
+/// The syllabus says a week off now: assembled again, the stored answer gives other dates than the
+/// card's (with that break), and the card keeps its checks (a reading of the new text is the
+/// student's to start).
+#[tokio::test]
+async fn a_waiting_ai_proposal_whose_answer_gives_other_dates_now_keeps_its_checks() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_course(temp.path());
+    let (_feed_server, feed) = add_feed(&app).await;
+    as_an_older_reader_left_it(&app, &feed);
+    let (model, proposal) = read_by_a_model(&app).await;
+    let store = store(&app);
+    let syllabus = format!("{FOLDER}/DEMO101/syllabus");
+    let mut chunks = store.get_chunks(&syllabus, 0, None).unwrap();
+    // A week off now, which the outline didn't say when it was read.
+    let monday = week_one_monday(day(27));
+    let off = format!(
+        " Reading week: {} to {} (no classes).",
+        spoken(monday),
+        spoken(monday + TimeDelta::days(4))
+    );
+    chunks[0].text = chunks[0].text.replacen(". ", &format!(".{off} "), 1);
+    store.replace_chunks(&syllabus, &chunks).unwrap();
+    let before = store.calendar_row(proposal.id).unwrap().unwrap();
+
+    let run = app
+        .sync_all(automatic(AutoSyncTrigger::Unattended), |_| {})
+        .await
+        .unwrap();
+    assert!(run.ok, "{run:?}");
+    assert_eq!(kinds(&app), [EventKind::AssignmentDue]);
+    assert_eq!(store.calendar_row(proposal.id).unwrap().unwrap(), before);
+    assert!(asks_about_class_times(&ai_card(&app).conflicts));
+    assert_eq!(chats(&model).await, 1);
+}
+
+/// DEMO101 in a real course folder: its outline gives the dates, and has a table, which a newer
+/// reader of tables reads again.
+fn folder_with_a_course(root: &Path) {
+    let course = root.join("DEMO101 Intro to Demo Studies");
+    std::fs::create_dir_all(&course).unwrap();
+    let weeks: String = week_rows()
+        .lines()
+        .map(|line| format!("<p>{line}</p>"))
+        .collect();
+    let outline = format!(
+        "<html><body><p>{}</p><p>{}</p><p>Bring questions to tutorials.</p>{weeks}\
+         <table><tr><th>Part</th><th>Weight</th></tr><tr><td>Labs</td><td>40%</td></tr>\
+         <tr><td>Tests</td><td>60%</td></tr></table></body></html>",
+        first_class_words(),
+        last_class_words(),
+    );
+    std::fs::write(course.join("Course outline.html"), outline).unwrap();
+}
+
+/// An update raised both the feed reader and the readers of course texts: one sync reads the feed
+/// first and the folder after it, and what waits about the course (whose text waited when the
+/// feed was read) is checked once its text is read again, the reading by AI too, with no model.
+#[tokio::test]
+async fn one_sync_of_an_older_feed_and_a_folder_checks_what_waits_once_the_text_is_read_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Courses");
+    folder_with_a_course(&root);
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let (_feed_server, feed) = add_feed(&app).await;
+    app.add_folder_source(&root, None, None).unwrap();
+    let first = app.sync_all(SyncRequest::default(), |_| {}).await.unwrap();
+    assert!(first.ok, "{first:?}");
+    assert_eq!(kinds(&app), [EventKind::AssignmentDue]);
+    // As alpha.2 left it: the entry a class, and the texts as its readers made them.
+    as_an_older_reader_left_it(&app, &feed);
+    store(&app).remove_setting(READ_AGAIN_KEY).unwrap();
+    let (model, proposal) = read_by_a_model(&app).await;
+
+    let run = app.sync_all(SyncRequest::default(), |_| {}).await.unwrap();
+    assert!(run.ok, "{run:?}");
+    let order: Vec<SourceKind> = run.results.iter().map(|r| r.kind).collect();
+    assert_eq!(order, [SourceKind::Ical, SourceKind::Folder]);
+    assert_eq!(kinds(&app), [EventKind::AssignmentDue]);
+    assert!(store(&app).text_to_read_again().unwrap().is_empty());
+    let now = ai_card(&app);
+    assert_eq!(now.id, proposal.id);
+    assert_eq!(now.calendar, proposal.calendar);
+    assert!(!asks_about_class_times(&now.conflicts), "{now:?}");
+    assert_eq!(chats(&model).await, 1, "no model call");
+    let view = app.course_calendar("DEMO101").unwrap();
+    assert!(
+        view.proposals
+            .iter()
+            .all(|p| !asks_about_class_times(&p.conflicts))
+    );
 }

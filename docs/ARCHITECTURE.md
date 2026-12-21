@@ -240,10 +240,13 @@ Additions agreed 2026-09-26 (release audit):
 - `sync_all` syncs calendar feeds before the course-creating sources (folder, Canvas), so the look
   for a course's dates after its sync sees the feed's entries as the run read them, and re-links
   unmatched calendar events after each course-creating sync. A feed read that changes a course's
-  entries checks what waits for the student about that course again (no network, no model).
+  entries checks what waits for the student about that course again (no network, no model); a
+  course whose texts wait to be read again by a newer reader (`read_again`) is checked after the
+  sync that reads them instead.
 - `pagelamp_core::calendar_entry::READER_VERSION` is raised by hand when what a feed entry becomes
   changes; a feed last read by a lower version (`ical.read_with`) is read again by the next
-  automatic run at once, or Sources asks the student to sync it.
+  automatic run at once (one try per version, taken as the feed's read begins), or Sources asks
+  the student to sync it.
 
 ## 6. Desktop app (frontend) baseline
 

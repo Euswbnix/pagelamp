@@ -260,41 +260,28 @@ impl App {
         })?)
     }
 
-    /// An automatic run that reads `source_ids` has begun (it holds the sync lock): a feed among
-    /// them read again for its reader's version gets this one try, and should it fail, its
+    /// An automatic run (it holds the sync lock) is about to read the feed `source_id`: if it
+    /// is read again for its reader's version, this is its one try, and should it fail, its
     /// interval decides again. (Not before: a run refused while What's new waits or another sync
-    /// runs reads nothing, and takes no try.)
-    pub(crate) fn feeds_tried_again(&self, source_ids: &[String], now: Timestamp) {
+    /// runs, or stopped before it got to the feed, reads nothing, and takes no try.)
+    pub(crate) fn feed_tried_again(&self, source_id: &str, now: Timestamp) {
         let recorded = self.write_store().and_then(|store| {
             Ok(store.in_transaction(|store| {
                 let sources = store.list_sources()?;
                 let mut reads = rule::feed_reads(store)?;
-                let again = reads.to_read_again(&sources, pagelamp_local::READER_VERSION, now);
-                let trying: Vec<&String> =
-                    source_ids.iter().filter(|id| again.contains(*id)).collect();
-                if trying.is_empty() {
+                let version = pagelamp_local::READER_VERSION;
+                if !reads
+                    .to_read_again(&sources, version, now)
+                    .contains(source_id)
+                {
                     return Ok(());
                 }
-                reads.tried(trying, now);
+                reads.tried(source_id, version, now);
                 store.set_setting(FEED_READS_KEY, &reads)
             })?)
         });
         if let Err(err) = recorded {
-            tracing::warn!("could not record the feeds read again: {err}");
-        }
-    }
-
-    /// A good read of a calendar feed ended at `synced_at`: by this reader's version.
-    pub(crate) fn feed_was_read(&self, source_id: &str, synced_at: Timestamp) {
-        let recorded = self.write_store().and_then(|store| {
-            Ok(store.in_transaction(|store| {
-                let mut reads = rule::feed_reads(store)?;
-                reads.read(source_id, pagelamp_local::READER_VERSION, synced_at);
-                store.set_setting(FEED_READS_KEY, &reads)
-            })?)
-        });
-        if let Err(err) = recorded {
-            tracing::warn!("could not record which reader read the feed: {err}");
+            tracing::warn!("could not record the feed read again: {err}");
         }
     }
 

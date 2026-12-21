@@ -1,10 +1,11 @@
 // A calendar feed that an older PageLamp read says so on its card: a sync reads its entries anew.
 // The other cards don't, nor does the feed once it was read by this version.
 
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { createMockApi } from "@/api/mock";
 import { SOURCE_ICAL } from "@/api/mock/fixtures";
+import { queryKeys } from "@/api/queries";
 import { renderRoute } from "@/test/render";
 
 const HINT = "Read with an older version. Sync to read it again.";
@@ -31,9 +32,10 @@ describe("a feed read by an older version", () => {
   });
 
   it("says nothing once this version read it", async () => {
-    renderRoute("/sources", { api: apiWith([]) });
+    const { queryClient } = renderRoute("/sources", { api: apiWith([]) });
     const feed = await card("Course calendar");
-    expect(feed).toHaveTextContent("Course calendar");
+    // The hint comes from the status: it has to be there before the card can be said to have none.
+    await waitFor(() => expect(queryClient.getQueryData(queryKeys.status())).toBeDefined());
     expect(feed).not.toHaveTextContent(HINT);
   });
 });

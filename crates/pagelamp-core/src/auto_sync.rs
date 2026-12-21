@@ -270,8 +270,10 @@ pub struct FeedRead {
     pub version: u32,
     /// When that read ended: the `last_synced_at` it gave the source.
     pub synced_at: Option<Timestamp>,
-    /// When an automatic run last set out to read it again for its version.
+    /// When an automatic run last set out to read it again for a newer reader (whole seconds).
     pub tried_at: Option<Timestamp>,
+    /// The reader's version that try was for (0: none recorded): a newer one gets its own try.
+    pub tried_version: u32,
 }
 
 impl FeedReads {
@@ -299,8 +301,9 @@ impl FeedReads {
     }
 
     /// The feeds an automatic run reads whatever its interval says: read with an older reader
-    /// and not tried again since their last read. A try that fails leaves the feed to its
-    /// interval, so a broken feed doesn't use up the attempts of a day.
+    /// and not tried again for `version` since their last read. A try that fails leaves the feed
+    /// to its interval, so a broken feed doesn't use up the attempts of a day; a reader newer
+    /// still gets a try of its own.
     pub fn to_read_again(
         &self,
         sources: &[SourceRecord],
@@ -314,6 +317,7 @@ impl FeedReads {
                 let tried = self
                     .0
                     .get(&source.id)
+                    .filter(|read| read.tried_version >= version)
                     .and_then(|read| known(read.tried_at, now));
                 tried.is_none_or(|tried| source.last_synced_at.is_some_and(|at| at > tried))
             })
@@ -330,15 +334,16 @@ impl FeedReads {
                 // (As the store keeps `last_synced_at`: whole seconds.)
                 synced_at: Some(synced_at.trunc_subsecs(0)),
                 tried_at: None,
+                tried_version: 0,
             },
         );
     }
 
-    /// An automatic run sets out to read these feeds again.
-    pub fn tried<'a>(&mut self, source_ids: impl IntoIterator<Item = &'a String>, now: Timestamp) {
-        for id in source_ids {
-            self.0.entry(id.clone()).or_default().tried_at = Some(now);
-        }
+    /// An automatic run sets out to read the feed again for the reader's `version`.
+    pub fn tried(&mut self, source_id: &str, version: u32, now: Timestamp) {
+        let read = self.0.entry(source_id.to_string()).or_default();
+        read.tried_at = Some(now.trunc_subsecs(0));
+        read.tried_version = version;
     }
 
     /// The source was removed. Returns whether anything changed.
@@ -515,6 +520,20 @@ pub fn light_sync(store: &Store) -> Result<LightSync> {
 /// error).
 pub fn feed_reads(store: &Store) -> Result<FeedReads> {
     Ok(store.setting_or_absent(FEED_READS_KEY)?.unwrap_or_default())
+}
+
+/// A good read of the feed `source_id` by the reader's `version` ended at `synced_at`, the
+/// `last_synced_at` it gave the source: written in the same transaction as that, so the feed
+/// can't look read by an older reader after a crash between the two.
+pub fn feed_was_read(
+    store: &Store,
+    source_id: &str,
+    version: u32,
+    synced_at: Timestamp,
+) -> Result<()> {
+    let mut reads = feed_reads(store)?;
+    reads.read(source_id, version, synced_at);
+    store.set_setting(FEED_READS_KEY, &reads)
 }
 
 /// Whether an automatic sync may try `source` at all: not while its last sync failed for a
@@ -1251,7 +1270,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&reads).unwrap(),
             serde_json::json!({
-                "ical:a": { "version": 1, "synced_at": "2026-12-01T08:00:00Z", "tried_at": null }
+                "ical:a": {
+                    "version": 1, "synced_at": "2026-12-01T08:00:00Z",
+                    "tried_at": null, "tried_version": 0
+                }
             })
         );
         assert!(reads.forget_source("ical:a"));
@@ -1314,17 +1336,29 @@ mod tests {
         );
         assert!(due(&failed, AutoSync::TwiceDaily, &again).is_empty());
 
-        // Tried once: then its interval again, unless a PageLamp from before the record read it
-        // since.
-        reads.tried(&again, now);
+        // Tried once (to the second): then its interval again, unless a PageLamp from before the
+        // record read it since.
+        reads.tried("ical:a", 1, now + TimeDelta::milliseconds(400));
+        assert_eq!(reads.0["ical:a"].tried_at, Some(now));
         assert!(reads.to_read_again(&sources, 1, now).is_empty());
         assert!(reads.read_with_older(&sources[0], 1));
         let later = [feed("ical:a", Some("2026-12-01T13:00:00Z"))];
         let after = at("2026-12-01T14:00:00Z");
         assert_eq!(reads.to_read_again(&later, 1, after).len(), 1);
+        // The try failed, and an update raised the reader again before a read came through: the
+        // newer reader gets its own try.
+        assert_eq!(
+            reads.to_read_again(&sources, 2, now),
+            BTreeSet::from(["ical:a".to_string(), "ical:b".to_string()])
+        );
+        reads.tried("ical:a", 2, now);
+        assert_eq!(
+            reads.to_read_again(&sources, 2, now),
+            BTreeSet::from(["ical:b".to_string()])
+        );
         // A try "in the future" (a clock set back since) is none.
         let mut ahead = FeedReads::default();
-        ahead.tried(&again, at("2026-12-09T00:00:00Z"));
+        ahead.tried("ical:a", 1, at("2026-12-09T00:00:00Z"));
         assert!(ahead.to_read_again(&sources, 1, now).contains("ical:a"));
     }
 }
