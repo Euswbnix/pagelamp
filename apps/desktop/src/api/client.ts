@@ -44,6 +44,8 @@ import type {
   AutoSyncTrigger,
   CalendarBatchEvent,
   CalendarCandidate,
+  CalendarExport,
+  CalendarExportOptions,
   CalendarProposal,
   CalendarRunOutcome,
   CourseCalendarView,
@@ -228,6 +230,15 @@ export interface PageLampApi {
    * soonest first. `state` says where today is, `in_doubt` asks to check the dates.
    */
   examsAhead(withinDays: number): Promise<ExamAhead[]>;
+  /**
+   * Export to a calendar app: the system's save dialog asks where (`PageLamp.ics`; the page
+   * never gives a path), and that file gets the deadlines, the final exams and exam periods and
+   * the study plan's tasks from today on (`options`: what goes in, each field optional; `locale`
+   * "en" or "zh-CN" for the words PageLamp adds). `null` when the student cancels. A calendar
+   * feed's deadlines are in the student's calendar already: left out unless asked for, and
+   * counted in `feed_deadlines_left_out` ("N already in your calendar").
+   */
+  exportCalendarIcs(options: CalendarExportOptions): Promise<CalendarExport | null>;
   search(query: string, courseId: string | null, limit: number): Promise<SearchHit[]>;
   latestStudyPlan(): Promise<StoredStudyPlan | null>;
 

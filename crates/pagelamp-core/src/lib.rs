@@ -31,6 +31,7 @@ pub mod auto_sync;
 pub mod brand;
 pub mod calendar;
 pub mod calendar_entry;
+pub mod calendar_export;
 pub mod coverage;
 pub mod dates;
 pub mod diagnostics;

@@ -38,11 +38,12 @@ use std::sync::{Arc, LazyLock};
 
 use pagelamp_app::diagnostics::{CrashReport, DoctorReport, ProcessKind};
 use pagelamp_app::{
-    Activity, App, AppError, AppStatus, ApplyDatesReport, DatesFormBreak, DatesFormFields,
-    DatesFormOthers, DatesFormPlan, DatesFormProblem, DatesFormProposal, DatesFormStatus,
-    LifecycleSummary, McpClientConfig, McpLaunch, ReplacedDates, SessionCourse, SessionCourses,
-    Shell, SourceRemoval, SourceRemovalPreview, SourceSyncResult, StartupTasks, SyncEvent,
-    SyncPrefs, SyncRequest, SyncSummary, UpdateChannel, UpdateCheckRecord, UpdatePrefs,
+    Activity, App, AppError, AppStatus, ApplyDatesReport, CalendarExport, CalendarExportOptions,
+    DatesFormBreak, DatesFormFields, DatesFormOthers, DatesFormPlan, DatesFormProblem,
+    DatesFormProposal, DatesFormStatus, LifecycleSummary, McpClientConfig, McpLaunch,
+    ReplacedDates, SessionCourse, SessionCourses, Shell, SourceRemoval, SourceRemovalPreview,
+    SourceSyncResult, StartupTasks, SyncEvent, SyncPrefs, SyncRequest, SyncSummary, UpdateChannel,
+    UpdateCheckRecord, UpdatePrefs,
 };
 use pagelamp_core::calendar_entry::deadline_kind;
 use pagelamp_core::lifecycle::SnoozeKind;
@@ -337,6 +338,24 @@ impl PageLamp {
     pub async fn exams_ahead(&self, within_days: u32) -> Result<Vec<ExamAhead>> {
         let app = self.app.clone();
         blocking(move || app.exams_ahead(within_days)).await
+    }
+
+    /// A calendar file (iCalendar) of the deadlines, exams and study plan tasks from today on
+    /// (`App::calendar_ics`), for a preview; nothing is written.
+    pub async fn calendar_ics(&self, options: CalendarExportOptions) -> Result<CalendarExport> {
+        let app = self.app.clone();
+        blocking(move || app.calendar_ics(&options)).await
+    }
+
+    /// `calendar_ics` written to `path` (from the app's save panel), whole or not at all
+    /// (`App::save_calendar_ics`).
+    pub async fn save_calendar_ics(
+        &self,
+        path: String,
+        options: CalendarExportOptions,
+    ) -> Result<CalendarExport> {
+        let app = self.app.clone();
+        blocking(move || app.save_calendar_ics(Path::new(&path), &options)).await
     }
 
     /// The student's own search over every non-hidden course.

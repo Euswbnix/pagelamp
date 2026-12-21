@@ -160,6 +160,15 @@
     }
   },
   {
+    "cmd": "export_calendar_ics",
+    "args": {
+      "options": {
+        "include_done": true,
+        "locale": "zh-CN"
+      }
+    }
+  },
+  {
     "cmd": "search",
     "args": {
       "query": "sampling",
