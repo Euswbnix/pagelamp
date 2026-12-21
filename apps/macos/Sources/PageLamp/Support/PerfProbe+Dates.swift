@@ -40,7 +40,7 @@ extension PerfProbe {
         }
         var saved: [[String: Double]] = []
         var undone: [[String: Double]] = []
-        var saveTrace: [String: [String]] = [:]
+        var saveTrace: [[String: [String]]] = []
         let undoManager = view.window?.undoManager
         for round in 0..<toggles {
             dates.showForm(using: model)
@@ -51,10 +51,12 @@ extension PerfProbe {
             // Another last day each round: Save saves here, then gives the dates on.
             draft.lastClass = IsoDate.string(from: last, calendar: model.calendar)
             await sleep(0.5)
-            if round == toggles - 1 { Self.trace = []; Self.traceStart = CACurrentMediaTime() }
-            // The sheet goes as Save is clicked: its close is the system's, read in the window server.
+            Self.trace = []
+            Self.traceStart = CACurrentMediaTime()
+            // The sheet goes once Save is done: its close is the system's, read in the window server.
             saved.append(await measure(for: 1.5, watchWindows: true) { Task { await dates.save(using: model, undoManager: undoManager) } })
-            if round == toggles - 1 { Self.traceStart = nil; saveTrace = ["bodies": Self.trace, "stalls": Self.lastStalls] }
+            Self.traceStart = nil
+            saveTrace.append(["bodies": Self.trace, "stalls": Self.lastStalls])
             for _ in 0..<50 where dates.saving { await sleep(0.1) }
             guard case .given(let given) = dates.outcome else { continue }
             undone.append(await measure(for: 1.2) { Task { await dates.undo(given, using: model) } })

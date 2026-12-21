@@ -318,12 +318,14 @@ final class PerfProbe: NSObject {
         await sleep(1.0)
         var shown: [[String: Double]] = []
         var synced: [[String: Double]] = []
-        var syncTrace: [String: [String]] = [:]
-        for round in 0..<toggles {
+        var syncTrace: [[String: [String]]] = []
+        for _ in 0..<toggles {
             shown.append(await measure { Task { try? await model.replaceSecret(sourceId: canvas.id, secret: "demo-token-0000") } })
-            if round == toggles - 1 { Self.trace = []; Self.traceStart = CACurrentMediaTime() }
+            Self.trace = []
+            Self.traceStart = CACurrentMediaTime()
             synced.append(await measure { Task { await model.syncSource(canvas.id) } })
-            if round == toggles - 1 { Self.traceStart = nil; syncTrace = ["bodies": Self.trace, "stalls": Self.lastStalls] }
+            Self.traceStart = nil
+            syncTrace.append(["bodies": Self.trace, "stalls": Self.lastStalls])
             for _ in 0..<100 where model.isSyncing { await sleep(0.1) }
         }
         return ["replaced": Self.summarise(shown), "syncNow": Self.summarise(synced), "syncTrace": syncTrace]
@@ -352,8 +354,8 @@ final class PerfProbe: NSObject {
         var stallsAfterFirst = 0
         var longestAfterFirst = 0.0
         let firstFrame = stamps.first { $0 >= start - 0.001 } ?? start
+        Self.lastStalls = []
         if times.count > 1 {
-            Self.lastStalls = []
             for j in 1..<times.count where times[j] - times[j - 1] > 1.0 / 120 {
                 stalls.append((times[j] - times[j - 1]) * 1000)
                 Self.lastStalls.append("\(Int(((times[j - 1] - start) * 1000).rounded()))+\(Int(((times[j] - times[j - 1]) * 1000).rounded()))")
@@ -542,7 +544,8 @@ final class PerfProbe: NSObject {
         return true
     }
 
-    /// A trace: which bodies ran when (ms after `traceStart`), and the last measure's stalls.
+    /// A trace: which bodies ran when (ms after `traceStart`), and the last measure's stalls
+    /// (start+length, ms after the change); Save and Sync Now report one per round.
     static var traceStart: CFTimeInterval?
     static var trace: [String] = []
     static var lastStalls: [String] = []
