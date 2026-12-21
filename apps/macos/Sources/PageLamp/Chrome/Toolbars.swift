@@ -172,6 +172,7 @@ private struct AddSourceToolbarButton: View {
             Label(l10n("mac.actions.addSource"), systemImage: "plus")
         }
         .help(l10n("mac.actions.addSource"))
+        .disabled(!model.canShowAddSource)
     }
 }
 

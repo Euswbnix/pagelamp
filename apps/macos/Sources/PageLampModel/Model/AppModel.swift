@@ -233,6 +233,8 @@ public final class AppModel {
     public var sourceSheet: SourceSheet?
     /// Remove…'s question, until the student answers it.
     public var removalQuestion: RemovalQuestion?
+    /// The source being removed: Remove… and Replace… wait for it, and so does another removal.
+    public internal(set) var removingSourceId: String?
     /// When the student confirmed the AI disclosure; nil: not yet.
     public internal(set) var disclosureAcknowledgedAt: Date?
     /// The welcome window opens at launch: no source was added yet and it wasn't skipped.
@@ -815,6 +817,10 @@ public final class AppModel {
     /// scrolled to the source, with the Replace sheet over it.
     public func fixSource(_ sourceId: String) {
         showSource(sourceId)
+        // Not while a source is being removed, nor over a removal's result.
+        guard removingSourceId == nil else { return }
+        if case .removed = sourceSheet { return }
+        if case .removeFailed = sourceSheet { return }
         if let source = sources.first(where: { $0.id == sourceId }), source.kind != .folder {
             sourceSheet = .replace(source)
         }

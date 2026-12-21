@@ -113,6 +113,7 @@ struct SourceSection: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .disabled(model.removingSourceId != nil)
                 .accessibilityLabel(l10n(
                     row.source.kind == .ical ? "sources.actions.replaceFeedFor" : "sources.actions.replaceTokenFor",
                     ["label": row.source.label]
@@ -123,7 +124,7 @@ struct SourceSection: View {
                 Task { await model.askToRemove(row.source) }
             }
             .linkButtonStyle()
-            .disabled(model.isSyncing || model.externalSyncRunning)
+            .disabled(model.isSyncing || model.externalSyncRunning || model.removingSourceId != nil)
             .help(model.isSyncing || model.externalSyncRunning ? l10n("common.sync.busy") : l10n("sources.actions.removeSource", ["label": row.source.label]))
             .accessibilityLabel(l10n("sources.actions.removeSource", ["label": row.source.label]))
         }
@@ -331,6 +332,7 @@ private struct SourceProblemBlock: View {
                 : l10n("sources.actions.replaceTokenFor", ["label": row.source.label])
         )
         .arbitratedButtonStyle(.fixSource(row.id))
+        .disabled(model.removingSourceId != nil)
     }
 }
 

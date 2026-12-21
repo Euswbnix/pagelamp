@@ -4,8 +4,9 @@
 // own; once everything asked for is in, the sheet closes and the new sources sync (now, or after
 // the sync that is running).
 //
-// The token and the feed address live only in this sheet's field state: each submit hands them
-// over and clears the field, and closing the sheet clears them (rule 3).
+// The token and the feed address live only in this sheet's field state, like the desktop's: each
+// is cleared once added, when Canvas or the feed rejects it (auth), and when the sheet closes
+// (rule 3). A wrong address, no network or a busy app keep it, to try again.
 
 import SwiftUI
 import PageLampKit
@@ -114,23 +115,23 @@ package struct AddSourceSheet: View {
     }
 
     private func submit() async {
+        guard !form.submitting else { return }
         if needsAcknowledgement {
             guard understood else { return }
             model.setDisclosureAcknowledged(true)
         }
         switch form.kind {
         case .folderFeed:
-            let entered = feed
-            feed = ""
-            guard let records = await form.submitFolderFeed(feedAddress: entered) else {
-                if form.failures[.feed] != nil { feedFocused = true }
+            guard let records = await form.submitFolderFeed(feedAddress: feed) else {
+                if form.feedAdded != nil { feed = "" }
+                if form.failures[.feed]?.kind == .auth { feed = "" }
+                if form.failures[.feed] != nil || form.missing.contains(.feed) { feedFocused = true }
                 return
             }
             finish(records)
         case .canvas:
-            let entered = token
-            token = ""
-            guard let record = await form.submitCanvas(token: entered) else {
+            guard let record = await form.submitCanvas(token: token) else {
+                if form.failures[.canvas]?.kind == .auth { token = "" }
                 // A rejected token → the token; anything else (address, network) → the address.
                 if form.missing.contains(.token) || form.failures[.canvas]?.kind == .auth {
                     tokenFocused = true

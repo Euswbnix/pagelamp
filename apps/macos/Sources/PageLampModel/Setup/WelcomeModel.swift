@@ -30,8 +30,12 @@ public final class WelcomeModel {
     /// The first sync's results (step 3's counts).
     public private(set) var results: [SourceSyncResult] = []
     public let form: AddSourceForm
+    /// Add and Continue is running (the parts, then the hand-over): it and Back wait.
+    public private(set) var adding = false
 
     @ObservationIgnored private let model: AppModel
+    /// The parts added here reached the shell (Add and Continue, or a skip handed them over).
+    @ObservationIgnored private var handedOver = false
 
     public init(model: AppModel) {
         self.model = model
@@ -49,19 +53,24 @@ public final class WelcomeModel {
     }
 
     public func back() {
-        guard step == .source else { return }
+        guard step == .source, !adding else { return }
         step = .welcome
     }
 
     /// Add and Continue: adds the source(s), then syncs everything once. The feed address and
-    /// the token come from their fields, which the caller cleared before calling.
+    /// the token come from their fields, which keep them until added or rejected. Once at a time:
+    /// a second press while it runs does nothing.
     public func addAndContinue(feedAddress: String, token: String) async {
+        guard !adding, step == .source else { return }
+        adding = true
+        defer { adding = false }
         let records: [SourceRecord]?
         switch form.kind {
         case .folderFeed: records = await form.submitFolderFeed(feedAddress: feedAddress)
         case .canvas: records = await form.submitCanvas(token: token).map { [$0] }
         }
         guard let records else { return }
+        handedOver = true
         await model.sourcesAdded(records, sync: false)
         step = .sync
         await runFirstSync()
@@ -90,8 +99,14 @@ public final class WelcomeModel {
     /// viewing them), so "everything is on this computer" would be wrong.
     public var canvasSynced: Bool { results.contains { $0.kind == .canvas && $0.ok } }
 
-    /// Skip for Now, or the window closed before the end: the main window from now on.
+    /// Skip for Now, or the window closed before the end: the main window from now on. A part
+    /// already added (the folder of a folder + feed whose feed failed) reaches the shell, unsynced,
+    /// as when Add Source is cancelled.
     public func skip() {
         model.skipWelcome()
+        let added = [form.folderAdded, form.feedAdded].compactMap(\.self)
+        guard !handedOver, !added.isEmpty else { return }
+        handedOver = true
+        Task { await model.sourcesAdded(added, sync: false) }
     }
 }

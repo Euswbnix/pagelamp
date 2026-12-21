@@ -678,7 +678,8 @@ fn a_half_failed_removal_carries_the_moved_folders() {
             path: None,
         }]
     );
-    assert!(message.contains("DEMO303-303: in the Trash"), "{message}");
+    // Said once, by `folders`: the message has no line for them.
+    assert!(!message.contains("DEMO303-303"), "{message}");
     assert!(
         bin.join("DEMO303-303").join("slides.txt").exists(),
         "in the test's Trash"

@@ -3,8 +3,8 @@
 // tiles and forms), First sync (per-source progress, then what was found). The step bar's glass
 // buttons are Chrome's (`welcomeButtonBar`); everything else is content.
 //
-// Secrets (rule 3): the token and the feed address live only in this view's field state, are
-// handed to the submit and cleared at once, and cleared when the window closes.
+// Secrets (rule 3): the token and the feed address live only in this view's field state, like the
+// Add Source sheet's: cleared once added, when rejected (auth), on Back and when the window closes.
 
 import SwiftUI
 import PageLampKit
@@ -25,7 +25,9 @@ package struct WelcomeWindow: View {
     package var body: some View {
         Group {
             if let welcome {
+                // A new flow gets a new page (no field state carried over).
                 WelcomePage(welcome: welcome, finish: finish)
+                    .id(ObjectIdentifier(welcome))
             } else {
                 Color.clear
             }
@@ -33,8 +35,11 @@ package struct WelcomeWindow: View {
         .frame(width: Self.size.width, height: Self.size.height)
         .onAppear { PageLampAppDelegate.welcomeOpened() }
         .task {
-            if welcome == nil { welcome = WelcomeModel(model: model) }
+            // Each opening starts at step 1 (Window ▸ Set Up PageLamp… after a finished setup too).
+            welcome = WelcomeModel(model: model)
+            finished = false
             await model.start()
+            guard !Task.isCancelled else { return }
             if PerfProbe.opensWelcome == true { model.requestWelcome() }
             // A stale launch hint (sources were added elsewhere): straight to the main window.
             if !model.welcomeAsked, !model.sources.isEmpty, welcome?.step == .welcome {
@@ -108,7 +113,14 @@ package struct WelcomePage: View {
                 .padding(.trailing, PLSpace.s4)
         }
         .animation(reduceMotion ? PLMotion.reduced : .smooth(duration: 0.4), value: welcome.step)
-        .onChange(of: welcome.step) { headingFocused = true }
+        .onChange(of: welcome.step) {
+            headingFocused = true
+            // Added (or Back): the fields' secrets go now, not after the first sync.
+            if welcome.step != .source {
+                feed = ""
+                token = ""
+            }
+        }
         .onDisappear {
             feed = ""
             token = ""
@@ -207,19 +219,23 @@ package struct WelcomePage: View {
     }
 
     private func addAndContinue() async {
-        let enteredFeed = feed
-        let enteredToken = token
-        feed = ""
-        token = ""
-        await welcome.addAndContinue(feedAddress: enteredFeed, token: enteredToken)
-        guard welcome.step == .source else { return }
+        guard !welcome.adding else { return }
+        await welcome.addAndContinue(feedAddress: feed, token: token)
+        guard welcome.step == .source else {
+            feed = ""
+            token = ""
+            return
+        }
+        let form = welcome.form
+        if form.feedAdded != nil || form.failures[.feed]?.kind == .auth { feed = "" }
+        if form.failures[.canvas]?.kind == .auth { token = "" }
         if welcome.form.kind == .canvas {
             if welcome.form.missing.contains(.token) || welcome.form.failures[.canvas]?.kind == .auth {
                 tokenFocused = true
             } else {
                 addressFocused = true
             }
-        } else if welcome.form.failures[.feed] != nil {
+        } else if welcome.form.failures[.feed] != nil || welcome.form.missing.contains(.feed) {
             feedFocused = true
         }
     }
@@ -286,7 +302,7 @@ package struct WelcomePage: View {
         case .welcome:
             WelcomeBarButton(title: l10n("mac.actions.skipForNow")) { finish(nil) }
         case .source:
-            WelcomeBarButton(title: l10n("common.actions.back"), disabled: welcome.form.submitting) {
+            WelcomeBarButton(title: l10n("common.actions.back"), disabled: welcome.adding) {
                 feed = ""
                 token = ""
                 welcome.back()
@@ -312,7 +328,7 @@ package struct WelcomePage: View {
                 welcome.start(understood: understood)
             }
         case .source:
-            return WelcomeBarButton(title: l10n("mac.actions.addAndContinue"), disabled: welcome.form.submitting) {
+            return WelcomeBarButton(title: l10n("mac.actions.addAndContinue"), disabled: welcome.adding) {
                 Task { await addAndContinue() }
             }
         case .sync:

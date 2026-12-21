@@ -3,7 +3,7 @@
 // acknowledgement and the launch hint.
 //
 // A secret (a Canvas token, a feed address) is handed through as an argument and never stored:
-// the sheet clears its field before the call, and nothing here keeps it.
+// the sheet's field holds it until it is added or rejected, and nothing here keeps it.
 
 import Foundation
 import PageLampKit
@@ -93,8 +93,10 @@ extension AppModel {
         }
     }
 
-    /// Opens Add Source on Sources & Sync (with a dropped folder filled in).
+    /// Opens Add Source on Sources & Sync (with a dropped folder filled in); not over another
+    /// source sheet or question (`canShowAddSource`).
     public func showAddSource(folder: String? = nil) {
+        guard canShowAddSource else { return }
         destination = .sources
         sourceSheet = .add(folder: folder)
     }
@@ -151,22 +153,39 @@ extension AppModel {
 
     // MARK: - Remove
 
-    /// Remove…: asks first (`removalQuestion`), with the download folders counted for Canvas
-    /// (without the count when the core can't tell: the question says the same without it).
-    public func askToRemove(_ source: SourceRecord) async {
-        let preview = source.kind == .canvas ? try? await service.sourceRemovalPreview(sourceId: source.id) : nil
-        removalQuestion = RemovalQuestion(source: source, preview: preview)
+    /// Whether Add Source… (File menu) can open: the data is loaded and no source sheet or
+    /// question is up (it would replace a removal's result, or a replace in flight).
+    public var canShowAddSource: Bool {
+        phase == .ready && sourceSheet == nil && removalQuestion == nil && removingSourceId == nil
     }
 
-    /// Removes the source. When folders were moved, or a secret or backup was left, the result
-    /// sheet says where they are; a failure says why.
+    /// Remove…: asks first (`removalQuestion`) at once; for Canvas the download folders' count
+    /// fills in when the core has it (the question says the same without it when it can't tell),
+    /// and only while the question is still about that source.
+    public func askToRemove(_ source: SourceRecord) async {
+        guard removingSourceId == nil else { return }
+        removalQuestion = RemovalQuestion(source: source, preview: nil)
+        guard source.kind == .canvas, let preview = try? await service.sourceRemovalPreview(sourceId: source.id) else {
+            return
+        }
+        guard removalQuestion?.source.id == source.id else { return }
+        removalQuestion?.preview = preview
+    }
+
+    /// Removes the source, one at a time. When folders were moved, or a secret or backup was
+    /// left, the result sheet says where they are; a failure says why (and the list is read
+    /// again: folders may have moved, or the source may be gone).
     public func removeSource(_ source: SourceRecord) async {
+        guard removingSourceId == nil else { return }
         removalQuestion = nil
+        removingSourceId = source.id
+        defer { removingSourceId = nil }
         let removal: SourceRemoval
         do {
             removal = try await service.removeSource(sourceId: source.id)
         } catch {
-            sourceSheet = .removeFailed(source, error)
+            showRemovalResult(.removeFailed(source, error))
+            await refresh()
             return
         }
         // The capsule's "replaced" (and its Sync Now) and the last run's lines name a source
@@ -180,7 +199,15 @@ extension AppModel {
         }
         await refresh()
         if !removal.folders.isEmpty || removal.secretLeft || removal.backupLeft {
-            sourceSheet = .removed(source, removal)
+            showRemovalResult(.removed(source, removal))
+        }
+    }
+
+    /// A removal's result, unless one is shown already (its folder list stays until Done).
+    private func showRemovalResult(_ sheet: SourceSheet) {
+        switch sourceSheet {
+        case .removed, .removeFailed: return
+        default: sourceSheet = sheet
         }
     }
 }

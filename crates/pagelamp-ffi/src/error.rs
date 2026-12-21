@@ -94,11 +94,11 @@ pub enum PageLampError {
 
 impl From<AppError> for PageLampError {
     fn from(err: AppError) -> Self {
-        // With a line for each of its `folders` too (the English text names them).
-        let message = err.to_string();
+        // The message alone, as the desktop gets it: `folders` says where each folder went, and
+        // AppError's Display (which adds a line per folder, in English) would say it twice.
         let AppError {
             kind,
-            message: _,
+            message,
             blocked,
             model_error,
             retry_after_secs,
@@ -288,8 +288,8 @@ mod tests {
             assert_eq!(folders, std::slice::from_ref(&folder), "{kind:?}");
             assert_eq!(
                 mapped.to_string(),
-                "database or disk is full\nDEMO303-303: in the Trash",
-                "the English text names them too"
+                "database or disk is full",
+                "the folders aren't in the message too: the shells list them from `folders`"
             );
         }
     }

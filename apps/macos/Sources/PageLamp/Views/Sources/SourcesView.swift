@@ -61,7 +61,8 @@ private struct SourceSheetContent: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let done = { model.sourceSheet = nil }
+        // Closes this sheet only: another may have taken its place meanwhile.
+        let done = { if model.sourceSheet?.id == sheet.id { model.sourceSheet = nil } }
         switch sheet {
         case .add(let folder):
             AddSourceSheet(model: model, folder: folder, done: done)

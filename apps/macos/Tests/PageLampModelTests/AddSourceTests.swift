@@ -89,6 +89,32 @@ struct AddSourceTests {
         #expect(await feedOnly.submitFolderFeed(feedAddress: "https://lms.example.edu/other.ics")?.map(\.kind) == [.ical])
     }
 
+    @Test("folder + feed: a rejected feed is asked for again, never left out without a word")
+    func rejectedFeedAskedAgain() async {
+        let (model, _) = makeModel(scenario: .empty, wrap: { HeldSources(base: $0) })
+        let form = model.makeAddSourceForm()
+        form.setFolder("/Users/demo/Courses")
+        #expect(await form.submitFolderFeed(feedAddress: "https://lms.example.edu/401.ics") == nil)
+        #expect(form.folderAdded != nil)
+        #expect(form.failures[.feed]?.kind == .auth)
+
+        // The sheet clears a rejected address (rule 3); Add again with the empty field asks for
+        // it instead of closing with the folder alone.
+        #expect(await form.submitFolderFeed(feedAddress: "") == nil)
+        #expect(form.missing == [.feed])
+        let records = await form.submitFolderFeed(feedAddress: "https://lms.example.edu/feed.ics")
+        #expect(records?.map(\.kind) == [.folder, .ical])
+        #expect(form.missing.isEmpty)
+
+        // Any other failure keeps the address in its field; one the student empties leaves the
+        // feed out, as on the desktop.
+        let other = model.makeAddSourceForm()
+        other.setFolder("/Users/demo/Other")
+        #expect(await other.submitFolderFeed(feedAddress: "https://offline.example.edu/feed.ics") == nil)
+        #expect(other.failures[.feed]?.kind == .network)
+        #expect(await other.submitFolderFeed(feedAddress: "")?.map(\.kind) == [.folder])
+    }
+
     @Test("Canvas: missing fields, the address's scheme, the http warning and failures by kind")
     func canvasForm() async {
         let (model, _) = makeModel(scenario: .empty)
@@ -266,6 +292,9 @@ struct AddSourceTests {
         #expect(source.id == canvas.id)
         #expect(failure.kind == .internal)
         #expect(failure.folders.count == 1)
+        // The folders are said once, by the list: the message has no line for them (the FFI
+        // passes the core's message alone; pagelamp-ffi tests the same).
+        #expect(!failure.message.contains(failure.folders[0].name))
         #expect(failure.folders.allSatisfy { $0.outcome == .inTrash })
         #expect(SourceRemovalText.outcome(failure.folders[0], l10n: model.l10n) == model.l10n("sources.remove.outcome.in_trash"))
 
@@ -273,6 +302,93 @@ struct AddSourceTests {
         model.sourceSheet = nil
         await model.removeSource(canvas)
         #expect(!model.sources.contains { $0.id == canvas.id })
+    }
+
+    @Test("Remove…: the question opens at once; a late count fills in only its own question")
+    func removalQuestionAtOnce() async {
+        let hold = CallHold()
+        let (model, mock) = makeModel(scenario: .demo, wrap: { HeldSources(base: $0, previewHold: hold) })
+        await model.refresh()
+        let canvas = model.sources.first { $0.kind == .canvas }!
+        let folder = model.sources.first { $0.kind == .folder }!
+        await mock.simulateDownloadedFiles(course: "\(canvas.id)/course/205")
+
+        // Canvas's count is slow: the question is up without it.
+        await hold.arm()
+        let asking = Task { await model.askToRemove(canvas) }
+        await hold.waitUntilHeld()
+        #expect(model.removalQuestion?.source.id == canvas.id)
+        #expect(model.removalQuestion?.preview == nil)
+
+        // Meanwhile the student asks about another source: the late count doesn't touch it.
+        model.removalQuestion = nil
+        await model.askToRemove(folder)
+        await hold.release()
+        await asking.value
+        #expect(model.removalQuestion?.source.id == folder.id)
+        #expect(model.removalQuestion?.preview == nil)
+
+        // Unhurried, the count fills in the question that asked for it.
+        await model.askToRemove(canvas)
+        #expect(model.removalQuestion?.source.id == canvas.id)
+        #expect(model.removalQuestion?.preview?.downloadedFiles == 1)
+    }
+
+    @Test("A removal in progress: nothing else removes or replaces, a shown result stays, a failure reads the list again")
+    func removalInProgress() async {
+        let hold = CallHold()
+        let (model, mock) = makeModel(scenario: .demo, wrap: { HeldSources(base: $0, removeHold: hold) })
+        await model.refresh()
+        let canvas = model.sources.first { $0.kind == .canvas }!
+        let folder = model.sources.first { $0.kind == .folder }!
+        await mock.simulateDownloadedFiles(course: "\(canvas.id)/course/205")
+
+        await hold.arm()
+        let removing = Task { await model.removeSource(canvas) }
+        await hold.waitUntilHeld()
+        #expect(model.removingSourceId == canvas.id)
+        #expect(!model.canShowAddSource)
+        // A second removal and a question wait; so do Add Source… and the fix buttons.
+        await model.removeSource(folder)
+        await model.askToRemove(folder)
+        #expect(model.removalQuestion == nil)
+        #expect(model.sources.contains { $0.id == folder.id })
+        model.showAddSource()
+        #expect(model.sourceSheet == nil)
+        model.fixSource(canvas.id)
+        #expect(model.sourceSheet == nil)
+        await hold.release()
+        await removing.value
+        #expect(model.removingSourceId == nil)
+        guard case .removed(let removed, _) = model.sourceSheet else {
+            Issue.record("expected the result sheet, got \(String(describing: model.sourceSheet))")
+            return
+        }
+        #expect(removed.id == canvas.id)
+
+        // Another result doesn't replace the one shown (its folder list stays until Done).
+        await mock.failNextRemoval()
+        await model.removeSource(folder)
+        guard case .removed(let shown, _) = model.sourceSheet else {
+            Issue.record("the shown result was replaced")
+            return
+        }
+        #expect(shown.id == canvas.id)
+        // Nor can Add Source… replace it.
+        model.showAddSource()
+        #expect(model.sourceSheet?.id == "removed:\(shown.id)")
+
+        // A failed removal reads the list again: a source gone meanwhile goes from the page too.
+        model.sourceSheet = nil
+        let other = model.sources.first { $0.id != folder.id }
+        if let other { _ = try? await mock.removeSource(sourceId: other.id) }
+        await mock.failNextRemoval()
+        await model.removeSource(folder)
+        guard case .removeFailed = model.sourceSheet else {
+            Issue.record("expected the failure sheet")
+            return
+        }
+        if let other { #expect(!model.sources.contains { $0.id == other.id }) }
     }
 
     @Test("A facade error brings the folders a failed removal moved, whatever its case")
@@ -390,6 +506,43 @@ struct AddSourceTests {
         #expect(welcome.courses == 0)
     }
 
+    @Test("welcome: a part added before Skip reaches the shell; Add and Continue runs once at a time")
+    func welcomeHandsOverParts() async {
+        let (model, _) = makeModel(scenario: .empty)
+        await model.start()
+        let welcome = WelcomeModel(model: model)
+        welcome.start(understood: true)
+        welcome.form.setFolder("/Users/demo/Courses")
+
+        // Pressed twice (Return and the button): the second does nothing, and Back waits.
+        let first = Task { await welcome.addAndContinue(feedAddress: "https://lms.example.edu/404.ics", token: "") }
+        await Task.yield()
+        #expect(welcome.adding)
+        await welcome.addAndContinue(feedAddress: "https://lms.example.edu/404.ics", token: "")
+        welcome.back()
+        #expect(welcome.step == .source)
+        await first.value
+        #expect(!welcome.adding)
+        #expect(welcome.step == .source)
+        #expect(welcome.form.folderAdded != nil)
+        #expect(model.sources.isEmpty, "not handed over until the step ends")
+
+        // Back, then Skip for Now (or the window closed): the folder reaches the shell, unsynced.
+        welcome.back()
+        welcome.skip()
+        #expect(await until { model.sources.map(\.kind) == [.folder] })
+        #expect(model.lastRun == nil)
+        // Once only.
+        welcome.skip()
+        #expect(model.sources.count == 1)
+
+        // A fresh flow (Window ▸ Set Up PageLamp…) starts at step 1.
+        model.requestWelcome()
+        let again = WelcomeModel(model: model)
+        #expect(again.step == .welcome)
+        #expect(again.form.folderAdded == nil)
+    }
+
     @Test("Skip for Now keeps the main window from now on")
     func skip() {
         let settings = InMemorySettingsStore(language: .english)
@@ -444,5 +597,31 @@ struct AddSourceTests {
         #expect(try await service.status().sources.isEmpty)
         // The student's folder is never touched.
         #expect(FileManager.default.fileExists(atPath: path))
+    }
+}
+
+/// The mock, with a rejected feed address ("401" in it: the core's `auth`, which the Tauri mock
+/// doesn't make), and the removal preview and removal going through a `CallHold` each (if given).
+private struct HeldSources: ForwardingService {
+    let base: any PageLampService
+    var previewHold: CallHold?
+    var removeHold: CallHold?
+
+    func addIcalSource(feedUrl: String, label: String?) async throws(PageLampFailure) -> SourceRecord {
+        if feedUrl.contains("401") {
+            throw PageLampFailure(kind: .auth, message: "The calendar feed address returned 401 Unauthorized.")
+        }
+        return try await base.addIcalSource(feedUrl: feedUrl, label: label)
+    }
+
+    func sourceRemovalPreview(sourceId: String) async throws(PageLampFailure) -> SourceRemovalPreview {
+        let preview = try await base.sourceRemovalPreview(sourceId: sourceId)
+        if let failure = await previewHold?.pass() { throw failure }
+        return preview
+    }
+
+    func removeSource(sourceId: String) async throws(PageLampFailure) -> SourceRemoval {
+        if let failure = await removeHold?.pass() { throw failure }
+        return try await base.removeSource(sourceId: sourceId)
     }
 }

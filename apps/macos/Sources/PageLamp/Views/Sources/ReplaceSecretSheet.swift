@@ -2,8 +2,10 @@
 // is checked like adding; the source and its courses stay. Success closes the sheet and the
 // capsule says so, with Sync Now to catch up.
 //
-// The secret lives only in this sheet's field: the submit hands it over and clears the field
-// (whatever the answer), and closing the sheet clears it (rule 3).
+// The secret lives only in this sheet's field, like the desktop's: it is cleared once replaced,
+// when Canvas or the feed rejects it (auth), and when the sheet closes (rule 3). A wrong address,
+// no network or a busy app keep it, to try again. A Canvas token has the Canvas notice before its
+// field, read first by VoiceOver.
 
 import SwiftUI
 import PageLampKit
@@ -43,6 +45,14 @@ package struct ReplaceSecretSheet: View {
                     .foregroundStyle(.secondary)
                     .paragraphLineSpacing()
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if !isFeed {
+                Callout(
+                    tone: .privacy,
+                    symbol: "person.crop.circle.badge.checkmark",
+                    title: l10n("sources.canvasForm.noticeTitle"),
+                    message: l10n("common.canvasNotice")
+                )
             }
             FieldRow(l10n(isFeed ? "sources.replace.feedLabel" : "sources.replace.tokenLabel")) {
                 SecretField(
@@ -95,7 +105,6 @@ package struct ReplaceSecretSheet: View {
     private func submit() async {
         guard !replacing else { return }
         let entered = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-        secret = ""
         missing = entered.isEmpty
         guard !missing else {
             focused = true
@@ -105,9 +114,12 @@ package struct ReplaceSecretSheet: View {
         defer { replacing = false }
         do {
             try await model.replaceSecret(sourceId: source.id, secret: entered)
+            secret = ""
             failure = nil
             done()
         } catch {
+            // A rejected secret is no use again; anything else (network, busy) keeps it.
+            if error.kind == .auth { secret = "" }
             failure = error
             focused = true
         }

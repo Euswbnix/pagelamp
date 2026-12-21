@@ -25,6 +25,7 @@ struct PageLampCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button(l10n("mac.actions.addSource")) { perform(.addSource) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(!model.canShowAddSource)
             Button(l10n("mac.actions.syncNow")) {
                 Task { await model.syncAll() }
             }

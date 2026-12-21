@@ -147,6 +147,7 @@ struct FolderFeedFields: View {
                         Toggle(l10n("sources.folderFeed.termStartLabel"), isOn: $form.usesTermStart)
                             .toggleStyle(.checkbox)
                             .labelsHidden()
+                            .accessibilityHint(l10n("sources.folderFeed.termStartHint"))
                         if standIns {
                             FieldStandIn(text: form.termStart.formatted(.dateTime.year().month(.abbreviated).day().locale(l10n.locale)))
                                 .fixedSize()
@@ -160,6 +161,7 @@ struct FolderFeedFields: View {
                             .datePickerStyle(.field)
                             .labelsHidden()
                             .disabled(!form.usesTermStart)
+                            .accessibilityHint(l10n("sources.folderFeed.termStartHint"))
                         }
                     }
                     Hint(l10n("sources.folderFeed.termStartHint"))
@@ -174,6 +176,7 @@ struct FolderFeedFields: View {
                             prompt: Text(l10n("sources.folderFeed.namePlaceholder"))
                         )
                         .labelsHidden()
+                        .accessibilityHint(l10n("sources.folderFeed.nameHint"))
                     }
                     Hint(l10n("sources.folderFeed.nameHint"))
                 }
@@ -203,11 +206,15 @@ struct FolderFeedFields: View {
                         focused: feedFocused,
                         hint: describedBy(
                             l10n("sources.folderFeed.feedWhere"), l10n("sources.folderFeed.feedPrivate"),
+                            form.missing.contains(.feed) ? l10n("sources.replace.requiredFeed") : nil,
                             failureText(form, .feed, l10n)
                         )
                     )
                     Hint(l10n("sources.folderFeed.feedWhere"))
                     PrivateLine(text: l10n("sources.folderFeed.feedPrivate"))
+                    if form.missing.contains(.feed) {
+                        MissingLine(text: l10n("sources.replace.requiredFeed"))
+                    }
                     FailureLine(form: form, part: .feed)
                 }
             }

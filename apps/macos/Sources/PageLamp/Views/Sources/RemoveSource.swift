@@ -48,6 +48,7 @@ package struct SourceRemovalResultSheet: View {
     let done: () -> Void
 
     @Environment(\.l10n) private var l10n
+    @Environment(\.drawsControlStandIns) private var standIns
     @AccessibilityFocusState private var titleFocused: Bool
 
     package init(source: SourceRecord, outcome: Result<SourceRemoval, PageLampFailure>, done: @escaping () -> Void) {
@@ -63,6 +64,34 @@ package struct SourceRemovalResultSheet: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($titleFocused)
                 .fixedSize(horizontal: false, vertical: true)
+            if standIns {
+                content
+            } else {
+                // Many moved folders scroll; Done stays in view.
+                ScrollView {
+                    content.padding(.trailing, PLSpace.s3)
+                }
+                .frame(maxHeight: Self.contentMaxHeight)
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            HStack {
+                Spacer()
+                Button(l10n("mac.actions.done"), action: done)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(PLLayout.sheetInset)
+        .frame(width: Self.width)
+        .onAppear { titleFocused = true }
+        .onExitCommand(perform: done)
+    }
+
+    package static let width: CGFloat = 480
+    private static let contentMaxHeight: CGFloat = 420
+
+    /// The notes and the folders (or why it failed), scrolled in the sheet.
+    private var content: some View {
+        VStack(alignment: .leading, spacing: PLSpace.s4) {
             switch outcome {
             case .success(let removal):
                 ForEach(SourceRemovalText.leftBehind(source: source, removal: removal, l10n: l10n), id: \.self) { note in
@@ -91,19 +120,9 @@ package struct SourceRemovalResultSheet: View {
                 // What was moved before it failed (the source stays; removing can be tried again).
                 FoldersNow(folders: failure.folders)
             }
-            HStack {
-                Spacer()
-                Button(l10n("mac.actions.done"), action: done)
-                    .keyboardShortcut(.defaultAction)
-            }
         }
-        .padding(PLLayout.sheetInset)
-        .frame(width: Self.width)
-        .onAppear { titleFocused = true }
-        .onExitCommand(perform: done)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    package static let width: CGFloat = 480
 
     private var title: String {
         switch outcome {

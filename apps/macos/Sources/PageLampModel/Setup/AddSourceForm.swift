@@ -2,7 +2,8 @@
 // secret, and what each submit found. Shared by the Add Source sheet and the welcome window.
 //
 // The secret fields (the Canvas token, the feed address) are not here: they live in the view's
-// field, which hands its text to `submit…` and is cleared at once (spec §3.3, rule 3).
+// field, which hands its text to `submit…` and keeps it until it is added or rejected (spec §3.3,
+// rule 3).
 
 import Foundation
 import Observation
@@ -30,6 +31,10 @@ public final class AddSourceForm {
     public enum Missing: Hashable, Sendable {
         /// Neither a folder nor a feed address.
         case folderOrFeed
+        /// The feed address was rejected, and its field cleared (rule 3): it is asked for again
+        /// rather than left out without a word. (A field the student empties after another
+        /// failure leaves the feed out, as on the desktop.)
+        case feed
         case canvasAddress
         case token
     }
@@ -115,7 +120,12 @@ public final class AddSourceForm {
             missing = [.folderOrFeed]
             return nil
         }
+        let feedMissing = feedAdded == nil && feed.isEmpty && failures[.feed]?.kind == .auth
         missing = []
+        if feedMissing, !wantsFolder {
+            missing = [.feed]
+            return nil
+        }
         submitting = true
         defer { submitting = false }
         if wantsFolder {
@@ -137,6 +147,10 @@ public final class AddSourceForm {
             }
         }
         if (wantsFolder && folderAdded == nil) || (wantsFeed && feedAdded == nil) { return nil }
+        if feedMissing {
+            missing = [.feed]
+            return nil
+        }
         return [folderAdded, feedAdded].compactMap(\.self)
     }
 
