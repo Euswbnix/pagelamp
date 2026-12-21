@@ -780,6 +780,22 @@ fn stops_saying_so_once_the_dates_here_are_cleared_though_the_ones_shown_stay() 
 }
 
 #[test]
+fn stops_saying_so_once_the_dates_here_are_cleared_or_replaced_elsewhere() {
+    // The message that the dates are saved here holds while they are the student's own, and for
+    // the dates it was said about: the form read again over other dates starts from those.
+    let mut form = Form::open(fitted()).ticking(1);
+    form.fields.first_class = Some(d("2026-09-16"));
+    let sent = form.sent();
+    assert!(form.saved_as(&sent).status().own_dates);
+    // Cleared elsewhere: PageLamp's dates again, none of the student's.
+    assert!(!Form::open(fitted()).status().own_dates);
+    // Replaced elsewhere: the form starts from the new calendar.
+    let replaced = form.saved_as(&calendar());
+    assert_eq!(replaced.initial.first_class, Some(d("2026-09-08")));
+    assert_ne!(replaced.initial, form.saved_as(&sent).initial);
+}
+
+#[test]
 fn takes_one_save_at_a_time() {
     // The shell's: Save and the list wait while one runs. What it sends doesn't change.
     let form = Form::open(saved(&calendar())).ticking(1);
