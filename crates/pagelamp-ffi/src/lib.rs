@@ -51,7 +51,7 @@ use pagelamp_core::model::{
     TermResolution,
 };
 use pagelamp_core::secrets::MemorySecrets;
-use pagelamp_core::views::{CourseOverview, CourseSummary, Deadline, WeekMaterials};
+use pagelamp_core::views::{CourseOverview, CourseSummary, Deadline, ExamAhead, WeekMaterials};
 
 pub use crate::error::PageLampError;
 use crate::error::join_error;
@@ -329,6 +329,14 @@ impl PageLamp {
     pub async fn set_deadline_done(&self, event_id: String, done: bool) -> Result<Deadline> {
         let app = self.app.clone();
         blocking(move || app.set_deadline_done(&event_id, done)).await
+    }
+
+    /// The visible courses' final exam days and exam periods starting within `within_days` days,
+    /// and every exam period that runs today, soonest first (`App::exams_ahead`; ask for about
+    /// 30).
+    pub async fn exams_ahead(&self, within_days: u32) -> Result<Vec<ExamAhead>> {
+        let app = self.app.clone();
+        blocking(move || app.exams_ahead(within_days)).await
     }
 
     /// The student's own search over every non-hidden course.

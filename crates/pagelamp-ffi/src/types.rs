@@ -84,8 +84,9 @@ use pagelamp_core::model::{
 use pagelamp_core::planner::{PlanDeadline, UnscheduledReason, UnscheduledTask};
 use pagelamp_core::source::{CourseSyncSummary, SyncStage};
 use pagelamp_core::views::{
-    CourseCounts, CourseOverview, CourseSummary, Deadline, DigestCourse, DigestPlan, MaterialView,
-    TextProblem, WeekMaterials, WeekNoteKind, WeeklyDigest,
+    CourseCounts, CourseOverview, CourseSummary, Deadline, DigestCourse, DigestPlan, ExamAhead,
+    ExamAheadKind, ExamAheadState, MaterialView, TextProblem, WeekMaterials, WeekNoteKind,
+    WeeklyDigest,
 };
 
 use crate::PageLampError;
@@ -704,6 +705,37 @@ pub struct Deadline {
     pub course_name: Option<String>,
     #[uniffi(default = None)]
     pub done: Option<DoneMark>,
+}
+
+/// What a row of exams ahead is.
+#[uniffi::remote(Enum)]
+pub enum ExamAheadKind {
+    FinalExam,
+    ExamPeriod,
+    ExamsEnd,
+}
+
+/// Where today is for a row of exams ahead.
+#[uniffi::remote(Enum)]
+pub enum ExamAheadState {
+    Upcoming,
+    Today,
+    Running,
+}
+
+/// A course's final exam day, exam period or end of exams, from today on
+/// (`App::exams_ahead`).
+#[uniffi::remote(Record)]
+pub struct ExamAhead {
+    pub course_id: String,
+    pub course_code: Option<String>,
+    pub course_name: String,
+    pub kind: ExamAheadKind,
+    pub starts_on: IsoDate,
+    pub ends_on: IsoDate,
+    pub days_left: u32,
+    pub state: ExamAheadState,
+    pub in_doubt: bool,
 }
 
 #[uniffi::remote(Record)]

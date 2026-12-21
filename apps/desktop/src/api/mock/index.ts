@@ -37,6 +37,7 @@ import {
   type Deadline,
   type DoneMark,
   type EventKind,
+  type ExamAhead,
   type MaterialView,
   type NotReadable,
   type ReplacedDates,
@@ -65,6 +66,7 @@ import {
   withStudentDates,
 } from "./calendar";
 import { buildCalendarScenarioDb } from "./courseScenarios";
+import { byExamOrder, examOf } from "./exams";
 import { createExplainMock } from "./explain";
 import {
   buildMockDb,
@@ -1571,6 +1573,20 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
               ? { by: "student", at: now().toISOString() }
               : null;
         return deadline;
+      }),
+
+    examsAhead: (withinDays) =>
+      respond(() => {
+        const today = isoOf(now());
+        return db.courses
+          .filter((c) => !c.course.hidden)
+          .filter((c) => !["ended", "inactive"].includes(lifecycleOf(c).state))
+          .map((c) => {
+            const accepted = courseProposals.acceptedOf(c.course.id);
+            return examOf(c.course, accepted, copiedCalendars.has(c.course.id), today);
+          })
+          .filter((row): row is ExamAhead => row !== null && row.days_left <= withinDays)
+          .sort(byExamOrder);
       }),
 
     search: (query, courseId, limit) =>

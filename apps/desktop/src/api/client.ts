@@ -53,6 +53,7 @@ import type {
   CrashReport,
   Deadline,
   DoctorReport,
+  ExamAhead,
   IsoDate,
   LifecycleSummary,
   McpClientConfig,
@@ -221,6 +222,12 @@ export interface PageLampApi {
    * course waiting for removal, `invalid` for a class. Ask for the reminders again afterwards.
    */
   setDeadlineDone(eventId: string, done: boolean): Promise<Deadline>;
+  /**
+   * The visible courses' final exam days and exam periods from their own calendars in force,
+   * starting within `withinDays` days (ask for about 30), and every exam period that runs today;
+   * soonest first. `state` says where today is, `in_doubt` asks to check the dates.
+   */
+  examsAhead(withinDays: number): Promise<ExamAhead[]>;
   search(query: string, courseId: string | null, limit: number): Promise<SearchHit[]>;
   latestStudyPlan(): Promise<StoredStudyPlan | null>;
 
