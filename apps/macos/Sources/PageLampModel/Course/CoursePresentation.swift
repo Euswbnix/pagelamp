@@ -241,13 +241,10 @@ extension CourseDetailModel {
     /// Policy (1) is M2.
     public static func primaryActionCandidates(
         source: SourceRecord?,
-        timeline: CourseTimeline,
-        canReplaceSecrets: Bool = SourceRow.canReplaceSecrets
+        timeline: CourseTimeline
     ) -> [PrimaryActionCandidate] {
         var candidates: [PrimaryActionCandidate] = []
-        // A fix is a candidate only where it can be done (the Replace sheet is M2); until then the
-        // header leads to Sources & Sync with a plain button.
-        if canReplaceSecrets, let source, SourceProblem(source: source)?.fix != nil {
+        if let source, SourceProblem(source: source)?.fix != nil {
             candidates.append(.fixSource(source.id))
         }
         if needsTermDates(timeline) { candidates.append(.setTermDates) }

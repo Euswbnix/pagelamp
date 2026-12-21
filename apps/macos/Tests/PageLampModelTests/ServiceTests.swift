@@ -176,17 +176,17 @@ struct LiveServiceTests {
     @Test("every facade error maps to its failure kind")
     func errorMapping() {
         let cases: [(PageLampError, PageLampFailure.Kind)] = [
-            (.Auth(message: "a"), .auth),
-            (.Network(message: "n"), .network),
-            (.Invalid(message: "i"), .invalid),
-            (.NotFound(message: "f"), .notFound),
-            (.Ambiguous(message: "m"), .ambiguous),
-            (.Busy(message: "b"), .busy),
-            (.Schema(message: "s"), .schema),
-            (.Blocked(message: "k", reason: .courseHidden), .blocked),
-            (.Model(message: "o", kind: .authRejected, retryAfterSecs: nil), .model),
-            (.Cancelled(message: "c"), .cancelled),
-            (.Internal(message: "x"), .internal),
+            (.Auth(message: "a", folders: []), .auth),
+            (.Network(message: "n", folders: []), .network),
+            (.Invalid(message: "i", folders: []), .invalid),
+            (.NotFound(message: "f", folders: []), .notFound),
+            (.Ambiguous(message: "m", folders: []), .ambiguous),
+            (.Busy(message: "b", folders: []), .busy),
+            (.Schema(message: "s", folders: []), .schema),
+            (.Blocked(message: "k", reason: .courseHidden, folders: []), .blocked),
+            (.Model(message: "o", kind: .authRejected, retryAfterSecs: nil, folders: []), .model),
+            (.Cancelled(message: "c", folders: []), .cancelled),
+            (.Internal(message: "x", folders: []), .internal),
             (.Panic(message: "p"), .panic),
         ]
         for (error, kind) in cases {
@@ -199,19 +199,19 @@ struct LiveServiceTests {
 
     @Test("an AI failure keeps the facade's codes: the block reason, the model error, the wait")
     func aiErrorDetails() {
-        let budget = PageLampFailure.from(PageLampError.Blocked(message: "b", reason: .budgetReached))
+        let budget = PageLampFailure.from(PageLampError.Blocked(message: "b", reason: .budgetReached, folders: []))
         #expect(budget.kind == .blocked && budget.blocked == .budgetReached)
         #expect(budget.modelError == nil && budget.retryAfterSecs == nil)
         // A refusal the facade didn't name keeps its kind, without a reason.
-        let unnamed = PageLampFailure.from(PageLampError.Blocked(message: "u", reason: nil))
+        let unnamed = PageLampFailure.from(PageLampError.Blocked(message: "u", reason: nil, folders: []))
         #expect(unnamed.kind == .blocked && unnamed.blocked == nil)
-        let limited = PageLampFailure.from(PageLampError.Model(message: "r", kind: .rateLimited, retryAfterSecs: 30))
+        let limited = PageLampFailure.from(PageLampError.Model(message: "r", kind: .rateLimited, retryAfterSecs: 30, folders: []))
         #expect(limited.kind == .model && limited.modelError == .rateLimited && limited.retryAfterSecs == 30)
         #expect(limited.blocked == nil)
-        let bare = PageLampFailure.from(PageLampError.Model(message: "m", kind: nil, retryAfterSecs: nil))
+        let bare = PageLampFailure.from(PageLampError.Model(message: "m", kind: nil, retryAfterSecs: nil, folders: []))
         #expect(bare.kind == .model && bare.modelError == nil && bare.retryAfterSecs == nil)
         // Every other kind carries none of them.
-        let network = PageLampFailure.from(PageLampError.Network(message: "n"))
+        let network = PageLampFailure.from(PageLampError.Network(message: "n", folders: []))
         #expect(network.blocked == nil && network.modelError == nil && network.retryAfterSecs == nil)
     }
 

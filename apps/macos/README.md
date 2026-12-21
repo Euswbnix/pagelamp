@@ -135,16 +135,17 @@ capsule draws as a flat stand-in.
 
 ## Known limits (M1)
 
-- **M2 and later, by design:** welcome window, Add Source / Replace / Remove sheets (the capsule's fix
-  bubble and the course header's Replace Token… open Sources & Sync scrolled to the source, which is
-  highlighted for a moment, and the problem callout explains the fix; the Replace button there is
-  shown disabled and plain, with a "next update" help tag, and never takes the tint from Sync All),
-  downloads, inspector editing, week scrubber and term strip, hidden and past course sections,
-  search, capsule fuse/split, S5/S10/S13/S16 (S6, the crash notice, shows on This Week only), the Connect running check and access
-  popover, the Privacy table, Week starts on, Reduce Highlighting Effects, the menu bar extra, Quick
-  Look. The disclosure acknowledgement is not recorded on the Mac before M2 (spec §13 #1), so Connect
-  and Privacy say "You haven't confirmed this yet".
-- **Needs an on-device check** (offscreen snapshots can't show it; spec [verify]): What's new
+- **M2 and later, by design:** automatic sync, downloads, inspector editing, week scrubber and term
+  strip, hidden and past course sections, search, capsule fuse/split, S5/S10/S13/S16 (S6, the crash
+  notice, shows on This Week only), the Connect running check and access popover, the Privacy table,
+  Week starts on, Reduce Highlighting Effects, the menu bar extra, Quick Look. The welcome window and
+  the Add Source / Replace / Remove sheets are in; the disclosure acknowledgement is kept in the app's
+  preferences (spec §13 #1, the Mac fallback), so a student who confirmed it in the welcome window or
+  the Add Source sheet isn't asked again.
+- **Needs an on-device check** (offscreen snapshots can't show it; spec [verify]): the first launch
+  (only the welcome window; closing it opens the main window and never quits first; a stale hint
+  closes it once the sources load), a folder dropped on Sources & Sync, the Remove confirmation
+  dialog (a system dialog: its words render in a stand-in), the secret fields' focus; What's new
   scrolling a long list (offscreen, its top part stands in for the scroll view) and VoiceOver starting
   at its title; the lamp's spill
   under the toolbar, sidebar and inspector (§6.1), the capsule's glass and fix bubble (§6.2), `.tabs`
