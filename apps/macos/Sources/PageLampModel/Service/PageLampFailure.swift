@@ -47,37 +47,47 @@ public struct PageLampFailure: Error, Equatable, Hashable, Sendable {
     public let modelError: ModelErrorKind?
     /// `.model`: how long the service asked to wait before trying again.
     public let retryAfterSecs: UInt32?
+    /// `removeSource` that failed after moving download folders: where each one is now (the
+    /// facade's `AppError.folders`, on every case of the FFI error; the result sheet lists them as
+    /// the desktop does). Empty otherwise.
+    public let folders: [SourceFolder]
 
     public init(
         kind: Kind,
         message: String,
         blocked: BlockReason? = nil,
         modelError: ModelErrorKind? = nil,
-        retryAfterSecs: UInt32? = nil
+        retryAfterSecs: UInt32? = nil,
+        folders: [SourceFolder] = []
     ) {
         self.kind = kind
         self.message = message
         self.blocked = blocked
         self.modelError = modelError
         self.retryAfterSecs = retryAfterSecs
+        self.folders = folders
     }
 
-    /// Maps the facade's error (every case, exhaustively).
+    /// Maps the facade's error (every case, exhaustively), with the folders a failed removal
+    /// had moved.
     public init(_ error: PageLampError) {
         switch error {
-        case .Auth(let message): self.init(kind: .auth, message: message)
-        case .Network(let message): self.init(kind: .network, message: message)
-        case .Invalid(let message): self.init(kind: .invalid, message: message)
-        case .NotFound(let message): self.init(kind: .notFound, message: message)
-        case .Ambiguous(let message): self.init(kind: .ambiguous, message: message)
-        case .Busy(let message): self.init(kind: .busy, message: message)
-        case .Schema(let message): self.init(kind: .schema, message: message)
-        case .Blocked(let message, let reason):
-            self.init(kind: .blocked, message: message, blocked: reason)
-        case .Model(let message, let kind, let retryAfterSecs):
-            self.init(kind: .model, message: message, modelError: kind, retryAfterSecs: retryAfterSecs)
-        case .Cancelled(let message): self.init(kind: .cancelled, message: message)
-        case .Internal(let message): self.init(kind: .internal, message: message)
+        case .Auth(let message, let folders): self.init(kind: .auth, message: message, folders: folders)
+        case .Network(let message, let folders): self.init(kind: .network, message: message, folders: folders)
+        case .Invalid(let message, let folders): self.init(kind: .invalid, message: message, folders: folders)
+        case .NotFound(let message, let folders): self.init(kind: .notFound, message: message, folders: folders)
+        case .Ambiguous(let message, let folders): self.init(kind: .ambiguous, message: message, folders: folders)
+        case .Busy(let message, let folders): self.init(kind: .busy, message: message, folders: folders)
+        case .Schema(let message, let folders): self.init(kind: .schema, message: message, folders: folders)
+        case .Blocked(let message, let reason, let folders):
+            self.init(kind: .blocked, message: message, blocked: reason, folders: folders)
+        case .Model(let message, let kind, let retryAfterSecs, let folders):
+            self.init(
+                kind: .model, message: message, modelError: kind, retryAfterSecs: retryAfterSecs,
+                folders: folders
+            )
+        case .Cancelled(let message, let folders): self.init(kind: .cancelled, message: message, folders: folders)
+        case .Internal(let message, let folders): self.init(kind: .internal, message: message, folders: folders)
         case .Panic(let message): self.init(kind: .panic, message: message)
         }
     }

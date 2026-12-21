@@ -153,12 +153,14 @@ pub(crate) fn iso_date_from_string(text: &str) -> Result<IsoDate, PageLampError>
         .flatten()
         .ok_or_else(|| PageLampError::Invalid {
             message: format!("'{text}' is not a date (expected YYYY-MM-DD)"),
+            folders: Vec::new(),
         })
 }
 
 pub(crate) fn json_from_string(text: &str) -> Result<JsonString, PageLampError> {
     serde_json::from_str(text).map_err(|err| PageLampError::Invalid {
         message: format!("not valid JSON: {err}"),
+        folders: Vec::new(),
     })
 }
 

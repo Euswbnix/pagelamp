@@ -1,0 +1,39 @@
+{
+  "actions": {
+    "addYourFirstSource": "添加第一个数据来源",
+    "chooseFolder": "选择文件夹…",
+    "remove": "移除…",
+    "getStarted": "开始设置",
+    "skipForNow": "暂时跳过",
+    "addAndContinue": "添加并继续",
+    "continueInBackground": "在后台继续",
+    "goToMyCourses": "查看我的课程",
+    "connectYourAiApp": "连接 AI 应用"
+  },
+  "sources": {
+    "add": {
+      "title": "添加数据来源",
+      "submit": "添加",
+      "howTo": "如何创建访问令牌？"
+    },
+    "replace": {
+      "titleToken": "更换访问令牌",
+      "titleFeed": "更换日历订阅地址"
+    },
+    "remove": {
+      "confirm": "移除来源",
+      "failedTitle": "没能移除 {{label}}"
+    },
+    "secret": {
+      "showToken": "显示访问令牌",
+      "hideToken": "隐藏访问令牌",
+      "showAddress": "显示订阅地址",
+      "hideAddress": "隐藏订阅地址"
+    },
+    "drop": "松开即可添加为课程文件夹"
+  },
+  "onboarding": {
+    "backgroundHint": "同步会继续进行，进度显示在主窗口底部。",
+    "canvasFilesNote": "Canvas 上的文件不会自动下载，因为 Canvas 可能会把下载算作“已查看”。"
+  }
+}

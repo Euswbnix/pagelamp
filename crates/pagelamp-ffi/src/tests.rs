@@ -605,6 +605,92 @@ fn errors_map_to_cases() {
     ));
 }
 
+/// A Trash of the test's own: never this computer's.
+struct TestTrash(std::path::PathBuf);
+
+impl pagelamp_app::trash::FileTrash for TestTrash {
+    fn trash(&self, path: &Path) -> std::result::Result<(), String> {
+        let name = path.file_name().ok_or("no name")?;
+        std::fs::rename(path, self.0.join(name)).map_err(|err| err.to_string())
+    }
+}
+
+/// A Canvas source whose removal fails after its download folder went to the Trash (the database
+/// refuses to delete the source): the error tells Swift where that folder is.
+#[test]
+fn a_half_failed_removal_carries_the_moved_folders() {
+    use pagelamp_core::model::{CourseUpsert, SourceKind, SourceRecord};
+    use pagelamp_core::store::Store;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let lamp = block_on(PageLamp::open_with_memory_secrets(path_string(&data))).unwrap();
+    let bin = temp.path().join("trash-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    lamp.app.set_trash(Arc::new(TestTrash(bin.clone())));
+
+    let canvas = "canvas:lms.example.edu";
+    let store = Store::open(&lamp.app.db_path()).unwrap();
+    store
+        .upsert_source(&SourceRecord {
+            id: canvas.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: serde_json::json!({ "base_url": "https://lms.example.edu" }),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    store
+        .upsert_course(&CourseUpsert {
+            id: format!("{canvas}/course/303"),
+            source_id: canvas.into(),
+            external_id: "303".into(),
+            code: Some("DEMO303".into()),
+            name: "Demo Seminar".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+    let downloads = pagelamp_core::paths::files_dir_in(&data).join("DEMO303-303");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::write(downloads.join("slides.txt"), "chlorophyll slides").unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "CREATE TRIGGER refused BEFORE DELETE ON sources
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+        )
+        .unwrap();
+
+    let err = block_on(lamp.remove_source(canvas.into())).unwrap_err();
+    let PageLampError::Internal { message, folders } = err else {
+        panic!("expected Internal, got {err:?}");
+    };
+    assert_eq!(
+        folders,
+        [pagelamp_app::SourceFolder {
+            name: "DEMO303-303".into(),
+            outcome: pagelamp_app::FolderOutcome::InTrash,
+            path: None,
+        }]
+    );
+    // Said once, by `folders`: the message has no line for them.
+    assert!(!message.contains("DEMO303-303"), "{message}");
+    assert!(
+        bin.join("DEMO303-303").join("slides.txt").exists(),
+        "in the test's Trash"
+    );
+    assert_eq!(
+        block_on(lamp.list_sources()).unwrap().len(),
+        1,
+        "the source stays"
+    );
+}
+
 /// Holds the first sync inside its first event until the test releases it.
 struct Gate {
     started: Mutex<Option<mpsc::Sender<()>>>,

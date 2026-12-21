@@ -388,6 +388,30 @@ extension ForwardingService {
         try await base.syncSource(sourceId: sourceId, request: request, observer: observer)
     }
 
+    public func addCanvasSource(baseUrl: String, token: String) async throws(PageLampFailure) -> SourceRecord {
+        try await base.addCanvasSource(baseUrl: baseUrl, token: token)
+    }
+
+    public func addFolderSource(path: String, termStart: String?, label: String?) async throws(PageLampFailure) -> SourceRecord {
+        try await base.addFolderSource(path: path, termStart: termStart, label: label)
+    }
+
+    public func addIcalSource(feedUrl: String, label: String?) async throws(PageLampFailure) -> SourceRecord {
+        try await base.addIcalSource(feedUrl: feedUrl, label: label)
+    }
+
+    public func sourceRemovalPreview(sourceId: String) async throws(PageLampFailure) -> SourceRemovalPreview {
+        try await base.sourceRemovalPreview(sourceId: sourceId)
+    }
+
+    public func removeSource(sourceId: String) async throws(PageLampFailure) -> SourceRemoval {
+        try await base.removeSource(sourceId: sourceId)
+    }
+
+    public func updateSourceSecret(sourceId: String, secret: String) async throws(PageLampFailure) -> SourceRecord {
+        try await base.updateSourceSecret(sourceId: sourceId, secret: secret)
+    }
+
     public func mcpClientConfigs(pagelampBinary: String) async throws(PageLampFailure) -> [McpClientConfig] {
         try await base.mcpClientConfigs(pagelampBinary: pagelampBinary)
     }
