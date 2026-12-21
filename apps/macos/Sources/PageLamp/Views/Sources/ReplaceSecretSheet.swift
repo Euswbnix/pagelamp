@@ -50,7 +50,11 @@ package struct ReplaceSecretSheet: View {
                     text: $secret,
                     showLabel: l10n(isFeed ? "mac.sources.secret.showAddress" : "mac.sources.secret.showToken"),
                     hideLabel: l10n(isFeed ? "mac.sources.secret.hideAddress" : "mac.sources.secret.hideToken"),
-                    focused: $focused
+                    focused: $focused,
+                    hint: describedBy(
+                        missing ? l10n(isFeed ? "sources.replace.requiredFeed" : "sources.replace.requiredToken") : nil,
+                        failure.map { l10n(AddSourceForm.errorKey($0, part: isFeed ? .feed : .token)) }
+                    )
                 )
             }
             if missing {

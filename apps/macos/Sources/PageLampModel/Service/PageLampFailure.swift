@@ -47,19 +47,25 @@ public struct PageLampFailure: Error, Equatable, Hashable, Sendable {
     public let modelError: ModelErrorKind?
     /// `.model`: how long the service asked to wait before trying again.
     public let retryAfterSecs: UInt32?
+    /// `removeSource` that failed after moving download folders: where each one is now (the
+    /// facade's `AppError.folders`; the result sheet lists them as the desktop does). The FFI
+    /// error doesn't carry them yet, so a live failure has none until it does.
+    public let folders: [SourceFolder]
 
     public init(
         kind: Kind,
         message: String,
         blocked: BlockReason? = nil,
         modelError: ModelErrorKind? = nil,
-        retryAfterSecs: UInt32? = nil
+        retryAfterSecs: UInt32? = nil,
+        folders: [SourceFolder] = []
     ) {
         self.kind = kind
         self.message = message
         self.blocked = blocked
         self.modelError = modelError
         self.retryAfterSecs = retryAfterSecs
+        self.folders = folders
     }
 
     /// Maps the facade's error (every case, exhaustively).

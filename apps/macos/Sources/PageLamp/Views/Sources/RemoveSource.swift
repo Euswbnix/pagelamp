@@ -71,27 +71,7 @@ package struct SourceRemovalResultSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
-                if !removal.folders.isEmpty {
-                    Text(l10n("sources.remove.foldersNow"))
-                        .font(PLType.headline.font)
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(removal.folders.enumerated()), id: \.offset) { index, folder in
-                            if index > 0 { Divider() }
-                            VStack(alignment: .leading, spacing: PLSpace.s1) {
-                                Text(verbatim: folder.name)
-                                    .font(PLType.body.font.weight(.medium))
-                                Text(SourceRemovalText.outcome(folder, l10n: l10n))
-                                    .font(PLType.callout.font)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .textSelection(.enabled)
-                            }
-                            .padding(.vertical, PLSpace.s2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-                }
+                FoldersNow(folders: removal.folders)
             case .failure(let failure):
                 Label {
                     Text(failure.localizedDescription(in: l10n))
@@ -108,6 +88,8 @@ package struct SourceRemovalResultSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
+                // What was moved before it failed (the source stays; removing can be tried again).
+                FoldersNow(folders: failure.folders)
             }
             HStack {
                 Spacer()
@@ -127,6 +109,36 @@ package struct SourceRemovalResultSheet: View {
         switch outcome {
         case .success: l10n("sources.remove.resultTitle", ["label": source.label])
         case .failure: l10n("mac.sources.remove.failedTitle", ["label": source.label])
+        }
+    }
+}
+
+/// "Where its download folders are now" and one line per folder (the desktop's `FolderList`).
+private struct FoldersNow: View {
+    let folders: [SourceFolder]
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        if !folders.isEmpty {
+            Text(l10n("sources.remove.foldersNow"))
+                .font(PLType.headline.font)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(folders.enumerated()), id: \.offset) { index, folder in
+                    if index > 0 { Divider() }
+                    VStack(alignment: .leading, spacing: PLSpace.s1) {
+                        Text(verbatim: folder.name)
+                            .font(PLType.body.font.weight(.medium))
+                        Text(SourceRemovalText.outcome(folder, l10n: l10n))
+                            .font(PLType.callout.font)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    .padding(.vertical, PLSpace.s2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                }
+            }
         }
     }
 }

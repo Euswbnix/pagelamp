@@ -250,6 +250,38 @@ struct AddSourceTests {
         #expect(model.sourceSheet == nil)
     }
 
+    @Test("Remove that failed after moving folders: the source stays, the sheet says where they are")
+    func removeHalfFailed() async {
+        let (model, mock) = makeModel(scenario: .demo)
+        await model.refresh()
+        let canvas = model.sources.first { $0.kind == .canvas }!
+        await mock.simulateDownloadedFiles(course: "\(canvas.id)/course/205")
+        await mock.failNextRemoval()
+        await model.removeSource(canvas)
+        #expect(model.sources.contains { $0.id == canvas.id }, "the source stays; removing can be tried again")
+        guard case .removeFailed(let source, let failure) = model.sourceSheet else {
+            Issue.record("expected the failure sheet")
+            return
+        }
+        #expect(source.id == canvas.id)
+        #expect(failure.kind == .internal)
+        #expect(failure.folders.count == 1)
+        #expect(failure.folders.allSatisfy { $0.outcome == .inTrash })
+        #expect(SourceRemovalText.outcome(failure.folders[0], l10n: model.l10n) == model.l10n("sources.remove.outcome.in_trash"))
+
+        // Tried again: it goes.
+        model.sourceSheet = nil
+        await model.removeSource(canvas)
+        #expect(!model.sources.contains { $0.id == canvas.id })
+    }
+
+    @Test("A facade error maps every case; the folders stay empty until the FFI carries them")
+    func failureFromFacade() {
+        let failure = PageLampFailure(PageLampError.Internal(message: "disk full\nDEMO205-205: in the Trash"))
+        #expect(failure.kind == .internal)
+        #expect(failure.folders.isEmpty)
+    }
+
     @Test("Remove while a sync runs fails with busy, shown in the sheet")
     func removeWhileSyncing() async {
         let gate = SyncStepGate()

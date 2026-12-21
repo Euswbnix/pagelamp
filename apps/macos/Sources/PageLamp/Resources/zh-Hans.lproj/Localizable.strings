@@ -1354,6 +1354,7 @@
 "mac.nav.sources" = "数据来源与同步";
 "mac.nav.thisWeek" = "本周";
 "mac.onboarding.backgroundHint" = "同步会继续进行，进度显示在主窗口底部。";
+"mac.onboarding.canvasFilesNote" = "Canvas 上的文件不会自动下载，因为 Canvas 可能会把下载算作“已查看”。";
 "mac.plan.closeHint" = "关闭后会停止生成，不会保存任何内容。";
 "mac.plan.readOnly" = "这里仅供查看。想调整计划，可以用 PageLamp 重新规划。";
 "mac.plan.reason" = "（%1$@）";

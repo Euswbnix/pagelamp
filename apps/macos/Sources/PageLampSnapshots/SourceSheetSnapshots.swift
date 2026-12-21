@@ -70,6 +70,15 @@ enum SourceSheetSnapshots {
             let failure = PageLampFailure(kind: .busy, message: "A sync is running. Try again when it has finished.")
             return AnyView(SourceRemovalResultSheet(source: source, outcome: .failure(failure), done: ignore))
         },
+        // It failed after moving folders (the source stays): where they are now.
+        SnapshotPage(name: "sources-remove-failed-folders", width: SourceRemovalResultSheet.width, minHeight: 0, setup: SnapshotSetup(scenario: .demo)) { model in
+            let source = model.sources.first { $0.id == canvasId }!
+            let failure = PageLampFailure(
+                kind: .internal, message: "The database is locked.",
+                folders: [SourceFolder(name: "DEMO205-205", outcome: .inTrash, path: nil)]
+            )
+            return AnyView(SourceRemovalResultSheet(source: source, outcome: .failure(failure), done: ignore))
+        },
     ]
 
     // MARK: Welcome window

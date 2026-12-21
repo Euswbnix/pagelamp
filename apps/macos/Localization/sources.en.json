@@ -33,6 +33,7 @@
     "drop": "Drop to add as a course folder"
   },
   "onboarding": {
-    "backgroundHint": "The sync keeps running; its progress shows at the bottom of the main window."
+    "backgroundHint": "The sync keeps running; its progress shows at the bottom of the main window.",
+    "canvasFilesNote": "Canvas files aren't downloaded automatically, because Canvas can count a download as viewing the file."
   }
 }

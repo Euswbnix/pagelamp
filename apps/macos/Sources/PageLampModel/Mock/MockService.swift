@@ -45,6 +45,8 @@ public actor MockService: PageLampService {
     var seededBy: String?
     /// Courses whose files count as downloaded (`simulateDownloadedFiles`).
     var downloadedCourses: Set<String> = []
+    /// The next `removeSource` fails after moving its download folders (`failNextRemoval`).
+    var removalFails = false
 
     /// The courses that came from `sourceId`.
     func courses(of sourceId: String) -> [MockCourse] {
@@ -95,6 +97,12 @@ public actor MockService: PageLampService {
     /// then counts them, and removing the source moves their folder to the Trash.
     public func simulateDownloadedFiles(course: String) {
         downloadedCourses.insert(course)
+    }
+
+    /// The next removal fails after its download folders went to the Trash (the rows couldn't be
+    /// deleted, and the folders couldn't be put back): the failure lists where they are.
+    public func failNextRemoval() {
+        removalFails = true
     }
 
     /// Simulates the CLI holding the sync lock (every sync fails with `busy`).

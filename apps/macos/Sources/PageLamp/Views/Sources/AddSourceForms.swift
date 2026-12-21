@@ -20,6 +20,8 @@ struct SecretField: View {
     var showLabel: String
     var hideLabel: String
     var focused: FocusState<Bool>.Binding
+    /// What VoiceOver reads after the field (the desktop's `aria-describedby`).
+    var hint = ""
 
     @Environment(\.l10n) private var l10n
     @Environment(\.drawsControlStandIns) private var standIns
@@ -35,10 +37,12 @@ struct SecretField: View {
                     .labelsHidden()
                     .autocorrectionDisabled()
                     .focused(focused)
+                    .accessibilityHint(hint)
             } else {
                 SecureField(label, text: $text, prompt: Text(verbatim: prompt))
                     .labelsHidden()
                     .focused(focused)
+                    .accessibilityHint(hint)
             }
             Button(visible ? l10n("common.actions.hide") : l10n("common.actions.show")) {
                 visible.toggle()
@@ -133,6 +137,7 @@ struct FolderFeedFields: View {
                             )
                             .labelsHidden()
                             .autocorrectionDisabled()
+                            .accessibilityHint(describedBy(l10n("sources.folderFeed.folderHint"), failureText(form, .folder, l10n)))
                         }
                         Button(l10n("mac.actions.chooseFolder")) { choosingFolder = true }
                     }
@@ -195,7 +200,11 @@ struct FolderFeedFields: View {
                         prompt: l10n("sources.folderFeed.feedPlaceholder"),
                         showLabel: l10n("mac.sources.secret.showAddress"),
                         hideLabel: l10n("mac.sources.secret.hideAddress"),
-                        focused: feedFocused
+                        focused: feedFocused,
+                        hint: describedBy(
+                            l10n("sources.folderFeed.feedWhere"), l10n("sources.folderFeed.feedPrivate"),
+                            failureText(form, .feed, l10n)
+                        )
                     )
                     Hint(l10n("sources.folderFeed.feedWhere"))
                     PrivateLine(text: l10n("sources.folderFeed.feedPrivate"))
@@ -243,6 +252,12 @@ struct CanvasFields: View {
                     .labelsHidden()
                     .autocorrectionDisabled()
                     .focused(addressFocused)
+                    .accessibilityHint(describedBy(
+                        l10n("sources.canvasForm.urlHint"),
+                        form.isPlainHttp ? l10n("sources.canvasForm.httpWarning") : nil,
+                        form.missing.contains(.canvasAddress) ? l10n("sources.canvasForm.missingUrl") : nil,
+                        failureText(form, .canvas, l10n)
+                    ))
                 }
                 Hint(l10n("sources.canvasForm.urlHint"))
                 if form.isPlainHttp {
@@ -258,7 +273,13 @@ struct CanvasFields: View {
                     text: $token,
                     showLabel: l10n("mac.sources.secret.showToken"),
                     hideLabel: l10n("mac.sources.secret.hideToken"),
-                    focused: tokenFocused
+                    focused: tokenFocused,
+                    hint: describedBy(
+                        l10n("sources.canvasForm.tokenHowTo"), l10n("sources.canvasForm.noTokenButton"),
+                        l10n("sources.canvasForm.tokenPrivate"),
+                        form.missing.contains(.token) ? l10n("sources.canvasForm.missingToken") : nil,
+                        failureText(form, .canvas, l10n)
+                    )
                 )
                 if form.missing.contains(.token) {
                     MissingLine(text: l10n("sources.canvasForm.missingToken"))
@@ -283,6 +304,16 @@ struct CanvasFields: View {
 }
 
 // MARK: - Lines
+
+/// A field's VoiceOver hint: its notes in reading order (the desktop's `aria-describedby`).
+func describedBy(_ parts: String?...) -> String {
+    parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+}
+
+/// The words for a part's last failure, if it failed.
+@MainActor func failureText(_ form: AddSourceForm, _ part: AddSourceForm.Part, _ l10n: L10n) -> String? {
+    form.failures[part].map { l10n(AddSourceForm.errorKey($0, part: part)) }
+}
 
 /// A form row: the label in a fixed column (trailing, wrapping), the field and its notes beside
 /// it, wrapping in what is left. A `Form` in columns sized its columns by the notes' unwrapped

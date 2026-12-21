@@ -31,7 +31,7 @@ package struct WelcomeWindow: View {
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .onAppear { PageLampAppDelegate.welcomeHandsOver = true }
+        .onAppear { PageLampAppDelegate.welcomeOpened() }
         .task {
             if welcome == nil { welcome = WelcomeModel(model: model) }
             await model.start()
@@ -250,7 +250,8 @@ package struct WelcomePage: View {
                 SummaryStats(welcome: welcome)
                 if welcome.canvasSynced {
                     Label {
-                        Text(l10n("onboarding.sync.canvasFilesNote"))
+                        // The desktop's note without "Download files…": the Mac has no downloads yet.
+                        Text(l10n("mac.onboarding.canvasFilesNote"))
                             .paragraphLineSpacing()
                             .fixedSize(horizontal: false, vertical: true)
                     } icon: {

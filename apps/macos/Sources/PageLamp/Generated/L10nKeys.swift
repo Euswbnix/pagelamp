@@ -1402,6 +1402,7 @@ nonisolated enum L10nKeys {
         "mac.nav.sources",
         "mac.nav.thisWeek",
         "mac.onboarding.backgroundHint",
+        "mac.onboarding.canvasFilesNote",
         "mac.plan.closeHint",
         "mac.plan.readOnly",
         "mac.plan.reason",

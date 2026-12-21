@@ -76,6 +76,14 @@ extension MockService {
         if syncRunning {
             throw PageLampFailure(kind: .busy, message: "A sync is running. Try again when it has finished.")
         }
+        if removalFails {
+            removalFails = false
+            throw PageLampFailure(
+                kind: .internal,
+                message: "The database is locked.",
+                folders: folders.map { SourceFolder(name: $0.name, outcome: .inTrash, path: nil) }
+            )
+        }
         let gone = Set(courses(of: sourceId).map(\.course.id))
         db.sources.removeAll { $0.id == sourceId }
         db.courses.removeAll { gone.contains($0.course.id) }

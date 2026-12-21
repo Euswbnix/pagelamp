@@ -86,6 +86,13 @@ public final class PageLampAppDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
 
+    /// The welcome window opened (again): no earlier close may end the guard while it is open.
+    static func welcomeOpened() {
+        handOverEnd?.cancel()
+        handOverEnd = nil
+        welcomeHandsOver = true
+    }
+
     /// The welcome window closed: the main window it opened has a moment to appear.
     static func welcomeClosed() {
         handOverEnd?.cancel()

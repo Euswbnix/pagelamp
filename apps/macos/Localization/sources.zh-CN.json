@@ -33,6 +33,7 @@
     "drop": "松开即可添加为课程文件夹"
   },
   "onboarding": {
-    "backgroundHint": "同步会继续进行，进度显示在主窗口底部。"
+    "backgroundHint": "同步会继续进行，进度显示在主窗口底部。",
+    "canvasFilesNote": "Canvas 上的文件不会自动下载，因为 Canvas 可能会把下载算作“已查看”。"
   }
 }
