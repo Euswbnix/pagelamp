@@ -12,10 +12,12 @@ On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
   note (`pagelamp note`) use the model you set up for them, like syllabus reading. Plans and notes
   send no material text. The app's screens for them are still turned off (see
   [PRIVACY.md](PRIVACY.md)).
-- Deadlines can be marked done (`pagelamp deadlines --done N`; `--reopen N` undoes it). What
-  Canvas's planner says counts too: a deadline you handed in, were excused from or marked done there
-  is done, until Canvas says otherwise (a teacher asks for it again, say). Done deadlines are left
-  out of reminders, the weekly digest and note, study plans and the courses' next deadline.
+- Deadlines can be marked done. `pagelamp deadlines` lists the deadlines of the coming days,
+  numbered: `--done N` marks one done, `--reopen N` undoes it, and `--all` lists the done ones too.
+  What Canvas's planner says counts too: a deadline you handed in, were excused from or marked done
+  there is done, until Canvas says otherwise (a teacher asks for it again, say). Done deadlines are
+  left out of reminders, the weekly digest and note, study plans and the courses' next deadline,
+  and your AI app sees which deadlines are done.
 - Exams ahead: each course's final exam day, or else its exam period, from the course's own dates
   (read from its materials, typed in or copied), above the deadlines in `pagelamp deadlines`. When
   you gave only the end of exams, that end is shown. Dates PageLamp doubts, or copied from another
@@ -25,14 +27,37 @@ On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
   use; importing a newer file updates the same events. A calendar feed's deadlines, which your
   calendar has already, and done ones go in only when you ask. No material text goes in, and
   PageLamp doesn't update or delete the file.
+- `pagelamp remind` prints the reminders that are due: a deadline 48 and 24 hours before it is
+  due, and on Mondays at 9:00 how many deadlines your week has (`--digest` prints the weekly digest
+  now). It prints nothing when nothing is due, so it can run from cron, and a reminder it printed
+  isn't shown again. Deadlines of hidden and removed courses, and done ones, get no reminder.
+- Your AI app can propose a course's dates. With PageLamp's new MCP tool `propose_course_calendar`
+  (and the `course_calendar` prompt) it reads the course's materials and sends the dates they give,
+  each with the words it comes from. PageLamp checks every date against those words and keeps only
+  the dates they state, as a proposal on the course's *Timeline* tab and in `pagelamp course
+  calendar`. Nothing changes until you accept it there. Your AI app can't propose dates for a
+  course whose materials it may not read, nor more than three times a day for a course.
+- Not in the app yet: reminders as notifications, with a tray icon and starting at login, if you
+  turn on *Keep PageLamp in the tray and start it at login*. The app's screens for them are still
+  turned off.
 
 ### Changed
+- `pagelamp course remove` and `pagelamp course purge` now show what goes and ask before they change
+  anything. Scripts need `--yes`: without a terminal, and without `--yes`, they change nothing.
+  `--yes` skips the list and the question; `course remove --dry-run` only shows the list, as before.
 - After its 7 days, a removed course's data can be deleted at any time, at the latest when PageLamp
   next starts or syncs (before, at the next sync).
 - Removing a source keeps your weekly notes and plan drafts, which can name its courses, but a plan
   draft with a course of it that you had hidden or removed goes too.
+- The diagnostic report also gives the version of Codex PageLamp pins and any it installed, says
+  that the Claude plan isn't in this build, and counts PageLamp's AI runs of the last 13 months by
+  outcome and the failed runs it keeps by kind (counts only, never model names, prompts or
+  answers).
 
 ### Fixed
+- *Download files…* on a course: when a sync starts while its dialog is open, the dialog stays and
+  says why *Download* waits. Before, the button was only turned off, and the reason was shown
+  outside the dialog.
 - After an update that reads calendar feeds differently, a feed read by the older version no
   longer keeps its old entries until its next sync: the next automatic sync reads it again right
   away, and with automatic sync off, *Sources* (and `pagelamp status`) asks you to sync it. A
@@ -40,6 +65,16 @@ On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
   course change, a card about the course's dates that waits for you is checked again (also one
   read by AI, without asking the model again). So a card no longer asks "This disagrees with the
   class times in your calendar" because of entries the older version read as classes.
+
+### Upgrading from 0.3.0-alpha.3 or 0.3.0-alpha.2
+- The first start of this version upgrades the database to format 5, for the done marks. It saves
+  a copy as `pagelamp.db.v4.bak` next to it first. Only the newest copy is kept:
+  `pagelamp.db.v3.bak`, which the update from v0.3.0-alpha.1 made, is deleted then. If you may want
+  to go back to v0.3.0-alpha.1, copy that file somewhere else before you update. If the new copy
+  can't be written, the upgrade still goes ahead, and `pagelamp doctor` and the diagnostic report
+  say there is no backup. v0.3.0-alpha.3 and v0.3.0-alpha.2 can't open the new format: the app asks
+  you to update, and the command line says so. Their MCP server can still read it, with every
+  deadline open, but can't save a study plan.
 
 ## [0.3.0-alpha.3] — 2026-12-21
 
