@@ -38,15 +38,17 @@ use std::sync::{Arc, LazyLock};
 
 use pagelamp_app::diagnostics::{CrashReport, DoctorReport, ProcessKind};
 use pagelamp_app::{
-    Activity, App, AppError, AppStatus, ApplyDatesReport, LifecycleSummary, McpClientConfig,
-    McpLaunch, ReplacedDates, SessionCourses, Shell, SourceRemoval, SourceRemovalPreview,
-    SourceSyncResult, StartupTasks, SyncEvent, SyncPrefs, SyncRequest, SyncSummary, UpdateChannel,
-    UpdateCheckRecord, UpdatePrefs,
+    Activity, App, AppError, AppStatus, ApplyDatesReport, DatesFormBreak, DatesFormFields,
+    DatesFormOthers, DatesFormPlan, DatesFormProblem, DatesFormProposal, DatesFormStatus,
+    LifecycleSummary, McpClientConfig, McpLaunch, ReplacedDates, SessionCourse, SessionCourses,
+    Shell, SourceRemoval, SourceRemovalPreview, SourceSyncResult, StartupTasks, SyncEvent,
+    SyncPrefs, SyncRequest, SyncSummary, UpdateChannel, UpdateCheckRecord, UpdatePrefs,
 };
 use pagelamp_core::calendar_entry::deadline_kind;
 use pagelamp_core::lifecycle::SnoozeKind;
 use pagelamp_core::model::{
     AiPolicy, Course, CourseTimeline, Event, SearchHit, SourceRecord, StoredStudyPlan,
+    TermResolution,
 };
 use pagelamp_core::secrets::MemorySecrets;
 use pagelamp_core::views::{CourseOverview, CourseSummary, Deadline, ExamAhead, WeekMaterials};
@@ -639,6 +641,73 @@ pub fn is_listed_deadline(event: Event) -> bool {
 #[uniffi::export]
 pub fn keep_forever() -> IsoDate {
     pagelamp_app::keep_forever()
+}
+
+// The course dates form's rules (`pagelamp_app::course::dates_form`): what its fields start from,
+// what Save does, and what it asks for first. Pure: no store, no clock.
+
+/// The form's fields as it opens over `term` (the timeline's), or over a proposal it edits.
+#[uniffi::export(default(proposal = None))]
+pub fn dates_form_fields(
+    term: TermResolution,
+    proposal: Option<DatesFormProposal>,
+) -> DatesFormFields {
+    pagelamp_app::dates_form_fields(&term, proposal.as_ref())
+}
+
+/// What the form says and offers for `fields`, which started as `initial`.
+#[uniffi::export]
+pub fn dates_form_status(
+    timeline: CourseTimeline,
+    proposal: Option<DatesFormProposal>,
+    fields: DatesFormFields,
+    initial: DatesFormFields,
+    others: DatesFormOthers,
+) -> DatesFormStatus {
+    pagelamp_app::dates_form_status(&timeline, proposal.as_ref(), &fields, &initial, &others)
+}
+
+/// What Save does: what it asks for first, or the dates to save, a confirmation, and whether
+/// the dates then go to the courses ticked.
+#[uniffi::export]
+pub fn dates_form_submit(
+    timeline: CourseTimeline,
+    proposal: Option<DatesFormProposal>,
+    fields: DatesFormFields,
+    initial: DatesFormFields,
+    others: DatesFormOthers,
+) -> DatesFormPlan {
+    pagelamp_app::dates_form_submit(&timeline, proposal.as_ref(), &fields, &initial, &others)
+}
+
+/// The first week's number with "Week 0" ticked or unticked.
+#[uniffi::export]
+pub fn dates_form_week_zero(initial: DatesFormFields, week_zero: bool) -> u32 {
+    pagelamp_app::dates_form_week_zero(&initial, week_zero)
+}
+
+/// A new break row ("Add a break").
+#[uniffi::export]
+pub fn dates_form_new_break() -> DatesFormBreak {
+    DatesFormBreak::new_row()
+}
+
+/// The name of `problem` in the form's texts: `calendar.form2.<name>`.
+#[uniffi::export]
+pub fn dates_form_problem_name(problem: DatesFormProblem) -> String {
+    problem.as_str().to_string()
+}
+
+/// "Also use these dates in": whether a course listed for the first time comes ticked.
+#[uniffi::export]
+pub fn dates_form_ticked_at_first(course: SessionCourse) -> bool {
+    pagelamp_app::dates_form_ticked_at_first(&course)
+}
+
+/// Whether a listed course can be ticked at all.
+#[uniffi::export]
+pub fn dates_form_can_tick(course: SessionCourse) -> bool {
+    pagelamp_app::dates_form_can_tick(&course)
 }
 
 /// Sets up log files (`<data dir>/logs`), redacted stderr logging and the crash hook for this

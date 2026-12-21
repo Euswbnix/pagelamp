@@ -44,6 +44,12 @@ pub use course::calendar::{
     ReadCalendarOptions, SyllabusOffer,
 };
 pub use course::dates::{BreakInput, CourseDatesInput, SegmentInput};
+pub use course::dates_form::{
+    DatesFormBreak, DatesFormDoubt, DatesFormFields, DatesFormHalfBreak, DatesFormOthers,
+    DatesFormPlan, DatesFormProblem, DatesFormProposal, DatesFormStatus, dates_form_can_tick,
+    dates_form_fields, dates_form_status, dates_form_submit, dates_form_ticked_at_first,
+    dates_form_week_zero,
+};
 pub use course::removal::{
     BackupInfo, LostAfterPurge, PurgeReport, PurgeTargets, RemovalPreview, RemovalPreviewItem,
     RemovalReason, RemovalReport, RemoveOptions, RemovedCourse, RestoreFailure, RestoreOutcome,
