@@ -1187,6 +1187,8 @@ export interface PageLampAppTypes {
   budget_status: BudgetStatus;
   calendar_batch_event: CalendarBatchEvent;
   calendar_candidate: CalendarCandidate;
+  calendar_export: CalendarExport;
+  calendar_export_options: CalendarExportOptions;
   calendar_proposal: CalendarProposal;
   calendar_run_outcome: CalendarRunOutcome;
   chat_gpt_plan_type: ChatGptPlanType;
@@ -1844,6 +1846,59 @@ export interface CalendarCandidate {
   student_choice?: boolean | null;
   title: string;
   url?: string | null;
+}
+/**
+ * The file, and what is in it.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "CalendarExport".
+ */
+export interface CalendarExport {
+  deadlines: number;
+  exams: number;
+  /**
+   * Deadlines left out because they come from a calendar feed (`include_feed_entries` off);
+   * 0 when they are in. The apps say "N already in your calendar".
+   */
+  feed_deadlines_left_out: number;
+  /**
+   * The iCalendar text (CRLF line ends).
+   */
+  ics: string;
+  plan_tasks: number;
+}
+/**
+ * What goes into an export.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "CalendarExportOptions".
+ */
+export interface CalendarExportOptions {
+  /**
+   * Deadlines (work due, quizzes, exams and to-dos in the deadline list).
+   */
+  deadlines?: boolean;
+  /**
+   * The courses' final exam days and exam periods (`views::exams_ahead`).
+   */
+  exams?: boolean;
+  /**
+   * Deadlines and plan tasks that are done, too.
+   */
+  include_done?: boolean;
+  /**
+   * A calendar feed's deadlines too: they are in the student's calendar already.
+   */
+  include_feed_entries?: boolean;
+  /**
+   * The language of the fixed words ("Final exam", "check the dates", the AI label): "en" or
+   * "zh-CN" (anything else: "en").
+   */
+  locale?: string;
+  /**
+   * The newest study plan's tasks.
+   */
+  plan_tasks?: boolean;
 }
 /**
  * A calendar proposed from the course's materials (scan, AI reading or the student's AI app).

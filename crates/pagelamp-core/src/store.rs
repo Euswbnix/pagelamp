@@ -2292,6 +2292,25 @@ impl Store {
         Ok(ids.into_iter().collect())
     }
 
+    /// The visible course each of `items` is for (`plan_item_courses`): the one it surely names,
+    /// or the only visible one it is like; `None` for an item for no course, or for one that
+    /// isn't sure or isn't visible.
+    pub(crate) fn plan_item_visible_course(
+        &self,
+        items: &[StudyPlanItem],
+    ) -> Result<Vec<Option<String>>> {
+        Ok(self
+            .plan_item_courses(items)?
+            .into_iter()
+            .map(|named| match named.course {
+                ItemCourse::Visible => named
+                    .id
+                    .or_else(|| (named.visible.len() == 1).then(|| named.visible[0].clone())),
+                _ => None,
+            })
+            .collect())
+    }
+
     /// Plan `id`, or the newest `limit` ones (`None`), as stored, the latest first; an error for one
     /// that can't be read.
     fn stored_study_plans(

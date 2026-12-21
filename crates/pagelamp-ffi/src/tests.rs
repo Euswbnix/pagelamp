@@ -164,6 +164,8 @@ const MIRRORED: &[&str] = &[
     "ExamAhead",
     "ExamAheadKind",
     "ExamAheadState",
+    "CalendarExport",
+    "CalendarExportOptions",
     "CourseCounts",
     "CourseSummary",
     "MaterialView",
@@ -574,6 +576,23 @@ fn folder_source_sync_and_views() {
     assert!(unknown.is_err());
     // (No course has a calendar of its own yet.)
     assert!(block_on(lamp.exams_ahead(30)).unwrap().is_empty());
+    let options = CalendarExportOptions {
+        deadlines: true,
+        exams: true,
+        plan_tasks: true,
+        include_done: false,
+        include_feed_entries: false,
+        locale: "en".into(),
+    };
+    let ics = temp.path().join("PageLamp.ics");
+    let saved = block_on(lamp.save_calendar_ics(path_string(&ics), options.clone())).unwrap();
+    assert_eq!((saved.deadlines, saved.exams, saved.plan_tasks), (0, 0, 0));
+    assert!(
+        std::fs::read_to_string(&ics)
+            .unwrap()
+            .starts_with("BEGIN:VCALENDAR\r\n")
+    );
+    assert_eq!(block_on(lamp.calendar_ics(options)).unwrap().deadlines, 0);
     assert!(block_on(lamp.latest_study_plan()).unwrap().is_none());
 
     block_on(lamp.set_course_policy("DEMO202".into(), AiPolicy::Prohibited, Some("no AI".into())))

@@ -27,6 +27,7 @@
 mod activity;
 pub mod ai;
 mod auto_sync;
+mod calendar_file;
 mod course;
 pub mod diagnostics;
 mod lock;
@@ -81,6 +82,7 @@ use std::sync::Arc;
 use chrono::{NaiveDate, Utc};
 use pagelamp_canvas::CanvasConfig;
 pub use pagelamp_core::auto_sync::{AutoSync, AutoSyncTrigger, SyncPrefs};
+pub use pagelamp_core::calendar_export::{CalendarExport, CalendarExportOptions};
 use pagelamp_core::model::{
     AiMaterialsState, AiPolicy, SearchHit, SourceErrorKind, SourceKind, SourceRecord, StoreCounts,
     StoredStudyPlan, TermSource, Timestamp,
@@ -1039,6 +1041,35 @@ impl App {
         Ok(views::exams_ahead(&store, AsOf::now_local(), within_days)?)
     }
 
+    /// A calendar file (iCalendar) of the deadlines, exams and study plan tasks from today on,
+    /// for a calendar app to import (`calendar_export`); nothing is written.
+    pub fn calendar_ics(&self, options: &CalendarExportOptions) -> Result<CalendarExport> {
+        let store = self.read_store()?;
+        Ok(pagelamp_core::calendar_export::calendar_export(
+            &store,
+            AsOf::now_local(),
+            options,
+            Utc::now(),
+        )?)
+    }
+
+    /// `calendar_ics` written to `path`, the file the student chose: whole or not at all, and
+    /// readable by the student alone on macOS and Linux. It is a copy outside the data folder.
+    pub fn save_calendar_ics(
+        &self,
+        path: &Path,
+        options: &CalendarExportOptions,
+    ) -> Result<CalendarExport> {
+        let export = self.calendar_ics(options)?;
+        calendar_file::write_private(path, export.ics.as_bytes()).map_err(|err| {
+            AppError::new(
+                AppErrorKind::Internal,
+                format!("The calendar file couldn't be saved ({err})."),
+            )
+        })?;
+        Ok(export)
+    }
+
     /// The student's own search over every non-hidden course (whatever its AI access).
     pub fn search(&self, query: &str, course: Option<&str>, limit: u32) -> Result<Vec<SearchHit>> {
         Ok(views::search(&self.read_store()?, query, course, limit)?)
@@ -1317,6 +1348,8 @@ struct AppTypes {
     week_materials: WeekMaterials,
     deadline: Deadline,
     exam_ahead: ExamAhead,
+    calendar_export_options: CalendarExportOptions,
+    calendar_export: CalendarExport,
     search_hit: SearchHit,
     stored_study_plan: StoredStudyPlan,
     ai_policy: AiPolicy,

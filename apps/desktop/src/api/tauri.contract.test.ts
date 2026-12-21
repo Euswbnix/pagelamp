@@ -68,6 +68,7 @@ it("sends the commands and arguments the Rust side expects", async () => {
   await api.listDeadlines(COURSE, 21, 7);
   await api.setDeadlineDone(`${SOURCE}/event/none`, true);
   await api.examsAhead(30);
+  await api.exportCalendarIcs({ include_done: true, locale: "zh-CN" });
   await api.search("sampling", null, 20);
   await api.latestStudyPlan();
   await api.setCoursePolicy(COURSE, "learning_aid", "Syllabus §5");
