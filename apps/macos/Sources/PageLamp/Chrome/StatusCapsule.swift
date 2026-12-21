@@ -160,7 +160,10 @@ struct CapsuleLabel: View {
             Text(Self.text(for: state, l10n: l10n))
                 .monospacedDigit()
                 .lineLimit(1)
-                .contentTransition(reduceMotion ? .identity : .numericText())
+                // New words fade in. Rolling them (`.numericText()`) drew every glyph on the CPU
+                // in each frame of the change, and the words always change with the count (the
+                // source's name comes with it): two more main-thread stalls per change.
+                .contentTransition(reduceMotion ? .identity : .opacity)
         }
         .font(PLType.body.font)
     }

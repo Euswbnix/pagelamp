@@ -1103,7 +1103,7 @@ Presets (§10.4): **calm** `.smooth(duration: 0.45)` · **quick** `.snappy(durat
 
 | Element | macOS |
 |---|---|
-| capsule in/out · width/text | `glassEffectTransition(.materialize)`; quick; `.numericText()` counts |
+| capsule in/out · width/text | `glassEffectTransition(.materialize)`; quick; new words crossfade (`.opacity`: the words change with the count, and rolling whole words drew every glyph on the CPU in each frame) |
 | notice fuse · attention split · return capsule | union id on/off; `.glassEffectTransition(.matchedGeometry)` [verify; fallback `.materialize`]; quick |
 | scrubber selection · lamp on/off | fill `matchedGeometryEffect`, quick · wash opacity 0↔1 + `endRadiusFraction` 0.6→0.75, calm |
 | week change · section · step | `.push(from: .trailing/.leading)` 0.35 s + `.numericText(value:)` numeral · crossfade 0.25 s · `.push(from: .trailing)` 0.4 s |
