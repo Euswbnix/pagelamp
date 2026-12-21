@@ -496,7 +496,10 @@ public final class AppModel {
         if !sources.isEmpty { noteSourcesExist() }
         var errors: [ShellPart: PageLampFailure] = [:]
         switch loaded.0 {
-        case .success(let value): self.courses = value
+        case .success(let value):
+            self.courses = value
+            // An Undo of a copy goes once its courses' dates changed from outside.
+            datesUndo.coursesRead(value)
         case .failure(let error): errors[.courses] = error
         }
         switch loaded.1 {

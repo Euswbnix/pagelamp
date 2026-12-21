@@ -51,6 +51,11 @@ struct CourseDetailView: View {
                 showAIPolicy: { detail.showInspector(.aiPolicy, in: model) },
                 showTermDates: { detail.showDatesForm(in: model) }
             ))
+            // The form follows the dates in force while it is open (a sync, a Clear or an Undo
+            // elsewhere), as the desktop's does.
+            .onChange(of: summary.timeline) { _, timeline in
+                Task { await detail.dates.follow(timeline, using: model) }
+            }
             .sheet(isPresented: datesFormShown) {
                 if let draft = detail.dates.draft {
                     CourseDatesSheet(dates: detail.dates, draft: draft, undoManager: undoManager)
@@ -128,6 +133,8 @@ package struct CourseDetailPage: View {
                 if let source, let problem = SourceProblem(source: source) {
                     CourseSourceAlert(source: source, problem: problem)
                 }
+                // Above the section: Save may come from This Week, the inspector or the menu.
+                DatesOutcomeLine(dates: detail.dates)
                 Group {
                     switch section {
                     case .week:
@@ -149,7 +156,11 @@ package struct CourseDetailPage: View {
         // Explain's run belongs to the course, not to its section: it goes on while another
         // section shows, and stops when the student leaves the course (another course, another
         // page, the window closing).
-        .onDisappear { detail.leaveExplain() }
+        .onDisappear {
+            detail.leaveExplain()
+            // A dates form still being read doesn't open on another page.
+            detail.dates.cancelOpen()
+        }
         // Explain's model, made when the section shows (also on coming back to the course, whose
         // model left with it) and again for a new service.
         .onChange(of: section, initial: true) { _, section in

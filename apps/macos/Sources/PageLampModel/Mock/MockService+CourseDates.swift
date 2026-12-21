@@ -65,9 +65,9 @@ extension MockService {
                 continue
             }
             let course = db.courses[index].course
-            db.courses[index].timeline = db.courses[index].timeline.replacing(
-                term: MockCalendar.term(for: course, calendar: calendar, studentStart: item.start, studentEnd: item.end)
-            )
+            let term = MockCalendar.term(for: course, calendar: calendar, studentStart: item.start, studentEnd: item.end)
+            // Dates kept from version 0.1 go back unconfirmed, as they were.
+            db.courses[index].timeline = db.courses[index].timeline.replacing(term: item.legacy ? term.unconfirmed() : term)
             restored.append(item.courseId)
         }
         return restored
@@ -233,16 +233,25 @@ extension MockCalendar {
             })
         }
         guard let first = term.teaching.first else { return [item("no_course_dates", [:])] + rest }
-        let end = term.teaching.last?.lastClass ?? ""
+        // No last day: no "end" (the clue's words without one).
+        let span: KeyValuePairs<String, String> = if let end = term.teaching.last?.lastClass {
+            ["start": first.firstClass, "end": end]
+        } else {
+            ["start": first.firstClass]
+        }
         let dates: EvidenceItem = switch term.anchor {
         case .studentConfirmed where !term.studentDatesConfirmed:
-            item("legacy_dates", ["start": first.firstClass, "end": end])
+            item("legacy_dates", span)
         case .studentConfirmed:
-            item("student_dates", ["start": first.firstClass, "end": end])
+            item("student_dates", span)
         case .lmsTerm:
-            item("lms_term_dates", ["term_name": "Demo Term", "start": first.firstClass, "end": end])
+            EvidenceItem(
+                code: "lms_term_dates",
+                params: [EvidenceParam(key: "term_name", value: "Demo Term")]
+                    + span.map { EvidenceParam(key: $0.key, value: $0.value) }
+            )
         default:
-            item("folder_dates", ["start": first.firstClass, "end": end])
+            item("folder_dates", span)
         }
         return [dates] + rest
     }

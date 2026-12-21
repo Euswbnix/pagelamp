@@ -35,11 +35,11 @@ package struct CourseDatesSheet: View {
         let content = VStack(alignment: .leading, spacing: PLSpace.s5) {
             header(status)
             classDates(status)
-            breaks
+            breaks(status)
             secondPart(status)
             weekZero
             SameSessionList(draft: draft, givesCalendar: status.givesCalendar, disabled: dates.saving)
-            message
+            message(status)
         }
         .padding(PLSpace.s5)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -60,9 +60,14 @@ package struct CourseDatesSheet: View {
         .frame(minHeight: standIns ? nil : 420, idealHeight: standIns ? nil : 680)
         .environment(\.calendar, model.calendar)
         .environment(\.timeZone, model.calendar.timeZone)
-        .onChange(of: draft.fields) { dates.fieldsChanged() }
-        .onChange(of: dates.problem) { _, problem in
-            if let problem, let field = missingField(problem) { focus = field }
+        // The student's edits only: the form started again from other dates in force is a new
+        // draft, and keeps what it says (a failed copy).
+        .onChange(of: draft.edit) { old, new in
+            if new.isEdit(after: old) { dates.fieldsChanged() }
+        }
+        // Each Save that finds a date missing puts the focus there, the same one again too.
+        .onChange(of: dates.formSaid) {
+            if let problem = dates.problem, let field = missingField(problem) { focus = field }
         }
     }
 
@@ -104,23 +109,23 @@ package struct CourseDatesSheet: View {
         VStack(alignment: .leading, spacing: PLSpace.s3) {
             DateField(
                 label: l10n("calendar.form.start"), value: $draft.firstClass,
-                suggested: draft.firstClass ?? today, invalid: isInvalid(.first), focus: $focus, id: .first
+                suggested: draft.firstClass ?? today, problem: problem(.first, status), focus: $focus, id: .first
             )
             DateField(
                 label: l10n(draft.hasSecondPart ? "calendar.form2.firstPartEnd" : "calendar.form.end"),
                 value: $draft.lastClass, suggested: draft.firstClass ?? today,
-                invalid: isInvalid(.last), focus: $focus, id: .last
+                problem: problem(.last, status), focus: $focus, id: .last
             )
             DateField(
                 label: l10n("calendar.form2.exams"), value: $draft.examsEnd,
                 suggested: status.examsFrom ?? draft.firstClass ?? today,
-                hint: l10n("calendar.form2.examsHint"), invalid: datesInvalid, focus: $focus, id: .exams
+                hint: l10n("calendar.form2.examsHint"), problem: problem(.exams, status), focus: $focus, id: .exams
             )
             DateField(
                 label: l10n(asksExam ? "calendar.form2.finalExamAsked" : "calendar.form2.finalExam"),
                 value: $draft.finalExamOn, suggested: draft.proposal?.examDays.first ?? status.examsFrom ?? today,
                 hint: asksExam ? l10n("calendar.form2.finalExamHint", ["days": examDays]) : nil,
-                invalid: isInvalid(.finalExam), focus: $focus, id: .finalExam
+                problem: problem(.finalExam, status), focus: $focus, id: .finalExam
             )
         }
         .font(PLType.body.font)
@@ -136,7 +141,7 @@ package struct CourseDatesSheet: View {
 
     // MARK: Breaks
 
-    private var breaks: some View {
+    private func breaks(_ status: DatesFormStatus) -> some View {
         VStack(alignment: .leading, spacing: PLSpace.s3) {
             VStack(alignment: .leading, spacing: PLSpace.s1) {
                 Text(l10n("calendar.form2.breaks"))
@@ -152,8 +157,8 @@ package struct CourseDatesSheet: View {
             }
             ForEach(Array(draft.breaks.enumerated()), id: \.element.id) { index, row in
                 BreakRowView(
-                    draft: draft, row: row, number: index + 1,
-                    invalidStart: isInvalid(.breakStart(row.id)), invalidEnd: isInvalid(.breakEnd(row.id)),
+                    draft: draft, row: row, number: index + 1, today: today,
+                    startProblem: problem(.breakStart(row.id), status), endProblem: problem(.breakEnd(row.id), status),
                     focus: $focus
                 )
             }
@@ -180,12 +185,12 @@ package struct CourseDatesSheet: View {
                         .accessibilityAddTraits(.isHeader)
                     DateField(
                         label: l10n("calendar.form.start"), value: $draft.secondFirstClass,
-                        suggested: draft.lastClass ?? today, invalid: isInvalid(.secondFirst),
+                        suggested: draft.lastClass ?? today, problem: problem(.secondFirst, status),
                         focus: $focus, id: .secondFirst
                     )
                     DateField(
                         label: l10n("calendar.form.end"), value: $draft.secondLastClass,
-                        suggested: draft.secondFirstClass ?? today, invalid: isInvalid(.secondLast),
+                        suggested: draft.secondFirstClass ?? today, problem: problem(.secondLast, status),
                         focus: $focus, id: .secondLast
                     )
                     Picker(l10n("calendar.form2.numbering"), selection: $draft.restartNumbering) {
@@ -230,8 +235,8 @@ package struct CourseDatesSheet: View {
 
     // MARK: What went wrong
 
-    @ViewBuilder private var message: some View {
-        if let text = messageText {
+    @ViewBuilder private func message(_ status: DatesFormStatus) -> some View {
+        if let text = messageText(status) {
             VStack(alignment: .leading, spacing: PLSpace.s2) {
                 Label {
                     Text(text).fixedSize(horizontal: false, vertical: true)
@@ -239,7 +244,7 @@ package struct CourseDatesSheet: View {
                     Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
                 }
                 .foregroundStyle(PLColor.danger)
-                if let failure = dates.saveFailure ?? dates.applyFailure {
+                if let failure = dates.saveFailure ?? applyFailure(status) {
                     DisclosureGroup(l10n("sources.technical.title")) {
                         VStack(alignment: .leading, spacing: PLSpace.s1) {
                             Text(l10n("sources.technical.note")).foregroundStyle(.secondary)
@@ -253,20 +258,29 @@ package struct CourseDatesSheet: View {
             }
             .font(PLType.body.font)
             .onAppear { AccessibilityNotification.Announcement(text).post() }
-            .onChange(of: text) { _, text in AccessibilityNotification.Announcement(text).post() }
+            // Said again for the same words too (Save pressed again).
+            .onChange(of: dates.formSaid) {
+                if let text = messageText(status) { AccessibilityNotification.Announcement(text).post() }
+            }
         }
     }
 
     /// The form's own words: what is missing or wrong, else what failed.
-    private var messageText: String? {
+    private func messageText(_ status: DatesFormStatus) -> String? {
         if let problem = dates.problem {
             return l10n("calendar.form2.\(datesFormProblemName(problem: problem))")
         }
         if let failure = dates.saveFailure {
             return failure.kind == .invalid ? l10n("calendar.form2.refused") : failure.localizedDescription(in: l10n)
         }
-        if dates.applyFailure != nil { return l10n("calendar.sameSession.failed") }
+        if applyFailure(status) != nil { return l10n("calendar.sameSession.failed") }
         return nil
+    }
+
+    /// A failed copy says the student's dates are saved here: not once they no longer are (the
+    /// desktop's `own ? copyFailed?.error : undefined`).
+    private func applyFailure(_ status: DatesFormStatus) -> PageLampFailure? {
+        status.ownDates ? dates.applyFailure : nil
     }
 
     /// A missing date is said on its own field; anything else can be any date's.
@@ -294,6 +308,12 @@ package struct CourseDatesSheet: View {
 
     private func isInvalid(_ field: DateFieldId) -> Bool {
         datesInvalid || dates.problem.flatMap(missingField) == field
+    }
+
+    /// What is wrong with `field`, for its mark and for VoiceOver (the desktop's
+    /// `aria-invalid` and `aria-describedby`): the form's message while it marks the field.
+    private func problem(_ field: DateFieldId, _ status: DatesFormStatus) -> String? {
+        isInvalid(field) ? messageText(status) : nil
     }
 
     // MARK: Buttons
@@ -331,12 +351,14 @@ enum DateFieldId: Hashable {
 
 /// A date that can be left empty: a checkbox with the field's label, and the date picker it
 /// enables (ticking it fills in `suggested`; unticking empties the field), with its hint below.
+/// A field the form marks shows it in colour and with a symbol, and VoiceOver reads why.
 private struct DateField: View {
     let label: String
     @Binding var value: String?
     let suggested: String
     var hint: String?
-    let invalid: Bool
+    /// What is wrong with it (the form's message), while the form marks it.
+    let problem: String?
     var focus: FocusState<DateFieldId?>.Binding
     let id: DateFieldId
 
@@ -363,7 +385,12 @@ private struct DateField: View {
                 .toggleStyle(.checkbox)
                 .focused(focus, equals: id)
                 .accessibilityValue(value.flatMap { CourseDates.term($0, calendar: calendar, l10n: l10n) } ?? l10n("mac.course.term.noDate"))
-                .accessibilityHint(hint ?? "")
+                .accessibilityHint(spokenHint)
+            if problem != nil {
+                Image(systemName: "exclamationmark.circle")
+                    .foregroundStyle(PLColor.danger)
+                    .accessibilityHidden(true)
+            }
             Spacer(minLength: PLSpace.s2)
             if standIns {
                 FieldStandIn(text: value.flatMap { CourseDates.term($0, calendar: calendar, l10n: l10n) } ?? "")
@@ -374,14 +401,19 @@ private struct DateField: View {
                     .datePickerStyle(.field)
                     .labelsHidden()
                     .disabled(value == nil)
-                    .accessibilityHint(hint ?? "")
+                    .accessibilityHint(spokenHint)
             }
         }
         // The picker stays near its label in a wide sheet.
         .frame(maxWidth: 440, alignment: .leading)
-        .foregroundStyle(invalid ? AnyShapeStyle(PLColor.danger) : AnyShapeStyle(.primary))
+        .foregroundStyle(problem != nil ? AnyShapeStyle(PLColor.danger) : AnyShapeStyle(.primary))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
+    }
+
+    /// What is wrong first, then the field's hint.
+    private var spokenHint: String {
+        [problem, hint].compactMap { $0 }.joined(separator: " ")
     }
 
     private var isSet: Binding<Bool> {
@@ -404,8 +436,10 @@ private struct BreakRowView: View {
     let draft: CourseDatesDraft
     let row: CourseDatesDraft.BreakRow
     let number: Int
-    let invalidStart: Bool
-    let invalidEnd: Bool
+    /// The day a ticked date starts at when the row and the first day of classes have none.
+    let today: String
+    let startProblem: String?
+    let endProblem: String?
     var focus: FocusState<DateFieldId?>.Binding
 
     @Environment(\.l10n) private var l10n
@@ -439,12 +473,12 @@ private struct BreakRowView: View {
             .fixedSize()
             DateField(
                 label: l10n("calendar.form2.breakStart"), value: binding(\.start),
-                suggested: row.start ?? draft.firstClass ?? row.end ?? "", invalid: invalidStart,
+                suggested: row.start ?? draft.firstClass ?? row.end ?? today, problem: startProblem,
                 focus: focus, id: .breakStart(row.id)
             )
             DateField(
                 label: l10n("calendar.form2.breakEnd"), value: binding(\.end),
-                suggested: row.end ?? row.start ?? draft.firstClass ?? "", invalid: invalidEnd,
+                suggested: row.end ?? row.start ?? draft.firstClass ?? today, problem: endProblem,
                 focus: focus, id: .breakEnd(row.id)
             )
             HStack(spacing: PLSpace.s2) {

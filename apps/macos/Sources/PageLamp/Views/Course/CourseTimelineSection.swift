@@ -20,7 +20,6 @@ struct CourseTimelineSection: View {
             if CourseDatesModel.asksToCheck(timeline.term) {
                 CheckDatesPrompt(dates: detail.dates) { detail.showDatesForm(in: model) }
             }
-            DatesOutcomeLine(dates: detail.dates)
             VStack(alignment: .leading, spacing: PLSpace.s3) {
                 SectionHeader(title: l10n("course.timeline.title"))
                 InlineText.joined(weekParts)
@@ -147,7 +146,8 @@ private struct DatesNotUsedList: View {
                 Text(l10n("calendar.where.datesNotUsed"))
                     .font(PLType.headline.font)
                     .accessibilityAddTraits(.isHeader)
-                ForEach(items, id: \.what) { item in
+                // Two left out for two reasons can read alike: by place, not by words.
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     VStack(alignment: .leading, spacing: PLSpace.s1) {
                         Text(item.what)
                             .monospacedDigit()

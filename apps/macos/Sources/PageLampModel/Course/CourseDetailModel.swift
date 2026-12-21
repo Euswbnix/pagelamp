@@ -59,7 +59,7 @@ public final class CourseDetailModel {
     /// The Explain section (M3) while the student is on the course: kept across section switches
     /// (a run goes on), dropped when they leave.
     public private(set) var explain: ExplainModel?
-    /// The course's dates as the student sets them (the Timeline section).
+    /// The course's dates as the student sets them (the dates form, and the page's line about it).
     public let dates: CourseDatesModel
     @ObservationIgnored private var explainService = -1
 
@@ -162,7 +162,7 @@ public final class CourseDetailModel {
     /// "Set Term Dates…" (the menu, the Timeline, the week, "Check this course's dates", the
     /// inspector's Term Dates): the dates form, as a sheet.
     public func showDatesForm(in model: AppModel) {
-        Task { await dates.openForm(using: model) }
+        dates.showForm(using: model)
     }
 
     /// "AI Policy…", the AI status line: opens the inspector at `section`.

@@ -14,25 +14,36 @@ struct CheckDatesPrompt: View {
     @Environment(\.l10n) private var l10n
 
     var body: some View {
-        Callout(
-            tone: .info, symbol: "calendar",
-            title: l10n("calendar.checkDates.title"), message: l10n("calendar.checkDates.body")
-        ) {
-            Button(l10n("calendar.checkDates.confirm")) {
-                Task {
-                    if await dates.confirmDates(using: model) {
-                        AccessibilityNotification.Announcement(l10n("calendar.checkDates.confirmed")).post()
+        VStack(alignment: .leading, spacing: PLSpace.s2) {
+            Callout(
+                tone: .info, symbol: "calendar",
+                title: l10n("calendar.checkDates.title"), message: l10n("calendar.checkDates.body")
+            ) {
+                Button(l10n("calendar.checkDates.confirm")) {
+                    Task {
+                        if await dates.confirmDates(using: model) {
+                            AccessibilityNotification.Announcement(l10n("calendar.checkDates.confirmed")).post()
+                        }
                     }
                 }
+                .disabled(dates.confirming)
+                Button(l10n("mac.course.dates.edit"), action: edit)
+                    .disabled(dates.confirming)
             }
-            .disabled(dates.confirming)
-            Button(l10n("mac.course.dates.edit"), action: edit)
-        }
-        if let failure = dates.confirmFailure {
-            Text(failure.localizedDescription(in: l10n))
-                .font(PLType.body.font)
-                .foregroundStyle(PLColor.danger)
-                .fixedSize(horizontal: false, vertical: true)
+            if let failure = dates.confirmFailure {
+                let text = failure.localizedDescription(in: l10n)
+                Text(text)
+                    .font(PLType.body.font)
+                    .foregroundStyle(PLColor.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onAppear { AccessibilityNotification.Announcement(text).post() }
+                    // Said again when the next try fails the same way.
+                    .onChange(of: dates.confirmFailures) {
+                        if let failure = dates.confirmFailure {
+                            AccessibilityNotification.Announcement(failure.localizedDescription(in: l10n)).post()
+                        }
+                    }
+            }
         }
     }
 }

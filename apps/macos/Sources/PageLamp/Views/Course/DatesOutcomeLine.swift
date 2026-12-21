@@ -1,7 +1,9 @@
-// What the last Save, Clear or Undo of the course's dates did, on the Timeline (the desktop says
-// it in toasts): "Saved, and used in 3 other courses" with Undo, the courses the dates weren't
-// used in and why, and what Undo put back. Undo is offered while it can still run (Edit ▸ Undo
-// runs the same); it goes once those courses' dates change again. VoiceOver hears each line.
+// What the last Save, Clear or Undo of the course's dates did, on the course page above its
+// section, wherever the form was opened from (the desktop says it in toasts): "Saved, and used in
+// 3 other courses" with Undo, the courses the dates weren't used in and why, and what Undo put
+// back; and why the form couldn't open. Undo is offered while it can still run (Edit ▸ Undo runs
+// the same); it goes once those courses' dates change again. VoiceOver hears each line, the same
+// one again too.
 
 import SwiftUI
 import PageLampKit
@@ -21,17 +23,27 @@ struct DatesOutcomeLine: View {
                     Button(l10n("calendar.sameSession.undo")) {
                         Task { await dates.undo(given, using: model) }
                     }
+                    .disabled(dates.undoing)
                 }
                 Button(l10n("mac.actions.dismiss")) { dates.dismissOutcome() }
             }
             .onAppear { announce(words) }
-            .onChange(of: outcome) { announce(self.words($1)) }
-        } else if dates.draft == nil, let failure = dates.saveFailure {
+            .onChange(of: dates.outcomeSaid) {
+                if let outcome = dates.outcome { announce(self.words(outcome)) }
+            }
+        }
+        if let failure = dates.openFailure {
             // The form couldn't be read to open.
-            Text(failure.localizedDescription(in: l10n))
-                .font(PLType.body.font)
-                .foregroundStyle(PLColor.danger)
-                .fixedSize(horizontal: false, vertical: true)
+            let text = failure.localizedDescription(in: l10n)
+            Callout(tone: .danger, title: text, message: nil) {
+                Button(l10n("mac.actions.dismiss")) { dates.dismissOpenFailure() }
+            }
+            .onAppear { AccessibilityNotification.Announcement(text).post() }
+            .onChange(of: dates.openFailures) {
+                if let failure = dates.openFailure {
+                    AccessibilityNotification.Announcement(failure.localizedDescription(in: l10n)).post()
+                }
+            }
         }
     }
 

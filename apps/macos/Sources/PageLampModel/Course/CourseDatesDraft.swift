@@ -32,8 +32,9 @@ public final class CourseDatesDraft {
         }
     }
 
-    /// The course's timeline the form opened over (its term, its clues).
-    public let timeline: CourseTimeline
+    /// The course's timeline the form is over (its term, its clues): the one it opened over,
+    /// then the course's as it is read again while the dates stay the same.
+    public private(set) var timeline: CourseTimeline
     /// A proposal the form edits instead of the course's dates (M-B2); nil for the course's own.
     public let proposal: DatesFormProposal?
     /// What the fields started as: "changed" and the numbers left as they were are measured
@@ -83,12 +84,46 @@ public final class CourseDatesDraft {
         nextBreakId = fields.breaks.count
     }
 
-    /// The form again over `timeline` (the dates just saved), with what the student ticked.
-    public convenience init(timeline: CourseTimeline, keeping old: CourseDatesDraft) {
+    /// The form again over other dates in force (`timeline`: saved here, a sync, a Clear or an
+    /// Undo elsewhere), as the desktop's starts again from them: a break that is still there keeps
+    /// its row (and the focus in it), and the courses listed and ticked stay.
+    public convenience init(timeline: CourseTimeline, following old: CourseDatesDraft) {
         self.init(timeline: timeline, proposal: old.proposal)
+        var free = old.breaks
+        var next = old.nextBreakId
+        breaks = breaks.map { row in
+            if let at = free.firstIndex(where: { $0.start == row.start && $0.end == row.end }) {
+                return BreakRow(id: free.remove(at: at).id, row.record)
+            }
+            defer { next += 1 }
+            return BreakRow(id: next, row.record)
+        }
+        nextBreakId = next
         chosen = old.chosen
         seen = old.seen
+        session = old.session
+        sessionFailed = old.sessionFailed
     }
+
+    /// The course read again with the same dates: what the form says of them follows it (a
+    /// doubt, whether they are the student's own).
+    func reread(_ timeline: CourseTimeline) {
+        self.timeline = timeline
+    }
+
+    /// What the sheet watches for the student's edits: one draft's fields. Another draft (the
+    /// form started again from the dates in force) is no edit of theirs.
+    public struct Edit: Equatable {
+        let draft: ObjectIdentifier
+        let fields: DatesFormFields
+
+        /// Whether going from `old` to this is the student's edit.
+        public func isEdit(after old: Edit) -> Bool {
+            draft == old.draft && fields != old.fields
+        }
+    }
+
+    public var edit: Edit { Edit(draft: ObjectIdentifier(self), fields: fields) }
 
     /// The fields as the core takes them.
     public var fields: DatesFormFields {
