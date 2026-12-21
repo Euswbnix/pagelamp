@@ -31,6 +31,7 @@ package struct WelcomeWindow: View {
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)
+        .onAppear { PageLampAppDelegate.welcomeHandsOver = true }
         .task {
             if welcome == nil { welcome = WelcomeModel(model: model) }
             await model.start()
@@ -43,9 +44,10 @@ package struct WelcomeWindow: View {
         }
         .onDisappear {
             // Closing the window is Skip for Now (spec §2.2): the main window from now on.
-            guard !finished else { return }
+            guard !finished else { return PageLampAppDelegate.welcomeClosed() }
             welcome?.skip()
             openWindow(id: PageLampScenes.mainWindowID)
+            PageLampAppDelegate.welcomeClosed()
         }
     }
 

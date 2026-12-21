@@ -74,14 +74,31 @@ public struct PageLampScenes: Scene {
     }
 }
 
-/// Last window closed → quit, unless PageLamp is in the menu bar (spec §2.2).
+/// Last window closed → quit, unless PageLamp is in the menu bar (spec §2.2), or the welcome
+/// window is handing over to the main window.
 public final class PageLampAppDelegate: NSObject, NSApplicationDelegate {
+    /// Set while the welcome window is open and for a moment after it closes: closing it (Skip for
+    /// Now) opens the main window, and the app must not quit in between when it was the last one.
+    static var welcomeHandsOver = false
+    private static var handOverEnd: Task<Void, Never>?
+
     override public init() {
         super.init()
     }
 
+    /// The welcome window closed: the main window it opened has a moment to appear.
+    static func welcomeClosed() {
+        handOverEnd?.cancel()
+        handOverEnd = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            welcomeHandsOver = false
+        }
+    }
+
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !UserDefaults.standard.bool(forKey: PageLampScenes.showInMenuBarKey)
+        if Self.welcomeHandsOver { return false }
+        return !UserDefaults.standard.bool(forKey: PageLampScenes.showInMenuBarKey)
     }
 }
 
