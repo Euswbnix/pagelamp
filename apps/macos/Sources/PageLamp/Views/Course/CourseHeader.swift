@@ -13,6 +13,8 @@ struct CourseHeader: View {
     @Environment(\.l10n) private var l10n
 
     var body: some View {
+
+        let _ = PerfProbe.bodyRan("courseHeader")  // the perf probe's body counter: does nothing unless it runs
         let ui = model.ui(for: summary.course.id)
         PageHeader(eyebrow: eyebrow, title: summary.course.name, titleWeight: .semibold)
         CourseAIStatusLine(summary: summary) {

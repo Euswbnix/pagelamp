@@ -28,6 +28,15 @@
 
 use std::sync::LazyLock;
 
+/// The calendar feed reader's version: raise it by hand whenever what a feed entry becomes
+/// changes (its kind, dates or course: the rules here, or pagelamp-local's feed reader), not for
+/// other changes. A feed last read by a lower version is read again
+/// (`crate::auto_sync::FeedReads`).
+///
+/// 1: one set of rules for what is due and what is a class, more names of exams and five
+/// languages (v0.3.0-alpha.3).
+pub const READER_VERSION: u32 = 1;
+
 use chrono::{NaiveTime, Timelike};
 use regex::{Captures, Regex};
 

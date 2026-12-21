@@ -1229,6 +1229,44 @@ fn sync_auto_sets_the_setting_and_status_shows_it() {
     }
 }
 
+/// A calendar feed that an older PageLamp read is named in `status`: a sync reads it anew.
+#[test]
+fn status_names_a_feed_an_older_version_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    ok(&pagelamp(&home, &["status"]));
+    let store = Store::open(&db_path_in(&home)).unwrap();
+    store
+        .upsert_source(&SourceRecord {
+            id: "ical:demo".into(),
+            kind: SourceKind::Ical,
+            label: "Demo feed".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    // Synced by a version that kept no record of its feed reader.
+    store
+        .record_sync("ical:demo", chrono::Utc::now(), None)
+        .unwrap();
+    drop(store);
+    let status = ok(&pagelamp(&home, &["status"]));
+    let lines: Vec<&str> = status.lines().collect();
+    let feed = lines.iter().position(|l| l.contains("Demo feed")).unwrap();
+    assert!(lines.len() > feed + 1, "{status}");
+    assert_eq!(
+        lines[feed + 1].trim(),
+        "Read with an older version. Sync to read it again.",
+        "{status}"
+    );
+    assert_eq!(
+        json_out(&pagelamp(&home, &["--json", "status"]))["read_with_older_version"],
+        json!(["ical:demo"])
+    );
+}
+
 /// The next deadline in `pagelamp courses` is named by the student's own day: the one on the
 /// clock PageLamp stores dates by (`AsOf`), also in a shell whose `TZ` gives other rules.
 #[test]

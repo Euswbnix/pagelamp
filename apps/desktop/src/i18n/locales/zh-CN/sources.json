@@ -42,7 +42,8 @@
     "feed": "日历订阅地址",
     "feedPrivate": "私密的日历订阅地址（保存在系统钥匙串中）",
     "lastSynced": "上次同步",
-    "deadlinesChecked": "{{when}}检查过截止日期和公告"
+    "deadlinesChecked": "{{when}}检查过截止日期和公告",
+    "readWithOlderVersion": "由旧版本读取。同步一次即可重新读取。"
   },
   "status": {
     "label": "状态",

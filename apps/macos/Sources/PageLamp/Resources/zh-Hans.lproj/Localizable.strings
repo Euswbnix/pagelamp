@@ -1294,6 +1294,7 @@
 "mac.course.a11y.materialRow" = "%1$@。%2$@。%3$@。";
 "mac.course.a11y.weekLine" = "%1$@，%2$@";
 "mac.course.aiStatus.notSet" = "尚未设置 AI 使用规定 · 去设置…";
+"mac.course.dates.edit" = "编辑日期…";
 "mac.course.eyebrow" = "%1$@ · %2$@ · %3$@同步";
 "mac.course.eyebrowNeverSynced" = "%1$@ · %2$@ · 尚未同步";
 "mac.course.eyebrowSyncing" = "%1$@ · %2$@ · 正在同步…";
@@ -2044,6 +2045,7 @@
 "sources.card.folderPath" = "文件夹";
 "sources.card.kindConnectedAs" = "%1$@ · 已连接账户：%2$@";
 "sources.card.lastSynced" = "上次同步";
+"sources.card.readWithOlderVersion" = "由旧版本读取。同步一次即可重新读取。";
 "sources.card.termStart" = "学期开始日期";
 "sources.chooser.canvas.badge" = "仅限个人使用";
 "sources.chooser.canvas.description" = "用你自己创建的访问令牌，直接从 Canvas 同步。";

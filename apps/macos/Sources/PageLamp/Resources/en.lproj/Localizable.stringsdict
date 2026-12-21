@@ -499,6 +499,22 @@
 			<string>in %1$ld min</string>
 		</dict>
 	</dict>
+	<key>mac.course.dates.undoApply</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Apply Dates to %1$ld Course</string>
+			<key>other</key>
+			<string>Apply Dates to %1$ld Courses</string>
+		</dict>
+	</dict>
 	<key>mac.course.week.relative.inWeeks</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

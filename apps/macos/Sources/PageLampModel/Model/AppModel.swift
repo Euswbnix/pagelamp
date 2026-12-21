@@ -144,6 +144,8 @@ public final class AppModel {
     /// "Now" for everything the UI derives from time (injectable for tests and snapshots).
     @ObservationIgnored public let clock: @Sendable () -> Date
     @ObservationIgnored public let calendar: Calendar
+    /// The Undo of each copy of course dates to other courses (any course page's).
+    @ObservationIgnored public let datesUndo = DatesUndoRegistry()
     @ObservationIgnored let settings: any SettingsStore
     @ObservationIgnored let timing: Timing
     @ObservationIgnored private let notificationCenter: NotificationCenter
@@ -198,6 +200,9 @@ public final class AppModel {
     /// the model is now, which the command just set, not what an older window stored.
     @ObservationIgnored public var restoredWindowState = false
     @ObservationIgnored private var courseStates: [String: CourseUIState] = [:]
+    /// The course page on screen (its view sets it): a refresh reads the page's parts with the
+    /// course list and lands both in one change, so a sync or a Save draws the page once.
+    @ObservationIgnored public weak var shownCourse: CourseDetailModel?
 
     /// The detail column caught up with `destination`.
     public func showDestinationPage() {
@@ -492,7 +497,10 @@ public final class AppModel {
         async let plan = Self.load { () async throws(PageLampFailure) in try await service.latestStudyPlan() }
         async let crash = Self.load { () async throws(PageLampFailure) in try await service.lastCrash() }
         async let launch = Self.load { () async throws(PageLampFailure) in try await service.mcpLaunch(pagelampBinary: sidecar) }
+        let page = shownCourse
+        async let pageParts = page?.readParts(using: self)
         let loaded = await (courses, deadlines, plan, crash, launch)
+        let parts = await pageParts
         guard isLatestRefresh(sequence, generation) else { return }
 
         self.status = status
@@ -500,7 +508,10 @@ public final class AppModel {
         if !sources.isEmpty { noteSourcesExist() }
         var errors: [ShellPart: PageLampFailure] = [:]
         switch loaded.0 {
-        case .success(let value): self.courses = value
+        case .success(let value):
+            self.courses = value
+            // An Undo of a copy goes once its courses' dates changed from outside.
+            datesUndo.coursesRead(value)
         case .failure(let error): errors[.courses] = error
         }
         switch loaded.1 {
@@ -513,6 +524,7 @@ public final class AppModel {
         }
         if case .success(let value) = loaded.3 { lastCrash = value }
         if case .success(let value) = loaded.4 { temporaryLocation = value.temporaryLocation }
+        if let page, let parts { page.land(parts, summary: course(id: page.courseId), using: self) }
         sectionErrors = errors
         phase = .ready
         updateAttention()

@@ -223,7 +223,9 @@ extension MockService {
 
     public func setCourseDates(course reference: String, dates: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView {
         await respond("setCourseDates")
-        return calendarView(db.courses[try courseIndex(reference)])
+        let index = try courseIndex(reference)
+        savedDates(index, dates)
+        return calendarView(db.courses[index])
     }
 
     public func acceptCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView {

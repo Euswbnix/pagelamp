@@ -422,7 +422,9 @@ public actor MockService: PageLampService {
 
     public func confirmCourseDates(course reference: String) async throws(PageLampFailure) -> CourseTimeline {
         await respond("confirmCourseDates")
-        return db.courses[try courseIndex(reference)].timeline
+        let index = try courseIndex(reference)
+        confirmedDates(index)
+        return db.courses[index].timeline
     }
 
     // MARK: Updates and launch (like the facade: a fresh install, unless `simulateUpgrade`)

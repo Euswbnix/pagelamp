@@ -349,6 +349,18 @@ public final class LiveService: PageLampService {
         try await call { try await core.setCourseDates(course: course, dates: dates) }
     }
 
+    public func sessionCourses(course: String) async throws(PageLampFailure) -> SessionCourses {
+        try await call { try await core.sessionCourses(course: course) }
+    }
+
+    public func applyCourseDatesTo(from: String, to: [String]) async throws(PageLampFailure) -> ApplyDatesReport {
+        try await call { try await core.applyCourseDatesTo(from: from, to: to) }
+    }
+
+    public func restoreCourseDates(replaced: [ReplacedDates]) async throws(PageLampFailure) -> [String] {
+        try await call { try await core.restoreCourseDates(replaced: replaced) }
+    }
+
     public func acceptCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView {
         try await call { try await core.acceptCalendarProposal(proposalId: proposalId, edits: edits) }
     }
@@ -588,6 +600,9 @@ public struct UnavailableService: PageLampService {
     public func downloadMaterialFiles(course: String, materialIds: [String], observer: any SyncObserver) async throws(PageLampFailure) -> SourceSyncResult { throw failure }
     public func scanCourseCalendar(course: String) async throws(PageLampFailure) -> CalendarProposal? { throw failure }
     public func setCourseDates(course: String, dates: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView { throw failure }
+    public func sessionCourses(course: String) async throws(PageLampFailure) -> SessionCourses { throw failure }
+    public func applyCourseDatesTo(from: String, to: [String]) async throws(PageLampFailure) -> ApplyDatesReport { throw failure }
+    public func restoreCourseDates(replaced: [ReplacedDates]) async throws(PageLampFailure) -> [String] { throw failure }
     public func acceptCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView { throw failure }
     public func acceptPassingProposals(proposalIds: [Int64]) async throws(PageLampFailure) -> [CourseCalendarView] { throw failure }
     public func dismissCalendarProposal(proposalId: Int64) async throws(PageLampFailure) { throw failure }
