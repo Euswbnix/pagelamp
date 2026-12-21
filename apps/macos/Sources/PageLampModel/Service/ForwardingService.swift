@@ -296,6 +296,18 @@ extension ForwardingService {
         try await base.setCourseDates(course: course, dates: dates)
     }
 
+    public func sessionCourses(course: String) async throws(PageLampFailure) -> SessionCourses {
+        try await base.sessionCourses(course: course)
+    }
+
+    public func applyCourseDatesTo(from: String, to: [String]) async throws(PageLampFailure) -> ApplyDatesReport {
+        try await base.applyCourseDatesTo(from: from, to: to)
+    }
+
+    public func restoreCourseDates(replaced: [ReplacedDates]) async throws(PageLampFailure) -> [String] {
+        try await base.restoreCourseDates(replaced: replaced)
+    }
+
     public func acceptCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView {
         try await base.acceptCalendarProposal(proposalId: proposalId, edits: edits)
     }
