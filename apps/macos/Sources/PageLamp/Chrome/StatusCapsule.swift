@@ -17,6 +17,14 @@ struct StatusCapsule: View {
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.colorScheme) private var colorScheme
     @State private var showsDetails = false
+    /// What the capsule animates on: its kind and its words, not a sync step's progress (the
+    /// ring follows by itself; an animated step would redraw the capsule's glass at every step).
+    private var motion: CapsuleState {
+        guard case .syncing(var syncing) = state else { return state }
+        syncing.fraction = nil
+        return .syncing(syncing)
+    }
+
     /// Black or white on the student's accent (the fix bubble's tint, `ProminentLabel`), kept
     /// current when the appearance or the accent (System Settings) changes.
     @State private var darkLabelOnAccent = false
@@ -99,7 +107,7 @@ struct StatusCapsule: View {
         }
         .frame(maxWidth: PLLayout.capsuleMax)
         .opacity(appearsActive ? 1 : 0.6)
-        .animation(reduceMotion ? PLMotion.reduced : PLMotion.quick, value: state)
+        .animation(reduceMotion ? PLMotion.reduced : PLMotion.quick, value: motion)
         .onChange(of: state) { old, new in announce(from: old, to: new) }
         .task(id: colorScheme) {
             let dark = colorScheme == .dark
@@ -160,14 +168,10 @@ struct CapsuleLabel: View {
     @ViewBuilder private var glyph: some View {
         switch state {
         case .syncing(let syncing):
-            if let fraction = syncing.fraction {
-                ProgressView(value: fraction)
-                    .progressViewStyle(.circular)
-                    .controlSize(.mini)
-            } else {
-                ProgressView()
-                    .controlSize(.mini)
-            }
+            // One ring from start to end: spinning until the core gives a total, then filling.
+            ProgressView(value: syncing.fraction)
+                .progressViewStyle(.circular)
+                .controlSize(.mini)
         case .finished(let finished):
             Image(systemName: finished.problems == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle")
                 .foregroundStyle(finished.problems == 0 ? PLColor.success : PLColor.warning)

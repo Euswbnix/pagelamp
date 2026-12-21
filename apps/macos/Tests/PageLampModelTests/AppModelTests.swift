@@ -79,6 +79,51 @@ struct AppModelTests {
         #expect(model.lastRun == nil)
     }
 
+    @Test("Sync Now on one source shows it running from the click; the core's start changes nothing")
+    func syncOneFromTheClick() async throws {
+        let gate = SyncStepGate()
+        let (model, _) = makeModel(scenario: .demo, gate: gate)
+        await model.refresh()
+        let source = try #require(model.sources.first { $0.id == "ical:demo-calendar" })
+        let started = SyncProgress(starting: source.id, label: source.label)
+
+        let sync = Task { await model.syncSource(source.id) }
+        #expect(await until { model.isSyncing })
+        // From the click: the source's block (no message yet) and the capsule's words.
+        #expect(model.syncProgress == started)
+        #expect(model.capsule == .syncing(.init(sourceIndex: 1, sourceCount: 1, sourceLabel: source.label)))
+        let rows = model.sourceRows
+        let row = try #require(rows.first { $0.source.id == source.id })
+        let live = try #require(row.progress)
+        #expect(live.message == nil && live.fraction == nil)
+        #expect(row.status == .syncing(current: nil, total: nil))
+        #expect(rows.filter { $0.progress != nil }.count == 1)
+
+        // The core has said the source started (it is held before its first step): nothing moved.
+        #expect(await gate.held() == SyncStepPosition(sourceId: source.id, step: 1))
+        for _ in 0 ..< 20 { await Task.yield() }
+        #expect(model.syncProgress == started)
+
+        // Its first step moves the bar.
+        await gate.advance()
+        #expect(await until { model.syncProgress?.current == 1 })
+        #expect(model.syncProgress?.sourceIndex == 1)
+        await gate.open()
+        _ = await sync.value
+        #expect(model.syncProgress == nil)
+    }
+
+    @Test("a Sync All shows its first source once the core starts it")
+    func syncAllWaitsForTheCore() async {
+        var progress = SyncProgress(sourceCount: 3)
+        #expect(progress.sourceIndex == 0 && progress.sourceId == nil)
+        progress.apply(.sourceStarted(sourceId: "folder:demo-courses", label: "Demo courses"))
+        #expect(progress.sourceIndex == 1 && progress.sourceId == "folder:demo-courses")
+        progress.apply(.sourceFinished(sourceId: "folder:demo-courses", ok: true, error: nil, errorKind: nil))
+        progress.apply(.sourceStarted(sourceId: "ical:demo-calendar", label: "Demo calendar"))
+        #expect(progress.sourceIndex == 2 && progress.sourceLabel == "Demo calendar")
+    }
+
     @Test("an expired token needs attention at launch; × dismisses it until it fails again")
     func attention() async {
         let (model, _) = makeModel(scenario: .expired)

@@ -213,16 +213,11 @@ private struct SourceProgressBlock: View {
 
         let _ = PerfProbe.bodyRan("sourceProgress")  // the perf probe's body counter: does nothing unless it runs
         VStack(alignment: .leading, spacing: PLSpace.s2) {
-            Group {
-                if let fraction = progress.fraction {
-                    ProgressView(value: fraction)
-                } else {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                }
-            }
-            .accessibilityLabel(l10n("sources.progress.barLabel", ["label": label]))
-            .accessibilityValue(steps ?? l10n("sources.status.syncing"))
+            // One bar from start to end: moving until the core gives a total, then filling.
+            ProgressView(value: progress.fraction)
+                .progressViewStyle(.linear)
+                .accessibilityLabel(l10n("sources.progress.barLabel", ["label": label]))
+                .accessibilityValue(steps ?? l10n("sources.status.syncing"))
             Group {
                 if let message = progress.message {
                     Text.english(message)

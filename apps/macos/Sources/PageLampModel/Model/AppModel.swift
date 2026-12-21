@@ -725,7 +725,11 @@ public final class AppModel {
         isSyncing = true
         capsuleTimer?.cancel()
         let observer = SyncEventStream()
-        let progress = SyncProgress(sourceCount: sourceId == nil ? max(sources.count, 1) : 1)
+        let progress = if let sourceId, let source = sources.first(where: { $0.id == sourceId }) {
+            SyncProgress(starting: sourceId, label: source.label)
+        } else {
+            SyncProgress(sourceCount: sourceId == nil ? max(sources.count, 1) : 1)
+        }
         syncProgress = progress
         capsule = .syncing(progress.capsule)
 
