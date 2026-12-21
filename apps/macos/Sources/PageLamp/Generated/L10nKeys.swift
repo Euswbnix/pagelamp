@@ -1328,6 +1328,7 @@ nonisolated enum L10nKeys {
         "mac.course.a11y.materialRow",
         "mac.course.a11y.weekLine",
         "mac.course.aiStatus.notSet",
+        "mac.course.dates.edit",
         "mac.course.eyebrow",
         "mac.course.eyebrowNeverSynced",
         "mac.course.eyebrowSyncing",

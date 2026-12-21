@@ -81,6 +81,25 @@ extension MockService {
         db.courses[index].timeline = db.courses[index].timeline.replacing(term: term)
     }
 
+    /// `confirmCourseDates`: dates kept from version 0.1 become the student's confirmed ones.
+    func confirmedDates(_ index: Int) {
+        let term = db.courses[index].timeline.term
+        guard !term.studentDatesConfirmed else { return }
+        db.courses[index].timeline = db.courses[index].timeline.replacing(term: MockCalendar.term(
+            for: db.courses[index].course, calendar: calendar,
+            studentStart: term.studentStart, studentEnd: term.studentEnd
+        ))
+    }
+
+    /// Gives a course first and last days kept from version 0.1 that the student never confirmed
+    /// (the "Check this course's dates" prompt; tests and snapshots).
+    public func keepLegacyDates(course reference: String, start: String, end: String?) throws(PageLampFailure) {
+        let index = try courseIndex(reference)
+        let course = db.courses[index].course
+        let kept = MockCalendar.term(for: course, calendar: calendar, studentStart: start, studentEnd: end)
+        db.courses[index].timeline = db.courses[index].timeline.replacing(term: kept.unconfirmed())
+    }
+
     private static func sessionCourse(_ course: MockCourse) -> SessionCourse {
         let term = course.timeline.term
         return SessionCourse(
@@ -110,7 +129,7 @@ extension MockCalendar {
             weekOneMonday: monday(of: first, calendar: calendar),
             teaching: [TeachingSegment(firstClass: first, lastClass: last, firstWeekNumber: 1)],
             breaks: [], examsEnd: nil, anchor: anchor, anchorConfidence: own ? .high : .medium,
-            anchorOrigin: nil, aiLabel: nil, outerFrame: nil, notUsed: [],
+            anchorOrigin: own ? .user : nil, aiLabel: nil, outerFrame: nil, notUsed: [],
             studentStart: studentStart, studentEnd: studentEnd
         )
     }
@@ -155,6 +174,17 @@ extension TermResolution {
         )
     }
 
+    /// The same dates, kept from version 0.1 and never confirmed.
+    func unconfirmed() -> TermResolution {
+        TermResolution(
+            weekOneMonday: weekOneMonday, teaching: teaching, breaks: breaks, examsEnd: examsEnd,
+            finalExamOn: finalExamOn, anchor: anchor, anchorConfidence: anchorConfidence,
+            anchorOrigin: .legacy, aiLabel: aiLabel, outerFrame: outerFrame, notUsed: notUsed,
+            studentStart: studentStart, studentEnd: studentEnd,
+            studentDatesConfirmed: false, ownCalendar: false, copiedCalendar: false
+        )
+    }
+
     /// These dates as another course of the session gets them.
     func copied() -> TermResolution {
         TermResolution(
@@ -170,7 +200,8 @@ extension TermResolution {
 }
 
 extension CourseTimeline {
-    /// The same timeline with another term (records are immutable).
+    /// The same timeline with another term (records are immutable); the clue naming the dates
+    /// used, and the Monday of week 1, follow it.
     func replacing(term: TermResolution) -> CourseTimeline {
         CourseTimeline(
             asOf: asOf, currentWeek: currentWeek, confidence: confidence, evidence: evidence,
@@ -178,7 +209,41 @@ extension CourseTimeline {
             phaseConfidence: phaseConfidence, startsOn: startsOn, defaultWeek: defaultWeek,
             breakAfterWeek: breakAfterWeek, lastTeachingWeek: lastTeachingWeek,
             currentBreakKind: currentBreakKind, notesWeek: notesWeek, term: term, calendar: calendar,
-            evidenceItems: evidenceItems
+            evidenceItems: MockCalendar.evidence(evidenceItems, for: term)
         )
+    }
+}
+
+extension MockCalendar {
+    /// The clues that name where the dates come from (one per timeline).
+    static let datesClues: Set<String> = [
+        "student_dates", "legacy_dates", "dates_copied_from", "lms_term_dates", "lms_course_dates",
+        "folder_dates", "no_course_dates",
+    ]
+
+    /// `items` with the clue naming `term`'s dates in front and week 1's Monday from `term`.
+    static func evidence(_ items: [EvidenceItem], for term: TermResolution) -> [EvidenceItem] {
+        func item(_ code: String, _ params: KeyValuePairs<String, String>) -> EvidenceItem {
+            EvidenceItem(code: code, params: params.map { EvidenceParam(key: $0.key, value: $0.value) })
+        }
+        let rest = items.filter { !datesClues.contains($0.code) }.map { clue in
+            guard clue.code == "week_from_dates", let monday = term.weekOneMonday else { return clue }
+            return EvidenceItem(code: clue.code, params: clue.params.map {
+                $0.key == "monday" ? EvidenceParam(key: "monday", value: monday) : $0
+            })
+        }
+        guard let first = term.teaching.first else { return [item("no_course_dates", [:])] + rest }
+        let end = term.teaching.last?.lastClass ?? ""
+        let dates: EvidenceItem = switch term.anchor {
+        case .studentConfirmed where !term.studentDatesConfirmed:
+            item("legacy_dates", ["start": first.firstClass, "end": end])
+        case .studentConfirmed:
+            item("student_dates", ["start": first.firstClass, "end": end])
+        case .lmsTerm:
+            item("lms_term_dates", ["term_name": "Demo Term", "start": first.firstClass, "end": end])
+        default:
+            item("folder_dates", ["start": first.firstClass, "end": end])
+        }
+        return [dates] + rest
     }
 }

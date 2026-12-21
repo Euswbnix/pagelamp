@@ -22,6 +22,8 @@ enum CourseSnapshots {
         var setup = SnapshotSetup()
         /// Also render the read-only inspector.
         var inspector = false
+        /// The course keeps first and last days from version 0.1, never confirmed.
+        var legacyDates = false
         var width = pageWidth
     }
 
@@ -32,6 +34,8 @@ enum CourseSnapshots {
         Case(name: "DEMO101-week2", code: "DEMO101", selectedWeek: 2),
         Case(name: "DEMO101-deadlines", code: "DEMO101", section: .deadlines),
         Case(name: "DEMO101-timeline", code: "DEMO101", section: .timeline),
+        // "Check this course's dates": dates kept from version 0.1.
+        Case(name: "DEMO101-timeline-check", code: "DEMO101", section: .timeline, legacyDates: true),
         // S7: the Canvas token expired (the header's Replace Token… is bordered: the capsule's fix
         // bubble holds the tint while it shows); policy not set; blocked file.
         Case(name: "DEMO205-week-expired", code: "DEMO205", setup: SnapshotSetup(scenario: .expired), inspector: true),
@@ -91,6 +95,11 @@ enum CourseSnapshots {
     /// Opens the case's course like the page does: learn its weeks, step like the toolbar, then
     /// load every part.
     private static func load(_ item: Case, _ model: AppModel) async -> (CourseSummary, CourseDetailModel)? {
+        if item.legacyDates, let mock = model.service as? MockService,
+           let start = model.courses.first(where: { $0.course.code == item.code })?.course.termStart {
+            try? await mock.keepLegacyDates(course: item.code, start: start, end: nil)
+            await model.refresh()
+        }
         guard let summary = model.courses.first(where: { $0.course.code == item.code }) else { return nil }
         let ui = model.ui(for: summary.course.id)
         _ = try? await model.weekMaterials(for: summary.course.id)

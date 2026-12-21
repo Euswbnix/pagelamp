@@ -17,6 +17,9 @@ struct CourseTimelineSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PLLayout.sectionGapCourse) {
+            if CourseDatesModel.asksToCheck(timeline.term) {
+                CheckDatesPrompt(dates: detail.dates) { detail.showInspector(.termDates, in: model) }
+            }
             VStack(alignment: .leading, spacing: PLSpace.s3) {
                 SectionHeader(title: l10n("course.timeline.title"))
                 InlineText.joined(weekParts)

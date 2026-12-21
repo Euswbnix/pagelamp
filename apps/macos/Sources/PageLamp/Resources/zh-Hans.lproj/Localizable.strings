@@ -1285,6 +1285,7 @@
 "mac.course.a11y.materialRow" = "%1$@。%2$@。%3$@。";
 "mac.course.a11y.weekLine" = "%1$@，%2$@";
 "mac.course.aiStatus.notSet" = "尚未设置 AI 使用规定 · 去设置…";
+"mac.course.dates.edit" = "编辑日期…";
 "mac.course.eyebrow" = "%1$@ · %2$@ · %3$@同步";
 "mac.course.eyebrowNeverSynced" = "%1$@ · %2$@ · 尚未同步";
 "mac.course.eyebrowSyncing" = "%1$@ · %2$@ · 正在同步…";

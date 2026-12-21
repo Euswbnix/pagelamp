@@ -59,6 +59,8 @@ public final class CourseDetailModel {
     /// The Explain section (M3) while the student is on the course: kept across section switches
     /// (a run goes on), dropped when they leave.
     public private(set) var explain: ExplainModel?
+    /// The course's dates as the student sets them (the Timeline section).
+    public let dates: CourseDatesModel
     @ObservationIgnored private var explainService = -1
 
     @ObservationIgnored private var weekGeneration = 0
@@ -67,6 +69,7 @@ public final class CourseDetailModel {
 
     public init(courseId: String) {
         self.courseId = courseId
+        self.dates = CourseDatesModel(courseId: courseId)
     }
 
     /// Loads everything the page shows (snapshots and tests; the page loads parts on their own).

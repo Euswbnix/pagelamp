@@ -275,22 +275,14 @@ struct MockFixtures {
         func item(_ code: String, _ params: KeyValuePairs<String, String>) -> EvidenceItem {
             EvidenceItem(code: code, params: params.map { EvidenceParam(key: $0.key, value: $0.value) })
         }
-        guard let first = term.teaching.first, let monday = term.weekOneMonday else {
-            return [item("no_course_dates", [:]), item("no_week_signal", [:])]
+        guard let monday = term.weekOneMonday, let week = spec.week else {
+            return MockCalendar.evidence([item("no_week_signal", [:])], for: term)
         }
-        let end = first.lastClass ?? ""
-        var items = [
-            term.anchor == .lmsTerm
-                ? item("lms_term_dates", ["term_name": "Demo Term", "start": first.firstClass, "end": end])
-                : item("folder_dates", ["start": first.firstClass, "end": end]),
-        ]
-        if let week = spec.week {
-            items.append(item("week_from_dates", ["monday": monday, "week": String(week)]))
-            if spec.confidence == .high {
-                items.append(item("signal_agrees", ["signal": "module_unlock", "week": String(week)]))
-            }
+        var items = [item("week_from_dates", ["monday": monday, "week": String(week)])]
+        if spec.confidence == .high {
+            items.append(item("signal_agrees", ["signal": "module_unlock", "week": String(week)]))
         }
-        return items
+        return MockCalendar.evidence(items, for: term)
     }
 
     private struct MaterialOptions {
