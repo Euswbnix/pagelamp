@@ -98,6 +98,8 @@ public final class AppModel {
         public var busyPoll: Duration
         /// How long a source row stays highlighted after a fix led to it.
         public var sourceHighlight: Duration
+        /// How long Remove… waits for a Canvas source's download count before it asks without it.
+        public var removalCount: Duration
         public var sleep: Sleep
 
         public init(
@@ -106,6 +108,7 @@ public final class AppModel {
             mock: MockService.Timing,
             busyPoll: Duration = .seconds(5),
             sourceHighlight: Duration = .seconds(2),
+            removalCount: Duration = .milliseconds(150),
             sleep: @escaping Sleep = { try? await Task.sleep(for: $0) }
         ) {
             self.finishedCapsule = finishedCapsule
@@ -113,6 +116,7 @@ public final class AppModel {
             self.mock = mock
             self.busyPoll = busyPoll
             self.sourceHighlight = sourceHighlight
+            self.removalCount = removalCount
             self.sleep = sleep
         }
 
@@ -233,6 +237,8 @@ public final class AppModel {
     public var sourceSheet: SourceSheet?
     /// Remove…'s question, until the student answers it.
     public var removalQuestion: RemovalQuestion?
+    /// Counts Remove… clicks: only the latest one asks.
+    @ObservationIgnored var removalAsks = 0
     /// The source being removed: Remove… and Replace… wait for it, and so does another removal.
     public internal(set) var removingSourceId: String?
     /// When the student confirmed the AI disclosure; nil: not yet.

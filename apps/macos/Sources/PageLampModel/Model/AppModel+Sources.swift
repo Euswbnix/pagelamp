@@ -159,17 +159,42 @@ extension AppModel {
         phase == .ready && sourceSheet == nil && removalQuestion == nil && removingSourceId == nil
     }
 
-    /// Remove…: asks first (`removalQuestion`) at once; for Canvas the download folders' count
-    /// fills in when the core has it (the question says the same without it when it can't tell),
-    /// and only while the question is still about that source.
+    /// Remove…: asks first (`removalQuestion`). For Canvas the question waits for the download
+    /// folders' count, at most `Timing.removalCount`: the system alert that asks can't change its
+    /// text once shown, so a count that comes later is left out, and the question says the same
+    /// without it (as when the core can't tell). Only the latest Remove… asks.
     public func askToRemove(_ source: SourceRecord) async {
         guard removingSourceId == nil else { return }
-        removalQuestion = RemovalQuestion(source: source, preview: nil)
-        guard source.kind == .canvas, let preview = try? await service.sourceRemovalPreview(sourceId: source.id) else {
+        removalAsks += 1
+        let ask = removalAsks
+        guard source.kind == .canvas else {
+            removalQuestion = RemovalQuestion(source: source, preview: nil)
             return
         }
-        guard removalQuestion?.source.id == source.id else { return }
-        removalQuestion?.preview = preview
+        let preview = await removalCount(source.id)
+        guard ask == removalAsks, removingSourceId == nil else { return }
+        removalQuestion = RemovalQuestion(source: source, preview: preview)
+    }
+
+    /// The source's download count, or nil when the core can't tell or takes longer than
+    /// `Timing.removalCount`. The first answer wins; a slow read isn't waited for.
+    private func removalCount(_ sourceId: String) async -> SourceRemovalPreview? {
+        let service = self.service
+        let sleep = timing.sleep
+        let wait = timing.removalCount
+        let (answers, answer) = AsyncStream.makeStream(of: SourceRemovalPreview?.self)
+        Task {
+            answer.yield(try? await service.sourceRemovalPreview(sourceId: sourceId))
+            answer.finish()
+        }
+        let timer = Task {
+            await sleep(wait)
+            answer.yield(nil)
+            answer.finish()
+        }
+        defer { timer.cancel() }
+        for await first in answers { return first }
+        return nil
     }
 
     /// Removes the source, one at a time. When folders were moved, or a secret or backup was

@@ -304,34 +304,92 @@ struct AddSourceTests {
         #expect(!model.sources.contains { $0.id == canvas.id })
     }
 
-    @Test("Remove…: the question opens at once; a late count fills in only its own question")
-    func removalQuestionAtOnce() async {
+    @Test("Remove…: a count that comes within 150 ms is in the question")
+    func removalCountInTime() async throws {
         let hold = CallHold()
-        let (model, mock) = makeModel(scenario: .demo, wrap: { HeldSources(base: $0, previewHold: hold) })
+        let timers = ManualTimers()
+        let (model, mock) = makeModel(scenario: .demo, timers: timers, wrap: { HeldSources(base: $0, previewHold: hold) })
         await model.refresh()
-        let canvas = model.sources.first { $0.kind == .canvas }!
-        let folder = model.sources.first { $0.kind == .folder }!
+        let canvas = try #require(model.sources.first { $0.kind == .canvas })
         await mock.simulateDownloadedFiles(course: "\(canvas.id)/course/205")
 
-        // Canvas's count is slow: the question is up without it.
+        // The question waits for the count (the system alert can't change its text once shown).
         await hold.arm()
         let asking = Task { await model.askToRemove(canvas) }
         await hold.waitUntilHeld()
-        #expect(model.removalQuestion?.source.id == canvas.id)
-        #expect(model.removalQuestion?.preview == nil)
+        await timers.waitForTimer(.milliseconds(150))
+        #expect(model.removalQuestion == nil)
+        await hold.release()
+        await asking.value
+        let preview = try #require(model.removalQuestion?.preview)
+        #expect(preview.downloadedFiles == 1)
+        let text = SourceRemovalText.question(source: canvas, preview: preview, l10n: model.l10n)
+        #expect(text.contains(model.l10n.plural("sources.remove.foldersCounted", count: 1, ["size": model.l10n.bytes(preview.downloadedBytes)])))
+    }
 
-        // Meanwhile the student asks about another source: the late count doesn't touch it.
-        model.removalQuestion = nil
+    @Test("Remove…: past 150 ms it asks without the count, in the safe wording, and the late count changes nothing")
+    func removalCountLate() async throws {
+        let hold = CallHold()
+        let timers = ManualTimers()
+        let (model, mock) = makeModel(scenario: .demo, timers: timers, wrap: { HeldSources(base: $0, previewHold: hold) })
+        await model.refresh()
+        let canvas = try #require(model.sources.first { $0.kind == .canvas })
+        await mock.simulateDownloadedFiles(course: "\(canvas.id)/course/205")
+
+        await hold.arm()
+        let asking = Task { await model.askToRemove(canvas) }
+        await hold.waitUntilHeld()
+        await timers.waitForTimer(.milliseconds(150))
+        await timers.fire(.milliseconds(150))
+        await asking.value
+        let question = try #require(model.removalQuestion)
+        #expect(question.source.id == canvas.id)
+        #expect(question.preview == nil)
+        // Without the count: the folders go to the Trash, as when the core can't tell.
+        let text = SourceRemovalText.question(source: canvas, preview: nil, l10n: model.l10n)
+        #expect(text == [
+            model.l10n("sources.remove.description.canvas"),
+            model.l10n("sources.remove.folders"),
+            model.l10n("sources.remove.kept"),
+        ])
+
+        await hold.release()
+        // The count comes too late for the question on screen: it stays as it was asked.
+        for _ in 0..<20 { await Task.yield() }
+        #expect(model.removalQuestion == question)
+    }
+
+    @Test("Remove…: nothing downloaded, no sentence about the Trash")
+    func removalNothingDownloaded() async throws {
+        let (model, _) = makeModel(scenario: .demo)
+        await model.refresh()
+        let canvas = try #require(model.sources.first { $0.kind == .canvas })
+        await model.askToRemove(canvas)
+        let preview = try #require(model.removalQuestion?.preview)
+        #expect(preview.downloadedFiles == 0)
+        let text = SourceRemovalText.question(source: canvas, preview: preview, l10n: model.l10n)
+        #expect(text == [model.l10n("sources.remove.description.canvas"), model.l10n("sources.remove.kept")])
+        #expect(!text.contains(model.l10n("sources.remove.folders")))
+    }
+
+    @Test("Remove…: only the latest click asks; a folder source asks at once")
+    func removalLatestAsks() async throws {
+        let hold = CallHold()
+        let (model, _) = makeModel(scenario: .demo, wrap: { HeldSources(base: $0, previewHold: hold) })
+        await model.refresh()
+        let canvas = try #require(model.sources.first { $0.kind == .canvas })
+        let folder = try #require(model.sources.first { $0.kind == .folder })
+
+        await hold.arm()
+        let asking = Task { await model.askToRemove(canvas) }
+        await hold.waitUntilHeld()
+        // Meanwhile the student clicks Remove… on the folder: it asks at once.
         await model.askToRemove(folder)
+        #expect(model.removalQuestion?.source.id == folder.id)
+        #expect(model.removalQuestion?.preview == nil)
         await hold.release()
         await asking.value
         #expect(model.removalQuestion?.source.id == folder.id)
-        #expect(model.removalQuestion?.preview == nil)
-
-        // Unhurried, the count fills in the question that asked for it.
-        await model.askToRemove(canvas)
-        #expect(model.removalQuestion?.source.id == canvas.id)
-        #expect(model.removalQuestion?.preview?.downloadedFiles == 1)
     }
 
     @Test("A removal in progress: nothing else removes or replaces, a shown result stays, a failure reads the list again")
