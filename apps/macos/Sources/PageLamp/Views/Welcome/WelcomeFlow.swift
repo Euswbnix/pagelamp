@@ -100,10 +100,21 @@ package struct WelcomePage: View {
                     StandInBar(secondary: secondary, primary: primary)
                 }
             } else {
-                ScrollView {
-                    column
+                // The header stays above the scroll view, which holds only the step. With the
+                // header inside it, each frame of a step's push redrew the step's AppKit controls
+                // (the date picker, the fields): about 20 main-thread stalls per push, 0 or 1 now.
+                VStack(spacing: PLSpace.s6) {
+                    header
+                        .frame(width: Self.column)
+                        .padding(.top, PLSpace.s10)
+                    ScrollView {
+                        steps
+                            .frame(width: Self.column)
+                            .padding(.bottom, PLSpace.s6)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .scrollBounceBehavior(.basedOnSize)
                 .welcomeButtonBar(secondary: secondary, primary: primary)
             }
         }
@@ -127,18 +138,11 @@ package struct WelcomePage: View {
         }
     }
 
+    /// The header and the step in one column (snapshots: offscreen a scroll view draws nothing).
     private var column: some View {
         VStack(spacing: PLSpace.s6) {
             header
-            Group {
-                switch welcome.step {
-                case .welcome: welcomeStep
-                case .source: sourceStep
-                case .sync: syncStep
-                }
-            }
-            .id(welcome.step)
-            .transition(reduceMotion ? .opacity : .push(from: .trailing))
+            steps
         }
         .frame(width: Self.column)
         .padding(.top, PLSpace.s10)
@@ -147,6 +151,19 @@ package struct WelcomePage: View {
     }
 
     private static let column: CGFloat = 520
+
+    /// The current step; a new step pushes in from the trailing side.
+    private var steps: some View {
+        Group {
+            switch welcome.step {
+            case .welcome: welcomeStep
+            case .source: sourceStep
+            case .sync: syncStep
+            }
+        }
+        .id(welcome.step)
+        .transition(reduceMotion ? .opacity : .push(from: .trailing))
+    }
 
     // MARK: - Header
 
