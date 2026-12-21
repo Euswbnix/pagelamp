@@ -1145,23 +1145,29 @@ impl Store {
         let keep_json = serde_json::to_string(keep)?;
         let prefix = format!("{source_id}/");
         self.atomic(|| {
+            let courses: BTreeSet<String> = self
+                .query_list(
+                    "SELECT id FROM courses
+                     WHERE source_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
+                    params![source_id, keep_json],
+                    |row| row.get(0),
+                )?
+                .into_iter()
+                .collect();
             // The ticks of a course's own deadlines go with it, also while their events are there.
             self.refresh_mark_courses(Some(source_id))?;
             self.conn.execute(
                 "DELETE FROM deadline_marks
-                 WHERE source_id = ?1
-                   AND course_id IN (SELECT id FROM courses
-                                     WHERE source_id = ?1
-                                       AND id NOT IN (SELECT value FROM json_each(?2)))",
-                params![source_id, keep_json],
+                 WHERE source_id = ?1 AND course_id IN (SELECT value FROM json_each(?2))",
+                params![source_id, serde_json::to_string(&courses)?],
             )?;
             let deleted = self.conn.execute(
                 "DELETE FROM courses
                  WHERE source_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
                 params![source_id, keep_json],
             )?;
+            self.forget_marks_of_removed_courses(|course| courses.contains(course))?;
             let gone = |id: &str| id.starts_with(&prefix) && !keep.iter().any(|k| k == id);
-            self.forget_marks_of_removed_courses(gone)?;
             crate::term::forget_dates_records(self, gone)?;
             crate::snooze::forget_course_ids(self, gone)?;
             Ok(deleted)

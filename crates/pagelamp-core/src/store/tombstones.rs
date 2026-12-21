@@ -364,6 +364,8 @@ impl Store {
                 self.closed_text(course_id)?.files
             };
             self.hand_over_closed_text(course_id, &closed)?;
+            // (Marks have their events' courses before those events go.)
+            self.refresh_mark_courses(Some(&tombstone.source_id))?;
             self.conn.execute(
                 "DELETE FROM events WHERE course_id = ?1 AND source_id = ?2",
                 params![course_id, tombstone.source_id],
