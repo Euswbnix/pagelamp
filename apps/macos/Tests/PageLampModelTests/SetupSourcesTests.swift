@@ -27,7 +27,7 @@ struct SetupSourcesTests {
         #expect(SourceConfig(json: #"{"base_url":"http://canvas.example.edu"}"#).baseURL != nil)
     }
 
-    @Test("an expired Canvas token is the page's problem; Sync All keeps the tint until Replace can run")
+    @Test("an expired Canvas token is the page's problem, and its Replace… outranks Sync All")
     func expiredToken() async {
         let (model, _) = makeModel(scenario: .expired)
         await model.refresh()
@@ -39,20 +39,14 @@ struct SetupSourcesTests {
         #expect(rows.map(\.hasSecret) == [false, true, true])
         #expect(rows.allSatisfy { $0.progress == nil && $0.lastRun == nil })
 
-        // No Replace sheet in this build: Replace… shows disabled and plain, never a candidate;
-        // Sync All keeps the tint (spec §3.0 never nominates a fix that can't run).
-        #expect(!SourceRow.canReplaceSecrets)
+        // The first rejected secret's Replace… outranks Sync All.
         let candidates = SourceRow.primaryActionCandidates(rows)
-        #expect(candidates == [.pagePrimary])
-        #expect(PrimaryActionArbiter.winner(candidates) == .pagePrimary)
-        // Once the sheet exists, the first rejected secret's Replace… outranks Sync All.
-        let withSheet = SourceRow.primaryActionCandidates(rows, canReplaceSecrets: true)
-        #expect(withSheet == [.fixSource("canvas:canvas.demo.test"), .pagePrimary])
-        #expect(PrimaryActionArbiter.winner(withSheet) == .fixSource("canvas:canvas.demo.test"))
+        #expect(candidates == [.fixSource("canvas:canvas.demo.test"), .pagePrimary])
+        #expect(PrimaryActionArbiter.winner(candidates) == .fixSource("canvas:canvas.demo.test"))
         // On Sources the capsule keeps its words but not its fix bubble: the page holds the tint.
         model.destination = .sources
         #expect(!model.showsCapsuleFix)
-        #expect(model.primaryActionWinner(for: candidates) == .page(.pagePrimary))
+        #expect(model.primaryActionWinner(for: candidates) == .page(.fixSource("canvas:canvas.demo.test")))
         #expect(model.canStartSync)
     }
 
@@ -87,9 +81,8 @@ struct SetupSourcesTests {
         #expect(rows.map(\.status) == [
             .failed(.authExpiredOrRevoked), .failed(.notFound), .failed(.authExpiredOrRevoked), .neverSynced,
         ])
-        // Only secrets have a fix, so only the feed would be an arbiter candidate.
-        #expect(SourceRow.primaryActionCandidates(rows, canReplaceSecrets: true) == [.fixSource("ical:x"), .pagePrimary])
-        #expect(SourceRow.primaryActionCandidates(rows) == [.pagePrimary])
+        // Only secrets have a fix, so only the feed is an arbiter candidate.
+        #expect(SourceRow.primaryActionCandidates(rows) == [.fixSource("ical:x"), .pagePrimary])
     }
 
     @Test("during Sync All each source shows done, syncing with progress, or waiting")
@@ -125,7 +118,7 @@ struct SetupSourcesTests {
         #expect(!model.canStartSync)
 
         await gate.open()
-        await sync.value
+        _ = await sync.value
         let done = model.sourceRows
         #expect(done.allSatisfy { $0.progress == nil && $0.status == .ok })
         #expect(done[0].lastRun?.ok == true)
@@ -151,7 +144,7 @@ struct SetupSourcesTests {
         #expect(rows[1].status == .ok)
         if case .syncing = rows[2].status {} else { Issue.record("Canvas should be syncing, got \(rows[2].status)") }
         await gate.open()
-        await sync.value
+        _ = await sync.value
     }
 
     @Test("the last run keeps each source's failure and the core's English until Hide Results")

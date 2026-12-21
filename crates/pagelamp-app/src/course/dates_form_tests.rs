@@ -459,6 +459,8 @@ fn puts_a_last_day_of_a_full_year_course_in_the_part_it_ends() {
     for (end, parts) in [
         ("2027-04-02", vec!["2026-12-04", "2027-04-02"]),
         ("2026-12-01", vec!["2026-12-01"]),
+        // Ending on the second part's first day: no second part (it starts after the end).
+        ("2027-01-11", vec!["2027-01-11"]),
     ] {
         let term = TermResolution {
             student_end: Some(d(end)),
@@ -672,8 +674,12 @@ fn gives_nothing_from_a_calendar_that_cant_be_copied_until_its_dates_are_saved()
     // It is the student's all the same: to clear here, or to give a first day.
     assert!(status.own_dates);
     assert!(!status.can_save);
+    // A first day given: saved here first, then given on, though the listing read before the
+    // change still says the copy is refused (the desktop doesn't read it again before Save).
     form.fields.first_class = Some(d("2026-09-08"));
-    form.others.copy_refused = false;
+    assert!(form.others.copy_refused);
+    let status = form.status();
+    assert!(status.can_save && status.applies && status.saves_dates);
     let plan = form.submit();
     assert!(plan.apply);
     assert_eq!(
@@ -777,6 +783,22 @@ fn stops_saying_so_once_the_dates_here_are_cleared_though_the_ones_shown_stay() 
     let form = Form::open(term);
     assert_eq!(form.fields.first_class, Some(d("2026-09-16")));
     assert!(!form.status().own_dates);
+}
+
+#[test]
+fn stops_saying_so_once_the_dates_here_are_cleared_or_replaced_elsewhere() {
+    // The message that the dates are saved here holds while they are the student's own, and for
+    // the dates it was said about: the form read again over other dates starts from those.
+    let mut form = Form::open(fitted()).ticking(1);
+    form.fields.first_class = Some(d("2026-09-16"));
+    let sent = form.sent();
+    assert!(form.saved_as(&sent).status().own_dates);
+    // Cleared elsewhere: PageLamp's dates again, none of the student's.
+    assert!(!Form::open(fitted()).status().own_dates);
+    // Replaced elsewhere: the form starts from the new calendar.
+    let replaced = form.saved_as(&calendar());
+    assert_eq!(replaced.initial.first_class, Some(d("2026-09-08")));
+    assert_ne!(replaced.initial, form.saved_as(&sent).initial);
 }
 
 #[test]
@@ -918,25 +940,47 @@ fn moves_that_number_with_the_first_day_down_to_week_1() {
         first_week_number: Some(3),
         ..calendar()
     };
-    let form = Form::open(saved(&late));
     for (day, number) in [
         ("2026-09-08", 1), // the week of the 7th is two weeks earlier
         ("2026-08-31", 1), // never below it
         ("2026-09-18", 2),
         ("2026-09-19", 3), // a Saturday counts for the next Monday
+        ("2026-09-20", 3), // a Sunday too
         ("2026-09-25", 3),
         ("2026-09-28", 4),
         ("2026-09-21", 3), // back as it came
     ] {
-        let mut fields = form.fields.clone();
-        fields.first_class = Some(d(day));
-        fields.exams_end = Some(d("2026-12-21"));
-        let sent = dates_form_input(&fields, &form.initial, false);
+        // As the desktop types it: the first day, then the end of exams, then Save.
+        let mut form = Form::open(saved(&late));
+        form.fields.first_class = Some(d(day));
+        form.fields.exams_end = Some(d("2026-12-21"));
+        let sent = form.sent();
         assert_eq!(
             (sent.first_class, sent.first_week_number),
             (Some(d(day)), Some(number)),
             "{day}"
         );
+    }
+    // Across the new year: a winter course whose posts call its first week week 5.
+    let winter = CourseDatesInput {
+        first_class: Some(d("2027-01-11")),
+        first_week_number: Some(5),
+        last_class: Some(d("2027-04-09")),
+        exams_end: Some(d("2027-04-30")),
+        breaks: vec![reading_week("2027-02-15", "2027-02-19", "Reading Week")],
+        ..calendar()
+    };
+    for (day, number) in [
+        ("2026-12-21", 2),
+        ("2026-12-31", 3), // a Thursday: the week of Monday 28 December
+        ("2027-01-02", 4), // a Saturday: the next Monday, 4 January
+        ("2027-01-03", 4), // a Sunday: the same
+        ("2027-01-04", 4),
+    ] {
+        let mut form = Form::open(saved(&winter));
+        form.fields.first_class = Some(d(day));
+        let sent = form.sent();
+        assert_eq!(sent.first_week_number, Some(number), "{day}");
     }
 }
 
@@ -1337,6 +1381,16 @@ fn the_first_weeks_number_moves_with_the_first_day() {
         ..initial.clone()
     };
     assert_eq!(number(&empty), 3);
+    // The largest number stays the largest a week later: never back round to Week 0.
+    let top = DatesFormFields {
+        first_week_number: u32::MAX,
+        ..initial.clone()
+    };
+    let later = DatesFormFields {
+        first_class: Some(d("2026-09-28")),
+        ..top.clone()
+    };
+    assert_eq!(first_week_number(&later, &top), u32::MAX);
 }
 
 #[test]
@@ -1402,6 +1456,115 @@ fn missing_dates_are_asked_for_in_order_only_when_dates_are_saved() {
 }
 
 #[test]
+fn what_save_asks_for_comes_in_order() {
+    // Everything wrong at once: a half break, no final exam chosen, the end of exams before the
+    // last day, and two breaks in one week. Each is asked for once those before it are right.
+    let proposal = DatesFormProposal {
+        term: proposed(),
+        exam_days: vec![d("2026-12-14"), d("2026-12-16")],
+        recount_second: false,
+    };
+    let mut form = Form::editing(fitted(), proposal);
+    form.add_break(Some("2026-10-27"), Some("2026-10-29"));
+    form.add_break(Some("2026-11-09"), None);
+    form.fields.exams_end = Some(d("2026-12-01"));
+    let mut asked = Vec::new();
+    loop {
+        let problem = form.asks();
+        asked.extend(problem);
+        match problem {
+            Some(DatesFormProblem::NeedsBreakDates) => {
+                form.fields.breaks[2].end = Some(d("2026-11-13"))
+            }
+            Some(DatesFormProblem::NeedsFinalExam) => {
+                form.fields.final_exam_on = Some(d("2026-12-16"))
+            }
+            Some(DatesFormProblem::Invalid) => form.fields.exams_end = Some(d("2026-12-22")),
+            Some(DatesFormProblem::BreaksOverlap) => {
+                form.fields.breaks.remove(1);
+            }
+            Some(other) => panic!("{other:?}"),
+            None => break,
+        }
+    }
+    let order = [
+        DatesFormProblem::NeedsBreakDates,
+        DatesFormProblem::NeedsFinalExam,
+        DatesFormProblem::Invalid,
+        DatesFormProblem::BreaksOverlap,
+    ];
+    assert_eq!(asked, order);
+    assert_eq!(form.sent().breaks.len(), 2);
+}
+
+#[test]
+fn dates_kept_from_version_01_are_checked_until_confirmed() {
+    // 0.1 dates with two of the school's breaks in one week, given on unchanged: confirming
+    // them checks them first.
+    let clashing = TermResolution {
+        student_start: Some(d("2026-09-08")),
+        student_end: Some(d("2026-12-04")),
+        student_dates_confirmed: false,
+        breaks: vec![
+            CalendarBreak {
+                kind: BreakKind::ReadingWeek,
+                span: DateSpan {
+                    start: d("2026-10-26"),
+                    end: d("2026-10-30"),
+                },
+                numbered: false,
+                label: "Reading week".into(),
+            },
+            CalendarBreak {
+                kind: BreakKind::Holiday,
+                span: DateSpan {
+                    start: d("2026-10-27"),
+                    end: d("2026-10-29"),
+                },
+                numbered: false,
+                label: String::new(),
+            },
+        ],
+        ..school()
+    };
+    let form = Form::open(clashing.clone()).ticking(1);
+    assert_eq!(form.fields.breaks.len(), 2);
+    let status = form.status();
+    assert!(status.applies && !status.saves_dates);
+    assert_eq!(form.asks(), Some(DatesFormProblem::BreaksOverlap));
+    // Confirmed: given on as they are, unchecked (no longer the form's to check).
+    let confirmed = TermResolution {
+        student_dates_confirmed: true,
+        ..clashing
+    };
+    let plan = Form::open(confirmed).ticking(1).submit();
+    assert_eq!(
+        (plan.problem, plan.dates, plan.confirm, plan.apply),
+        (None, None, false, true)
+    );
+    // The same for dates out of order.
+    let reversed = TermResolution {
+        student_start: Some(d("2026-12-04")),
+        student_end: Some(d("2026-09-08")),
+        student_dates_confirmed: true,
+        ..school()
+    };
+    let plan = Form::open(reversed.clone()).ticking(1).submit();
+    assert_eq!(
+        (plan.problem, plan.confirm, plan.apply),
+        (None, false, true)
+    );
+    let unconfirmed = TermResolution {
+        student_dates_confirmed: false,
+        ..reversed
+    };
+    assert_eq!(
+        Form::open(unconfirmed).ticking(1).asks(),
+        Some(DatesFormProblem::Invalid)
+    );
+}
+
+#[test]
 fn dates_in_order() {
     let mut fields = Form::open(saved(&full_year())).fields;
     assert!(in_order(&fields));
@@ -1449,6 +1612,21 @@ fn breaks_that_decide_about_the_same_week_overlap() {
         &row("2026-10-12", "2026-10-16"),
         &row("2026-11-09", "2026-11-13")
     ));
+    // Two weekdays each, one shared: neither takes the week.
+    assert!(!breaks_clash(
+        &row("2026-10-12", "2026-10-13"),
+        &row("2026-10-13", "2026-10-14")
+    ));
+    // Weekends only.
+    assert!(!breaks_clash(
+        &row("2026-10-17", "2026-10-18"),
+        &row("2026-10-18", "2026-10-18")
+    ));
+    // A long break and a short one in its middle week.
+    assert!(breaks_clash(
+        &row("2026-10-05", "2026-10-23"),
+        &row("2026-10-13", "2026-10-15")
+    ));
 }
 
 #[test]
@@ -1466,6 +1644,41 @@ fn the_final_exam_is_sent_only_when_changed_or_accepted() {
     // A proposal's own dates say it.
     let accepted = dates_form_input(&form.fields, &form.initial, true);
     assert_eq!(accepted.final_exam_on, Some(d("2026-12-15")));
+    // Through Save: the course's own, another field changed, leaves the day in force...
+    let mut changed = Form::open(saved(&with_exam));
+    changed.fields.exams_end = Some(d("2026-12-21"));
+    let sent = changed.sent();
+    assert_eq!((sent.final_exam_on, sent.no_final_exam), (None, false));
+    // ... and a proposal's, accepted unchanged, sends its day.
+    let proposal = DatesFormProposal {
+        term: proposal_term(&with_exam),
+        exam_days: Vec::new(),
+        recount_second: false,
+    };
+    let sent = Form::editing(fitted(), proposal).sent();
+    assert_eq!(
+        (sent.final_exam_on, sent.no_final_exam),
+        (Some(d("2026-12-15")), false)
+    );
+}
+
+#[test]
+fn break_labels_lose_the_space_around_them_as_on_the_desktop() {
+    for (typed, label) in [
+        ("  Reading Week  ", Some("Reading Week")),
+        (" \t\n ", None),
+        ("\u{feff}Reading Week\u{3000}", Some("Reading Week")),
+        ("\u{feff}", None),
+        // JavaScript's trim() leaves the next-line control.
+        ("\u{85}Reading Week", Some("\u{85}Reading Week")),
+    ] {
+        let mut typing = Form::open(unlabelled());
+        typing.fields.first_class = Some(d("2026-09-08"));
+        typing.add_break(Some("2026-10-26"), Some("2026-10-30"));
+        typing.fields.breaks[0].label = typed.to_string();
+        let sent = typing.sent();
+        assert_eq!(sent.breaks[0].label.as_deref(), label, "{typed:?}");
+    }
 }
 
 #[test]

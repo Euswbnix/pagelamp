@@ -150,7 +150,7 @@ pub enum DatesFormProblem {
     NeedsLast,
     /// The final exam's day, which only the student knows (a proposal with several days).
     NeedsFinalExam,
-    /// A break without its first or last day (`DatesFormCheck::half_break` says which).
+    /// A break without its first or last day (`DatesFormPlan::half_break` says which).
     NeedsBreakDates,
     /// Dates out of order, or a break that ends before it starts.
     Invalid,
@@ -396,6 +396,8 @@ pub fn dates_form_status(
 
 /// Save: what it asks for first, or what it sends. Dates only confirmed here must be in order
 /// too (version 0.1 didn't check them); a missing date is asked for only when dates are saved.
+/// `initial` is what `dates_form_fields` gave (every break of it has both days): the dates in
+/// force are checked as they are, and only the fields' own half breaks are asked for.
 pub fn dates_form_submit(
     timeline: &CourseTimeline,
     proposal: Option<&DatesFormProposal>,
@@ -525,8 +527,9 @@ fn breaks_clash(one: &DatesFormBreak, other: &DatesFormBreak) -> bool {
 /// The dates Save sends. `initial`: what the form was filled with, for the numbering the student
 /// left as it was. A final exam left as it was is no answer either to a proposal that adds one
 /// or takes it away: the dates then say nothing about it, and the day in force stays.
-/// (`accepts`: they are a proposal's own dates, which say all that it has.)
-pub fn dates_form_input(
+/// (`accepts`: they are a proposal's own dates, which say all that it has.) Only after
+/// `dates_form_submit`'s checks: a break without both days isn't sent.
+fn dates_form_input(
     s: &DatesFormFields,
     initial: &DatesFormFields,
     accepts: bool,
@@ -547,7 +550,7 @@ pub fn dates_form_input(
             start: b.start?,
             end: b.end?,
             numbered: b.numbered,
-            label: Some(b.label.trim().to_string()).filter(|label| !label.is_empty()),
+            label: Some(trimmed(&b.label).to_string()).filter(|label| !label.is_empty()),
         })
     });
     CourseDatesInput {
@@ -573,7 +576,27 @@ fn first_week_number(s: &DatesFormFields, initial: &DatesFormFields) -> u32 {
         return s.first_week_number;
     };
     let moved = weeks_between(first_week_monday(was), first_week_monday(first));
-    (i64::from(s.first_week_number) + moved).max(1) as u32
+    let number = (i64::from(s.first_week_number) + moved).clamp(1, i64::from(u32::MAX));
+    u32::try_from(number).unwrap_or(u32::MAX)
+}
+
+/// A label without the space around it, as the desktop's `trim()` takes it: JavaScript's white
+/// space and line ends. Rust's `trim` differs on two: it leaves the byte-order mark (U+FEFF)
+/// and takes the next-line control (U+0085).
+fn trimmed(label: &str) -> &str {
+    label.trim_matches(|c: char| {
+        matches!(
+            c,
+            '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+                ..='\u{200a}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+                    | '\u{202f}'
+                    | '\u{205f}'
+                    | '\u{3000}'
+                    | '\u{feff}'
+        )
+    })
 }
 
 /// The Monday of the week that holds a first day of classes (a weekend start teaches from the

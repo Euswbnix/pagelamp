@@ -1,5 +1,6 @@
 // The status capsule's states (spec §6.2, S8). M1: syncing, finished, attention; plus a short
-// failure notice (the M2 fused notices with Try Again / Check Again come later).
+// failure notice and, from M2, "Token replaced" with a fused Sync Now (the other fused notices
+// with Try Again / Check Again come later).
 
 import PageLampKit
 
@@ -15,6 +16,8 @@ public enum CapsuleState: Equatable, Sendable {
     case attention(Attention)
     /// The sync call itself failed (busy, offline, …); shown for a few seconds.
     case failed(PageLampFailure.Kind)
+    /// "✓ Token replaced for Demo Canvas" with a fused Sync Now, for a few seconds (spec §3.3).
+    case replaced(Attention)
 
     public struct Syncing: Equatable, Sendable {
         /// 1-based index of the source being synced (0 before the first starts).

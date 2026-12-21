@@ -11,6 +11,11 @@ extension L10n {
         Int(value).formatted(.number.locale(locale))
     }
 
+    /// "4.8 MB", "820 kB" in this locale (decimal units, like Finder).
+    public func bytes(_ value: UInt64) -> String {
+        Int64(clamping: value).formatted(.byteCount(style: .file).locale(locale))
+    }
+
     /// "Week 4" / "第 4 周", or "Week unknown".
     public func week(_ week: UInt32?) -> String {
         guard let week else { return self("common.week.unknown") }

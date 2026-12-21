@@ -5,9 +5,9 @@ import SwiftUI
 import PageLampModel
 
 extension EnvironmentValues {
-    /// When the student confirmed the AI disclosure. Nothing on the Mac records it before M2's
-    /// welcome and Add Source gate (spec §13 #1: shared preferences), so it is nil in M1 and the
-    /// block says "You haven't confirmed this yet…". M2 sets it in `pageLampEnvironment(_:)`.
+    /// When the student confirmed the AI disclosure (the welcome window or Add Source's gate;
+    /// kept in the app's settings until the core shares it, spec §13 #1); nil: "You haven't
+    /// confirmed this yet…". `pageLampEnvironment(_:)` sets it from the model.
     @Entry package var disclosureAcknowledgedAt: Date? = nil
 }
 

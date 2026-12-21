@@ -650,8 +650,14 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             .filter_map(|(_, course)| zone(course))
             .collect();
         let at = self.clock();
+        // What the planner says is done, for every item it returned (also of courses not synced
+        // this time: the answer is Canvas's either way).
+        let mut done_answers = Vec::new();
         let planner_refreshed = match planner {
             Ok(listing) if listing.complete() => {
+                for item in &listing.items {
+                    done_answers.extend(map::planner_done(self.ids(), item));
+                }
                 new_events.extend(listing.items.iter().filter_map(|item| {
                     let (ids, base) = (self.ids(), &self.api.base);
                     map::planner_item(ids, base, item, course_of, zone_of, &zones, at)
@@ -738,7 +744,11 @@ impl<T: CanvasTransport> Syncer<'_, T> {
 
         let source_id = self.source_id.to_string();
         with_store(self.db, move |store| {
-            store.replace_events(&source_id, &events)?;
+            // Together: a done mark never outlives, even for a moment, the answer it followed.
+            store.in_transaction(|store| {
+                store.replace_events(&source_id, &events)?;
+                store.record_source_done(&source_id, &done_answers)
+            })?;
             if mark_enrollment {
                 store.mark_enrollment_active(&source_id, &listed)?;
             }

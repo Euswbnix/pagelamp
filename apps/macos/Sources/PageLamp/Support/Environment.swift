@@ -17,6 +17,7 @@ extension View {
         environment(model)
             .environment(\.l10n, model.l10n)
             .environment(\.locale, model.locale)
+            .environment(\.disclosureAcknowledgedAt, model.disclosureAcknowledgedAt)
     }
 }
 

@@ -215,6 +215,24 @@ public protocol PageLampService: Sendable {
     func syncAll(request: SyncRequest, observer: any SyncObserver) async throws(PageLampFailure) -> SyncSummary
     func syncSource(sourceId: String, request: SyncRequest, observer: any SyncObserver) async throws(PageLampFailure) -> SourceSyncResult
 
+    // Adding, fixing and removing sources (spec §3.3, §3.6). A secret (a Canvas token, a feed
+    // address) goes from its field straight into the call: callers keep no copy of it.
+    /// Checks the token with the Canvas server, keeps it in the keychain and adds the source
+    /// `canvas:<host>`. Personal use only: the UI shows the notice first.
+    func addCanvasSource(baseUrl: String, token: String) async throws(PageLampFailure) -> SourceRecord
+    /// Adds a course folder (`<root>/<COURSE>/…`); `termStart` "YYYY-MM-DD". The same folder again
+    /// returns the source it already is.
+    func addFolderSource(path: String, termStart: String?, label: String?) async throws(PageLampFailure) -> SourceRecord
+    /// Checks the feed by fetching it and keeps its address in the keychain.
+    func addIcalSource(feedUrl: String, label: String?) async throws(PageLampFailure) -> SourceRecord
+    /// What removing the source does to its folders of downloads (Canvas), for the question.
+    func sourceRemovalPreview(sourceId: String) async throws(PageLampFailure) -> SourceRemovalPreview
+    /// Removes the source, everything synced from it and its secret; its folders of downloads go
+    /// to the Trash. `.busy` while a sync runs.
+    func removeSource(sourceId: String) async throws(PageLampFailure) -> SourceRemoval
+    /// Replaces an expired Canvas token or a changed feed address, checked like adding.
+    func updateSourceSecret(sourceId: String, secret: String) async throws(PageLampFailure) -> SourceRecord
+
     // Connect your AI app (never writes an AI app's config)
     /// `pagelampBinary`: the bundled CLI (`AppModel.sidecarPath`).
     func mcpClientConfigs(pagelampBinary: String) async throws(PageLampFailure) -> [McpClientConfig]

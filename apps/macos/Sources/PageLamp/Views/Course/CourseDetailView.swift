@@ -186,25 +186,17 @@ struct CourseSourceAlert: View {
     var body: some View {
         switch problem {
         case .expired(let fix):
-            // The fix (M1: Sources & Sync scrolled to the source, like the capsule's fix bubble;
-            // M2: the Replace sheet) is the arbiter's candidate (2); `.bordered` while the
-            // capsule's tinted bubble shows the same fix.
+            // The fix (Sources & Sync scrolled to the source, with the Replace sheet over it) is
+            // the arbiter's candidate (2); `.bordered` while the capsule's tinted bubble shows
+            // the same fix.
             Callout(
                 tone: .danger,
                 symbol: "key",
                 title: l10n("course.sourceAlert.expiredTitle"),
-                message: SourceRow.canReplaceSecrets
-                    ? l10n("mac.course.sourceAlert.expiredBody")
-                    : l10n("mac.course.sourceAlert.expiredBodyPreview")
+                message: l10n("mac.course.sourceAlert.expiredBody")
             ) {
-                if SourceRow.canReplaceSecrets {
-                    Button(l10n.fix(fix)) { model.fixSource(source.id) }
-                        .arbitratedButtonStyle(.fixSource(source.id))
-                } else {
-                    // No Replace sheet yet (M2): lead to the source, like This Week does.
-                    Button(l10n("mac.actions.openSourcesAndSync")) { model.fixSource(source.id) }
-                        .buttonStyle(.bordered)
-                }
+                Button(l10n.fix(fix)) { model.fixSource(source.id) }
+                    .arbitratedButtonStyle(.fixSource(source.id))
             }
         case .failed(let kind):
             Callout(

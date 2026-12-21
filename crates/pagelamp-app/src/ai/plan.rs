@@ -113,8 +113,8 @@ pub struct GeneratedStudyPlan {
     pub unscheduled: Vec<UnscheduledTask>,
     /// The deadlines of the plan's days, and the tests on the day after, that no task is for,
     /// soonest first: the model left them out, or its task would have produced graded work. In
-    /// doubt one isn't here. Whether they are handed in already isn't known. (Empty in a draft
-    /// that an earlier version wrote.)
+    /// doubt one isn't here, nor one that is done (`Deadline::done`: the request leaves those out).
+    /// (Empty in a draft that an earlier version wrote.)
     #[serde(default)]
     pub without_a_task: Vec<PlanDeadline>,
     pub warnings: Vec<PlanWarning>,

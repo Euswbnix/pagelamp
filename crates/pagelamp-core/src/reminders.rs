@@ -153,7 +153,7 @@ pub struct Reminder {
 /// What the reminders are built from.
 pub struct ReminderInputs<'a> {
     /// Deadlines due within [from, to + 9 days] (`views::deadlines_between`): those 48 h and
-    /// 24 h ahead, and the digest's week, which ends with its last day.
+    /// 24 h ahead, and the digest's week, which ends with its last day. Done ones are skipped.
     pub deadlines: &'a [Deadline],
     /// The latest study plan, if any.
     pub plan: Option<&'a StudyPlan>,
@@ -172,7 +172,7 @@ pub fn schedule(
     let mut out = Vec::new();
     let in_window = |t: Timestamp| from <= t && t < to;
     if settings.deadline_soon {
-        for deadline in inputs.deadlines {
+        for deadline in inputs.deadlines.iter().filter(|d| d.is_open()) {
             let event = &deadline.event;
             let Some(due) = event.when().filter(|_| event.kind.is_deadline()) else {
                 continue;
@@ -228,7 +228,7 @@ pub fn schedule(
             let due_this_week = inputs
                 .deadlines
                 .iter()
-                .filter(|d| d.event.kind.is_deadline())
+                .filter(|d| d.event.kind.is_deadline() && d.is_open())
                 .filter_map(|d| d.event.when())
                 .filter(|due| fire_at <= *due && *due <= week_end)
                 .count();

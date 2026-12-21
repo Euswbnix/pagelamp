@@ -75,11 +75,11 @@ use pagelamp_core::coverage::{
 use pagelamp_core::model::{
     AiLabel, AiMaterialsState, AiPolicy, BreakKind, CalendarBreak, CalendarOrigin, CalendarStatus,
     Confidence, Course, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline, DateSpan,
-    DownloadBlock, Event, EventKind, EvidenceCode, EvidenceItem, EvidenceParam, EvidenceSignal,
-    LifecycleState, MaterialKind, Module, PlanOrigin, RejectReason, RejectedDates, SearchHit,
-    SnoozeKind, SourceErrorKind, SourceKind, SourceRecord, StoreCounts, StoredStudyPlan, StudyPlan,
-    StudyPlanItem, TeachingSegment, TermAnchorSource, TermResolution, TermSource, TextErrorKind,
-    TextStatus,
+    DoneBy, DoneMark, DownloadBlock, Event, EventKind, EvidenceCode, EvidenceItem, EvidenceParam,
+    EvidenceSignal, LifecycleState, MaterialKind, Module, PlanOrigin, RejectReason, RejectedDates,
+    SearchHit, SnoozeKind, SourceErrorKind, SourceKind, SourceRecord, StoreCounts, StoredStudyPlan,
+    StudyPlan, StudyPlanItem, TeachingSegment, TermAnchorSource, TermResolution, TermSource,
+    TextErrorKind, TextStatus,
 };
 use pagelamp_core::planner::{PlanDeadline, UnscheduledReason, UnscheduledTask};
 use pagelamp_core::source::{CourseSyncSummary, SyncStage};
@@ -154,12 +154,14 @@ pub(crate) fn iso_date_from_string(text: &str) -> Result<IsoDate, PageLampError>
         .flatten()
         .ok_or_else(|| PageLampError::Invalid {
             message: format!("'{text}' is not a date (expected YYYY-MM-DD)"),
+            folders: Vec::new(),
         })
 }
 
 pub(crate) fn json_from_string(text: &str) -> Result<JsonString, PageLampError> {
     serde_json::from_str(text).map_err(|err| PageLampError::Invalid {
         message: format!("not valid JSON: {err}"),
+        folders: Vec::new(),
     })
 }
 
@@ -676,12 +678,32 @@ pub struct StoredStudyPlan {
 // pagelamp-core: views and source
 // ---------------------------------------------------------------------------------------------
 
-/// A deadline: the event (flattened in JSON, nested here) plus its course's code and name.
+/// Who says a deadline is done: the student, or its course's site, and how.
+#[uniffi::remote(Enum)]
+pub enum DoneBy {
+    Student,
+    Submitted,
+    Excused,
+    MarkedComplete,
+}
+
+/// A deadline that is done; `at` only for the student's own tick.
+#[uniffi::remote(Record)]
+pub struct DoneMark {
+    pub by: DoneBy,
+    #[uniffi(default = None)]
+    pub at: Option<Timestamp>,
+}
+
+/// A deadline: the event (flattened in JSON, nested here) plus its course's code and name, and
+/// whether it is done (absent: open).
 #[uniffi::remote(Record)]
 pub struct Deadline {
     pub event: Event,
     pub course_code: Option<String>,
     pub course_name: Option<String>,
+    #[uniffi(default = None)]
+    pub done: Option<DoneMark>,
 }
 
 #[uniffi::remote(Record)]

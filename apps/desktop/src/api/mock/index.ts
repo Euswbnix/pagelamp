@@ -35,6 +35,8 @@ import {
   type CourseTimeline,
   type CoverageView,
   type Deadline,
+  type DoneMark,
+  type EventKind,
   type MaterialView,
   type NotReadable,
   type ReplacedDates,
@@ -105,6 +107,8 @@ export interface MockOptions {
 }
 
 const DAY = 24 * 60 * 60 * 1000;
+/** The kinds a student can tick done (the facade's `EventKind::is_deadline`). */
+const DONE_KINDS: EventKind[] = ["assignment_due", "quiz_due", "exam", "planner_item"];
 /** startup_tasks lists at most this many offers and suggestions (the facade's STARTUP_LIST_MAX). */
 const STARTUP_LIST_MAX = 20;
 
@@ -468,6 +472,9 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     return db.deadlinesSyncedAt[sourceId] ?? sourceSyncedAt(sourceId);
   }
 
+  /** What the course's site said of a deadline before the student's first tick (`done_in_source`). */
+  const doneInSource = new Map<string, DoneMark | null>();
+
   function deadlinesWithin(courses: MockCourse[], daysAhead: number, daysBack: number) {
     const t = now().getTime();
     return courses
@@ -485,7 +492,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
    */
   function noteDeadlines(courses: MockCourse[]) {
     const { to } = noteDays(now());
-    return deadlinesWithin(courses, 9, 0).filter((d) => isDeadline(d) && dayOf(d) <= to);
+    return deadlinesWithin(courses, 9, 0).filter((d) => isDeadline(d) && !d.done && dayOf(d) <= to);
   }
 
   /** Every week with a module or material, plus the current week, ascending (like Rust). */
@@ -768,7 +775,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
   });
 
   function summary(c: MockCourse): CourseSummary {
-    const upcoming = deadlinesWithin([c], 21, 0).filter((d) => d.kind !== "class_event");
+    // Like the facade: what is done isn't counted, nor is it the next one.
+    const upcoming = deadlinesWithin([c], 21, 0).filter((d) => d.kind !== "class_event" && !d.done);
     const aiMaterials = aiMaterialsState(c.course);
     return {
       course: c.course,
@@ -1537,6 +1545,32 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
           ? [findCourse(courseId)]
           : db.courses.filter((c) => !c.course.hidden);
         return deadlinesWithin(courses, daysAhead, daysBack);
+      }),
+
+    // Like the facade: a tick that says what the course's site says only follows the site again.
+    // (A removed course is out of `db.courses`, so its deadlines are not found.)
+    setDeadlineDone: (eventId, done) =>
+      respond(() => {
+        const deadline = db.courses.flatMap((c) => c.deadlines).find((d) => d.id === eventId);
+        if (!deadline) throw new ApiError("not_found", `No deadline with id ${eventId}`);
+        if (!DONE_KINDS.includes(deadline.kind)) {
+          throw new ApiError(
+            "invalid",
+            `'${deadline.title}' is no deadline: only work that is due, an exam or a to-do can be marked done`,
+          );
+        }
+        if (!doneInSource.has(eventId)) {
+          const site = deadline.done && deadline.done.by !== "student" ? deadline.done : null;
+          doneInSource.set(eventId, site);
+        }
+        const site = doneInSource.get(eventId) ?? null;
+        deadline.done =
+          done === (site !== null)
+            ? site
+            : done
+              ? { by: "student", at: now().toISOString() }
+              : null;
+        return deadline;
       }),
 
     search: (query, courseId, limit) =>

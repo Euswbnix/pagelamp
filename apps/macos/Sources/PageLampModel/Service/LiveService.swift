@@ -453,6 +453,30 @@ public final class LiveService: PageLampService {
         try await call { try await core.syncSource(sourceId: sourceId, request: request, observer: observer) }
     }
 
+    public func addCanvasSource(baseUrl: String, token: String) async throws(PageLampFailure) -> SourceRecord {
+        try await call { try await core.addCanvasSource(baseUrl: baseUrl, token: token) }
+    }
+
+    public func addFolderSource(path: String, termStart: String?, label: String?) async throws(PageLampFailure) -> SourceRecord {
+        try await call { try await core.addFolderSource(path: path, termStart: termStart, label: label) }
+    }
+
+    public func addIcalSource(feedUrl: String, label: String?) async throws(PageLampFailure) -> SourceRecord {
+        try await call { try await core.addIcalSource(feedUrl: feedUrl, label: label) }
+    }
+
+    public func sourceRemovalPreview(sourceId: String) async throws(PageLampFailure) -> SourceRemovalPreview {
+        try await call { try await core.sourceRemovalPreview(sourceId: sourceId) }
+    }
+
+    public func removeSource(sourceId: String) async throws(PageLampFailure) -> SourceRemoval {
+        try await call { try await core.removeSource(sourceId: sourceId) }
+    }
+
+    public func updateSourceSecret(sourceId: String, secret: String) async throws(PageLampFailure) -> SourceRecord {
+        try await call { try await core.updateSourceSecret(sourceId: sourceId, secret: secret) }
+    }
+
     public func mcpClientConfigs(pagelampBinary: String) async throws(PageLampFailure) -> [McpClientConfig] {
         try await call { try await core.mcpClientConfigs(pagelampBinary: pagelampBinary) }
     }
@@ -608,6 +632,17 @@ public struct UnavailableService: PageLampService {
     public func syncSource(sourceId: String, request: SyncRequest, observer: any SyncObserver) async throws(PageLampFailure) -> SourceSyncResult {
         throw failure
     }
+
+    public func addCanvasSource(baseUrl: String, token: String) async throws(PageLampFailure) -> SourceRecord { throw failure }
+
+    public func addFolderSource(path: String, termStart: String?, label: String?) async throws(PageLampFailure) -> SourceRecord {
+        throw failure
+    }
+
+    public func addIcalSource(feedUrl: String, label: String?) async throws(PageLampFailure) -> SourceRecord { throw failure }
+    public func sourceRemovalPreview(sourceId: String) async throws(PageLampFailure) -> SourceRemovalPreview { throw failure }
+    public func removeSource(sourceId: String) async throws(PageLampFailure) -> SourceRemoval { throw failure }
+    public func updateSourceSecret(sourceId: String, secret: String) async throws(PageLampFailure) -> SourceRecord { throw failure }
 
     public func mcpClientConfigs(pagelampBinary: String) async throws(PageLampFailure) -> [McpClientConfig] {
         throw failure

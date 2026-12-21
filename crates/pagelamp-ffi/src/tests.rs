@@ -157,6 +157,8 @@ const MIRRORED: &[&str] = &[
     "StudyPlanItem",
     "StudyPlan",
     "StoredStudyPlan",
+    "DoneBy",
+    "DoneMark",
     // pagelamp-core views / source
     "Deadline",
     "CourseCounts",
@@ -514,6 +516,8 @@ fn folder_source_sync_and_views() {
             .unwrap()
             .is_empty()
     );
+    let unknown = block_on(lamp.set_deadline_done("folder:demo/event/none".into(), true));
+    assert!(unknown.is_err());
     assert!(block_on(lamp.latest_study_plan()).unwrap().is_none());
 
     block_on(lamp.set_course_policy("DEMO202".into(), AiPolicy::Prohibited, Some("no AI".into())))
@@ -603,6 +607,92 @@ fn errors_map_to_cases() {
         block_on(PageLamp::open_with_memory_secrets(path_string(&file))),
         Err(PageLampError::Internal { .. })
     ));
+}
+
+/// A Trash of the test's own: never this computer's.
+struct TestTrash(std::path::PathBuf);
+
+impl pagelamp_app::trash::FileTrash for TestTrash {
+    fn trash(&self, path: &Path) -> std::result::Result<(), String> {
+        let name = path.file_name().ok_or("no name")?;
+        std::fs::rename(path, self.0.join(name)).map_err(|err| err.to_string())
+    }
+}
+
+/// A Canvas source whose removal fails after its download folder went to the Trash (the database
+/// refuses to delete the source): the error tells Swift where that folder is.
+#[test]
+fn a_half_failed_removal_carries_the_moved_folders() {
+    use pagelamp_core::model::{CourseUpsert, SourceKind, SourceRecord};
+    use pagelamp_core::store::Store;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let lamp = block_on(PageLamp::open_with_memory_secrets(path_string(&data))).unwrap();
+    let bin = temp.path().join("trash-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    lamp.app.set_trash(Arc::new(TestTrash(bin.clone())));
+
+    let canvas = "canvas:lms.example.edu";
+    let store = Store::open(&lamp.app.db_path()).unwrap();
+    store
+        .upsert_source(&SourceRecord {
+            id: canvas.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: serde_json::json!({ "base_url": "https://lms.example.edu" }),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    store
+        .upsert_course(&CourseUpsert {
+            id: format!("{canvas}/course/303"),
+            source_id: canvas.into(),
+            external_id: "303".into(),
+            code: Some("DEMO303".into()),
+            name: "Demo Seminar".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+    let downloads = pagelamp_core::paths::files_dir_in(&data).join("DEMO303-303");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::write(downloads.join("slides.txt"), "chlorophyll slides").unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "CREATE TRIGGER refused BEFORE DELETE ON sources
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+        )
+        .unwrap();
+
+    let err = block_on(lamp.remove_source(canvas.into())).unwrap_err();
+    let PageLampError::Internal { message, folders } = err else {
+        panic!("expected Internal, got {err:?}");
+    };
+    assert_eq!(
+        folders,
+        [pagelamp_app::SourceFolder {
+            name: "DEMO303-303".into(),
+            outcome: pagelamp_app::FolderOutcome::InTrash,
+            path: None,
+        }]
+    );
+    // Said once, by `folders`: the message has no line for them.
+    assert!(!message.contains("DEMO303-303"), "{message}");
+    assert!(
+        bin.join("DEMO303-303").join("slides.txt").exists(),
+        "in the test's Trash"
+    );
+    assert_eq!(
+        block_on(lamp.list_sources()).unwrap().len(),
+        1,
+        "the source stays"
+    );
 }
 
 /// Holds the first sync inside its first event until the test releases it.
@@ -853,8 +943,63 @@ fn the_dates_form_rules_cross_and_fill_the_form_from_the_saved_dates() {
     let saved = dates_form_fields(timeline.term.clone(), None);
     assert_eq!(saved.last_class, Some(last));
     assert_eq!(saved.breaks.len(), 1);
-    let status = dates_form_status(timeline, None, saved.clone(), saved.clone(), none);
+    let status = dates_form_status(
+        timeline.clone(),
+        None,
+        saved.clone(),
+        saved.clone(),
+        none.clone(),
+    );
     assert!(status.own_dates && !status.can_save && !status.filled_in);
+
+    // A proposal edited in the form: its own dates, and the day of the final exam to choose.
+    let proposal = DatesFormProposal {
+        term: TermResolution {
+            own_calendar: false,
+            student_start: None,
+            student_end: None,
+            anchor: pagelamp_core::model::TermAnchorSource::NoAnchor,
+            ..timeline.term.clone()
+        },
+        exam_days: vec![last + TimeDelta::days(10), last + TimeDelta::days(12)],
+        recount_second: false,
+    };
+    let proposed = dates_form_fields(timeline.term.clone(), Some(proposal.clone()));
+    assert_eq!(proposed.last_class, Some(last));
+    let ticking = DatesFormOthers {
+        ticked: 1,
+        copy_refused: false,
+    };
+    let status = dates_form_status(
+        timeline.clone(),
+        Some(proposal.clone()),
+        proposed.clone(),
+        proposed.clone(),
+        ticking.clone(),
+    );
+    assert!(status.can_save && status.changed && !status.applies && status.doubt.is_none());
+    let plan = dates_form_submit(
+        timeline.clone(),
+        Some(proposal),
+        proposed.clone(),
+        proposed,
+        ticking,
+    );
+    assert_eq!(plan.problem, Some(DatesFormProblem::NeedsFinalExam));
+    assert_eq!(round_trip(plan.clone()).unwrap(), plan);
+
+    // A calendar PageLamp isn't sure about: the form says so, and Save saves it as it is.
+    let doubted = CourseTimeline {
+        term: TermResolution {
+            anchor_confidence: pagelamp_core::model::Confidence::Medium,
+            ..timeline.term.clone()
+        },
+        ..timeline
+    };
+    let status = dates_form_status(doubted, None, saved.clone(), saved.clone(), none);
+    assert_eq!(status.doubt, Some(pagelamp_app::DatesFormDoubt::InDoubt));
+    assert!(status.can_save && status.saves_dates);
+    assert_eq!(round_trip(status.clone()).unwrap(), status);
     assert_eq!(dates_form_week_zero(saved.clone(), true), 0);
     assert_eq!(dates_form_week_zero(saved, false), 1);
 

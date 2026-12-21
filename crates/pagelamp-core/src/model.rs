@@ -617,6 +617,56 @@ pub struct Event {
     pub course_hint: Option<String>,
 }
 
+/// What a course's site says of a deadline (Canvas's planner; `events.done_in_source`): handed
+/// in, excused, or marked done there. Nothing: it's open, or the site doesn't say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceDone {
+    Submitted,
+    Excused,
+    MarkedComplete,
+}
+
+impl SourceDone {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SourceDone::Submitted => "submitted",
+            SourceDone::Excused => "excused",
+            SourceDone::MarkedComplete => "marked_complete",
+        }
+    }
+}
+
+/// Who says a deadline is done: the student, or its course's site, and how.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DoneBy {
+    Student,
+    Submitted,
+    Excused,
+    MarkedComplete,
+}
+
+impl From<SourceDone> for DoneBy {
+    fn from(done: SourceDone) -> DoneBy {
+        match done {
+            SourceDone::Submitted => DoneBy::Submitted,
+            SourceDone::Excused => DoneBy::Excused,
+            SourceDone::MarkedComplete => DoneBy::MarkedComplete,
+        }
+    }
+}
+
+/// A deadline that is done, and who says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DoneMark {
+    pub by: DoneBy,
+    /// When the student ticked it. None for what the course's site says: when that began isn't
+    /// kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Timestamp>,
+}
+
 /// The course that a source's course text (e.g. the iCal "[DEMO101H1 F LEC0101]" suffix)
 /// refers to: the course whose code is a prefix of the text, case-insensitive with spaces
 /// ignored. The longest code wins ("DEMO1011" over "DEMO101"); between equally long codes a

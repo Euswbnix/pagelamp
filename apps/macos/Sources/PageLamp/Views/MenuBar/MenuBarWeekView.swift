@@ -32,7 +32,11 @@ package struct MenuBarWeekView: View {
                 }
             } else if model.menuBarWeek != nil {
                 note(l10n("courses.empty.title")) {
-                    Button(l10n("mac.actions.setUp")) { open(.sources) }
+                    Button(l10n("mac.actions.setUp")) {
+                        NSApp.activate()
+                        model.requestWelcome()
+                        openWindow(id: PageLampScenes.welcomeWindowID)
+                    }
                 }
             }
             Divider()
