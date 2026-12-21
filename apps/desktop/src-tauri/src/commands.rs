@@ -29,6 +29,7 @@ use pagelamp_app::{
     CalendarBatchEvent, CalendarRunOutcome, CourseCalendarView, CourseDatesInput, LifecycleSummary,
     ProposalPreview, ReadCalendarOptions, SyllabusOffer,
 };
+use pagelamp_app::{CalendarExport, CalendarExportOptions};
 use pagelamp_app::{
     PurgeReport, RemovalPreview, RemovalReport, RemoveOptions, RemovedCourse, RestoreOutcome,
     SourceRemoval, SourceRemovalPreview,
@@ -43,6 +44,7 @@ use pagelamp_core::model::{
 use pagelamp_core::views::{CourseOverview, CourseSummary, Deadline, ExamAhead, WeekMaterials};
 use tauri::State;
 use tauri::ipc::Channel;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::backend::{Backend, internal, pagelamp_binary};
@@ -251,6 +253,40 @@ pub async fn set_deadline_done(
     backend
         .blocking(move |app| app.set_deadline_done(&event_id, done))
         .await
+}
+
+/// Export to a calendar app: the system's save dialog asks where (`PageLamp.ics`), and the file
+/// the student chose gets the calendar file (`App::save_calendar_ics`); `None` when they cancel.
+/// The dialog runs from here: the page never gives a path, so it can't make PageLamp write
+/// anywhere else.
+#[tauri::command]
+pub async fn export_calendar_ics<R: tauri::Runtime>(
+    backend: State<'_, Backend>,
+    window: tauri::WebviewWindow<R>,
+    options: CalendarExportOptions,
+) -> CmdResult<Option<CalendarExport>> {
+    // (It waits for the student: off the async workers.)
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name(format!("{}.ics", pagelamp_core::brand::PRODUCT_NAME))
+            .add_filter("iCalendar", &["ics"])
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|err| internal(format!("the save dialog failed: {err}")))?;
+    let Some(chosen) = chosen else {
+        return Ok(None);
+    };
+    let path = chosen
+        .into_path()
+        .map_err(|_| internal("the save dialog gave no file on this computer"))?;
+    backend
+        .blocking(move |app| app.save_calendar_ics(&path, &options))
+        .await
+        .map(Some)
 }
 
 /// The visible courses' final exam days and exam periods ahead (`App::exams_ahead`).

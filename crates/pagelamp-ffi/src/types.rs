@@ -45,16 +45,16 @@ use pagelamp_app::diagnostics::{
 use pagelamp_app::{
     Activity, ActivityItem, ActivityKind, AppErrorKind, AppStatus, ApplyDatesReport,
     ApplySkipReason, AutoSync, AutoSyncTrigger, BackupInfo, BreakInput, CalendarBatchEvent,
-    CalendarRunOutcome, CourseCalendarView, CourseDatesInput, CourseLifecycleEntry, DayOfWeek,
-    FolderOutcome, GivenDates, InstallKind, LifecycleSummary, LocalFileUse, LostAfterPurge,
-    McpClient, McpClientConfig, McpLaunch, McpNoteCode, ProposalPreview, PurgeReport,
-    ReadCalendarOptions, Reminder, ReminderKind, ReminderSettings, RemovalPreview,
-    RemovalPreviewItem, RemovalReason, RemovalReport, RemoveOptions, RemovedCourse, ReplacedDates,
-    RestoreFailure, RestoreOutcome, SegmentInput, SessionCourse, SessionCourses, SkippedCourse,
-    SourceFolder, SourceRemoval, SourceRemovalPreview, SourceSyncResult, StartupTasks,
-    SyllabusOffer, SyncDue, SyncEvent, SyncPrefs, SyncRequest, SyncSummary, TemporaryLocation,
-    TombstoneState, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord, UpdatePrefs, WhatsNew,
-    WhatsNewTopic,
+    CalendarExport, CalendarExportOptions, CalendarRunOutcome, CourseCalendarView,
+    CourseDatesInput, CourseLifecycleEntry, DayOfWeek, FolderOutcome, GivenDates, InstallKind,
+    LifecycleSummary, LocalFileUse, LostAfterPurge, McpClient, McpClientConfig, McpLaunch,
+    McpNoteCode, ProposalPreview, PurgeReport, ReadCalendarOptions, Reminder, ReminderKind,
+    ReminderSettings, RemovalPreview, RemovalPreviewItem, RemovalReason, RemovalReport,
+    RemoveOptions, RemovedCourse, ReplacedDates, RestoreFailure, RestoreOutcome, SegmentInput,
+    SessionCourse, SessionCourses, SkippedCourse, SourceFolder, SourceRemoval,
+    SourceRemovalPreview, SourceSyncResult, StartupTasks, SyllabusOffer, SyncDue, SyncEvent,
+    SyncPrefs, SyncRequest, SyncSummary, TemporaryLocation, TombstoneState, UpdateChannel,
+    UpdateCheckOutcome, UpdateCheckRecord, UpdatePrefs, WhatsNew, WhatsNewTopic,
 };
 use pagelamp_core::ai::{AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind};
 use pagelamp_core::ai_gate::{ContextCourse, ContextSummary, LeftOutMaterial, LeftOutReason};
@@ -2803,6 +2803,34 @@ pub struct SyllabusOffer {
     pub reason_code: String,
     pub candidates: u32,
     pub has_text: bool,
+}
+
+/// What goes into a calendar file (`App::calendar_ics`); each field has its default.
+#[uniffi::remote(Record)]
+pub struct CalendarExportOptions {
+    #[uniffi(default = true)]
+    pub deadlines: bool,
+    #[uniffi(default = true)]
+    pub exams: bool,
+    #[uniffi(default = true)]
+    pub plan_tasks: bool,
+    #[uniffi(default = false)]
+    pub include_done: bool,
+    #[uniffi(default = false)]
+    pub include_feed_entries: bool,
+    /// "en" or "zh-CN": the language of the fixed words.
+    #[uniffi(default = "en")]
+    pub locale: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarExport {
+    pub ics: String,
+    pub deadlines: u32,
+    pub exams: u32,
+    pub plan_tasks: u32,
+    #[uniffi(default)]
+    pub feed_deadlines_left_out: u32,
 }
 
 #[uniffi::remote(Record)]

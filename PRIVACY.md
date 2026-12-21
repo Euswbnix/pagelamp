@@ -35,6 +35,7 @@ who build PageLamp never receive your data.
 | **(next)** Your reminder settings (which reminders, on which day and at what time, and your answer to *Keep PageLamp in the tray and start it at login*) and the reminders already shown, with when each was shown (each by an id made of the reminder's kind and a deadline's id and due time, or of a date) | the same database; shown ids more than 60 days old are removed the next time a reminder is marked shown | so each reminder is shown once |
 | **(next)** Whether to prepare your weekly note on Mondays, and the last Monday PageLamp tried to prepare it by itself | the same database | so PageLamp tries it by itself at most once a Monday |
 | **(next)** A login item, if you turn on *Keep PageLamp in the tray and start it at login* | macOS `~/Library/LaunchAgents/dev.pagelamp.desktop.plist`; Windows the `PageLamp` value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (Windows may also keep a `PageLamp` value under `…\Explorer\StartupApproved\Run`); Linux `~/.config/autostart/PageLamp.desktop` | to start PageLamp in the background when you log in |
+| **(next)** A calendar file you export (`pagelamp export ics`): your open deadlines from today on (title, when it is due, the course's code and name, and its link without access parameters; done ones and a calendar feed's only if you ask), your courses' final exam days and exam periods, and your study plan's tasks (title, day, minutes and the plan's AI label, not their descriptions) | where you save it; on macOS and Linux readable by you alone | so the calendar app you use can show them |
 
 Of a Canvas assignment or quiz, PageLamp stores only the title, due date and link, **never** the
 instructions or what you submitted. **(next)** It also stores whether Canvas's planner says you
@@ -208,6 +209,11 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   time it is due, or a count of deadlines or of today's plan items — never the text of your
   materials. The one notification you get when you turn reminders on only says that they are on.
   The tray icon and the login item make no network requests of their own.
+- **(next) A calendar file you export** is made on your computer, with no model and no network
+  request, and holds no text of your materials, no grades and nothing a plan's tasks say beyond
+  their titles. It is a copy outside PageLamp's data folder: PageLamp doesn't update or delete it,
+  and *Delete everything* below doesn't remove it. Importing it into a calendar that syncs (iCloud,
+  Google, Outlook and the like) sends what is in it to that service.
 - **(v0.3) Update check:** once a day PageLamp downloads a small file from GitHub to see whether
   there's a new version. GitHub sees your IP address and your PageLamp version, as with any
   download; nothing about your courses is sent. The request carries only `User-Agent:
@@ -450,8 +456,10 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   *Settings → AI models* **(alpha.3)** or run `pagelamp ai remove --all` (so their API keys are
   deleted from it), take PageLamp out of your AI app's settings and quit that app (it would start
   PageLamp again, which makes a new data folder), then quit PageLamp and delete the data folder
-  above. **(alpha.2)** Also empty the system Trash (the Recycle Bin on Windows): that is where the
-  download folders of a source or a course you removed go, and replaced copies of downloaded files.
+  above. **(next)** Delete any calendar file you exported where you saved it, and its events from
+  a calendar you imported it into. **(alpha.2)** Also empty the system Trash (the Recycle Bin on
+  Windows): that is where the download folders of a source or a course you removed go, and replaced
+  copies of downloaded files.
   Uninstalling the app doesn't do this. The database, downloaded files (**(alpha.2)** also those you
   kept from removed courses), **(v0.3)** the backup, the logs and the list of course names stay
   until you delete the folder. Your Canvas token or feed link isn't in that folder: it stays in your

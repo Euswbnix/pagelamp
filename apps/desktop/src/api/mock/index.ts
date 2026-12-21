@@ -65,6 +65,7 @@ import {
   withoutStudentDates,
   withStudentDates,
 } from "./calendar";
+import { calendarExportOf } from "./calendarExport";
 import { buildCalendarScenarioDb } from "./courseScenarios";
 import { byExamOrder, examOf } from "./exams";
 import { createExplainMock } from "./explain";
@@ -495,6 +496,20 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
   function noteDeadlines(courses: MockCourse[]) {
     const { to } = noteDays(now());
     return deadlinesWithin(courses, 9, 0).filter((d) => isDeadline(d) && !d.done && dayOf(d) <= to);
+  }
+
+  /** The exams ahead within `withinDays` days, as the facade's exams_ahead gives them. */
+  function examsWithin(withinDays: number): ExamAhead[] {
+    const today = isoOf(now());
+    return db.courses
+      .filter((c) => !c.course.hidden)
+      .filter((c) => !["ended", "inactive"].includes(lifecycleOf(c).state))
+      .map((c) => {
+        const accepted = courseProposals.acceptedOf(c.course.id);
+        return examOf(c.course, accepted, copiedCalendars.has(c.course.id), today);
+      })
+      .filter((row): row is ExamAhead => row !== null && row.days_left <= withinDays)
+      .sort(byExamOrder);
   }
 
   /** Every week with a module or material, plus the current week, ascending (like Rust). */
@@ -1575,18 +1590,42 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         return deadline;
       }),
 
-    examsAhead: (withinDays) =>
+    examsAhead: (withinDays) => respond(() => examsWithin(withinDays)),
+
+    // As if the student chose a file in the save dialog. (The facade starts at the start of
+    // today, the mock now.)
+    exportCalendarIcs: (options) =>
       respond(() => {
+        const visible = db.courses.filter((c) => !c.course.hidden);
         const today = isoOf(now());
-        return db.courses
-          .filter((c) => !c.course.hidden)
-          .filter((c) => !["ended", "inactive"].includes(lifecycleOf(c).state))
-          .map((c) => {
-            const accepted = courseProposals.acceptedOf(c.course.id);
-            return examOf(c.course, accepted, copiedCalendars.has(c.course.id), today);
+        const leftOut = new Set([
+          ...db.courses.filter((c) => c.course.hidden).map((c) => c.course.id),
+          ...courseLifecycle.removedIds(),
+        ]);
+        const courseOf = (ref: string) =>
+          db.courses.find((c) => c.course.id === ref || c.course.code === ref)?.course;
+        const tasks = (db.studyPlan?.plan.items ?? [])
+          .filter((item) => item.date >= today)
+          .filter((item) => {
+            const id = item.course_id == null ? null : (courseOf(item.course_id)?.id ?? null);
+            return id === null || !leftOut.has(id);
           })
-          .filter((row): row is ExamAhead => row !== null && row.days_left <= withinDays)
-          .sort(byExamOrder);
+          .map((item) => ({
+            item,
+            code:
+              item.course_id == null
+                ? null
+                : (courseOf(item.course_id)?.code ?? item.course_id.trim()) || null,
+          }));
+        return calendarExportOf(
+          {
+            deadlines: deadlinesWithin(visible, 3650, 0).filter((d) => DONE_KINDS.includes(d.kind)),
+            feedSources: new Set(db.sources.filter((s) => s.kind === "ical").map((s) => s.id)),
+            exams: examsWithin(Number.MAX_SAFE_INTEGER),
+            tasks,
+          },
+          options,
+        );
       }),
 
     search: (query, courseId, limit) =>

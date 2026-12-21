@@ -46,6 +46,8 @@ const SKIPPED: &[&str] = &[
     // (background_status and set_tray_labels are replayed: with no autostart plugin and no tray
     // here, they only read and store.)
     "set_reminder_settings",
+    // Opens this computer's save dialog and waits for it.
+    "export_calendar_ics",
     // Real notifications on this computer.
     "show_reminders",
     "show_reminders_on_notice",
