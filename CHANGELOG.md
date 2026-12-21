@@ -49,6 +49,9 @@ On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
   next starts or syncs (before, at the next sync).
 - Removing a source keeps your weekly notes and plan drafts, which can name its courses, but a plan
   draft with a course of it that you had hidden or removed goes too.
+- On Windows and Linux, opening PageLamp while it runs shows its window instead of starting it a
+  second time, as on macOS.
+- The *Read syllabi with AI* card on the *Courses* page has *Not now*, which hides it for two weeks.
 - The diagnostic report also gives the version of Codex PageLamp pins and any it installed, says
   that the Claude plan isn't in this build, and counts PageLamp's AI runs of the last 13 months by
   outcome and the failed runs it keeps by kind (counts only, never model names, prompts or
@@ -75,6 +78,10 @@ On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
   say there is no backup. v0.3.0-alpha.3 and v0.3.0-alpha.2 can't open the new format: the app asks
   you to update, and the command line says so. Their MCP server can still read it, with every
   deadline open, but can't save a study plan.
+- The note on what a model provider receives has changed with the new features. Each provider you
+  turned on shows it once more and is used again only after you accept it: in *Settings → AI
+  models*, or with `pagelamp ai use`. Until then a syllabus reading with that provider doesn't
+  start.
 
 ## [0.3.0-alpha.3] — 2026-12-21
 
