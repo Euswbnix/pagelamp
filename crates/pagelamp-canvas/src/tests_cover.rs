@@ -2427,3 +2427,140 @@ async fn an_address_only_another_slug_leads_to_is_not_asked_for_again_within_a_d
         );
     }
 }
+
+// ---- the calendar's front page (S4) without a Pages list -------------------------------------
+
+/// The materials the calendar takes for the course's front page.
+fn front_pages(f: &Fixture) -> std::collections::BTreeSet<String> {
+    f.store()
+        .calendar_signals(&course101(f))
+        .unwrap()
+        .front_page
+}
+
+/// Canvas fails `api_path` (under /api/v1) in the mocks mounted after this.
+async fn failing(f: &Fixture, api_path: &str) {
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v1{api_path}")))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&f.canvas)
+        .await;
+}
+
+#[tokio::test]
+async fn without_a_pages_list_the_home_page_is_the_calendars_front_page() {
+    let f = Fixture::new().await;
+    hidden_lists(&f, Some("wiki")).await;
+    home_page(&f, "<p>Classes start on 8 September.</p>").await;
+    f.sync(&f.options(false)).await.unwrap();
+    let home = format!("{}/page/600", f.source);
+    assert_eq!(record(&f).home.state, CourseHomeState::Read);
+    assert_eq!(front_pages(&f), [home.clone()].into());
+
+    // A sync that can't read the Home page leaves the mark as it was: the text is still there.
+    f.canvas.reset().await;
+    failing(&f, "/courses/101/front_page").await;
+    hidden_lists(&f, Some("wiki")).await;
+    home_page(&f, "<p>Classes start on 8 September.</p>").await;
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(record(&f).home.state, CourseHomeState::Failed);
+    assert_eq!(front_pages(&f), [home].into());
+}
+
+#[tokio::test]
+async fn a_home_page_whose_text_was_not_read_is_no_front_page() {
+    // The Home page fails the first time it is asked for.
+    let f = Fixture::new().await;
+    failing(&f, "/courses/101/front_page").await;
+    hidden_lists(&f, Some("wiki")).await;
+    home_page(&f, "<p>Classes start on 8 September.</p>").await;
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(record(&f).home.state, CourseHomeState::Failed);
+    assert!(front_pages(&f).is_empty());
+
+    // The modules couldn't be read: whether a module asks the student to view the Home page
+    // isn't known, so it isn't asked for, and nothing is marked.
+    let f = Fixture::new().await;
+    failing(&f, "/courses/101/modules").await;
+    hidden_lists(&f, Some("wiki")).await;
+    home_page(&f, "<p>Classes start on 8 September.</p>").await;
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(asked(&f, "/courses/101/front_page").await, 0);
+    assert_eq!(record(&f).home.state, CourseHomeState::Failed);
+    assert!(front_pages(&f).is_empty());
+
+    // The Home page is locked for the student: Canvas gives no text.
+    let f = Fixture::new().await;
+    hidden_lists(&f, Some("wiki")).await;
+    let mut locked = page(600, "home", "Welcome", "");
+    locked["body"] = Value::Null;
+    locked["locked_for_user"] = json!(true);
+    f.get("/courses/101/front_page", locked).await;
+    f.sync(&f.options(false)).await.unwrap();
+    let home = record(&f).home;
+    assert_eq!(home.state, CourseHomeState::Locked);
+    assert_eq!(home.material_id, Some(format!("{}/page/600", f.source)));
+    assert!(front_pages(&f).is_empty());
+
+    // A Home that shows the modules is no page.
+    let f = Fixture::new().await;
+    hidden_lists(&f, Some("modules")).await;
+    home_page(&f, "<p>Classes start on 8 September.</p>").await;
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(record(&f).home.state, CourseHomeState::NotAPage);
+    assert!(front_pages(&f).is_empty());
+}
+
+#[tokio::test]
+async fn a_pages_list_that_was_read_decides_the_front_page_alone() {
+    let f = Fixture::new().await;
+    hidden_lists(&f, Some("wiki")).await;
+    home_page(&f, "<p>Classes start on 8 September.</p>").await;
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(front_pages(&f), [format!("{}/page/600", f.source)].into());
+
+    // Pages is in the navigation now, and its list says no page of it is the front page. The
+    // Home page is still read (Canvas names it when asked), and the list decides: none.
+    let tabs = json!([{"id": "home"}, {"id": "modules"}, {"id": "pages"}]);
+    let listed = |front: bool| {
+        json!([{"page_id": 601, "url": "intro", "title": "Introduction",
+                "updated_at": "2026-09-08T10:00:00Z", "front_page": front}])
+    };
+    f.canvas.reset().await;
+    course(&f, Some("wiki"), tabs.clone(), json!([])).await;
+    f.get("/courses/101/pages", listed(false)).await;
+    f.get(
+        "/courses/101/pages/intro",
+        page(
+            601,
+            "intro",
+            "Introduction",
+            "<p>Welcome to the course.</p>",
+        ),
+    )
+    .await;
+    home_page(&f, "<p>Classes start on 8 September.</p>").await;
+    f.sync(&f.options(false)).await.unwrap();
+    let home = record(&f).home;
+    assert_eq!(home.state, CourseHomeState::Read);
+    assert_eq!(home.material_id, Some(format!("{}/page/600", f.source)));
+    assert!(front_pages(&f).is_empty());
+
+    // The list names its page as the front page: that one, as before.
+    f.canvas.reset().await;
+    course(&f, Some("wiki"), tabs, json!([])).await;
+    f.get("/courses/101/pages", listed(true)).await;
+    f.get(
+        "/courses/101/pages/intro",
+        page(
+            601,
+            "intro",
+            "Introduction",
+            "<p>Welcome to the course.</p>",
+        ),
+    )
+    .await;
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(front_pages(&f), [format!("{}/page/601", f.source)].into());
+}
