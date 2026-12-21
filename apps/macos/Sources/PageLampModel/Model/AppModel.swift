@@ -57,6 +57,8 @@ public enum MainWindowCommand: Equatable, Sendable {
     case diagnosticReport
     /// Debug ▸ Data Source ▸ Live Data… (the confirmation is the main window's).
     case liveData
+    /// File ▸ Add Source… ⇧⌘N (the sheet is Sources & Sync's).
+    case addSource
 }
 
 /// The notification centers the reminders use: the system's for live data (in the app bundle),
@@ -138,8 +140,8 @@ public final class AppModel {
     /// "Now" for everything the UI derives from time (injectable for tests and snapshots).
     @ObservationIgnored public let clock: @Sendable () -> Date
     @ObservationIgnored public let calendar: Calendar
-    @ObservationIgnored private let settings: any SettingsStore
-    @ObservationIgnored private let timing: Timing
+    @ObservationIgnored let settings: any SettingsStore
+    @ObservationIgnored let timing: Timing
     @ObservationIgnored private let notificationCenter: NotificationCenter
     @ObservationIgnored private let preferredLanguages: @Sendable () -> [String]
     /// The preferred languages at launch (menus keep them until the app reopens).
@@ -203,8 +205,8 @@ public final class AppModel {
     public private(set) var isSyncing = false
     public private(set) var syncProgress: SyncProgress?
     /// The last run's results, shown on Sources & Sync until Hide Results.
-    public private(set) var lastRun: SyncRun?
-    public private(set) var capsule: CapsuleState = .hidden
+    public internal(set) var lastRun: SyncRun?
+    public internal(set) var capsule: CapsuleState = .hidden
     @ObservationIgnored private var dismissedAttention: Set<String> = []
     @ObservationIgnored private var capsuleTimer: Task<Void, Never>?
     /// The source row Sources & Sync scrolls to and highlights (spec §3.3; the fix bubble).
@@ -223,6 +225,25 @@ public final class AppModel {
     public var confirmingLiveData = false
     /// What's new after an update, until the student closes it (the main window's sheet).
     public private(set) var whatsNew: WhatsNewPresentation?
+
+    // MARK: Sources: add, replace, remove (spec §3.3) and the welcome window (§3.6)
+
+    /// The sheet over the main window: Add Source (with a dropped folder), Replace, or what
+    /// removing a source did.
+    public var sourceSheet: SourceSheet?
+    /// Remove…'s question, until the student answers it.
+    public var removalQuestion: RemovalQuestion?
+    /// The source being removed: Remove… and Replace… wait for it, and so does another removal.
+    public internal(set) var removingSourceId: String?
+    /// When the student confirmed the AI disclosure; nil: not yet.
+    public internal(set) var disclosureAcknowledgedAt: Date?
+    /// The welcome window opens at launch: no source was added yet and it wasn't skipped.
+    public internal(set) var needsWelcome: Bool
+    /// The student asked for the welcome window (Window ▸ Set Up PageLamp…, the empty page's
+    /// button): it stays even when sources exist.
+    public internal(set) var welcomeAsked = false
+    /// Callers waiting for the running sync to end (`syncWhenFree`).
+    @ObservationIgnored var syncEndWaiters: [CheckedContinuation<Void, Never>] = []
 
     // MARK: Settings
 
@@ -313,6 +334,8 @@ public final class AppModel {
         launchLanguages = preferredLanguages()
         language = settings.language
         appearance = settings.appearance
+        disclosureAcknowledgedAt = settings.disclosureAcknowledgedAt
+        needsWelcome = !settings.hasSourcesOrSkipped
         let mode: DataMode = service == nil && dataMode == .live ? .mock(.preview) : dataMode
         self.dataMode = mode
         if let service {
@@ -468,6 +491,7 @@ public final class AppModel {
 
         self.status = status
         sources = status.sources
+        if !sources.isEmpty { noteSourcesExist() }
         var errors: [ShellPart: PageLampFailure] = [:]
         switch loaded.0 {
         case .success(let value): self.courses = value
@@ -666,11 +690,13 @@ public final class AppModel {
 
     // MARK: - Sync
 
-    public func syncAll() async {
+    @discardableResult
+    public func syncAll() async -> SyncAttempt {
         await runSync(sourceId: nil)
     }
 
-    public func syncSource(_ sourceId: String) async {
+    @discardableResult
+    public func syncSource(_ sourceId: String) async -> SyncAttempt {
         await runSync(sourceId: sourceId)
     }
 
@@ -678,8 +704,8 @@ public final class AppModel {
         lastRun = nil
     }
 
-    private func runSync(sourceId: String?) async {
-        guard phase == .ready, !isSyncing else { return }
+    func runSync(sourceId: String?) async -> SyncAttempt {
+        guard phase == .ready, !isSyncing else { return .notStarted }
         isSyncing = true
         capsuleTimer?.cancel()
         let observer = SyncEventStream()
@@ -722,6 +748,13 @@ public final class AppModel {
             hideCapsule(after: timing.failedCapsule)
         }
         await refresh()
+        let waiters = syncEndWaiters
+        syncEndWaiters = []
+        for waiter in waiters { waiter.resume() }
+        switch outcome {
+        case .success(let results): return .finished(results)
+        case .failure(let error): return .failed(error)
+        }
     }
 
     private func finishSync(_ results: [SourceSyncResult]) {
@@ -739,7 +772,7 @@ public final class AppModel {
         }
     }
 
-    private func hideCapsule(after delay: Duration) {
+    func hideCapsule(after delay: Duration) {
         capsuleTimer?.cancel()
         let shown = capsule
         let sleep = timing.sleep
@@ -780,11 +813,17 @@ public final class AppModel {
     }
 
     /// Replace Token… / Replace Feed Address… for a source whose secret was rejected: the one
-    /// request every fix button (the capsule's bubble, the course header) makes. M1 has no
-    /// Replace sheet, so it does the visible next best thing: Sources & Sync, scrolled to the
-    /// source, whose problem callout explains the fix. M2 presents the Replace sheet here.
+    /// request every fix button (the capsule's bubble, the course header) makes. Sources & Sync,
+    /// scrolled to the source, with the Replace sheet over it.
     public func fixSource(_ sourceId: String) {
         showSource(sourceId)
+        // Not while a source is being removed, nor over a removal's result.
+        guard removingSourceId == nil else { return }
+        if case .removed = sourceSheet { return }
+        if case .removeFailed = sourceSheet { return }
+        if let source = sources.first(where: { $0.id == sourceId }), source.kind != .folder {
+            sourceSheet = .replace(source)
+        }
     }
 
     /// Opens Sources & Sync scrolled to `sourceId`, which is highlighted for a moment
@@ -828,6 +867,8 @@ public final class AppModel {
             await showDiagnosticReport(in: .main)
         case .liveData:
             if dataMode != .live { confirmingLiveData = true }
+        case .addSource:
+            showAddSource()
         }
     }
 

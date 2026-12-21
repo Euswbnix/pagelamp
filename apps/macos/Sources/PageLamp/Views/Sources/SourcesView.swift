@@ -1,6 +1,7 @@
-// Sources & Sync (spec §3.3, M1: list, sync, progress). One section per source with its status,
-// live progress, problem callout and Sync; the last run's results until Hide Results; the S17
-// busy callout; the short disclosure, always. Add, Replace and Remove are M2. A fix elsewhere
+// Sources & Sync (spec §3.3). One section per source with its status, live progress, problem
+// callout, Sync, Replace… and Remove…; the last run's results until Hide Results; the S17 busy
+// callout; the short disclosure, always. Add Source… (toolbar, File menu, the empty state, a
+// folder dropped on the page), Replace and Remove present their sheets here. A fix elsewhere
 // (the capsule's bubble, a course header, "Open Sources & Sync" under a source problem) lands
 // here scrolled to its source, which is highlighted for a moment.
 
@@ -12,8 +13,11 @@ struct SourcesView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.l10n) private var l10n
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// A folder is dragged over the page.
+    @State private var dropTargeted = false
 
     var body: some View {
+        @Bindable var model = model
         ScrollViewReader { proxy in
             ScrollView {
                 SourcesPage()
@@ -30,11 +34,64 @@ struct SourcesView: View {
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .bottom)
+        // A folder dropped anywhere on the page opens Add Source with it filled in.
+        .dropDestination(for: URL.self) { items, _ in
+            guard let folder = items.first(where: \.hasDirectoryPath) else { return false }
+            model.showAddSource(folder: folder.path(percentEncoded: false))
+            return true
+        } isTargeted: { dropTargeted = $0 }
+        .overlay { if dropTargeted { FolderDropOutline() } }
         .accessoryBar()
         .navigationTitle(l10n("mac.nav.sources"))
         .navigationSubtitle(l10n("sources.description"))
-        // Sync All, unless a Replace… this build can run outranks it (spec §3.0).
+        // Sync All, unless a rejected secret's Replace… outranks it (spec §3.0).
         .primaryActionCandidates(SourceRow.primaryActionCandidates(model.sourceRows))
+        .sheet(item: $model.sourceSheet) { sheet in
+            SourceSheetContent(sheet: sheet)
+                .pageLampEnvironment(model)
+                .presentationSizing(.form)
+        }
+        .sourceRemovalDialog(model)
+    }
+}
+
+/// The sheet `model.sourceSheet` asks for.
+private struct SourceSheetContent: View {
+    let sheet: SourceSheet
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        // Closes this sheet only: another may have taken its place meanwhile.
+        let done = { if model.sourceSheet?.id == sheet.id { model.sourceSheet = nil } }
+        switch sheet {
+        case .add(let folder):
+            AddSourceSheet(model: model, folder: folder, done: done)
+        case .replace(let source):
+            ReplaceSecretSheet(model: model, source: source, done: done)
+        case .removed(let source, let removal):
+            SourceRemovalResultSheet(source: source, outcome: .success(removal), done: done)
+        case .removeFailed(let source, let failure):
+            SourceRemovalResultSheet(source: source, outcome: .failure(failure), done: done)
+        }
+    }
+}
+
+/// "Drop to add as a course folder": a dashed outline over the page while a folder hovers.
+private struct FolderDropOutline: View {
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: PLRadius.callout)
+            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            .background(Color.accentColor.opacity(0.06), in: .rect(cornerRadius: PLRadius.callout))
+            .overlay {
+                Label(l10n("mac.sources.drop"), systemImage: "folder.badge.plus")
+                    .font(PLType.headline.font)
+                    .foregroundStyle(.tint)
+            }
+            .padding(PLSpace.s4)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -60,12 +117,14 @@ package struct SourcesPage: View {
                     LastRunBar(run: run)
                 }
                 if rows.isEmpty {
-                    // Add Your First Source arrives with the Add Source sheet (M2).
                     EmptyState(
                         symbol: "folder.badge.plus",
                         title: l10n("sources.empty.title"),
                         message: l10n("sources.empty.description")
-                    )
+                    ) {
+                        Button(l10n("mac.actions.addYourFirstSource")) { model.showAddSource() }
+                            .arbitratedButtonStyle(.pagePrimary)
+                    }
                     .padding(.vertical, PLSpace.s8)
                 } else {
                     ForEach(rows) { row in

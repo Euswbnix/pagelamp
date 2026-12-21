@@ -67,6 +67,11 @@ public protocol SettingsStore: AnyObject, Sendable {
     /// Reminders handed to the system's notification center that aren't marked shown yet, with
     /// when they fire (`ReminderDelivery`): what the system holds, not policy.
     var handedOverReminders: [String: Date] { get set }
+    /// When the student confirmed the AI disclosure (ARCHITECTURE rule 8). Kept here until the
+    /// core has a shared preference for it (spec §13 #1); nil: not confirmed.
+    var disclosureAcknowledgedAt: Date? { get set }
+    /// The welcome window's launch hint (spec §2.2): a source was added, or the student skipped it.
+    var hasSourcesOrSkipped: Bool { get set }
 }
 
 /// `UserDefaults.standard` (the app's own domain).
@@ -110,6 +115,25 @@ extension UserDefaultsSettingsStore {
             defaults.set(newValue.mapValues(\.timeIntervalSince1970), forKey: "handedOverReminders")
         }
     }
+
+    public var disclosureAcknowledgedAt: Date? {
+        get { defaults.object(forKey: "disclosureAcknowledgedAt") as? Date }
+        set {
+            if let newValue {
+                defaults.set(newValue, forKey: "disclosureAcknowledgedAt")
+            } else {
+                defaults.removeObject(forKey: "disclosureAcknowledgedAt")
+            }
+        }
+    }
+
+    public var hasSourcesOrSkipped: Bool {
+        get { defaults.bool(forKey: Self.hasSourcesOrSkippedKey) }
+        set { defaults.set(newValue, forKey: Self.hasSourcesOrSkippedKey) }
+    }
+
+    /// Read at launch, before any model exists, to open the welcome window or the main one.
+    public static let hasSourcesOrSkippedKey = "hasSourcesOrSkipped"
 }
 
 /// Settings that live only as long as the process (tests, snapshots).
@@ -120,10 +144,19 @@ public final class InMemorySettingsStore: SettingsStore, @unchecked Sendable {
     private var _appearance: AppAppearance
     private var _appleLanguages: [String]?
     private var _handedOverReminders: [String: Date] = [:]
+    private var _disclosureAcknowledgedAt: Date?
+    private var _hasSourcesOrSkipped = false
 
-    public init(language: AppLanguage = .system, appearance: AppAppearance = .system) {
+    public init(
+        language: AppLanguage = .system,
+        appearance: AppAppearance = .system,
+        disclosureAcknowledgedAt: Date? = nil,
+        hasSourcesOrSkipped: Bool = false
+    ) {
         _language = language
         _appearance = appearance
+        _disclosureAcknowledgedAt = disclosureAcknowledgedAt
+        _hasSourcesOrSkipped = hasSourcesOrSkipped
     }
 
     public var language: AppLanguage {
@@ -144,5 +177,15 @@ public final class InMemorySettingsStore: SettingsStore, @unchecked Sendable {
     public var handedOverReminders: [String: Date] {
         get { lock.withLock { _handedOverReminders } }
         set { lock.withLock { _handedOverReminders = newValue } }
+    }
+
+    public var disclosureAcknowledgedAt: Date? {
+        get { lock.withLock { _disclosureAcknowledgedAt } }
+        set { lock.withLock { _disclosureAcknowledgedAt = newValue } }
+    }
+
+    public var hasSourcesOrSkipped: Bool {
+        get { lock.withLock { _hasSourcesOrSkipped } }
+        set { lock.withLock { _hasSourcesOrSkipped = newValue } }
     }
 }
