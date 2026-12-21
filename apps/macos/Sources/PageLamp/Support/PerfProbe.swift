@@ -217,21 +217,35 @@ final class PerfProbe: NSObject {
         requestedMode.map { $0 == "welcome" }
     }
 
-    /// The welcome mode, from the welcome window once its model is loaded.
-    static func runWelcomeIfRequested(welcome: WelcomeModel) async {
+    /// The welcome mode, from the welcome window once its model is loaded. In a task of its own:
+    /// the window's `.task` can be cancelled under it (then every sleep returns at once).
+    static func runWelcomeIfRequested(welcome: WelcomeModel) {
         guard requestedMode == "welcome" else { return }
-        await PerfProbe().runWelcome(welcome)
+        Task { await PerfProbe().runWelcome(welcome) }
     }
 
     /// The step push both ways (Get Started, Back), without acknowledging anything.
     private func runWelcome(_ welcome: WelcomeModel) async {
         let toggles = Int(ProcessInfo.processInfo.environment["PAGELAMP_PERF_TOGGLES"] ?? "") ?? 10
         await sleep(1.5)
-        guard let view = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil })?.contentView else {
+        // The welcome window: titled (its title bar is hidden), unlike the status bar's.
+        guard let view = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) && $0.contentView != nil })?.contentView else {
             print("PAGELAMP_PERF {\"error\":\"no window\"}"); NSApp.terminate(nil); return
         }
         NSApp.activate()
         view.window?.makeKeyAndOrderFront(nil)
+        // Launched from a shell the app may stay behind the front app, and an occluded window
+        // gets no display frames: float it for the probe.
+        view.window?.level = .floating
+        view.window?.orderFrontRegardless()
+        await sleep(0.5)
+        // A locked screen or a sleeping display occludes every window: no frames to measure.
+        if let window = view.window, !window.occlusionState.contains(.visible) {
+            print("PAGELAMP_PERF {\"error\":\"the window is occluded (display asleep, screen locked or covered)\"}")
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
         let link = view.displayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         await sleep(0.5)
@@ -244,6 +258,8 @@ final class PerfProbe: NSObject {
         link.invalidate()
         let report: [String: Any] = [
             "refreshHz": (1 / interval).rounded(),
+            "window": [Double(view.bounds.width), Double(view.bounds.height)],
+            "frames": Double(stamps.count),
             "welcomeForward": Self.summarise(forward),
             "welcomeBack": Self.summarise(back),
             "longFramesAtMs": Self.longFrames,

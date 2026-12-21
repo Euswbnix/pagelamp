@@ -39,7 +39,7 @@ package struct WelcomeWindow: View {
             if !model.welcomeAsked, !model.sources.isEmpty, welcome?.step == .welcome {
                 finish(nil)
             }
-            if let welcome { await PerfProbe.runWelcomeIfRequested(welcome: welcome) }
+            if let welcome { PerfProbe.runWelcomeIfRequested(welcome: welcome) }
         }
         .onDisappear {
             // Closing the window is Skip for Now (spec §2.2): the main window from now on.
