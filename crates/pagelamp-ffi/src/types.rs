@@ -47,13 +47,14 @@ use pagelamp_app::{
     ApplySkipReason, AutoSync, AutoSyncTrigger, BackupInfo, BreakInput, CalendarBatchEvent,
     CalendarRunOutcome, CourseCalendarView, CourseDatesInput, CourseLifecycleEntry, DayOfWeek,
     FolderOutcome, GivenDates, InstallKind, LifecycleSummary, LocalFileUse, LostAfterPurge,
-    McpClient, McpClientConfig, McpLaunch, McpNoteCode, ProposalPreview, PurgeReport, ReadCalendarOptions, Reminder,
-    ReminderKind, ReminderSettings, RemovalPreview, RemovalPreviewItem, RemovalReason,
-    RemovalReport, RemoveOptions, RemovedCourse, ReplacedDates, RestoreFailure, RestoreOutcome,
-    SegmentInput, SessionCourse, SessionCourses, SkippedCourse, SourceFolder, SourceRemoval,
-    SourceRemovalPreview, SourceSyncResult, StartupTasks, SyllabusOffer, SyncDue, SyncEvent,
-    SyncPrefs, SyncRequest, SyncSummary, TemporaryLocation, TombstoneState, UpdateChannel,
-    UpdateCheckOutcome, UpdateCheckRecord, UpdatePrefs, WhatsNew, WhatsNewTopic,
+    McpClient, McpClientConfig, McpLaunch, McpNoteCode, ProposalPreview, PurgeReport,
+    ReadCalendarOptions, Reminder, ReminderKind, ReminderSettings, RemovalPreview,
+    RemovalPreviewItem, RemovalReason, RemovalReport, RemoveOptions, RemovedCourse, ReplacedDates,
+    RestoreFailure, RestoreOutcome, SegmentInput, SessionCourse, SessionCourses, SkippedCourse,
+    SourceFolder, SourceRemoval, SourceRemovalPreview, SourceSyncResult, StartupTasks,
+    SyllabusOffer, SyncDue, SyncEvent, SyncPrefs, SyncRequest, SyncSummary, TemporaryLocation,
+    TombstoneState, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord, UpdatePrefs, WhatsNew,
+    WhatsNewTopic,
 };
 use pagelamp_core::ai::{AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind};
 use pagelamp_core::ai_gate::{ContextCourse, ContextSummary, LeftOutMaterial, LeftOutReason};

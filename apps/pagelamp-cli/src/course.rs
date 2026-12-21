@@ -10,7 +10,8 @@ use chrono::NaiveDate;
 use pagelamp_app::ai::GenEvent;
 use pagelamp_app::{
     App, CourseCalendarView, CourseDatesInput, PurgeReport, PurgeTargets, ReadCalendarOptions,
-    RemovalPreview, RemovalPreviewItem, RemoveOptions, RemovedCourse, RestoreFailure, TombstoneState,
+    RemovalPreview, RemovalPreviewItem, RemoveOptions, RemovedCourse, RestoreFailure,
+    TombstoneState,
 };
 use pagelamp_core::ai::{AiFeature, BlockReason, MaterialSharing};
 use pagelamp_core::brand::CLI_NAME;

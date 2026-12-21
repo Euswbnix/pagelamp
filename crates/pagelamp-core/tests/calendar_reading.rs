@@ -282,10 +282,11 @@ fn work_to_hand_in_is_not_the_first_class() {
     let (first, read) = first_class(&work);
     assert_eq!(first, None);
     assert!(read.passing, "{:?}", read.conflicts);
-    // A class has a length, and does count: this one disagrees with the syllabus.
-    let lecture = entry(EventKind::ClassEvent, "2026-10-02", true);
+    // A class has a length, and does count: this one, a week before the syllabus's first class,
+    // disagrees with it. (One after it would count only at the start of the term.)
+    let lecture = entry(EventKind::ClassEvent, "2026-09-01", true);
     let (first, read) = first_class(&[&work[..], &[lecture]].concat());
-    assert_eq!(first, Some(date("2026-10-02")));
+    assert_eq!(first, Some(date("2026-09-01")));
     assert!(!read.passing);
 }
 
