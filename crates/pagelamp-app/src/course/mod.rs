@@ -20,6 +20,7 @@ pub(crate) mod calendar;
 pub(crate) mod dates;
 pub(crate) mod dates_form;
 pub(crate) mod downloads;
+pub(crate) mod proposal_card;
 pub(crate) mod removal;
 #[cfg(test)]
 mod removal_walk;

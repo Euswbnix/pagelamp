@@ -50,6 +50,10 @@ pub use course::dates_form::{
     dates_form_fields, dates_form_status, dates_form_submit, dates_form_ticked_at_first,
     dates_form_week_zero,
 };
+pub use course::proposal_card::{
+    NO_BREAK, ProposalAnswer, ProposalCard, ProposalNotice, ProposalOption, ProposalQuestion,
+    is_exam_question, option_key, proposal_card, proposal_notices, proposal_questions,
+};
 pub use course::removal::{
     BackupInfo, LostAfterPurge, PurgeReport, PurgeTargets, RemovalPreview, RemovalPreviewItem,
     RemovalReason, RemovalReport, RemoveOptions, RemovedCourse, RestoreFailure, RestoreOutcome,
