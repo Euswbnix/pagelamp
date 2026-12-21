@@ -72,6 +72,7 @@ struct ThisWeekEmptyPage: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.l10n) private var l10n
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(spacing: 0) {
@@ -144,15 +145,22 @@ struct ThisWeekEmptyPage: View {
         }
     }
 
-    /// S3: Add a Source… (primary). S4: Sync Now (primary) and Add Source…. The Add Source
-    /// sheet and the welcome window (Set Up PageLamp…) are M2: in M1 both lead to Sources & Sync.
+    /// S3: Add a Source… (primary) and Set Up PageLamp… (the welcome window). S4: Sync Now
+    /// (primary) and Add Source…. Add Source opens its sheet on Sources & Sync.
     @ViewBuilder private var actions: some View {
         switch state {
         case .noSources:
-            Button(l10n("mac.actions.addASource")) {
-                model.destination = .sources
+            HStack(spacing: PLSpace.s3) {
+                Button(l10n("mac.actions.addASource")) {
+                    model.showAddSource()
+                }
+                .arbitratedButtonStyle(.pagePrimary)
+                Button(l10n("mac.actions.setUp")) {
+                    model.requestWelcome()
+                    openWindow(id: PageLampScenes.welcomeWindowID)
+                }
+                .buttonStyle(.bordered)
             }
-            .arbitratedButtonStyle(.pagePrimary)
         case .noCourses:
             HStack(spacing: PLSpace.s3) {
                 Button(l10n("mac.actions.syncNow")) {
@@ -161,7 +169,7 @@ struct ThisWeekEmptyPage: View {
                 .arbitratedButtonStyle(.pagePrimary)
                 .disabled(!model.canSync)
                 Button(l10n("mac.actions.addSource")) {
-                    model.destination = .sources
+                    model.showAddSource()
                 }
                 .buttonStyle(.bordered)
             }

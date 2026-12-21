@@ -37,6 +37,19 @@ public actor MockService: PageLampService {
     let calendar: Calendar
     var db: MockDb
     private var syncing = false
+    /// A sync runs here or in another process (`removeSource` answers `.busy` then).
+    var syncRunning: Bool { syncing || db.externalSyncRunning }
+    /// The next mock source id's number (`folder:mock-1`, `ical:mock-2`, …).
+    var nextSourceNumber = 1
+    /// The source whose first sync found the demo courses ("empty" scenario).
+    var seededBy: String?
+    /// Courses whose files count as downloaded (`simulateDownloadedFiles`).
+    var downloadedCourses: Set<String> = []
+
+    /// The courses that came from `sourceId`.
+    func courses(of sourceId: String) -> [MockCourse] {
+        db.courses.filter { $0.course.sourceId == sourceId || seededBy == sourceId }
+    }
     /// When the running sync started (`activity()`).
     private var syncStartedAt: Date?
     /// How often each call ran (tests).
@@ -76,6 +89,12 @@ public actor MockService: PageLampService {
         guard let index = db.sources.firstIndex(where: { $0.kind == .canvas }) else { return }
         db.sources[index].lastError = "Canvas rejected the access token (401). It may have expired or been revoked."
         db.sources[index].lastErrorKind = .authExpiredOrRevoked
+    }
+
+    /// Simulates a course's files downloaded (until the Swift app downloads them itself): Remove…
+    /// then counts them, and removing the source moves their folder to the Trash.
+    public func simulateDownloadedFiles(course: String) {
+        downloadedCourses.insert(course)
     }
 
     /// Simulates the CLI holding the sync lock (every sync fails with `busy`).
@@ -505,7 +524,7 @@ public actor MockService: PageLampService {
             let startedAt = now()
             observer.onEvent(event: .sourceStarted(sourceId: source.id, label: source.label))
             seedCoursesOnFirstSync(source)
-            let courses = db.courses.filter { $0.course.sourceId == source.id }
+            let courses = courses(of: source.id)
             let total = UInt32(max(courses.count, 1) * 3)
             var warnings: [String] = []
             for step in 1 ... total {
@@ -582,6 +601,8 @@ public actor MockService: PageLampService {
     private func seedCoursesOnFirstSync(_ source: MockSource) {
         guard scenario == .empty, source.kind != .ical, db.courses.isEmpty else { return }
         db.courses = MockFixtures.database(.demo, now: now(), calendar: calendar).courses
+        // They count as that source's (the welcome window shows how many it found).
+        seededBy = source.id
     }
 
     // MARK: Connect

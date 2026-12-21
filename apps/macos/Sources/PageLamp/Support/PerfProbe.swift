@@ -14,6 +14,10 @@
 // check that every change slides, smoothly, after the new page's first frame (spec §2.3 "Motion
 // order"), and that page switches never queue up.
 //
+// PAGELAMP_PERF_PROBE=welcome opens the welcome window instead of the main window and steps it
+// forward and back (the step push, spec §3.6); =status shows the status capsule's "Token replaced"
+// with its fused Sync Now on Sources & Sync, then presses Sync Now (mock data only).
+//
 // PAGELAMP_PERF_PROBE=segment drives the course section picker's glass thumb (spec §3.2.1) through
 // every kind of change (real clicks with a 50 and a 0 ms press, or only PAGELAMP_PERF_PRESS ms;
 // down and up in one pass; a held press; a drag; → and Space; VoiceOver's press; the model; Go ▸
@@ -61,7 +65,7 @@ final class PerfProbe: NSObject {
     }
 
     static func runIfRequested(model: AppModel) async {
-        guard let mode = ProcessInfo.processInfo.environment["PAGELAMP_PERF_PROBE"], ["inspector", "navigate", "sidebar", "courses", "enter", "capsule", "segment", "all"].contains(mode) else { return }
+        guard let mode = ProcessInfo.processInfo.environment["PAGELAMP_PERF_PROBE"], ["inspector", "navigate", "sidebar", "courses", "enter", "capsule", "segment", "status", "all"].contains(mode) else { return }
         let probe = PerfProbe()
         await probe.run(model: model)
     }
@@ -173,6 +177,9 @@ final class PerfProbe: NSObject {
         if mode == "capsule" {
             report["capsule"] = await runCapsule(model: model, view: view)
         }
+        if mode == "status" {
+            report["status"] = await runStatus(model: model, toggles: toggles)
+        }
         if mode == "segment" {
             // A course whose current week is known (Go ▸ Current Week works from Deadlines).
             let segmentCourse = env["PAGELAMP_PERF_COURSE"] == nil ? model.courses.first { $0.course.code == "DEMO205" } ?? course : course
@@ -201,6 +208,69 @@ final class PerfProbe: NSObject {
         print("PAGELAMP_PERF " + (data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"))
         fflush(stdout)
         NSApp.terminate(nil)
+    }
+
+    // MARK: Welcome window and status capsule (M-A)
+
+    /// Whether the app opens the welcome window at launch, when a probe runs (nil: no probe).
+    static var opensWelcome: Bool? {
+        requestedMode.map { $0 == "welcome" }
+    }
+
+    /// The welcome mode, from the welcome window once its model is loaded.
+    static func runWelcomeIfRequested(welcome: WelcomeModel) async {
+        guard requestedMode == "welcome" else { return }
+        await PerfProbe().runWelcome(welcome)
+    }
+
+    /// The step push both ways (Get Started, Back), without acknowledging anything.
+    private func runWelcome(_ welcome: WelcomeModel) async {
+        let toggles = Int(ProcessInfo.processInfo.environment["PAGELAMP_PERF_TOGGLES"] ?? "") ?? 10
+        await sleep(1.5)
+        guard let view = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil })?.contentView else {
+            print("PAGELAMP_PERF {\"error\":\"no window\"}"); NSApp.terminate(nil); return
+        }
+        NSApp.activate()
+        view.window?.makeKeyAndOrderFront(nil)
+        let link = view.displayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        await sleep(0.5)
+        var forward: [[String: Double]] = []
+        var back: [[String: Double]] = []
+        for _ in 0..<toggles {
+            forward.append(await measure { welcome.step = .source })
+            back.append(await measure { welcome.step = .welcome })
+        }
+        link.invalidate()
+        let report: [String: Any] = [
+            "refreshHz": (1 / interval).rounded(),
+            "welcomeForward": Self.summarise(forward),
+            "welcomeBack": Self.summarise(back),
+            "longFramesAtMs": Self.longFrames,
+        ]
+        let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
+        print("PAGELAMP_PERF " + (data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"))
+        fflush(stdout)
+        NSApp.terminate(nil)
+    }
+
+    /// "Token replaced" coming in with its fused Sync Now, then Sync Now pressed; on mock data
+    /// only (the replacement goes to the facade).
+    private func runStatus(model: AppModel, toggles: Int) async -> [String: Any] {
+        guard case .mock = model.dataMode, let canvas = model.sources.first(where: { $0.kind == .canvas }) else {
+            return ["error": "needs mock data with a Canvas source"]
+        }
+        model.inspectorShown = false
+        model.destination = .sources
+        await sleep(1.0)
+        var shown: [[String: Double]] = []
+        var synced: [[String: Double]] = []
+        for _ in 0..<toggles {
+            shown.append(await measure { Task { try? await model.replaceSecret(sourceId: canvas.id, secret: "demo-token-0000") } })
+            synced.append(await measure { Task { await model.syncSource(canvas.id) } })
+            for _ in 0..<100 where model.isSyncing { await sleep(0.1) }
+        }
+        return ["replaced": Self.summarise(shown), "syncNow": Self.summarise(synced)]
     }
 
     /// One interaction: run `change`, watch frames for 0.9 s.

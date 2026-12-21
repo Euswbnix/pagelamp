@@ -21,8 +21,10 @@ struct PageLampCommands: Commands {
             }
         }
 
-        // File ▸ Sync Now ⌘R (Add Source… ⇧⌘N is M2)
+        // File ▸ Add Source… ⇧⌘N · Sync Now ⌘R
         CommandGroup(replacing: .newItem) {
+            Button(l10n("mac.actions.addSource")) { perform(.addSource) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
             Button(l10n("mac.actions.syncNow")) {
                 Task { await model.syncAll() }
             }
@@ -52,6 +54,15 @@ struct PageLampCommands: Commands {
             Button(l10n("mac.actions.currentWeek")) { perform(.currentWeek) }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(!model.canShowCurrentWeek)
+        }
+
+        // Window ▸ Set Up PageLamp… (the welcome window again)
+        CommandGroup(after: .windowArrangement) {
+            Divider()
+            Button(l10n("mac.actions.setUp")) {
+                model.requestWelcome()
+                openWindow(id: PageLampScenes.welcomeWindowID)
+            }
         }
 
         // Help

@@ -62,7 +62,7 @@ struct AppModelTests {
         #expect(await mock.callCount("sync") == 1)
 
         await gate.open()
-        await sync.value
+        _ = await sync.value
         #expect(!model.isSyncing)
         #expect(model.syncProgress == nil)
         #expect(model.capsule == .finished(.init(problems: 0)))

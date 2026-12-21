@@ -1,13 +1,15 @@
 #!/bin/zsh
 # Measure UI jank on a release build with the in-app performance probe (Support/PerfProbe.swift).
 #
-#   scripts/perf-probe.sh [inspector|sidebar|navigate|courses|enter|capsule|segment|all] [repeats]
+#   scripts/perf-probe.sh [inspector|sidebar|navigate|courses|enter|capsule|segment|welcome|status|all] [repeats]
 #
 # courses = course to course, enter = This Week to a course, capsule = the sidebar's selection
 # capsule driven by real clicks and keys, segment = the course section picker's glass thumb on
 # every kind of change (clicks with PAGELAMP_PERF_PRESS ms between down and up, both 50 and 0 when
 # unset; keys, VoiceOver's press, the model, cross-links); neither is part of all, and their JSON
-# judges every change (the app must be frontmost for clicks: see appActiveAtStart). Opens a
+# judges every change (the app must be frontmost for clicks: see appActiveAtStart). welcome = the
+# welcome window's step push (it opens instead of the main window), status = the status capsule's
+# "Token replaced" with its fused Sync Now, on mock data; neither is part of all. Opens a
 # window for up to a minute (don't touch it; an inactive app may be capped at 60 fps) and prints
 # one JSON line: per scenario the median first-frame delay, longest frame and hitch time per
 # second (Apple: < 5 ms/s good, > 10 ms/s bad), the main thread's CPU time, and where the long

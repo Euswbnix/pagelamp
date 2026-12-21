@@ -32,7 +32,7 @@ struct SyncNowButton: View {
 ///   (hidden, they re-tiled the toolbar on every section switch, mid-way through the picker's
 ///   thumb slide); Open Course Website and the inspector toggle on the trailing side. (Download
 ///   Files… is M2.)
-/// - Sources & Sync: Sync All, prominent (glass) only when it wins the arbiter. (Add Source… is M2.)
+/// - Sources & Sync: Add Source… and Sync All, prominent (glass) only when it wins the arbiter.
 struct WindowToolbar: ToolbarContent {
     /// Below this detail-column width a course drops the website item on macOS 26.0.
     nonisolated static let compactBelow: CGFloat = 900
@@ -72,6 +72,10 @@ struct WindowToolbar: ToolbarContent {
             .hidden(courseId == nil)
         ToolbarItem(placement: .primaryAction) { InspectorToggleButton() }
             .hidden(courseId == nil)
+        ToolbarItem(placement: .primaryAction) { AddSourceToolbarButton() }
+            .hidden(model.pageDestination != .sources)
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+            .hidden(model.pageDestination != .sources)
         ToolbarItem(placement: .primaryAction) { SyncAllToolbarButton(prominent: prominent) }
             .sharedBackgroundVisibility(prominent ? .hidden : .automatic)
             .hidden(model.pageDestination != .sources)
@@ -153,6 +157,21 @@ private struct InspectorToggleButton: View {
             Label(l10n("mac.toolbar.inspector"), systemImage: "sidebar.trailing")
         }
         .help(l10n("mac.toolbar.inspector"))
+    }
+}
+
+/// Add Source… (⇧⌘N in the File menu): untinted, icon-only, labelled.
+private struct AddSourceToolbarButton: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        Button {
+            model.showAddSource()
+        } label: {
+            Label(l10n("mac.actions.addSource"), systemImage: "plus")
+        }
+        .help(l10n("mac.actions.addSource"))
     }
 }
 

@@ -106,8 +106,26 @@ struct SourceSection: View {
             .disabled(!model.canStartSync)
             .help(model.canStartSync ? l10n("sources.actions.syncSource", ["label": row.source.label]) : l10n("common.sync.busy"))
             .accessibilityLabel(l10n("sources.actions.syncSource", ["label": row.source.label]))
+            // Replace… while the secret works (a rejected one's fix is in the problem callout).
+            if row.hasSecret, row.problem?.fix == nil {
+                Button(l10n(row.source.kind == .ical ? "mac.actions.replaceFeed" : "mac.actions.replaceToken")) {
+                    model.sourceSheet = .replace(row.source)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel(l10n(
+                    row.source.kind == .ical ? "sources.actions.replaceFeedFor" : "sources.actions.replaceTokenFor",
+                    ["label": row.source.label]
+                ))
+            }
             Spacer(minLength: 0)
-            // Replace… (not expired) and Remove… arrive with their sheets in M2.
+            Button(l10n("mac.actions.remove")) {
+                Task { await model.askToRemove(row.source) }
+            }
+            .linkButtonStyle()
+            .disabled(model.isSyncing || model.externalSyncRunning)
+            .help(model.isSyncing || model.externalSyncRunning ? l10n("common.sync.busy") : l10n("sources.actions.removeSource", ["label": row.source.label]))
+            .accessibilityLabel(l10n("sources.actions.removeSource", ["label": row.source.label]))
         }
     }
 }
@@ -296,24 +314,13 @@ private struct SourceProblemBlock: View {
 
     private var expiredFix: CapsuleState.Attention.Fix? { problem.fix }
 
-    /// The shared text says "replace it here"; until this build has the Replace sheet it says
-    /// where to replace it instead (the PageLamp app or the CLI), with this source's id.
     private func expiredMessage(_ fix: CapsuleState.Attention.Fix) -> String {
-        if SourceRow.canReplaceSecrets {
-            return fix == .replaceFeed ? l10n("sources.problem.expiredFeed") : l10n("sources.problem.expiredCanvas")
-        }
-        return fix == .replaceFeed
-            ? l10n("mac.sources.problem.expiredFeedPreview", ["id": row.source.id])
-            : l10n("mac.sources.problem.expiredCanvasPreview", ["id": row.source.id])
+        fix == .replaceFeed ? l10n("sources.problem.expiredFeed") : l10n("sources.problem.expiredCanvas")
     }
 
-    /// Replace Token… / Replace Feed Address…: the arbiter's candidate (2) once this build has
-    /// the Replace sheet (M2 presents it from `AppModel.fixSource(_:)`). Until then it stays
-    /// where it will live, disabled and plain (`.bordered`, never a candidate: Sync All keeps
-    /// the tint), with a help tag saying it comes in the next update — like the busy-disabled
-    /// sync buttons (S17). The callout's text says what to do meanwhile.
-    @ViewBuilder private func fixButton(_ fix: CapsuleState.Attention.Fix) -> some View {
-        let button = Button {
+    /// Replace Token… / Replace Feed Address…: the arbiter's candidate (2).
+    private func fixButton(_ fix: CapsuleState.Attention.Fix) -> some View {
+        Button {
             model.fixSource(row.id)
         } label: {
             Label(l10n.fix(fix), systemImage: "key")
@@ -323,15 +330,7 @@ private struct SourceProblemBlock: View {
                 ? l10n("sources.actions.replaceFeedFor", ["label": row.source.label])
                 : l10n("sources.actions.replaceTokenFor", ["label": row.source.label])
         )
-        if SourceRow.canReplaceSecrets {
-            button.arbitratedButtonStyle(.fixSource(row.id))
-        } else {
-            button
-                .buttonStyle(.bordered)
-                .disabled(true)
-                .help(l10n("mac.sources.fixUnavailable"))
-                .accessibilityHint(l10n("mac.sources.fixUnavailable"))
-        }
+        .arbitratedButtonStyle(.fixSource(row.id))
     }
 }
 
