@@ -86,9 +86,13 @@ public final class CourseDatesModel {
 
     // MARK: - The form
 
-    /// "Set Term Dates…", "Edit Dates…": reads the course's timeline, then shows the form over it
-    /// and lists the other courses of the session. One read at a time, none while saving;
-    /// `closeForm` or `cancelOpen` stops it. A failure leaves the form closed (`openFailure`).
+    /// "Set Term Dates…", "Edit Dates…": shows the form at once over the course's timeline as
+    /// the course list has it (read with it moments ago), reads the course's timeline, and
+    /// follows it if it differs (as when the dates in force change); then lists the other
+    /// courses of the session. Without the course in the list, the form shows once the read is
+    /// in. One read at a time, none while saving; `closeForm` or `cancelOpen` stops it. A failed
+    /// read keeps the form open over the course list's dates, and without them leaves it closed
+    /// (`openFailure`).
     public func showForm(using model: AppModel) {
         guard draft == nil, !opening, !saving else { return }
         opening = true
@@ -96,6 +100,9 @@ public final class CourseDatesModel {
         let serial = openSerial
         clearMessages()
         openFailure = nil
+        if let timeline = model.course(id: courseId)?.timeline {
+            draft = CourseDatesDraft(timeline: timeline)
+        }
         openTask = Task { await read(serial, using: model) }
     }
 
@@ -105,8 +112,10 @@ public final class CourseDatesModel {
         await openTask?.value
     }
 
-    /// The student left the course: a read still on its way opens nothing.
+    /// The student left the course: a read still on its way opens nothing, and a form shown
+    /// before it goes with it.
     public func cancelOpen() {
+        if opening { draft = nil }
         openTask?.cancel()
         openTask = nil
         openSerial += 1
@@ -290,12 +299,30 @@ public final class CourseDatesModel {
         openTask = nil
         switch read {
         case .failure(let error):
-            openFailure = error
-            openFailures += 1
+            if let shown = draft {
+                // Open over the course list's dates: it stays (Save says what the facade refuses).
+                await list(shown, using: model)
+            } else {
+                openFailure = error
+                openFailures += 1
+            }
         case .success(let timeline):
-            let draft = CourseDatesDraft(timeline: timeline)
-            self.draft = draft
-            await list(draft, using: model)
+            guard let shown = draft else {
+                let draft = CourseDatesDraft(timeline: timeline)
+                self.draft = draft
+                await list(draft, using: model)
+                return
+            }
+            if saving {
+                // A Save already pressed: the form follows the dates once it is done.
+                followLater = true
+            } else if datesFormFields(term: timeline.term, proposal: shown.proposal) != shown.initial {
+                await restart(shown, over: timeline, using: model)
+                return
+            } else {
+                shown.reread(timeline)
+            }
+            await list(shown, using: model)
         }
     }
 

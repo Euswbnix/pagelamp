@@ -576,4 +576,94 @@ struct CourseDatesFormTests {
         zero.weekZero = true
         #expect(zero.firstWeekNumber == 0 && !zero.status.changed)
     }
+
+    // MARK: Opening at once
+
+    @Test("opens at once over the course list's dates; the course's read, the same, changes nothing")
+    func opensAtOnce() async throws {
+        let hold = CallHold()
+        let (model, _) = makeModel { HeldTimeline(base: $0, hold: hold) }
+        await model.refresh()
+        let summary = try course(model, "DEMO101")
+        let dates = CourseDatesModel(courseId: summary.course.id)
+        await hold.arm()
+        let opening = Task { await dates.openForm(using: model) }
+        await hold.waitUntilHeld()
+        // The sheet shows before the course's own read is in.
+        let shown = try #require(dates.draft)
+        #expect(shown.firstClass == summary.timeline.term.teaching.first?.firstClass)
+        #expect(shown.session == nil)
+        await hold.release()
+        await opening.value
+        // The same dates: the same form, now with the other courses of the term.
+        #expect(dates.draft === shown)
+        #expect(shown.session != nil)
+    }
+
+    @Test("a read that brings other dates starts the form again over them")
+    func followsTheRead() async throws {
+        let hold = CallHold()
+        let (model, mock) = makeModel { HeldTimeline(base: $0, hold: hold) }
+        await model.refresh()
+        let summary = try course(model, "DEMO101")
+        let first = try #require(summary.timeline.term.teaching.first?.firstClass)
+        // The dates change elsewhere (the CLI) after the course list was read.
+        _ = try await mock.setCourseDates(course: summary.course.id, dates: CourseDatesInput(
+            firstClass: plus(first, -7), firstWeekNumber: 1, lastClass: plus(first, 80), examsEnd: nil,
+            finalExamOn: nil, noFinalExam: false, breaks: [], secondSegment: nil
+        ))
+        let dates = CourseDatesModel(courseId: summary.course.id)
+        await hold.arm()
+        let opening = Task { await dates.openForm(using: model) }
+        await hold.waitUntilHeld()
+        let shown = try #require(dates.draft)
+        #expect(shown.firstClass == first)
+        await hold.release()
+        await opening.value
+        let again = try #require(dates.draft)
+        #expect(again !== shown)
+        #expect(again.firstClass == plus(first, -7))
+        #expect(again.session != nil)
+    }
+
+    @Test("leaving the course while the read runs takes the form with it; a failed read keeps it")
+    func leavingAndFailing() async throws {
+        let hold = CallHold()
+        let (model, _) = makeModel { HeldTimeline(base: $0, hold: hold) }
+        await model.refresh()
+        let summary = try course(model, "DEMO101")
+        let dates = CourseDatesModel(courseId: summary.course.id)
+        await hold.arm()
+        let left = Task { await dates.openForm(using: model) }
+        await hold.waitUntilHeld()
+        #expect(dates.draft != nil)
+        dates.cancelOpen()
+        #expect(dates.draft == nil)
+        await hold.release()
+        await left.value
+        #expect(dates.draft == nil)
+        #expect(dates.openFailure == nil)
+
+        // A read that fails: the form stays over the course list's dates, with the courses listed.
+        await hold.arm(failing: PageLampFailure(kind: .internal, message: "database locked"))
+        let failing = Task { await dates.openForm(using: model) }
+        await hold.waitUntilHeld()
+        let shown = try #require(dates.draft)
+        await hold.release()
+        await failing.value
+        #expect(dates.draft === shown)
+        #expect(shown.session != nil)
+        #expect(dates.openFailure == nil)
+    }
+}
+
+/// The mock, with the course's timeline read held (`hold`), or failing as it is armed.
+private struct HeldTimeline: ForwardingService {
+    let base: any PageLampService
+    let hold: CallHold
+
+    func courseTimeline(course: String) async throws(PageLampFailure) -> CourseTimeline {
+        if let failure = await hold.pass() { throw failure }
+        return try await base.courseTimeline(course: course)
+    }
 }
