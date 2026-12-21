@@ -18,6 +18,16 @@
 // forward and back (the step push, spec §3.6); =status shows the status capsule's "Token replaced"
 // with its fused Sync Now on Sources & Sync, then presses Sync Now (mock data only).
 //
+// PAGELAMP_PERF_PROBE=sheet opens and closes the Add Source sheet; =scroll scrolls This Week and a
+// course's Timeline with real scroll-wheel events (as a mouse wheel), down and back up; =idle
+// leaves the window open and in front for 30 s, then the app hidden for 30 s, and reports the
+// main thread's and the whole process's CPU and how often the main run loop woke (a repeating
+// layout or body loop shows in both); =dates opens and closes the course dates sheet, then saves
+// with a copy to the other courses and undoes it; =noop measures nothing changing (the counters'
+// own noise). Every interaction also counts its frames over budget (gaps over 1.5 frames: 12.5 ms
+// at 120 Hz) and its main-thread stalls over 8.3 ms (what drops a frame at 120 Hz, read on any
+// display), and the sheets' are also timed from the window server (PerfProbe+Windows.swift).
+//
 // PAGELAMP_PERF_PROBE=segment drives the course section picker's glass thumb (spec §3.2.1) through
 // every kind of change (real clicks with a 50 and a 0 ms press, or only PAGELAMP_PERF_PRESS ms;
 // down and up in one pass; a held press; a drag; → and Space; VoiceOver's press; the model; Go ▸
@@ -65,7 +75,10 @@ final class PerfProbe: NSObject {
     }
 
     static func runIfRequested(model: AppModel) async {
-        guard let mode = ProcessInfo.processInfo.environment["PAGELAMP_PERF_PROBE"], ["inspector", "navigate", "sidebar", "courses", "enter", "capsule", "segment", "status", "all"].contains(mode) else { return }
+        let known: Set<String> = ["inspector", "navigate", "sidebar", "courses", "enter", "capsule", "segment", "status", "noop", "sheet", "scroll", "idle", "dates", "all"]
+        // One mode, or several in one launch ("sidebar,inspector,idle").
+        guard let modes = ProcessInfo.processInfo.environment["PAGELAMP_PERF_PROBE"]?.split(separator: ","),
+              !modes.isEmpty, modes.allSatisfy({ known.contains(String($0)) }) else { return }
         let probe = PerfProbe()
         await probe.run(model: model)
     }
@@ -102,7 +115,7 @@ final class PerfProbe: NSObject {
         }
     }
 
-    private func sleep(_ seconds: Double) async {
+    func sleep(_ seconds: Double) async {
         try? await Task.sleep(for: .seconds(seconds))
     }
 
@@ -128,9 +141,10 @@ final class PerfProbe: NSObject {
         self.link = link
         await sleep(0.5)
 
-        let mode = env["PAGELAMP_PERF_PROBE"] ?? "all"
+        var modes = Set((env["PAGELAMP_PERF_PROBE"] ?? "all").split(separator: ",").map(String.init))
+        if modes.remove("all") != nil { modes.formUnion(["inspector", "sidebar", "navigate"]) }
         var report: [String: Any] = ["refreshHz": (1 / interval).rounded()]
-        if mode == "inspector" || mode == "all" {
+        if modes.contains("inspector") {
             model.destination = .course(course.course.id)
             await sleep(1.0)
             var runs: [[String: Double]] = []
@@ -139,7 +153,7 @@ final class PerfProbe: NSObject {
             }
             report["inspector"] = Self.summarise(runs)
         }
-        if mode == "sidebar" || mode == "all" {
+        if modes.contains("sidebar") {
             // PAGELAMP_PERF_PAGE=thisWeek | sources | connect toggles the sidebar over that page instead.
             model.destination = switch env["PAGELAMP_PERF_PAGE"] {
             case "thisWeek": .thisWeek
@@ -155,7 +169,7 @@ final class PerfProbe: NSObject {
             }
             report["sidebar"] = Self.summarise(runs)
         }
-        if mode == "courses" {
+        if modes.contains("courses") {
             // Course to course: the course page is rebuilt and loads its data each time.
             let ids = model.courses.prefix(3).map { $0.course.id }
             var runs: [[String: Double]] = []
@@ -165,7 +179,7 @@ final class PerfProbe: NSObject {
             }
             report["courses"] = Self.summarise(runs)
         }
-        if mode == "enter" {
+        if modes.contains("enter") {
             // This Week → course → This Week: the course page is built from scratch each time.
             var runs: [[String: Double]] = []
             for _ in 0..<toggles {
@@ -174,18 +188,41 @@ final class PerfProbe: NSObject {
             }
             report["enter"] = Self.summarise(runs)
         }
-        if mode == "capsule" {
+        if modes.contains("capsule") {
             report["capsule"] = await runCapsule(model: model, view: view)
         }
-        if mode == "status" {
+        if modes.contains("status") {
             report["status"] = await runStatus(model: model, toggles: toggles)
         }
-        if mode == "segment" {
+        if modes.contains("noop") {
+            // The control: nothing changes (the counters' own noise).
+            model.destination = .course(course.course.id)
+            await sleep(1.0)
+            var runs: [[String: Double]] = []
+            for _ in 0..<toggles { runs.append(await measure {}) }
+            report["noop"] = Self.summarise(runs)
+        }
+        if modes.contains("sheet") {
+            report["sheet"] = await runSheet(model: model, toggles: toggles)
+        }
+        if modes.contains("scroll") {
+            report["scroll"] = await runScroll(model: model, view: view, courseId: course.course.id, toggles: toggles)
+        }
+        if modes.contains("idle") {
+            // The probe's own display link would wake the main thread every frame.
+            link.isPaused = true
+            report["idle"] = await runIdle(model: model)
+            link.isPaused = false
+        }
+        if modes.contains("dates") {
+            report["dates"] = await runDates(model: model, view: view, toggles: toggles)
+        }
+        if modes.contains("segment") {
             // A course whose current week is known (Go ▸ Current Week works from Deadlines).
             let segmentCourse = env["PAGELAMP_PERF_COURSE"] == nil ? model.courses.first { $0.course.code == "DEMO205" } ?? course : course
             report["segment"] = await runSegment(model: model, view: view, courseId: segmentCourse.course.id, clicks: toggles)
         }
-        if mode == "navigate" || mode == "all" {
+        if modes.contains("navigate") {
             model.inspectorShown = false
             let stops: [Destination] = [.thisWeek, .course(course.course.id), .sources, .connect]
             var perStop: [String: [[String: Double]]] = [:]
@@ -281,28 +318,59 @@ final class PerfProbe: NSObject {
         await sleep(1.0)
         var shown: [[String: Double]] = []
         var synced: [[String: Double]] = []
+        var syncTrace: [[String: [String]]] = []
         for _ in 0..<toggles {
             shown.append(await measure { Task { try? await model.replaceSecret(sourceId: canvas.id, secret: "demo-token-0000") } })
+            Self.trace = []
+            Self.traceStart = CACurrentMediaTime()
             synced.append(await measure { Task { await model.syncSource(canvas.id) } })
+            Self.traceStart = nil
+            syncTrace.append(["bodies": Self.trace, "stalls": Self.lastStalls])
             for _ in 0..<100 where model.isSyncing { await sleep(0.1) }
         }
-        return ["replaced": Self.summarise(shown), "syncNow": Self.summarise(synced)]
+        return ["replaced": Self.summarise(shown), "syncNow": Self.summarise(synced), "syncTrace": syncTrace]
     }
 
-    /// One interaction: run `change`, watch frames for 0.9 s.
-    private func measure(_ change: () -> Void) async -> [String: Double] {
+    /// One interaction: run `change`, watch frames for `seconds`.
+    func measure(for seconds: Double = 0.9, watchWindows: Bool = false, _ change: () -> Void) async -> [String: Double] {
         stamps.removeAll()
         cpuStamps.removeAll()
+        let watch = watchWindows ? WindowServerWatch() : nil
+        if watch != nil { await sleep(0.05) }  // its first samples: the windows before the change
         let cpuStart = Self.threadCPUms()
         let start = CACurrentMediaTime()
         change()
         let afterChange = CACurrentMediaTime()
-        await sleep(0.9)
+        // A 2 ms timer on the main run loop: a gap over 8.3 ms between its fires is a main-thread
+        // stall that would drop a frame at 120 Hz (also measurable on a 60 Hz display).
+        let fires = Fires(start)
+        let stallTimer = Timer(timeInterval: 0.002, repeats: true) { _ in fires.times.append(CACurrentMediaTime()) }
+        RunLoop.main.add(stallTimer, forMode: .common)
+        await sleep(seconds)
+        stallTimer.invalidate()
+        let times = fires.times
+        var stalls: [Double] = []
+        // Those that start after the change's first display frame (its build is allowed time).
+        var stallsAfterFirst = 0
+        var longestAfterFirst = 0.0
+        let firstFrame = stamps.first { $0 >= start - 0.001 } ?? start
+        Self.lastStalls = []
+        if times.count > 1 {
+            for j in 1..<times.count where times[j] - times[j - 1] > 1.0 / 120 {
+                stalls.append((times[j] - times[j - 1]) * 1000)
+                Self.lastStalls.append("\(Int(((times[j - 1] - start) * 1000).rounded()))+\(Int(((times[j] - times[j - 1]) * 1000).rounded()))")
+                if times[j - 1] >= firstFrame {
+                    stallsAfterFirst += 1
+                    longestAfterFirst = max(longestAfterFirst, (times[j] - times[j - 1]) * 1000)
+                }
+            }
+        }
         let window = stamps.filter { $0 >= start - 0.001 }
         var gaps: [Double] = []
         if window.count > 1 { for j in 1..<window.count { gaps.append(window[j] - window[j - 1]) } }
         let firstGap = (window.first ?? start) - start
-        let hitch = gaps.reduce(0) { $0 + max(0, $1 - interval * 1.5) } + max(0, firstGap - interval * 1.5)
+        let hitchAfterFirst = gaps.reduce(0) { $0 + max(0, $1 - interval * 1.5) }
+        let hitch = hitchAfterFirst + max(0, firstGap - interval * 1.5)
         // Where the long frames are: offsets (ms after the change) of gaps > 1.5 frames
         var longAt: [Double] = []
         if firstGap > interval * 1.5 { longAt.append(0) }
@@ -311,25 +379,211 @@ final class PerfProbe: NSObject {
         // CPU the main thread spent until the first frame after the change, and over the 0.9 s.
         let cpuFirst = (cpuStamps.first { $0.0 >= start }?.1 ?? cpuStart) - cpuStart
         let cpuTotal = (cpuStamps.last?.1 ?? cpuStart) - cpuStart
-        return [
+        var result: [String: Double] = [
             "cpuFirstMs": cpuFirst,
             "cpuTotalMs": cpuTotal,
             "syncMs": (afterChange - start) * 1000,
             "firstFrameMs": firstGap * 1000,
             "maxGapMs": max(gaps.max() ?? 0, firstGap) * 1000,
-            "hitchMsPerS": hitch * 1000 / 0.9,
+            "hitchMsPerS": hitch * 1000 / seconds,
+            // The frames after the first one (an animation's smoothness; the first is its latency).
+            "hitchAfterFirstMsPerS": hitchAfterFirst * 1000 / seconds,
             "frames": Double(window.count),
+            // Frames over budget: gaps over 1.5 frames (each is at least one frame dropped).
+            "overBudget": Double(longAt.count),
+            "stallsOver8ms": Double(stalls.count),
+            "stallsAfterFirstFrame": Double(stallsAfterFirst),
+            "longestStallMs": stalls.max() ?? 0,
+            "longestStallAfterFirstMs": longestAfterFirst,
         ]
+        if let watch {
+            result.merge(WindowServerWatch.analyse(watch.stop(), start: start)) { $1 }
+        }
+        return result
     }
 
-    private static func summarise(_ runs: [[String: Double]], skip: Int = 2) -> [String: Double] {
+    static func summarise(_ runs: [[String: Double]], skip: Int = 2) -> [String: Double] {
         let r = runs.dropFirst(skip)
         func mean(_ k: String) -> Double { r.map { $0[k] ?? 0 }.reduce(0, +) / Double(max(r.count, 1)) }
         func worst(_ k: String) -> Double { r.map { $0[k] ?? 0 }.max() ?? 0 }
         func median(_ k: String) -> Double { let v = r.map { $0[k] ?? 0 }.sorted(); return v.isEmpty ? 0 : v[v.count / 2] }
-        return ["medCpuFirstMs": median("cpuFirstMs"), "medCpuTotalMs": median("cpuTotalMs"), "medFirstFrameMs": median("firstFrameMs"), "medMaxGapMs": median("maxGapMs"), "medHitchMsPerS": median("hitchMsPerS"),
+        var summary: [String: Double] = ["medCpuFirstMs": median("cpuFirstMs"), "medCpuTotalMs": median("cpuTotalMs"), "medFirstFrameMs": median("firstFrameMs"), "medMaxGapMs": median("maxGapMs"), "medHitchMsPerS": median("hitchMsPerS"),
                 "meanHitchMsPerS": mean("hitchMsPerS"), "meanMaxGapMs": mean("maxGapMs"), "worstMaxGapMs": worst("maxGapMs"),
-                "meanFirstFrameMs": mean("firstFrameMs"), "meanSyncMs": mean("syncMs"), "n": Double(r.count)]
+                "meanFirstFrameMs": mean("firstFrameMs"), "meanSyncMs": mean("syncMs"),
+                "medOverBudget": median("overBudget"), "meanOverBudget": mean("overBudget"), "worstOverBudget": worst("overBudget"),
+                "medStallsOver8ms": median("stallsOver8ms"), "worstStallsOver8ms": worst("stallsOver8ms"), "worstStallMs": worst("longestStallMs"),
+                "medStallsAfterFirst": median("stallsAfterFirstFrame"), "worstStallsAfterFirst": worst("stallsAfterFirstFrame"),
+                "worstStallAfterFirstMs": worst("longestStallAfterFirstMs"), "worstFirstFrameMs": worst("firstFrameMs"),
+                "medHitchAfterFirstMsPerS": median("hitchAfterFirstMsPerS"), "worstHitchAfterFirstMsPerS": worst("hitchAfterFirstMsPerS"),
+                "n": Double(r.count)]
+        // Sheets: what the window server showed (only where it was watched).
+        if r.contains(where: { $0["windowCameOrWentMs"] != nil }) {
+            summary.merge([
+                "medWindowCameOrWentMs": median("windowCameOrWentMs"), "worstWindowCameOrWentMs": worst("windowCameOrWentMs"),
+                "medWindowChanges": median("windowChanges"), "medWindowChangesForMs": median("windowChangesForMs"),
+                "worstWindowMaxGapMs": worst("windowMaxGapMs"),
+            ]) { $1 }
+        }
+        return summary
+    }
+
+    /// The stall timer's fire times (it fires on the main run loop only).
+    private nonisolated final class Fires: @unchecked Sendable {
+        var times: [CFTimeInterval]
+        init(_ start: CFTimeInterval) { times = [start] }
+    }
+
+    /// The Add Source sheet on Sources & Sync, opened and closed (the sheets' reference: m3 has no
+    /// dates sheet).
+    private func runSheet(model: AppModel, toggles: Int) async -> [String: Any] {
+        model.inspectorShown = false
+        model.destination = .sources
+        await sleep(1.0)
+        var opened: [[String: Double]] = []
+        var closed: [[String: Double]] = []
+        for _ in 0..<toggles {
+            opened.append(await measure(watchWindows: true) { model.showAddSource() })
+            closed.append(await measure(watchWindows: true) { model.sourceSheet = nil })
+        }
+        return ["addSourceOpen": Self.summarise(opened), "addSourceClose": Self.summarise(closed)]
+    }
+
+    /// The page's scroll view (the tallest document that doesn't fit), scrolled by real wheel
+    /// events, 40 of 24 pt 8 ms apart, down and back up; on This Week and a course's Deadlines
+    /// and Timeline.
+    private func runScroll(model: AppModel, view: NSView, courseId: String, toggles: Int) async -> [String: Any] {
+        model.inspectorShown = false
+        var result: [String: Any] = [:]
+        let pages: [(String, @MainActor () -> Void)] = [
+            ("thisWeek", { model.destination = .thisWeek }),
+            ("deadlines", {
+                model.destination = .course(courseId)
+                model.ui(for: courseId).section = .deadlines
+            }),
+            ("timeline", {
+                model.destination = .course(courseId)
+                model.ui(for: courseId).section = .timeline
+            }),
+        ]
+        for (name, show) in pages {
+            show()
+            await sleep(1.5)
+            guard let scroll = Self.pageScrollView(in: view), let document = scroll.documentView else {
+                result[name] = ["error": "no scroll view taller than the window"]
+                continue
+            }
+            var down: [[String: Double]] = []
+            var up: [[String: Double]] = []
+            var travel: [Double] = []
+            for _ in 0..<toggles {
+                let top = scroll.contentView.bounds.origin.y
+                down.append(await measure(for: 1.0) { Task { await Self.wheel(scroll, by: -24, times: 40) } })
+                let bottom = scroll.contentView.bounds.origin.y
+                up.append(await measure(for: 1.0) { Task { await Self.wheel(scroll, by: 24, times: 40) } })
+                travel.append(Double(abs(bottom - top)))
+            }
+            result[name] = [
+                "documentHeight": Double(document.frame.height), "visibleHeight": Double(scroll.contentView.bounds.height),
+                // How far each pass scrolled (0 would mean the events didn't scroll it).
+                "minTravelPt": travel.min() ?? 0,
+                "down": Self.summarise(down), "up": Self.summarise(up),
+            ]
+        }
+        return result
+    }
+
+    /// The scroll view with the tallest document that doesn't fit in it (the page's).
+    private static func pageScrollView(in root: NSView) -> NSScrollView? {
+        var best: NSScrollView?
+        var tallest: CGFloat = 0
+        var stack = [root]
+        while let view = stack.popLast() {
+            if let scroll = view as? NSScrollView, let document = scroll.documentView,
+               document.frame.height > scroll.contentView.bounds.height + 40, document.frame.height > tallest {
+                best = scroll
+                tallest = document.frame.height
+            }
+            stack.append(contentsOf: view.subviews)
+        }
+        return best
+    }
+
+    /// `times` wheel events of `delta` points (precise, as a mouse wheel's) to `scroll`, 8 ms apart.
+    private static func wheel(_ scroll: NSScrollView, by delta: Int32, times: Int) async {
+        for _ in 0..<times {
+            if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0)
+                .flatMap({ NSEvent(cgEvent: $0) }) {
+                scroll.scrollWheel(with: event)
+            }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+    }
+
+    /// The window open and in front for 30 s, then the app hidden for 30 s: CPU and run-loop
+    /// wake-ups while nothing happens (both ~0 unless something repeats).
+    private func runIdle(model: AppModel) async -> [String: Any] {
+        model.inspectorShown = false
+        await sleep(2.0)
+        let front = await idle(seconds: 30)
+        NSApp.hide(nil)
+        await sleep(1.0)
+        let hidden = await idle(seconds: 30)
+        NSApp.unhide(nil)
+        return ["front": front, "hidden": hidden]
+    }
+
+    /// Whether the idle mode counts body passes now (`bodyRan`), and the counts by view.
+    private static var countsBodies = false
+    private static var bodyPasses: [String: Int] = [:]
+
+    /// Called from the bodies of the shell's main views; counts only while the idle mode measures,
+    /// and notes when it ran while a trace is on (`traceStart`).
+    static func bodyRan(_ view: String) -> Bool {
+        if countsBodies { bodyPasses[view, default: 0] += 1 }
+        if let traceStart { trace.append("\(view) \(Int(((CACurrentMediaTime() - traceStart) * 1000).rounded()))") }
+        return true
+    }
+
+    /// A trace: which bodies ran when (ms after `traceStart`), and the last measure's stalls
+    /// (start+length, ms after the change); Save and Sync Now report one per round.
+    static var traceStart: CFTimeInterval?
+    static var trace: [String] = []
+    static var lastStalls: [String] = []
+
+    private func idle(seconds: Double) async -> [String: Any] {
+        nonisolated final class Count: @unchecked Sendable { var value = 0 }  // main run loop only
+        let wakeups = Count()
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue, true, 0) { _, _ in
+            wakeups.value += 1
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        Self.bodyPasses = [:]
+        Self.countsBodies = true
+        let start = CACurrentMediaTime()
+        let main0 = Self.threadCPUms()
+        let process0 = Self.processCPUms()
+        await sleep(seconds)
+        let elapsed = CACurrentMediaTime() - start
+        let main = Self.threadCPUms() - main0
+        let process = Self.processCPUms() - process0
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+        Self.countsBodies = false
+        return [
+            "bodyPasses": Self.bodyPasses,
+            "seconds": elapsed,
+            "mainCpuMsPerS": main / elapsed,
+            "processCpuPercent": process / elapsed / 10,
+            "mainWakeupsPerS": Double(wakeups.value) / elapsed,
+        ]
+    }
+
+    /// The whole process's CPU time (user and system, every thread) in ms.
+    private static func processCPUms() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        let seconds = Double(usage.ru_utime.tv_sec) + Double(usage.ru_stime.tv_sec)
+        let micros = Double(usage.ru_utime.tv_usec) + Double(usage.ru_stime.tv_usec)
+        return seconds * 1000 + micros / 1000
     }
 
     private static func name(_ d: Destination) -> String {

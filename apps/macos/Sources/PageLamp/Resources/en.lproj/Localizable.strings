@@ -1294,6 +1294,7 @@
 "mac.course.a11y.materialRow" = "%1$@. %2$@. %3$@.";
 "mac.course.a11y.weekLine" = "%1$@, %2$@";
 "mac.course.aiStatus.notSet" = "AI policy not set · Set…";
+"mac.course.dates.edit" = "Edit Dates…";
 "mac.course.eyebrow" = "%1$@ · %2$@ · synced %3$@";
 "mac.course.eyebrowNeverSynced" = "%1$@ · %2$@ · not synced yet";
 "mac.course.eyebrowSyncing" = "%1$@ · %2$@ · Syncing now…";

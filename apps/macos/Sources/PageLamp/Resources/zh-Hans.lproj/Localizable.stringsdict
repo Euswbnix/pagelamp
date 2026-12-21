@@ -437,6 +437,20 @@
 			<string>还有 %1$ld 分钟</string>
 		</dict>
 	</dict>
+	<key>mac.course.dates.undoApply</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>将日期用于 %1$ld 门课程</string>
+		</dict>
+	</dict>
 	<key>mac.course.week.relative.inWeeks</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

@@ -23,6 +23,7 @@ public struct RootView: View {
 
     public var body: some View {
         @Bindable var model = model
+        let _ = PerfProbe.bodyRan("root")  // the perf probe's body counter: does nothing unless it runs
         NavigationSplitView(columnVisibility: $columns) {
             SidebarList()
                 .minimumSizeShield()
@@ -114,6 +115,7 @@ struct DetailColumn: View {
     @AppStorage(DebugPreferences.sidebarCapsuleLeads) private var capsuleLeads = false
 
     var body: some View {
+        let _ = PerfProbe.bodyRan("detailColumn")  // the perf probe's body counter: does nothing unless it runs
         Group {
             switch model.phase {
             case .loading:

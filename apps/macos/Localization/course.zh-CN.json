@@ -20,6 +20,11 @@
     "sourceAlert": {
       "expiredBody": "这门课程目前无法更新。请到“数据来源与同步”中更换访问令牌，才能获取新的资料和截止日期。",
       "failedBody": "这里的内容可能不是最新的，详情请查看“数据来源与同步”。"
+    },
+    "dates": {
+      "edit": "编辑日期…",
+      "undoApply_one": "将日期用于 {{count}} 门课程",
+      "undoApply_other": "将日期用于 {{count}} 门课程"
     }
   }
 }

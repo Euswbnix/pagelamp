@@ -63,6 +63,7 @@ package struct ThisWeekPage: View {
 
     package var body: some View {
         let state = model.thisWeekPageState
+        let _ = PerfProbe.bodyRan("thisWeek")  // the perf probe's body counter: does nothing unless it runs
         Group {
             switch state {
             case .page:

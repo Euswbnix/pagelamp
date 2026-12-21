@@ -13,6 +13,8 @@ struct CourseDetailView: View {
     let detail: CourseDetailModel
     @Environment(AppModel.self) private var model
     @Environment(\.l10n) private var l10n
+    /// The main window's: Edit ▸ Undo for dates given to other courses.
+    @Environment(\.undoManager) private var undoManager
     @State private var width: CGFloat = PLSize.windowMainWidth
 
     init(courseId: String, detail: CourseDetailModel) {
@@ -21,6 +23,7 @@ struct CourseDetailView: View {
     }
 
     var body: some View {
+        let _ = PerfProbe.bodyRan("courseView")  // the perf probe's body counter: does nothing unless it runs
         @Bindable var bindable = model
         if let summary = model.course(id: courseId) {
             let ui = model.ui(for: courseId)
@@ -47,16 +50,33 @@ struct CourseDetailView: View {
             .focusedSceneValue(\.courseCommands, CourseCommands(
                 website: website,
                 showAIPolicy: { detail.showInspector(.aiPolicy, in: model) },
-                showTermDates: { detail.showInspector(.termDates, in: model) }
+                showTermDates: { detail.showDatesForm(in: model) }
             ))
-            .navigationTitle(summary.course.code ?? summary.course.name)
-            // The overview and deadlines reload when the course's data changes (after a sync,
-            // on activation); the week also when the student steps to another week.
-            .task(id: summary) {
-                await detail.loadOverviewAndDeadlines(using: model)
+            // A refresh reads this page's parts with the course list (one change for both).
+            .onChange(of: courseId, initial: true) {
+                model.shownCourse = detail
+                PerfProbe.register(courseDetail: detail)  // does nothing unless the probe runs
             }
+            .onDisappear {
+                if model.shownCourse === detail { model.shownCourse = nil }
+            }
+            // The form follows the dates in force while it is open (a sync, a Clear or an Undo
+            // elsewhere), as the desktop's does.
+            .onChange(of: summary.timeline) { _, timeline in
+                Task { await detail.dates.follow(timeline, using: model) }
+            }
+            .sheet(isPresented: datesFormShown) {
+                if let draft = detail.dates.draft {
+                    CourseDatesSheet(dates: detail.dates, draft: draft, undoManager: undoManager)
+                        .presentationSizing(.form)
+                        .interactiveDismissDisabled(detail.dates.saving)
+                }
+            }
+            .navigationTitle(summary.course.code ?? summary.course.name)
+            // The parts load when the page shows the course, and the week when the student steps
+            // to another one. After a refresh they came with the course list: nothing to read.
             .task(id: WeekRequest(week: ui.selectedWeek, summary: summary)) {
-                await detail.loadWeek(using: model)
+                await detail.load(for: summary, using: model)
             }
         } else {
             // S14: the course is gone (removed with its source, or not synced yet).
@@ -69,6 +89,13 @@ struct CourseDetailView: View {
                     .buttonStyle(.bordered)
             }
         }
+    }
+
+    private var datesFormShown: Binding<Bool> {
+        Binding(
+            get: { detail.dates.draft != nil },
+            set: { shown in if !shown { detail.dates.closeForm() } }
+        )
     }
 
     private struct WeekRequest: Hashable {
@@ -92,6 +119,7 @@ package struct CourseDetailPage: View {
 
     package var body: some View {
         let ui = model.ui(for: summary.course.id)
+        let _ = PerfProbe.bodyRan("coursePage")  // the perf probe's body counter: does nothing unless it runs
         // Explain shows only where it's on (else This Week, like the Tauri app's unknown tab).
         let section = ui.section.shown(explain: model.aiExplain)
         // The freshest timeline: the displayed week's, else the course list's.
@@ -112,6 +140,8 @@ package struct CourseDetailPage: View {
                 if let source, let problem = SourceProblem(source: source) {
                     CourseSourceAlert(source: source, problem: problem)
                 }
+                // Above the section: Save may come from This Week, the inspector or the menu.
+                DatesOutcomeLine(dates: detail.dates)
                 Group {
                     switch section {
                     case .week:
@@ -133,7 +163,11 @@ package struct CourseDetailPage: View {
         // Explain's run belongs to the course, not to its section: it goes on while another
         // section shows, and stops when the student leaves the course (another course, another
         // page, the window closing).
-        .onDisappear { detail.leaveExplain() }
+        .onDisappear {
+            detail.leaveExplain()
+            // A dates form still being read doesn't open on another page.
+            detail.dates.cancelOpen()
+        }
         // Explain's model, made when the section shows (also on coming back to the course, whose
         // model left with it) and again for a new service.
         .onChange(of: section, initial: true) { _, section in

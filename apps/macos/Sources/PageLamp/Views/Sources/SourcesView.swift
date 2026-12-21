@@ -17,6 +17,8 @@ struct SourcesView: View {
     @State private var dropTargeted = false
 
     var body: some View {
+
+        let _ = PerfProbe.bodyRan("sourcesView")  // the perf probe's body counter: does nothing unless it runs
         @Bindable var model = model
         ScrollViewReader { proxy in
             ScrollView {
@@ -103,6 +105,8 @@ package struct SourcesPage: View {
     package init() {}
 
     package var body: some View {
+
+        let _ = PerfProbe.bodyRan("sourcesPage")  // the perf probe's body counter: does nothing unless it runs
         let rows = model.sourceRows
         ReadingPage {
             LampBand(lit: false) {

@@ -159,6 +159,13 @@ public protocol PageLampService: Sendable {
     func scanCourseCalendar(course: String) async throws(PageLampFailure) -> CalendarProposal?
     /// The student's own dates (nil: clear them, "Undo").
     func setCourseDates(course: String, dates: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView
+    /// The other courses of the course's school session ("also use these dates in").
+    func sessionCourses(course: String) async throws(PageLampFailure) -> SessionCourses
+    /// Copies the course's own dates (its whole calendar, when it has one) to these courses of its
+    /// session; undo with `restoreCourseDates(replaced:)` and the report's `replaced`.
+    func applyCourseDatesTo(from: String, to: [String]) async throws(PageLampFailure) -> ApplyDatesReport
+    /// Undoes a copy; returns the courses put back (one whose dates changed since keeps them).
+    func restoreCourseDates(replaced: [ReplacedDates]) async throws(PageLampFailure) -> [String]
     /// Accepts a proposal, optionally with the student's answers to its questions. What its
     /// materials don't show stays in doubt.
     func acceptCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView
