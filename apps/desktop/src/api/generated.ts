@@ -1559,6 +1559,12 @@ export interface AppStatus {
    * Most recent successful sync over all sources.
    */
   last_synced_at?: string | null;
+  /**
+   * Ids of the calendar feeds last read by an older version of PageLamp's feed reader, whose
+   * last sync didn't fail: Sources says "Read with an older version. Sync to read it again."
+   * With automatic sync on, the next automatic run reads them by itself.
+   */
+  read_with_older_version?: string[];
   sources: SourceRecord[];
   /**
    * True while any process holds `sync.lock`.

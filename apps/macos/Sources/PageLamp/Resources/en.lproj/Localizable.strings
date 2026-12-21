@@ -2045,6 +2045,7 @@
 "sources.card.folderPath" = "Folder";
 "sources.card.kindConnectedAs" = "%1$@ · Connected as %2$@";
 "sources.card.lastSynced" = "Last synced";
+"sources.card.readWithOlderVersion" = "Read with an older version. Sync to read it again.";
 "sources.card.termStart" = "Term starts";
 "sources.chooser.canvas.badge" = "Personal use";
 "sources.chooser.canvas.description" = "Syncs straight from Canvas with a token you create for yourself.";

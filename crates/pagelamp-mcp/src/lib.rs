@@ -1111,6 +1111,7 @@ impl PageLampServer {
                         state: freshness(s),
                         deadlines_synced_at: later(s.deadlines_synced_at, s.source.last_synced_at)
                             .map(|t| stamp(t, at)),
+                        read_with_older_version: s.read_with_older_version,
                     })
                     .collect(),
                 counts: status.counts,
@@ -2134,4 +2135,7 @@ struct SourceInfo {
     /// full sync (`last_synced_at`).
     #[serde(skip_serializing_if = "Option::is_none")]
     deadlines_synced_at: Option<String>,
+    /// A calendar feed last read by an older version of PageLamp: a sync reads its entries anew.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    read_with_older_version: bool,
 }

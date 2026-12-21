@@ -35,8 +35,8 @@
 //!   token or link, a missing folder) is then left alone until it is fixed.
 
 use pagelamp_core::auto_sync::{
-    self as rule, AUTO_SYNC_ATTEMPTS_KEY, AutoSyncTrigger, Clocks, LIGHT_SYNC_KEY, SYNC_PREFS_KEY,
-    SyncPrefs, SyncScope,
+    self as rule, AUTO_SYNC_ATTEMPTS_KEY, AutoSyncTrigger, Clocks, FEED_READS_KEY, LIGHT_SYNC_KEY,
+    SYNC_PREFS_KEY, SyncPrefs, SyncScope,
 };
 use pagelamp_core::model::{SourceErrorKind, SourceRecord, Timestamp};
 use pagelamp_core::paths;
@@ -83,10 +83,13 @@ impl App {
         let sources = store.list_sources()?;
         let attempts = rule::attempts(store)?;
         let light = rule::light_sync(store)?;
+        let read_again =
+            rule::feed_reads(store)?.to_read_again(&sources, pagelamp_local::READER_VERSION, now);
         let clocks = Clocks {
             sources: &sources,
             attempts: &attempts,
             light: &light,
+            read_again: &read_again,
         };
         let due = |trigger| rule::due_by_the_clock(setting, clocks, scope_of(trigger), now);
         Ok(SyncDue {
@@ -109,12 +112,18 @@ impl App {
             let sources = store.list_sources()?;
             let mut attempts = rule::attempts(store)?;
             let light = rule::light_sync(store)?;
+            let read_again = rule::feed_reads(store)?.to_read_again(
+                &sources,
+                pagelamp_local::READER_VERSION,
+                now,
+            );
             let scope = scope_of(trigger);
             let ids: Vec<String> = {
                 let clocks = Clocks {
                     sources: &sources,
                     attempts: &attempts,
                     light: &light,
+                    read_again: &read_again,
                 };
                 rule::due_now(rule::auto_sync(store)?, clocks, scope, now)
                     .iter()
@@ -232,7 +241,7 @@ impl App {
     }
 
     /// A source was removed: what the automatic sync remembers of it goes too (the light runs'
-    /// record, its retry wait and its attempts).
+    /// record, its retry wait and its attempts, and which reader read a feed).
     pub(crate) fn forget_light_sync(&self, store: &Store, source_id: &str) -> Result<()> {
         Ok(store.in_transaction(|store| {
             let mut light = rule::light_sync(store)?;
@@ -243,8 +252,37 @@ impl App {
             if attempts.forget_source(source_id) {
                 store.set_setting(AUTO_SYNC_ATTEMPTS_KEY, &attempts)?;
             }
+            let mut reads = rule::feed_reads(store)?;
+            if reads.forget_source(source_id) {
+                store.set_setting(FEED_READS_KEY, &reads)?;
+            }
             Ok(())
         })?)
+    }
+
+    /// An automatic run (it holds the sync lock) is about to read the feed `source_id`: if it
+    /// is read again for its reader's version, this is its one try, and should it fail, its
+    /// interval decides again. (Not before: a run refused while What's new waits or another sync
+    /// runs, or stopped before it got to the feed, reads nothing, and takes no try.)
+    pub(crate) fn feed_tried_again(&self, source_id: &str, now: Timestamp) {
+        let recorded = self.write_store().and_then(|store| {
+            Ok(store.in_transaction(|store| {
+                let sources = store.list_sources()?;
+                let mut reads = rule::feed_reads(store)?;
+                let version = pagelamp_local::READER_VERSION;
+                if !reads
+                    .to_read_again(&sources, version, now)
+                    .contains(source_id)
+                {
+                    return Ok(());
+                }
+                reads.tried(source_id, version, now);
+                store.set_setting(FEED_READS_KEY, &reads)
+            })?)
+        });
+        if let Err(err) = recorded {
+            tracing::warn!("could not record the feed read again: {err}");
+        }
     }
 
     /// The student stopped a sync (any sync of this app): nothing starts by itself for an hour.
