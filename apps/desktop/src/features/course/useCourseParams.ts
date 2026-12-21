@@ -2,13 +2,13 @@
 // can be linked to directly. `replace` keeps them out of the back-button history.
 
 import { useSearchParams } from "react-router";
-import { AI_SETUP_ENABLED } from "@/lib/features";
+import { AI_WRITING_ENABLED } from "@/lib/features";
 
 const ALL_TABS = ["week", "explain", "timeline", "deadlines", "policy", "settings"] as const;
 export type CourseTab = (typeof ALL_TABS)[number];
 
-/** The tabs shown: Explain (M3) only where the AI screens are built (AI_SETUP_ENABLED). */
-export const COURSE_TABS: readonly CourseTab[] = AI_SETUP_ENABLED
+/** The tabs shown: Explain (M3) only where the AI writing screens are on (AI_WRITING_ENABLED). */
+export const COURSE_TABS: readonly CourseTab[] = AI_WRITING_ENABLED
   ? ALL_TABS
   : ALL_TABS.filter((tab) => tab !== "explain");
 

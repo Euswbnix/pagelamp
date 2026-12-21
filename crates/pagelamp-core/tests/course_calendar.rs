@@ -2,6 +2,7 @@
 //! (CAL-n, by their design names). All dates and courses are synthetic.
 
 use chrono::{DateTime, NaiveDate, Utc};
+use pagelamp_core::calendar::assemble::{CurrentCalendar, outcome_of};
 use pagelamp_core::calendar::{
     CalendarInForce, DatesDraft, DatesProblem, SecondSegment, calendar_from_dates,
 };
@@ -1429,6 +1430,8 @@ fn user_calendar(draft: &DatesDraft) -> CalendarInForce {
         not_shown: false,
         stale: false,
         copied: false,
+        saved: false,
+        school_weeks_known: false,
     }
 }
 
@@ -1446,6 +1449,7 @@ fn a_week_zero_calendar_agrees_with_materials_that_number_week_one() {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: vec![],
         second_segment: None,
     });
@@ -1483,6 +1487,7 @@ fn a_week_zero_calendar_agrees_with_materials_after_its_reading_week() {
         first_week_number: 0,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: vec![],
         second_segment: None,
     });
@@ -1522,6 +1527,7 @@ fn fall_draft(numbered: bool) -> DatesDraft {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: Some(date("2026-12-22")),
+        final_exam_on: None,
         breaks: vec![a_break(
             BreakKind::ReadingWeek,
             "2026-10-26",
@@ -1657,6 +1663,7 @@ fn full_year_course() {
         first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: Vec::new(),
         second_segment: Some(SecondSegment {
             first_class: date("2027-01-11"),
@@ -1688,6 +1695,58 @@ fn full_year_course() {
     assert_eq!(case.lifecycle("2027-02-24").state, LifecycleState::Current);
 }
 
+/// Two halves whose last classes nobody stated: each ends after 16 weeks, whether or not something
+/// says that the course runs all year, and the card of a proposal says what accepting it gives.
+#[test]
+fn two_open_halves_end_like_any_other_course() {
+    let draft = DatesDraft {
+        first_class: date("2026-09-08"),
+        first_week_number: 1,
+        last_class: Some(date("2026-12-08")),
+        exams_end: None,
+        final_exam_on: None,
+        breaks: Vec::new(),
+        second_segment: Some(SecondSegment {
+            first_class: date("2027-01-11"),
+            last_class: Some(date("2027-04-09")),
+            restart_numbering: true,
+            first_week_number: None,
+        }),
+    };
+    let term = || canvas_term("Fall-Winter 2026", "2026-09-01", "2027-01-31");
+    let all_year = "DEM137Y5 Y LEC0101 20269";
+    for (code, full_year) in [(all_year, true), ("DEM137", false)] {
+        let mut case = Case::new(course(UOFT, code, &format!("{code} Demo Year")), term());
+        // (The form asks for the last class of a first half, an outline may not say it.)
+        let mut calendar = user_calendar(&draft);
+        for segment in &mut calendar.calendar.segments {
+            segment.last_class = None;
+        }
+        case.calendar = Some(calendar.clone());
+        let calendar = calendar.calendar;
+        for (day, week, phase) in [
+            // Week 10 of the winter half, and one in June.
+            ("2027-03-17", Some(10), CoursePhase::Teaching),
+            ("2027-06-16", None, CoursePhase::Unknown),
+            // The last weeks of the fall, and the days between the halves.
+            ("2026-12-22", Some(16), CoursePhase::Teaching),
+            ("2026-12-30", None, CoursePhase::Unknown),
+        ] {
+            let accepted = case.timeline(day);
+            let nothing_yet = CurrentCalendar {
+                calendar: None,
+                week: None,
+                phase: CoursePhase::Unknown,
+            };
+            let card = outcome_of(&calendar, &nothing_yet, date(day), full_year);
+            let shown = (card.resulting_week_today, card.resulting_phase);
+            assert_eq!(shown, (week, phase), "{code} on {day}, the card");
+            let accepted = (accepted.current_week, accepted.phase);
+            assert_eq!(accepted, (week, phase), "{code} on {day}, accepted");
+        }
+    }
+}
+
 /// The student's own calendar can start at "Week 0": week 1 is the week after its first class,
 /// and a second half goes on from the number the first half reached. A number no course can
 /// have is refused, with the other problems.
@@ -1698,6 +1757,7 @@ fn the_dates_form_numbers_weeks_from_its_first_week() {
         first_week_number,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: Vec::new(),
         second_segment: Some(SecondSegment {
             first_class: date("2027-01-11"),
@@ -1753,6 +1813,57 @@ fn the_dates_form_numbers_weeks_from_its_first_week() {
     assert_eq!(case.timeline("2026-09-09").current_week, Some(0));
 }
 
+/// Two breaks that both take out one week could say different things about its number. A holiday
+/// takes none out, so a reading week may have one in it.
+#[test]
+fn breaks_that_take_out_the_same_week_are_refused() {
+    let with = |second: (&str, &str)| {
+        calendar_from_dates(&DatesDraft {
+            first_class: date("2026-09-08"),
+            first_week_number: 1,
+            last_class: Some(date("2026-12-08")),
+            exams_end: None,
+            final_exam_on: None,
+            // Whichever the student wrote first.
+            breaks: vec![
+                a_break(BreakKind::ReadingWeek, second.0, second.1, false),
+                a_break(BreakKind::ReadingWeek, "2026-10-26", "2026-10-30", false),
+            ],
+            second_segment: None,
+        })
+    };
+    for overlapping in [
+        ("2026-10-26", "2026-10-30"),
+        ("2026-10-28", "2026-11-04"),
+        ("2026-10-19", "2026-11-06"),
+        ("2026-10-12", "2026-10-28"),
+    ] {
+        let refused = Err(vec![DatesProblem::BreaksOverlap]);
+        assert_eq!(with(overlapping), refused, "{overlapping:?}");
+    }
+    for fine in [
+        ("2026-10-31", "2026-11-03"),
+        ("2026-10-12", "2026-10-12"),
+        // Holidays in the reading week, or over its edge.
+        ("2026-10-26", "2026-10-26"),
+        ("2026-10-28", "2026-10-29"),
+        ("2026-10-30", "2026-11-02"),
+    ] {
+        assert_eq!(with(fine).unwrap().breaks.len(), 2, "{fine:?}");
+    }
+    // The same holiday twice is a slip, though it takes out no week.
+    let twice = calendar_from_dates(&DatesDraft {
+        first_class: date("2026-09-08"),
+        first_week_number: 1,
+        last_class: Some(date("2026-12-08")),
+        exams_end: None,
+        final_exam_on: None,
+        breaks: vec![a_break(BreakKind::Holiday, "2026-10-12", "2026-10-12", false); 2],
+        second_segment: None,
+    });
+    assert_eq!(twice, Err(vec![DatesProblem::BreaksOverlap]));
+}
+
 #[test]
 fn dates_form_problems_are_reported_together() {
     let draft = DatesDraft {
@@ -1760,6 +1871,7 @@ fn dates_form_problems_are_reported_together() {
         first_week_number: 1,
         last_class: Some(date("2026-09-01")),
         exams_end: Some(date("2026-08-30")),
+        final_exam_on: None,
         breaks: vec![
             a_break(BreakKind::ReadingWeek, "2026-10-30", "2026-10-26", false),
             a_break(BreakKind::Other, "2027-06-01", "2027-06-05", false),
@@ -1784,6 +1896,7 @@ fn dates_form_problems_are_reported_together() {
         first_week_number: 1,
         last_class: None,
         exams_end: Some(date("2026-12-22")),
+        final_exam_on: None,
         breaks: Vec::new(),
         second_segment: Some(SecondSegment {
             first_class: date("2026-09-01"),
@@ -1904,6 +2017,7 @@ fn injected_syllabus_cannot_forge_dates() {
         session_start: Some(date("2026-09-01")),
         week_one_monday: None,
         lms_term_start: None,
+        ..ValidationContext::default()
     };
     let validated = validate(&extraction, &sources, &ctx);
     assert!(
@@ -2251,6 +2365,66 @@ fn institution_calendar_dates() {
     let empty = Case::new(dem332(), uoft_window_term()).timeline("2026-10-01");
     assert_ne!(empty.term.anchor, TermAnchorSource::InstitutionCalendar);
     assert!(!codes(&empty).contains(&"institution_calendar_missing"));
+}
+
+/// A calendar read from materials that name no break leaves a reading week out where the school
+/// has one: the weeks may run ahead, and the course says so. Not one the student saved.
+#[test]
+fn a_calendar_read_without_a_break_says_where_the_school_has_one() {
+    let read = || CalendarInForce {
+        origin: CalendarOrigin::Ai,
+        ..user_calendar(&DatesDraft {
+            first_class: date("2026-09-08"),
+            first_week_number: 1,
+            last_class: Some(date("2026-12-04")),
+            exams_end: None,
+            final_exam_on: None,
+            breaks: Vec::new(),
+            second_segment: None,
+        })
+    };
+    let says = |change: &dyn Fn(&mut CalendarInForce)| {
+        let mut calendar = read();
+        change(&mut calendar);
+        let mut case = with_school(dem332(), uoft_window_term());
+        case.calendar = Some(calendar);
+        codes(&case.timeline("2026-10-01")).contains(&"breaks_unknown")
+    };
+    let row = |number, starts_on| CalendarWeek {
+        number,
+        starts_on: date(starts_on),
+        topic: None,
+    };
+    use CalendarOrigin::{AiApp, Legacy, Restored, Scan, User};
+    assert!(says(&|_| ()));
+    for (origin, expected) in [
+        (Scan, true),
+        (AiApp, true),
+        (User, false),
+        (Legacy, false),
+        (Restored, false),
+    ] {
+        assert_eq!(says(&|c| c.origin = origin), expected, "{origin:?}");
+    }
+    assert!(!says(&|c| c.saved = true));
+    // Read when the school's weeks were known: it has them, or classes then.
+    assert!(!says(&|c| c.school_weeks_known = true));
+    // A break it has, a class in that week, or an end before it: nothing is missing.
+    let own = a_break(BreakKind::Other, "2026-11-09", "2026-11-13", false);
+    assert!(!says(&|c| c.calendar.breaks = vec![own.clone()]));
+    assert!(!says(&|c| c.calendar.weeks = vec![row(8, "2026-10-27")]));
+    assert!(says(&|c| c.calendar.weeks = vec![row(7, "2026-10-20")]));
+    let ends = |on| move |c: &mut CalendarInForce| c.calendar.segments[0].last_class = on;
+    assert!(!says(&ends(Some(date("2026-10-23")))));
+    assert!(says(&ends(None)));
+    assert!(!says(&|c| {
+        c.calendar.segments[0].last_class = None;
+        c.calendar.exam_period = Some(span("2026-10-26", "2026-10-30"));
+    }));
+    // A school without dates says nothing.
+    let mut case = Case::new(dem332(), uoft_window_term());
+    case.calendar = Some(read());
+    assert!(!codes(&case.timeline("2026-10-01")).contains(&"breaks_unknown"));
 }
 
 /// Materials numbered by teaching week agree with the school's dates after the reading week too
@@ -4119,6 +4293,7 @@ fn a_late_start_saved_as_a_calendar_changes_nothing() {
             first_week_number: first_week,
             last_class: term.teaching.last().and_then(|s| s.last_class),
             exams_end: term.exams_end,
+            final_exam_on: None,
             breaks: term.breaks.clone(),
             second_segment: None,
         }));
@@ -4152,6 +4327,7 @@ fn a_late_start_saved_as_a_calendar_changes_nothing() {
         first_week_number: 6,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
+        final_exam_on: None,
         breaks: Vec::new(),
         second_segment: None,
     }));

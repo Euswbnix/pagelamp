@@ -67,7 +67,7 @@ describe("OnboardingPage", () => {
     expect(screen.getByText(/never solves or submits assignments/)).toBeInTheDocument();
     expect(
       screen.getByText(
-        `When you ask your AI app about a course, it reads that course's materials from ${brand.productName} and sends them to your AI provider under your own account. ${brand.productName} itself stores nothing remotely. You're responsible for following each course's AI policy — and you can turn sharing off for any course.`,
+        `When you ask your AI app about a course, it reads that course's materials from ${brand.productName} and sends them to your AI provider under your own account. ${brand.productName} itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. If you turn on the weekly note for Mondays, ${brand.productName} also writes one by itself once on a Monday while it's running (when it starts, or within the hour if it's already open), unless you already wrote one that day, and never over your monthly budget. For it, ${brand.productName} sends the titles and dates of your courses' materials and deadlines and how much of your study plan you've done, but no text from your materials, to the model you chose for weekly notes. You're responsible for following each course's AI policy — and you can turn sharing off for any course.`,
       ),
     ).toBeInTheDocument();
     // Onboarding is full-window: no sidebar navigation.

@@ -244,6 +244,7 @@ export type ApplySkipReason =
   | "not_same_session"
   | "from_course"
   | "no_dates"
+  | "starts_late"
   | "dates_not_confirmed"
   | "own_calendar"
   | "unknown_course";
@@ -397,6 +398,10 @@ export type ChangeCode =
   | "break_added"
   | "break_removed"
   | "exams_end_moved"
+  | "exams_removed"
+  | "final_exam_moved"
+  | "final_exam_removed"
+  | "final_exam_added"
   | "week_today_changes"
   | "phase_changes";
 /**
@@ -452,6 +457,7 @@ export type NotShownCode =
   | "break_not_stated"
   | "days_off"
   | "week_does_not_fit"
+  | "class_in_reading_week"
   | "unread_date"
   | "dates_dont_fit"
   | "notes_disagree";
@@ -1223,6 +1229,7 @@ export interface PageLampAppTypes {
   plan_warning_code: PlanWarningCode;
   probe_report: ProbeReport;
   process_kind: ProcessKind;
+  proposal_preview: ProposalPreview;
   provider_preset: ProviderPreset;
   provider_wire: ProviderWire;
   purge_report: PurgeReport;
@@ -1760,9 +1767,19 @@ export interface CalendarRunOutcome {
   blocked?: BlockReason | null;
   course_id: string;
   /**
-   * The run failed, or was stopped (`cancelled`).
+   * The run failed, or was stopped (`cancelled`); `busy`: another run was reading this
+   * course's syllabus already, so it wasn't read twice.
    */
   error?: AppErrorKind | null;
+  /**
+   * Why the model call failed (error `model`).
+   */
+  model_error?: ModelErrorKind | null;
+  /**
+   * Nothing was sent for this course: the batch ended before it, at a failure that every
+   * further course would have met (a refused key, no credit, no connection).
+   */
+  not_tried?: boolean;
   /**
    * Its materials show every date, and nothing is left to choose
    * (`CalendarProposal::passing`): it can be ticked in the list, once the student has compared
@@ -1773,6 +1790,10 @@ export interface CalendarRunOutcome {
    * The proposal the run made; `None` when it was blocked, failed, stopped or found no dates.
    */
   proposal_id?: number | null;
+  /**
+   * How long the provider asked to wait before trying again.
+   */
+  retry_after_secs?: number | null;
 }
 /**
  * A material a syllabus reading would use, and whether it does.
@@ -1815,7 +1836,8 @@ export interface CalendarProposal {
   ai_label?: AiLabel | null;
   calendar: CourseCalendar;
   /**
-   * What accepting would change compared with the calendar in force.
+   * What accepting would change compared with the calendar in force. (Nothing about the final
+   * exam while it asks which day that is: `asks_final_exam`.)
    */
   changes: CalendarChange[];
   /**
@@ -1834,9 +1856,20 @@ export interface CalendarProposal {
    */
   id: number;
   /**
+   * Titles of the materials that some of its words can't be found in any more (they changed,
+   * are gone, or can't be read now). Not passing then; the student may still accept it, or
+   * read the materials again.
+   */
+  lost_quotes_in?: string[];
+  /**
    * Many claims dropped, the week table dropped, or the stated term from another year.
    */
   low_quality: boolean;
+  /**
+   * The words of the announcements that say there is no final exam, where the course had a day
+   * for one: accepted, the calendar has none.
+   */
+  no_final_exam?: DateEvidence[];
   /**
    * What the materials don't show (§7.6): no question, but reason to compare the dates with
    * the outline. Accepted as it is, the calendar counts weeks at Medium.
@@ -2035,6 +2068,11 @@ export interface ProposedDate {
   date: string;
   end?: string | null;
   evidence: DateEvidence[];
+  /**
+   * For `break_span`: a reading week of the school's calendar that no material dates. It has
+   * no quote.
+   */
+  from_institution?: boolean;
   kind: DateKind;
   label: string;
   numbered?: boolean | null;
@@ -2043,7 +2081,7 @@ export interface ProposedDate {
    */
   segment: number;
   /**
-   * For `week_start`.
+   * For `week_start`. Of a `first_class`: the number of its week, as the schedule counts it.
    */
   week?: number | null;
 }
@@ -2262,13 +2300,18 @@ export interface AcceptedCalendar {
    * estimate until the student saves or confirms the dates.
    */
   in_doubt?: boolean;
+  /**
+   * Titles of the ones a quote is gone from (also a material that is gone itself): what a
+   * `stale` calendar is about.
+   */
+  lost_quotes_in?: string[];
   origin: CalendarOrigin;
   /**
    * A quoted material changed and a quote is no longer in it (§7.8). Still in force.
    */
   stale: boolean;
   /**
-   * When the first such change was seen.
+   * When the first such change was seen, if that is known.
    */
   stale_since?: string | null;
 }
@@ -2279,6 +2322,11 @@ export interface AcceptedCalendar {
 export interface CourseDatesInput {
   breaks: BreakInput[];
   exams_end?: string | null;
+  /**
+   * The day of the final exam. `None` says nothing about it: the one in force, or of the
+   * proposal that is accepted, stays.
+   */
+  final_exam_on?: string | null;
   first_class?: string | null;
   /**
    * The number of the first week of classes: 0 for a schedule that starts with "Week 0";
@@ -2288,6 +2336,10 @@ export interface CourseDatesInput {
    */
   first_week_number?: number | null;
   last_class?: string | null;
+  /**
+   * There is no final exam: the day in force goes.
+   */
+  no_final_exam?: boolean;
   /**
    * The second half of a full-year course.
    */
@@ -2720,6 +2772,10 @@ export interface TermResolution {
    */
   copied_calendar?: boolean;
   exams_end?: string | null;
+  /**
+   * The day of the final exam in the calendar in force. The dates form prefills it.
+   */
+  final_exam_on?: string | null;
   not_used: RejectedDates[];
   /**
    * Bounds the course lies within: the LMS term (plausible or not) ∪ the session window.
@@ -3476,6 +3532,24 @@ export interface ProbeReport {
   thinking_always_on: boolean;
 }
 /**
+ * What accepting a proposal with the student's answers would put in force; nothing is stored.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "ProposalPreview".
+ */
+export interface ProposalPreview {
+  calendar: CourseCalendar;
+  /**
+   * What accepting would change compared with the calendar in force.
+   */
+  changes: CalendarChange[];
+  resulting_phase: CoursePhase;
+  /**
+   * Today's week once accepted.
+   */
+  resulting_week_today?: number | null;
+}
+/**
  * A provider PageLamp can set up.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -3898,6 +3972,12 @@ export interface SessionCourses {
    * none, and then `courses` is empty.
    */
   session?: string | null;
+  /**
+   * The student's dates here start later than the term: the student joined late, or the course
+   * begins in a later week or in the second half of the year. The other courses began when the
+   * term did, so nothing is copied (`ApplySkipReason::StartsLate`).
+   */
+  starts_late?: boolean;
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -4584,6 +4664,10 @@ export interface TermResolution1 {
    */
   copied_calendar?: boolean;
   exams_end?: string | null;
+  /**
+   * The day of the final exam in the calendar in force. The dates form prefills it.
+   */
+  final_exam_on?: string | null;
   not_used: RejectedDates[];
   /**
    * Bounds the course lies within: the LMS term (plausible or not) ∪ the session window.

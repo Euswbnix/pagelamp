@@ -195,6 +195,8 @@ fn app_with_courses(dir: &std::path::Path) -> (App, Arc<MemorySecrets>) {
             first_class: Some(this_monday() - Duration::days(21)),
             last_class: Some(this_monday() + Duration::days(60)),
             exams_end: None,
+            final_exam_on: None,
+            no_final_exam: false,
             breaks: vec![BreakInput {
                 kind: BreakKind::ReadingWeek,
                 start: this_monday(),

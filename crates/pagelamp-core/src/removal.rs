@@ -112,6 +112,8 @@ pub struct CourseSettings {
     /// PageLamp doubted that calendar (`CalendarInForce::in_doubt`): the restored one counts
     /// weeks at Medium too.
     pub calendar_in_doubt: bool,
+    /// The student had saved it (`CalendarInForce::saved`).
+    pub calendar_saved: bool,
     /// Where that calendar came from and its fingerprint, so a restore brings back the same
     /// kind of calendar: a 0.1 calendar the student never checked stays one (`legacy`). A
     /// record written before these were kept has `None`: it comes back as `restored`.
@@ -209,8 +211,8 @@ pub struct SetAside {
 /// Settings key: a purge asked for the pre-update backup to go, and it isn't gone yet.
 pub const BACKUP_DELETION_KEY: &str = "removal.delete_backup";
 
-/// Set (`true`) by the transaction that deletes a source or a course's data, until the database
-/// file is rewritten without what was deleted (`Store::checkpoint_after_purge`). After a quit in
+/// Set (`true`) by the transaction that deletes a source, a course's data or all AI data, until
+/// the database file is rewritten without what was deleted (`Store::checkpoint_after_purge`). After a quit in
 /// between or a failure the next sync does it, or without any source, the next launch.
 pub const REWRITE_DUE_KEY: &str = "removal.rewrite_due";
 

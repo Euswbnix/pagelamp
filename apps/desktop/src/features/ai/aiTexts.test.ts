@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { AI_FEATURES, type AiFeature } from "@/api/ai";
 import type { CandidateReason } from "@/api/generated";
 import en from "@/i18n/locales/en/ai.json";
+import enCommon from "@/i18n/locales/en/common.json";
 import enConnect from "@/i18n/locales/en/connect.json";
 import enCourse from "@/i18n/locales/en/course.json";
 import enExplain from "@/i18n/locales/en/explain.json";
@@ -15,6 +16,7 @@ import enSettings from "@/i18n/locales/en/settings.json";
 import enUpdates from "@/i18n/locales/en/updates.json";
 import enWeeklyNote from "@/i18n/locales/en/weeklyNote.json";
 import zh from "@/i18n/locales/zh-CN/ai.json";
+import zhCommon from "@/i18n/locales/zh-CN/common.json";
 import zhConnect from "@/i18n/locales/zh-CN/connect.json";
 import zhCourse from "@/i18n/locales/zh-CN/course.json";
 import zhExplain from "@/i18n/locales/zh-CN/explain.json";
@@ -39,6 +41,7 @@ const zhLocales = join(process.cwd(), "src/i18n/locales/zh-CN");
 const macTexts = join(process.cwd(), "../macos/Localization");
 const TEXTS = { en, "zh-CN": zh };
 const PROPOSALS = { en: enProposals, "zh-CN": zhProposals };
+const COMMON = { en: enCommon, "zh-CN": zhCommon };
 const COURSE = { en: enCourse, "zh-CN": zhCourse };
 const CONNECT = { en: enConnect, "zh-CN": zhConnect };
 const SETTINGS = { en: enSettings, "zh-CN": zhSettings };
@@ -72,7 +75,7 @@ const SOURCES: Record<CandidateReason, { en: RegExp; "zh-CN": RegExp }> = {
   title_info: { en: /course information/, "zh-CN": /课程信息/ },
   front_page: { en: /the course home page/, "zh-CN": /课程主页/ },
   start_module: { en: /“Start here” modules/, "zh-CN": /“从这里开始”模块/ },
-  announcement: { en: /up to two announcements/, "zh-CN": /最多两条公告/ },
+  announcement: { en: /up to four announcements/, "zh-CN": /最多四条公告/ },
   student_added: { en: /any you add/, "zh-CN": /你添加的资料/ },
   // Only those passages of them.
   dated_parts: {
@@ -234,8 +237,8 @@ describe("what the note says is sent", () => {
     const body = /^pub enum CandidateReason \{([\s\S]*?)^\}/m.exec(rust)?.[1] ?? "";
     const variants = [...body.matchAll(/^ {4}(\w+),/gm)].map(([, name]) => snake(name ?? ""));
     expect(variants.sort()).toEqual(Object.keys(SOURCES).sort());
-    // "up to two announcements"
-    expect(/^pub const MAX_ANNOUNCEMENTS: usize = (\d+);/m.exec(rust)?.[1]).toBe("2");
+    // "up to four announcements"
+    expect(/^pub const MAX_ANNOUNCEMENTS: usize = (\d+);/m.exec(rust)?.[1]).toBe("4");
 
     const text = TEXTS[lang].disclosure.sent.material_text;
     const unnamed = Object.entries(SOURCES).filter(([, name]) => !name[lang].test(text));
@@ -368,13 +371,21 @@ describe("what the other screens say is sent", () => {
   it("is said of PageLamp, not of every app, in the offer too", () => {
     // The student's own AI app has its own switch: "nothing is sent" would speak for it as well.
     const sentence = {
-      en: "{{product}} sends nothing to an AI service until you set one up and read what it receives.",
-      zh: "在你设置好一个模型、并看过它会收到哪些内容之前，{{product}} 不会把任何内容发给 AI 服务。",
+      en: "{{product}} sends no course data to an AI service until you set one up and accept the note about what it receives.",
+      zh: "在你设置好一个模型，并接受关于它会收到哪些内容的说明之前，{{product}} 不会把任何课程内容发给 AI 服务。",
     };
-    for (const text of [en.settings.description, enOnboarding.aiOffer.body]) {
+    for (const text of [
+      en.settings.description,
+      en.settings.descriptionWriting,
+      enOnboarding.aiOffer.body,
+    ]) {
       expect(text.endsWith(sentence.en), text).toBe(true);
     }
-    for (const text of [zh.settings.description, zhOnboarding.aiOffer.body]) {
+    for (const text of [
+      zh.settings.description,
+      zh.settings.descriptionWriting,
+      zhOnboarding.aiOffer.body,
+    ]) {
       expect(text.endsWith(sentence.zh), text).toBe(true);
     }
   });
@@ -434,6 +445,24 @@ describe("the sharing question", () => {
     }
   });
 
+  it.each(["en", "zh-CN"] as const)(
+    "promises no local model where the course's own rules stop every model (%s)",
+    (l) => {
+      const { optionHint, optionHintOff, off } = TEXTS[l].sharing;
+      // The same words but for what doesn't hold then.
+      for (const answer of ["not_sure", "not_allowed"] as const) {
+        expect(optionHint[answer].startsWith(optionHintOff[answer])).toBe(true);
+        expect(optionHint[answer]).toMatch(/on this computer|这台电脑上/);
+        expect(optionHintOff[answer]).not.toMatch(/on this computer|这台电脑上/);
+      }
+      // Why, by the name that has on the tab.
+      for (const why of [off, off.reason]) {
+        expect(why.withheld_by_policy).toContain(`“${COMMON[l].policy.prohibited}”`);
+        expect(why.turned_off).toContain(`“${COURSE[l].aiAccess.label}”`);
+      }
+    },
+  );
+
   it.each(["en", "zh-CN"] as const)("comes first in every text: none says it follows (%s)", (l) => {
     const all = JSON.stringify([TEXTS[l], SETTINGS[l], CONNECT[l], PROPOSALS[l]]);
     // (The offer of a reading put off with "Not now" does come again: 再提醒你.)
@@ -483,6 +512,32 @@ describe("the sharing question", () => {
   });
 });
 
+describe("what the AI settings promise", () => {
+  it.each(["en", "zh-CN"] as const)(
+    "is about course data: a key is checked with its provider before the note is read (%s)",
+    (l) => {
+      const { settings, addKey } = TEXTS[l];
+      expect(addKey.keyHint).toMatch(/free call to the provider|向服务商发一个免费请求/);
+      expect(settings.description).toMatch(
+        /sends no course data to an AI service until|不会把任何课程内容发给 AI 服务/,
+      );
+    },
+  );
+
+  it.each(["en", "zh-CN"] as const)(
+    "names the copy from before the last update among what “Remove all” deletes (%s)",
+    (l) => {
+      const { hint, body, bodyCodex } = TEXTS[l].removeAll;
+      for (const text of [hint, body, bodyCodex]) {
+        expect(text).toMatch(/copy of your data .*if there is one|如果有.*备份|备份（如果有）/);
+      }
+      for (const text of [body, bodyCodex]) {
+        expect(text).toMatch(/can't go back to the earlier version|不能再用它退回更新前的版本/);
+      }
+    },
+  );
+});
+
 describe("the disclosure's wording", () => {
   it("asks again when it changes: DISCLOSURE_WORDING_VERSION moves with the paragraphs", () => {
     const rust = readFileSync(join(facadeSrc, "ai/mod.rs"), "utf8");
@@ -494,11 +549,11 @@ describe("the disclosure's wording", () => {
     const sha256 = createHash("sha256").update(JSON.stringify(paragraphs)).digest("hex");
     // Failing here: the paragraphs changed. Raise the version in Rust (so whoever accepted the
     // old ones is asked again), then both values here. One exception: no release has carried
-    // version 5 yet (v0.3.0-alpha.1 has 1), so nobody has accepted its paragraphs and they may
+    // version 5 yet (v0.3.0-alpha.3 has 3), so nobody has accepted its paragraphs and they may
     // still change under it. From the first release with 5 on, every change raises it.
     expect({ version, sha256 }).toEqual({
       version: 5,
-      sha256: "1ffafe04148329a779017835e5509ef2ea8029e04105c5f117eddd7873823f89",
+      sha256: "756ccb0b0a01f59625c4726d2e3b1900d3f41f3086bc091bfe896c94248a5d88",
     });
   });
 

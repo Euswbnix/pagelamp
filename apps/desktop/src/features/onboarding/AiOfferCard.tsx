@@ -13,7 +13,7 @@ import { useUiStore } from "@/stores/ui";
  * After the first sync, beside "Remind me": "Let PageLamp write plans and explanations", with
  * Set up a model (Settings → AI models) and Not now. Asked once: either answer is final, and it
  * isn't shown to a student who already has a model ready. The caller hides it while the AI
- * screens are off (AI_SETUP_ENABLED).
+ * writing screens are off (AI_WRITING_ENABLED).
  */
 export function AiOfferCard() {
   const { t } = useTranslation("onboarding");

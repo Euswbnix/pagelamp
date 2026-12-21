@@ -9,7 +9,7 @@ import { OutputLanguageSection } from "@/features/explain/OutputLanguageSection"
 import { REMINDERS_UI } from "@/features/reminders/availability";
 import { RemindersSection } from "@/features/reminders/RemindersSection";
 import { WeeklyNoteSettingsSection } from "@/features/weekly-note/WeeklyNoteSettingsSection";
-import { AI_SETUP_ENABLED } from "@/lib/features";
+import { AI_WRITING_ENABLED } from "@/lib/features";
 import { AboutSection } from "./AboutSection";
 import { AppearanceSection } from "./AppearanceSection";
 import { DataSection } from "./DataSection";
@@ -33,14 +33,14 @@ export function SettingsPage() {
         <RemovedCoursesSection />
         {REMINDERS_UI ? <RemindersSection /> : null}
         <PrivacySection />
-        {AI_SETUP_ENABLED ? (
+        <AiModelsSection />
+        {AI_WRITING_ENABLED ? (
           <>
-            <AiModelsSection />
             <OutputLanguageSection />
             <WeeklyNoteSettingsSection />
-            <UsageSection />
           </>
         ) : null}
+        <UsageSection />
         <UpdatesSection />
         <HelpSection />
         <AboutSection />

@@ -410,6 +410,8 @@ fn confirmed_dates(course: &Course, today: NaiveDate) -> Option<CourseDatesInput
         first_week_number: None,
         last_class: last,
         exams_end,
+        final_exam_on: None,
+        no_final_exam: false,
         breaks: course
             .breaks
             .iter()

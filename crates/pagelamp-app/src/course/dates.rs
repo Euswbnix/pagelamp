@@ -26,6 +26,13 @@ pub struct CourseDatesInput {
     pub first_week_number: Option<u32>,
     pub last_class: Option<NaiveDate>,
     pub exams_end: Option<NaiveDate>,
+    /// The day of the final exam. `None` says nothing about it: the one in force, or of the
+    /// proposal that is accepted, stays.
+    #[serde(default)]
+    pub final_exam_on: Option<NaiveDate>,
+    /// There is no final exam: the day in force goes.
+    #[serde(default)]
+    pub no_final_exam: bool,
     pub breaks: Vec<BreakInput>,
     /// The second half of a full-year course.
     pub second_segment: Option<SegmentInput>,
@@ -55,7 +62,52 @@ pub struct SegmentInput {
     pub first_week_number: Option<u32>,
 }
 
+/// A calendar's own dates, as the form sends them back.
+impl From<&CourseCalendar> for CourseDatesInput {
+    fn from(calendar: &CourseCalendar) -> Self {
+        let first = calendar.segments.first();
+        let breaks = calendar.breaks.iter().map(|off| BreakInput {
+            kind: off.kind,
+            start: off.span.start,
+            end: off.span.end,
+            numbered: off.numbered,
+            label: Some(off.label.clone()),
+        });
+        CourseDatesInput {
+            first_class: first.map(|half| half.first_class),
+            first_week_number: first.map(|half| half.first_week_number),
+            last_class: first.and_then(|half| half.last_class),
+            exams_end: calendar.exam_period.map(|exams| exams.end),
+            final_exam_on: calendar.final_exam_on,
+            no_final_exam: calendar.final_exam_on.is_none(),
+            breaks: breaks.collect(),
+            second_segment: calendar.segments.get(1).map(|half| SegmentInput {
+                first_class: half.first_class,
+                last_class: half.last_class,
+                restart_numbering: half.first_week_number <= 1,
+                first_week_number: Some(half.first_week_number),
+            }),
+        }
+    }
+}
+
 impl CourseDatesInput {
+    /// Whether these dates say when the final exam is, or that there is none.
+    pub(crate) fn says_final_exam(&self) -> bool {
+        self.final_exam_on.is_some() || self.no_final_exam
+    }
+
+    /// These dates, with `day` for the final exam if they say nothing about it.
+    pub(crate) fn or_final_exam(self, day: Option<NaiveDate>) -> Self {
+        match self.says_final_exam() {
+            true => self,
+            false => CourseDatesInput {
+                final_exam_on: day,
+                ..self
+            },
+        }
+    }
+
     /// The calendar these dates make (`calendar_from_dates` computes the week numbering);
     /// `Invalid` without a first day of classes, or listing every problem at once.
     pub(crate) fn to_calendar(&self) -> crate::Result<CourseCalendar> {
@@ -64,7 +116,20 @@ impl CourseDatesInput {
 
     /// `to_calendar` for the student's choices in a proposal (`calendar_from_choices`).
     pub(crate) fn with_choices(&self, proposed: &CourseCalendar) -> crate::Result<CourseCalendar> {
-        calendar_from_choices(&self.draft()?, proposed).map_err(|problems| refused(&problems))
+        let chosen = calendar_from_choices(&self.draft()?, proposed);
+        let chosen = chosen.map_err(|problems| refused(&problems))?;
+        // The day of the final exam moves no week: the proposal's weeks stay.
+        let otherwise = CourseDatesInput {
+            final_exam_on: proposed.final_exam_on,
+            ..self.clone()
+        };
+        Ok(match otherwise.is_of(proposed) {
+            true => CourseCalendar {
+                final_exam_on: self.final_exam_on,
+                ..proposed.clone()
+            },
+            false => chosen,
+        })
     }
 
     /// Whether these are the dates of `calendar`: the student chose what it already says.
@@ -98,6 +163,7 @@ impl CourseDatesInput {
             && self.first_week_number.unwrap_or(1) == first.first_week_number
             && self.last_class == first.last_class
             && self.exams_end == calendar.exam_period.map(|exams| exams.end)
+            && self.final_exam_on == calendar.final_exam_on
             && self.breaks.len() == calendar.breaks.len()
             && self.breaks.iter().all(is_break)
             && same_second
@@ -115,6 +181,7 @@ impl CourseDatesInput {
             first_week_number: self.first_week_number.unwrap_or(1),
             last_class: self.last_class,
             exams_end: self.exams_end,
+            final_exam_on: self.final_exam_on,
             breaks: self
                 .breaks
                 .iter()

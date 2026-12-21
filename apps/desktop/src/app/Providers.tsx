@@ -27,8 +27,10 @@ export function createQueryClient() {
         networkMode,
         // Local data: no need to hammer the backend when the window regains focus.
         refetchOnWindowFocus: false,
-        // One retry for transient failures; "not found" won't change, so show it right away.
-        retry: (failures, error) => !isApiError(error, "not_found") && failures < 1,
+        // One retry for transient failures. "Not found" and "invalid" won't change, so show them
+        // right away.
+        retry: (failures, error) =>
+          !isApiError(error, "not_found") && !isApiError(error, "invalid") && failures < 1,
         staleTime: 30_000,
       },
     },

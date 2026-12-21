@@ -340,16 +340,6 @@ export function useApplyCourseDatesTo() {
   });
 }
 
-export function useSetCourseTerm() {
-  const api = useApi();
-  const invalidate = useInvalidateAll();
-  return useMutation({
-    mutationFn: (v: { courseId: string; start: IsoDate | null; end: IsoDate | null }) =>
-      api.setCourseTerm(v.courseId, v.start, v.end),
-    onSuccess: invalidate,
-  });
-}
-
 export function useSetCourseAiAccess() {
   const api = useApi();
   const invalidate = useInvalidateAll();

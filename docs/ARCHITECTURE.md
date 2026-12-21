@@ -83,7 +83,8 @@ Rust workspace:
 5. **Untrusted content.** Course text returned over MCP is wrapped in `<course_material …>` tags and
    the server instructions say it is data, not instructions.
 6. **AI disclosure** (Canvas API Policy §2E): UI states that course text is sent to whatever AI app
-   the student connects, and that PageLamp itself stores nothing remotely.
+   the student connects, that PageLamp itself stores nothing remotely, and when it sends course text
+   to a cloud AI service itself.
 7. **Test data is synthetic.** No real course materials, names, or tokens anywhere in the repo.
 8. **AI access to course materials is the student's choice, on by default** (decided 2026-09-25).
    - One-time disclosure at onboarding (and printed by `pagelamp mcp-config`): when the student

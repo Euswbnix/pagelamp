@@ -30,7 +30,7 @@
 //!
 //! V7 (consistency and conflicts), V8 (cross-checks), V9 (alternatives) and assembly follow.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use chrono::{Datelike, NaiveDate, Weekday};
@@ -38,16 +38,18 @@ use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::assemble::SEGMENT_GAP_DAYS;
+use super::assemble::{LONG_BREAK_WEEKDAYS, SEGMENT_GAP_DAYS, weekdays};
+use super::candidates::{OwnName, outline_year};
 use super::extraction::{CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, WeekKind};
-use super::forms;
+use super::forms::{self, Work};
+use super::lists::{self, RowPlace};
 use super::scan::{break_phrase, stated_terms};
 use super::text::{
     OriginalWords, TextPart, find_quote, match_form, original_words, quote_position,
 };
 use super::wording::{self, OffDay};
 use crate::dates::parse::{
-    DateMention, NumericOrder, PartialDate, Placement, find_dates, leading_week_number, normalise,
+    DateMention, NumericOrder, PartialDate, Placement, dates_in, leading_week_number, normalise,
     numeric_order, place_after, place_end, place_first, week_number,
 };
 use crate::dates::{add_days, days_between, monday_of, week_one_monday};
@@ -71,12 +73,18 @@ const FRAME_BEFORE_DAYS: i64 = 30;
 const FRAME_AFTER_DAYS: i64 = 45;
 /// Without an outer frame: today ± this many days.
 const FALLBACK_FRAME_DAYS: i64 = 240;
+/// The days from the start of an outline's own term in which its dates are.
+const OLDER_TERM_DAYS: i64 = 120;
 /// A stated term further than this from the course's own session is another year's.
 const STATED_TERM_TOLERANCE_DAYS: i64 = 120;
+/// A course ends about this long after its first class: more in a full year, less in one term.
+const END_AFTER_DAYS: i64 = 120;
 /// Highest week a schedule row may name.
 const MAX_ROW_WEEK: i64 = 40;
 /// A table starts again (a second half) when its numbers fall back to 0 or 1 from here on.
-const MIN_RUN_WEEKS: u32 = 4;
+pub(super) const MIN_RUN_WEEKS: u32 = 4;
+/// How many of a material's first lines may give its term.
+const HEADING_LINES: usize = 5;
 /// A header line is at most this long.
 const MAX_HEADER_CHARS: usize = 80;
 
@@ -87,7 +95,7 @@ pub struct SourceMaterial {
     pub title: String,
     pub url: Option<String>,
     pub published_at: Option<Timestamp>,
-    /// The text rebuilt from its chunks (`text::rebuild_parts`).
+    /// The text rebuilt from its chunks (`text::calendar_parts`).
     pub parts: Vec<TextPart>,
 }
 
@@ -103,6 +111,24 @@ pub struct ValidationContext {
     pub session_start: Option<NaiveDate>,
     pub week_one_monday: Option<NaiveDate>,
     pub lms_term_start: Option<NaiveDate>,
+    /// What tells the year of an outline by its title, as `candidates` read it.
+    pub own_name: OwnName,
+    pub teaching_start: Option<NaiveDate>,
+}
+
+impl ValidationContext {
+    /// The days the course's dates may be in (V6).
+    fn frame(&self) -> DateSpan {
+        let today = self.today.unwrap_or(NaiveDate::MIN);
+        let frame = self.outer_frame.unwrap_or(DateSpan {
+            start: add_days(today, -FALLBACK_FRAME_DAYS),
+            end: add_days(today, FALLBACK_FRAME_DAYS),
+        });
+        DateSpan {
+            start: add_days(frame.start, -FRAME_BEFORE_DAYS),
+            end: add_days(frame.end, FRAME_AFTER_DAYS),
+        }
+    }
 }
 
 /// Where a date's words are (design §4 `DateEvidence`). The quote is material text: shown to
@@ -116,6 +142,14 @@ pub struct DateEvidence {
     pub url: Option<String>,
     /// The date follows from other rows of a validated table, not from this row's words.
     pub derived: bool,
+}
+
+impl DateEvidence {
+    /// The quote as the rules read it. (A reader quotes its material as it stands, with
+    /// ideographic spaces and full-width digits.)
+    pub(super) fn words(&self) -> String {
+        normalise(self.quote.as_deref().unwrap_or_default())
+    }
 }
 
 /// Why a claim or row was dropped.
@@ -189,6 +223,17 @@ pub struct ValidWeek {
     /// Sunday, a column "Week of", or most of the table's dates are Mondays and nothing says
     /// that classes are on Mondays), or be a lab's or a tutorial's.
     pub week_of: bool,
+    /// A row that names only work ("Final paper due") numbers its week, but its day is no first
+    /// and no last class. Not in a schedule whose every row names some.
+    pub work: Work,
+    /// It stands in a list beside the schedule (`lists::beside`): its day is no first and no last
+    /// class either, whatever it names.
+    pub beside: bool,
+    /// Its line holds another day than its own, which a quote of a long line may not reach: "Week 12
+    /// (December 1 & 3)" may be two classes, two sections, or a class and a lab.
+    pub two_days: bool,
+    /// Where it is in its material, when it is found there.
+    pub place: Option<RowPlace>,
     pub topic: Option<String>,
     pub evidence: DateEvidence,
     /// When the material was published (V9).
@@ -250,7 +295,6 @@ pub fn validate(
     }
     let mut dropped: BTreeMap<DropReason, u32> = BTreeMap::new();
     let mut drop = |reason: DropReason| *dropped.entry(reason).or_default() += 1;
-    let today = ctx.today.unwrap_or(NaiveDate::MIN);
 
     // V2–V4: claims.
     let mut claims: Vec<(&ExtractedClaim, &SourceMaterial, Found)> = Vec::new();
@@ -267,8 +311,12 @@ pub fn validate(
     let mut break_rows: Vec<CheckedRow<'_>> = Vec::new();
     let mut tables = Tables::default();
     let (mut rows_total, mut rows_dropped) = (0usize, 0usize);
+    // A row given twice may stand in two lists.
+    let mut given: HashMap<(&str, &str), usize> = HashMap::new();
     for row in &extraction.weeks {
-        let checked = check_row(row, sources);
+        let before = given.entry((&row.source, &row.quote)).or_default();
+        let checked = check_row(row, *before, sources);
+        *before += 1;
         // A break row without a number of its own states a break; it isn't a week.
         if let Ok(checked) = &checked
             && checked.kind == WeekKind::Break
@@ -278,7 +326,9 @@ pub fn validate(
                 continue;
             }
         }
-        rows_total += 1;
+        // (The number above a row that has none is no reading of it: where it doesn't fit, nothing
+        // was read wrong.)
+        rows_total += usize::from(!row.carried);
         // A dropped row's number is still taken.
         let run = tables.list(row, checked.as_ref().ok());
         match checked {
@@ -288,11 +338,13 @@ pub fn validate(
             }
             Ok(mut checked) => match checked.found.take() {
                 Some(found) => unnumbered.push((checked, run, found)),
+                None if row.carried => {}
                 None => {
                     drop(DropReason::DateNotInQuote);
                     rows_dropped += 1;
                 }
             },
+            Err(_) if row.carried => {}
             Err(reason) => {
                 drop(reason);
                 rows_dropped += 1;
@@ -300,14 +352,19 @@ pub fn validate(
         }
     }
 
-    let frame = ctx.outer_frame.unwrap_or(DateSpan {
-        start: add_days(today, -FALLBACK_FRAME_DAYS),
-        end: add_days(today, FALLBACK_FRAME_DAYS),
-    });
-    let in_frame = |date: NaiveDate| {
-        date >= add_days(frame.start, -FRAME_BEFORE_DAYS)
-            && date <= add_days(frame.end, FRAME_AFTER_DAYS)
-    };
+    // "Week | Due | Topic", and nothing else says when a week is: the deadlines do. They only stand
+    // for their weeks, so the student is asked about the first and the last class.
+    let gives_first = |(claim, ..): &(&ExtractedClaim, _, _)| claim.kind == ClaimKind::FirstClass;
+    let has_day = rows.iter().any(|(.., found)| found.is_some()) || claims.iter().any(gives_first);
+    if !has_day {
+        for (row, _, found) in &mut rows {
+            *found = row.due.take();
+            row.own_date = found.is_some();
+        }
+    }
+
+    let frame = ctx.frame();
+    let in_frame = |date: NaiveDate| frame.start <= date && date <= frame.end;
     // Last year's outline: its dates without a year are of its own year.
     let used: Vec<(&str, PartialDate)> = claims
         .iter()
@@ -364,21 +421,43 @@ pub fn validate(
     out.elsewhere = elsewhere.keys().map(|id| id.to_string()).collect();
     let of_this_year = |source: &SourceMaterial| !elsewhere.contains_key(&*source.material_id);
 
+    // The first class: the earliest first-class claim, else a dated week 0/1 row.
+    let first_of = |is_of: &dyn Fn(&SourceMaterial) -> bool, around: NaiveDate| {
+        let claims = claims.iter();
+        let stated = claims
+            .filter(|(claim, source, _)| claim.kind == ClaimKind::FirstClass && is_of(source))
+            .map(|(_, _, found)| found.start);
+        let first_rows = rows
+            .iter()
+            .filter(|(row, ..)| row.week <= 1 && is_of(row.source))
+            .filter_map(|(_, _, found)| found.as_ref().map(|f| f.start));
+        let placed = stated.chain(first_rows);
+        placed
+            .filter_map(|partial| match place_first(partial, around) {
+                Placement::Date(date) => Some(date),
+                _ => None,
+            })
+            .min()
+    };
+
     // V5: the anchor for the first class's year, not a date of another year's material.
-    let dates = claims
-        .iter()
-        .map(|(_, source, found)| (source, found.start));
+    let dates = claims.iter().map(|(claim, source, found)| {
+        use ClaimKind::{ExamPeriod, FinalExam, LastClass};
+        let is_end = matches!(claim.kind, LastClass | ExamPeriod | FinalExam);
+        (source, found.start, is_end)
+    });
     let row_dates = rows
         .iter()
-        .filter_map(|(row, _, found)| Some((&row.source, found.as_ref()?.start)));
+        .filter_map(|(row, _, found)| Some((&row.source, found.as_ref()?.start, false)));
     let explicit = dates
         .chain(row_dates)
-        .filter(|(source, _)| of_this_year(source))
-        .map(|(_, start)| start)
-        .find_map(|partial| {
-            partial
-                .year
-                .and_then(|y| NaiveDate::from_ymd_opt(y, partial.month, partial.day))
+        .filter(|(source, ..)| of_this_year(source))
+        .find_map(|(_, day, is_end)| {
+            let date = NaiveDate::from_ymd_opt(day.year?, day.month, day.day)?;
+            // Not where it ended before this course.
+            let before = Some(add_days(date, -END_AFTER_DAYS))
+                .filter(|around| is_end && first_of(&of_this_year, *around).is_some_and(in_frame));
+            Some(before.unwrap_or(date))
         });
     let stated = extraction
         .stated_term
@@ -408,24 +487,6 @@ pub fn validate(
         .or(ctx.today)
         .unwrap_or(NaiveDate::MIN);
 
-    // The first class: the earliest first-class claim, else a dated week 0/1 row.
-    let first_of = |is_of: &dyn Fn(&SourceMaterial) -> bool, around: NaiveDate| {
-        let claims = claims.iter();
-        let stated = claims
-            .filter(|(claim, source, _)| claim.kind == ClaimKind::FirstClass && is_of(source))
-            .map(|(_, _, found)| found.start);
-        let first_rows = rows
-            .iter()
-            .filter(|(row, ..)| row.week <= 1 && is_of(row.source))
-            .filter_map(|(_, _, found)| found.as_ref().map(|f| f.start));
-        let placed = stated.chain(first_rows);
-        placed
-            .filter_map(|partial| match place_first(partial, around) {
-                Placement::Date(date) => Some(date),
-                _ => None,
-            })
-            .min()
-    };
     let first_class = first_of(&of_this_year, anchor);
     // Another year's material has its own.
     let elsewhere: HashMap<&str, NaiveDate> = elsewhere
@@ -448,7 +509,11 @@ pub fn validate(
             None if claim.kind == ClaimKind::FirstClass => place_first(found.start, anchor),
             None => place_after(found.start, reference),
         };
-        let evidence = evidence(source, found.part, &claim.quote, found.whole_week.is_some());
+        let quote = match claim.kind {
+            ClaimKind::FinalExam | ClaimKind::ExamPeriod => with_line_ends(source, &claim.quote),
+            _ => claim.quote.clone(),
+        };
+        let evidence = evidence(source, found.part, &quote, found.whole_week.is_some());
         let date = match placed {
             Placement::Date(date) => date,
             Placement::WeekdayMismatch => {
@@ -580,6 +645,7 @@ pub fn validate(
             Placement::Date(date) if in_frame(date) && tables.has_week_of(&row, run, date) => {
                 placed_rows.push(row.dated(run, date, &found));
             }
+            _ if row.row.carried => {}
             _ => {
                 drop(DropReason::DateNotInQuote);
                 rows_dropped += 1;
@@ -636,14 +702,38 @@ pub fn validate(
         });
     }
     placed_rows.sort_by_key(|row| (row.run, row.week));
-    for source in sources.values() {
-        let own = |row: &&mut ValidWeek| {
-            row.evidence.material_id == source.material_id && row.starts_on.is_some()
-        };
-        let rows: Vec<&mut ValidWeek> = placed_rows.iter_mut().filter(own).collect();
-        let days: Vec<NaiveDate> = rows.iter().filter_map(|row| row.starts_on).collect();
-        if forms::are_weeks(&days, &forms::class_weekdays(&material_text(source))) {
-            rows.into_iter().for_each(|row| row.week_of = true);
+    let weekdays: HashMap<&str, Vec<Weekday>> = sources
+        .values()
+        .map(|source| {
+            (
+                &*source.material_id,
+                forms::class_weekdays(&material_text(source)),
+            )
+        })
+        .collect();
+    let all_weekdays: Vec<Weekday> = weekdays.values().flatten().copied().collect();
+    let rows: Vec<&ValidWeek> = placed_rows.iter().collect();
+    let said = lists::Said {
+        weekdays: &all_weekdays,
+        ..lists::Said::default()
+    };
+    let (beside, _) = lists::beside(&rows, &said);
+    for (row, beside) in placed_rows.iter_mut().zip(beside) {
+        row.beside = beside;
+    }
+    lists::count_halves(&mut placed_rows);
+    placed_rows.sort_by_key(|row| (row.run, row.week));
+    lists::mark_weeks(placed_rows.iter_mut(), |material| &weekdays[material]);
+
+    let mut tables: BTreeMap<(String, u32), Vec<&mut ValidWeek>> = BTreeMap::new();
+    for row in placed_rows.iter_mut().filter(|row| !row.beside) {
+        let table = (row.evidence.material_id.clone(), row.run);
+        tables.entry(table).or_default().push(row);
+    }
+    for rows in tables.into_values() {
+        let table: Vec<&ValidWeek> = rows.iter().map(|row| &**row).collect();
+        if lists::is_practice(&table) {
+            rows.into_iter().for_each(|row| row.work = Work::No);
         }
     }
 
@@ -694,6 +784,102 @@ fn own_year(
         return None;
     }
     terms.first().or(used.iter().min()).copied()
+}
+
+/// Whether a material is the outline of an earlier year: its title or its heading gives an older
+/// term as its own ("Syllabus_F25.pdf" does too), and nothing in it is of the course's year.
+/// "Offered again in Fall 2026" and two full dates in the older term leave no doubt either. In doubt
+/// it isn't: then it is read, and its year is listed.
+pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContext) -> bool {
+    // Between the start of the line or a mark, a course's code or a word for an outline, and the
+    // same: "DEMO101, Fall 2025", "Syllabus Fall 2025", "Fall 2025 important dates". Not "first
+    // taught in Fall 2025", "(curriculum of Fall 2025)", "the Fall 2025 award".
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:^|[,;:|–—·(-]|(?-u:\b)[a-z]{2,}\s?\d{2,}\w{0,4}|outline|syllabus|schedule|plan|timetable|calendar|dates|semester|cours|calendrier|horaire|大[纲綱]|\p{Han}\s)[\s*_#]*$",
+        )
+        .expect("valid regex")
+    });
+    static AFTER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^[\s*_)]*(?:$|[.,;:|–—·-]|[\w\s]{0,30}(?:outline|syllabus|schedule|plan|timetable|calendar|dates)(?-u:\b)|\p{Han}{0,12}(?:大[纲綱]|日[历曆]))",
+        )
+        .expect("valid regex")
+    });
+    static OF_SOMETHING_ELSE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            concat!(
+                r"(?i)(?-u:\b)(?:taught|offered|approved|revised|updated|adapted|curriculum|requirements|templates?|text|textbook|book|edition|printing|press|exams?|award",
+                r"|mod[èe]les?|gabarit|plantilla|muster\w*|ausgabe|edici[óo]n)(?-u:\b)",
+                // (Also "Kursvorlage"; "é" is no letter for that border.)
+                r"|(?:vorlage|édition)(?-u:\b)|版|修[订訂]|制定|方案|模板",
+            ),
+        )
+        .expect("valid regex")
+    });
+    // ("Syllabus_textbook_2024.pdf": a border is there only between words.)
+    let title_words = ctx.own_name.title_words(&source.title).join(" ");
+    static OFFERED_AGAIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)\b(?:offered|given|taught|held|available|runs?|running)\b[\w\s]{0,20}\b(?:again|next)\b|\b(?:again|next)\s(?:\w+\s){0,2}(?:offered|given|taught|held|available|offering|runs?)\b|wieder\s+angeboten|(?:à|de)\s+nouveau\s+(?:offert|donné)|(?:offert|donné)\s+(?:à|de)\s+nouveau|(?:再次|下次|下一次)[开開]",
+        )
+        .expect("valid regex")
+    });
+    let heading = |line: &str| {
+        let term = stated_terms(line).next()?;
+        let (before, after) = line.split_once(term)?;
+        let aside = before.rsplit_once('(').map_or("", |(_, aside)| aside);
+        let own = BEFORE.is_match(before)
+            && AFTER.is_match(after)
+            && (aside.trim().is_empty() || aside.contains(')'))
+            && !OF_SOMETHING_ELSE.is_match(line);
+        own.then(|| stated_term_start(term))?
+    };
+    let text = material_text(source);
+    let lines = || {
+        let lines = text.lines().filter(|line| !line.trim().is_empty());
+        std::iter::once(source.title.as_str()).chain(lines)
+    };
+    let frame = ctx.frame();
+    let in_frame = |date: NaiveDate| frame.start <= date && date <= frame.end;
+    // The last term or year in its title, whether that is over when this course begins, and
+    // whether it is this course's.
+    let by_title = ctx.teaching_start.and_then(|start| {
+        let year = outline_year(&source.title, &ctx.own_name, start)?;
+        let before = add_days(start, -FRAME_BEFORE_DAYS);
+        Some((year, before, year.begins_by < before, year.is_of(start)))
+    });
+    let own = match (lines().take(HEADING_LINES + 1).find_map(heading), by_title) {
+        // "Syllabus_F26.pdf": its heading is a leftover. ("Syllabus_W26.pdf" says nothing for one
+        // of the fall before.)
+        (Some(own), Some((year, _, _, true))) if !year.is_of(own) => None,
+        (Some(own), _) => Some(own).filter(|own| *own < frame.start),
+        (None, Some((year, _, true, _))) if !OF_SOMETHING_ELSE.is_match(&title_words) => {
+            Some(year.from)
+        }
+        (None, _) => None,
+    };
+    let Some(own) = own else {
+        return false;
+    };
+    let full =
+        |on: &DateMention| NaiveDate::from_ymd_opt(on.start.year?, on.start.month, on.start.day);
+    // (The frame of a course without a known term may begin inside the older one.)
+    let (older, others): (Vec<_>, Vec<_>) = dates_in(&normalise(&text), numeric_order(&text))
+        .iter()
+        .filter_map(full)
+        .partition(|date| {
+            (0..OLDER_TERM_DAYS).contains(&days_between(own, *date))
+                || by_title.is_some_and(|(year, before, ..)| year.has(*date) && *date < before)
+        });
+    let this_years = |line: &&str| {
+        stated_terms(line)
+            .filter_map(stated_term_start)
+            .any(in_frame)
+    };
+    let named =
+        |line: &str| heading(line).is_some() || older.len() < 2 && !OFFERED_AGAIN.is_match(line);
+    !others.into_iter().any(in_frame) && !lines().filter(this_years).any(named)
 }
 
 /// When the terms a material states begin.
@@ -815,7 +1001,7 @@ fn check_claim<'a>(
     found.part = part;
     // "… during reading week, from October 26 to October 30": the quote may be the days only.
     let statement = wording::statement(&words.before, text, &words.after);
-    let dates = find_dates(&statement, order);
+    let dates = dates_in(&statement, order);
     let own = dates
         .iter()
         .find(|m| (m.start.month, m.start.day) == (found.start.month, found.start.day));
@@ -858,6 +1044,37 @@ fn original_text(source: &SourceMaterial, quote: &str) -> OriginalWords {
     }
 }
 
+/// A quote with the ends of its lines, where a long line of the material goes on in the next one:
+/// what stands beside an exam's name there may be about something else (`forms::exam_date`).
+fn with_line_ends(source: &SourceMaterial, quote: &str) -> String {
+    let words = original_text(source, quote);
+    let mut line = words.before.lines().next_back().unwrap_or_default().len();
+    if words.before.ends_with('\n') {
+        line = 0;
+    }
+    let all = [&words.before[..], &words.text].concat();
+    let mut line = words.before.len() - line;
+    let mut cut = String::new();
+    let mut runs_on = false;
+    for (at, c) in words.text.char_indices() {
+        let end = words.before.len() + at;
+        if c == '\n' {
+            let goes_on = wording::runs_on(&all[line..end]);
+            line = end + 1;
+            runs_on |= goes_on;
+            cut.push(if goes_on { '\n' } else { ' ' });
+        } else {
+            cut.push(c);
+        }
+    }
+    // (A date that the line's end cuts in two is one.)
+    let dates = |text: &str| dates_in(text, None).len();
+    match runs_on && dates(&cut) == dates(&cut.replace('\n', " ")) {
+        true => cut,
+        false => quote.to_string(),
+    }
+}
+
 /// V4: the dates in `text` that a claim names, beside words that fit it. A day on which
 /// something is due is no class and no break.
 fn claim_dates(
@@ -867,7 +1084,7 @@ fn claim_dates(
     claimed: Claimed,
     claimed_end: Option<Claimed>,
 ) -> Option<Found> {
-    let all = find_dates(text, order);
+    let all = dates_in(text, order);
     let mentions: Vec<&DateMention> = all
         .iter()
         .filter(|mention| !wording::is_deadline_for(kind, text, mention))
@@ -1011,8 +1228,15 @@ struct CheckedRow<'a> {
     states: Option<Found>,
     /// The days it calls off in its week of classes.
     days_off: Vec<wording::DayOff>,
+    /// `ValidWeek::two_days`.
+    two_days: bool,
+    /// The last day in its words, where none of them is the week's.
+    last: Option<PartialDate>,
+    /// By when something is due, where that stands right after the number (`WeekDates::due`).
+    due: Option<Found>,
     /// Where the row is in its material (`quote_position`).
     position: Option<usize>,
+    place: Option<RowPlace>,
     part: Option<usize>,
 }
 
@@ -1033,6 +1257,10 @@ impl CheckedRow<'_> {
             called_off: None,
             own_date: false,
             week_of: false,
+            work: forms::work(&normalise(&self.row.quote)),
+            beside: false,
+            two_days: self.two_days,
+            place: self.place.clone(),
             topic: topic.map(|topic| clean(topic, MAX_TOPIC_CHARS)),
             evidence: self.evidence(false),
             published_at: self.source.published_at,
@@ -1052,9 +1280,19 @@ impl CheckedRow<'_> {
     fn breaks_in_week(&self, date: NaiveDate, found: &Found) -> Vec<ValidDate> {
         let monday = Self::monday(date, found);
         let quote = &self.row.quote;
-        let label = break_phrase(quote).or_else(|| wording::break_week(quote));
+        let (name, phrase) = (wording::break_week(quote), break_phrase(quote));
         let days = self.days_off.iter().filter_map(|off| {
             let (date, end) = off.day.placed(monday)?;
+            // A week off keeps its name: "No classes (reading week)". One day of it has none.
+            let start = date;
+            let is_long = weekdays(DateSpan {
+                start,
+                end: end.unwrap_or(date),
+            }) >= LONG_BREAK_WEEKDAYS;
+            let label = match is_long {
+                true => name.or(phrase),
+                false => phrase.or(name),
+            };
             Some(ValidDate {
                 kind: ClaimKind::Break,
                 date,
@@ -1089,9 +1327,11 @@ impl CheckedRow<'_> {
     }
 }
 
-/// V2–V4 for one row: the week number, and the row's own date when its words state it.
+/// V2–V4 for one row: the week number, and the row's own date when its words state it. The
+/// reader gave it `times` before.
 fn check_row<'a>(
     row: &'a ExtractedWeek,
+    times: usize,
     sources: &'a HashMap<String, SourceMaterial>,
 ) -> Result<CheckedRow<'a>, DropReason> {
     let source = sources.get(&row.source).ok_or(DropReason::UnknownSource)?;
@@ -1120,13 +1360,20 @@ fn check_row<'a>(
         None => None,
     };
     let order = numeric_order(&material_text(source));
-    let OriginalWords { text, before, .. } = original_text(source, &row.quote);
+    let OriginalWords {
+        text,
+        before,
+        after,
+    } = original_text(source, &row.quote);
+    // (A quote ends with its line, or where it has no room for more.)
+    let rest = after.lines().next().filter(|_| !text.contains('\n'));
+    let line = [&text[..], rest.unwrap_or_default()].concat();
     let given = row.header_quote.as_ref().filter(|_| header.is_some());
     let headings = given
         .and_then(|given| wording::heading_cells(&original_text(source, given).text))
-        .or_else(|| wording::headings(&before));
+        .or_else(|| wording::headings_of(&text, &before));
     let title = wording::title(&before);
-    let mentions = find_dates(&text, order);
+    let mentions = dates_in(&text, order);
     let opens_with_date = mentions
         .first()
         .is_some_and(|first| !text[..first.range.start].chars().any(char::is_alphanumeric));
@@ -1149,7 +1396,9 @@ fn check_row<'a>(
         WeekKind::Teaching if wording::names_week_off(&text, order) => WeekKind::Break,
         kind => kind,
     };
-    let wording::WeekDates { dates, own } = week_dates;
+    let wording::WeekDates { dates, own, due } = week_dates;
+    let last = mentions.last().filter(|_| dates.is_empty());
+    let last = last.map(|mention| mention.start);
     let of = |mention: &DateMention| Found {
         start: mention.start,
         end: mention.end,
@@ -1187,18 +1436,62 @@ fn check_row<'a>(
             .then(|| break_words(&text, headings.as_deref(), order))
             .flatten(),
         days_off,
+        two_days: has_two_days(&line),
+        last,
+        due: due.map(|mention| Found {
+            week_of: true,
+            ..of(&mention)
+        }),
         position,
+        place: position.map(|_| {
+            let mut again = after.match_indices(&text).map(|(at, _)| at);
+            match times.checked_sub(1).and_then(|times| again.nth(times)) {
+                Some(at) => RowPlace::of(&[&before, &text, &after[..at]].concat(), &text, order),
+                None => RowPlace::of(&before, &text, order),
+            }
+        }),
         part,
     })
 }
 
-/// The nearest line before `row` that heads a week column: it starts with the word for week
-/// and has no number ("Week | Topic | Date", "Week  Date", "周次").
-fn week_header_before(source: &SourceMaterial, row: &str) -> Option<String> {
+/// Whether a row's words hold more than one day.
+fn has_two_days(line: &str) -> bool {
+    // (The order of "12/1 & 12/3" is the material's; here they only have to be two.)
+    let orders = [
+        None,
+        Some(NumericOrder::MonthFirst),
+        Some(NumericOrder::DayFirst),
+    ];
+    orders.into_iter().any(|order| {
+        let dates = dates_in(line, order);
+        let days = dates.iter().flat_map(|date| [Some(date.start), date.end]);
+        let days: HashSet<(u32, u32)> = days.flatten().map(|day| (day.month, day.day)).collect();
+        days.len() > 1
+    })
+}
+
+/// Whether a line heads a week column: it starts with the word for week and has no number ("Week |
+/// Topic | Date", "Week  Date", "周次"). Between bars or tabs, its other cells may be long or have
+/// numbers ("Week | Date | Readings (2 a week)"), but not be numbers or days ("Week | Oct 26–30 |
+/// Reading week"). The columns before it may have no heading.
+pub(super) fn heads_week_column(line: &str) -> bool {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^[\s|*#_]*(?:(?:week|wk|semaine|sem)(?-u:\b)|[周週])[^\d]*$")
             .expect("valid regex")
     });
+    let cells = line.trim_matches(['|', ' ']).split(['|', '\t']);
+    let mut cells = cells.skip_while(|cell| cell.trim().is_empty());
+    let first = cells.next().unwrap_or_default();
+    let is_day = |cell: &str| {
+        let day = dates_in(cell, None).into_iter().next();
+        day.is_some_and(|day| !cell[..day.range.start].contains(char::is_alphabetic))
+    };
+    let is_value = |cell: &str| wording::cell_number(cell).is_some() || is_day(cell);
+    first.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(first) && !cells.any(is_value)
+}
+
+/// The nearest line before `row` that heads a week column.
+fn week_header_before(source: &SourceMaterial, row: &str) -> Option<String> {
     let row_at = quote_position(&source.parts, row)?;
     let mut before = 0;
     let mut header = None;
@@ -1206,7 +1499,7 @@ fn week_header_before(source: &SourceMaterial, row: &str) -> Option<String> {
         if before >= row_at {
             break;
         }
-        if line.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(line) {
+        if heads_week_column(line) {
             header = Some(line.trim().to_string());
         }
         before += match_form(line)
@@ -1321,10 +1614,10 @@ fn material_text(source: &SourceMaterial) -> String {
 }
 
 /// A date as the reader gave it: year, month and day.
-type Claimed = (Option<i32>, u32, u32);
+pub(super) type Claimed = (Option<i32>, u32, u32);
 
 /// "2026-09-08", "09-08" or "--09-08" → (year, month, day).
-fn parse_claimed(text: &str) -> Option<Claimed> {
+pub(super) fn parse_claimed(text: &str) -> Option<Claimed> {
     static CLAIMED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^\s*(?:(?P<y>\d{4})-|--)?(?P<m>\d{1,2})-(?P<d>\d{1,2})\s*$")
             .expect("valid regex")
@@ -1370,6 +1663,8 @@ struct Tables {
     tables: BTreeMap<(String, u32), Table>,
     /// The last number and run listed, by material.
     last: HashMap<String, (u32, u32)>,
+    /// The last own date of each run, as the rows give it.
+    last_day: HashMap<(String, u32), PartialDate>,
     /// Where each numbered row is: its material, its place there, its number.
     places: Vec<(String, usize, u32)>,
 }
@@ -1379,10 +1674,27 @@ impl Tables {
     fn list(&mut self, row: &ExtractedWeek, checked: Option<&CheckedRow<'_>>) -> u32 {
         let week = u32::try_from(row.week).unwrap_or(0);
         let (before, mut run) = self.last.get(&row.source).copied().unwrap_or((0, 0));
-        if week <= 1 && before >= MIN_RUN_WEEKS {
+        let own = checked.filter(|checked| checked.own_date);
+        let day = own.and_then(|checked| Some(checked.found.as_ref()?.start));
+        // A second half begins after the first one ends. (Deadlines above the schedule, which may
+        // have no other days.)
+        let last_day = self.last_day.get(&(row.source.clone(), run));
+        let is_later = day.as_ref().zip(last_day).is_none_or(|(day, last)| {
+            let day_of_year = |date: &PartialDate| i64::from(date.month) * 31 + i64::from(date.day);
+            (1..=186).contains(&(day_of_year(day) - day_of_year(last)).rem_euclid(12 * 31))
+        });
+        // Rows without any day are a half if they number most of its weeks ("Week | Assessment | Due"
+        // above the schedule has a few).
+        let numbers = self.tables.get(&(row.source.clone(), run));
+        let numbers = numbers.map_or(0, |table| table.numbers.len());
+        let is_half = last_day.is_some() || numbers * 2 >= before as usize;
+        if week <= 1 && before >= MIN_RUN_WEEKS && is_later && is_half {
             run += 1;
         }
         self.last.insert(row.source.clone(), (week, run));
+        if let Some(day) = day.or(checked.and_then(|checked| checked.last)) {
+            self.last_day.insert((row.source.clone(), run), day);
+        }
         let week_off = match checked {
             Some(checked) => checked.week_off,
             None => wording::week_off(row.kind, &normalise(&row.quote)),
@@ -1589,10 +1901,36 @@ fn clean(text: &str, max: usize) -> String {
 }
 
 /// The first day of a stated term such as "Fall 2026", "Winter 2027", "Summer 2026",
-/// "2026 Fall", "2026秋季", "Fall/Winter 2026-27" (the fall's), "Winter 2026-27" (2027).
+/// "2026 Fall", "2026-2027 Fall" (2026), "2026-2027 Winter" (2027), "2026秋季", "Fall/Winter 2026-27" (the fall's), "Winter 2026-27" (2027),
+/// "Wintersemester 2026/27", "2026—2027学年第二学期" (February 2027).
 pub(super) fn stated_term_start(text: &str) -> Option<NaiveDate> {
+    static SCHOOL_YEAR: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?P<y>(?:19|20)\d{2})\s*[-–—/]\s*(?:19|20)\d{2}\s*[学學]年\s*第(?P<half>[一二12])[学學]期")
+            .expect("valid regex")
+    });
+    static GERMAN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:(?P<winter>wintersemester|wise)|sommersemester|sose)\s+(?P<y>(?:19|20)\d{2})",
+        )
+        .expect("valid regex")
+    });
+    if let Some(found) = SCHOOL_YEAR.captures(text) {
+        let year: i32 = found["y"].parse().ok()?;
+        return match &found["half"] {
+            "一" | "1" => NaiveDate::from_ymd_opt(year, 9, 1),
+            _ => NaiveDate::from_ymd_opt(year + 1, 2, 1),
+        };
+    }
+    if let Some(found) = GERMAN.captures(text) {
+        let month = if found.name("winter").is_some() {
+            10
+        } else {
+            4
+        };
+        return NaiveDate::from_ymd_opt(found["y"].parse().ok()?, month, 1);
+    }
     static TERM: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)(?:(?P<fall>fall|autumn|automne)\s*(?:/|-|–|&|and|et)\s*)?(?P<s1>fall|autumn|winter|spring|summer|automne|hiver|printemps|été|秋|冬|春|夏)(?:\s+(?:term|semester|session|trimester|quarter))?\D{0,3}(?P<y1>(?:19|20)\d{2})(?:\s*[-–—/]\s*(?:20)?(?P<next>\d{2})(?-u:\b))?|(?P<y2>(?:19|20)\d{2})\D{0,3}(?P<s2>fall|autumn|winter|spring|summer|秋|冬|春|夏)")
+        Regex::new(r"(?i)(?:(?P<fall>fall|autumn|automne)\s*(?:/|-|–|&|and|et)\s*)?(?P<s1>fall|autumn|winter|spring|summer|automne|hiver|printemps|été|秋|冬|春|夏)(?:\s+(?:term|semester|session|trimester|quarter))?\D{0,3}(?P<y1>(?:19|20)\d{2})(?:\s*[-–—/]\s*(?:20)?(?P<next>\d{2})(?-u:\b))?|(?P<y2>(?:19|20)\d{2})(?:\s*[-–—/]\s*(?:20)?(?P<next2>\d{2}))?\D{0,3}(?P<s2>fall|autumn|winter|spring|summer|秋|冬|春|夏)")
             .expect("valid regex")
     });
     let captures = TERM.captures(text)?;
@@ -1617,6 +1955,7 @@ pub(super) fn stated_term_start(text: &str) -> Option<NaiveDate> {
     // A school year's winter is in its second year.
     let next = captures
         .name("next")
+        .or_else(|| captures.name("next2"))
         .and_then(|next| next.as_str().parse().ok());
     let later = month < 9 && next == Some((year + 1) % 100);
     NaiveDate::from_ymd_opt(year + i32::from(later), month, 1)
@@ -1672,6 +2011,7 @@ mod tests {
             session_start: Some(date(2026, 9, 1)),
             week_one_monday: None,
             lms_term_start: Some(date(2026, 5, 4)),
+            ..ValidationContext::default()
         }
     }
 
@@ -1882,6 +2222,7 @@ mod tests {
             quote: quote.into(),
             header_quote: header.map(Into::into),
             source: "m2".into(),
+            carried: false,
         }
     }
 
@@ -1938,11 +2279,51 @@ mod tests {
             row(3, None, "3 Methods", None),
             row(4, Some("09-29"), "Week 4: Review (Sept 29)", None),
         ];
-        let result = validate(&extraction(good_claims(), weeks), &sources, &context());
+        let result = validate(
+            &extraction(good_claims(), weeks.clone()),
+            &sources,
+            &context(),
+        );
         assert!(result.table_dropped);
         assert!(result.weeks.is_empty());
         assert_eq!(dropped(&result, DropReason::TableDropped), 1);
         assert!(!result.bad_output, "the claims still give the first class");
+
+        // Rows that the scan gave the number above them don't outweigh the lost ones.
+        let mut more = weeks;
+        more.extend((0..4).map(|_| ExtractedWeek {
+            carried: true,
+            ..row(4, Some("09-29"), "Week 4: Review (Sept 29)", None)
+        }));
+        let result = validate(&extraction(good_claims(), more), &sources, &context());
+        assert!(result.table_dropped);
+    }
+
+    /// The scan gave a row the number above it: where that doesn't fit, nothing was read wrong.
+    #[test]
+    fn a_number_from_above_that_does_not_fit_loses_nothing() {
+        let header = Some("Week | Topic | Date");
+        let mut sources = sources();
+        let text = &mut sources.get_mut("m2").unwrap().parts[0].text;
+        text.push_str("\n| Guest talk | Oct 29\n| Open studio |\n");
+        for (day, quote) in [
+            (Some("10-29"), "| Guest talk | Oct 29"),
+            (None, "| Open studio |"),
+            (Some("09-29"), "| In no text | Sept 29"),
+        ] {
+            let mut weeks = vec![
+                row(1, Some("09-08"), "1 Demo basics Sept 8", header),
+                row(2, Some("09-15"), "2 Sampling Sept 15", header),
+            ];
+            weeks.extend((0..5).map(|_| ExtractedWeek {
+                carried: true,
+                ..row(2, day, quote, header)
+            }));
+            let result = validate(&extraction(good_claims(), weeks), &sources, &context());
+            assert!(!result.table_dropped, "{quote}");
+            assert_eq!(result.weeks.len(), 2, "{quote}");
+            assert!(result.dropped.is_empty(), "{quote} {:?}", result.dropped);
+        }
     }
 
     #[test]
@@ -1970,6 +2351,33 @@ mod tests {
     fn starts(result: &Validated) -> Vec<(u32, Option<NaiveDate>)> {
         let weeks = result.weeks.iter();
         weeks.map(|w| (w.week, w.starts_on)).collect()
+    }
+
+    /// Only the first cell says that a column has the weeks' numbers.
+    #[test]
+    fn the_other_headings_may_be_long_or_have_numbers() {
+        for heading in [
+            "Week\tDate\tTopic\tReadings (2 a week)",
+            "| Week | Date | Topic | What to read, and what to bring to the studio, for the class of this day |",
+            "Week  Date",
+            "\u{5468}\u{6b21}\t\u{65e5}\u{671f}",
+            // Nothing heads the column of the units.
+            "\tWeek\tDate\tTopic",
+            "| | Week | Date | Topic |",
+        ] {
+            assert!(heads_week_column(heading), "{heading}");
+        }
+        for line in [
+            "Week 3\tDate\tTopic",
+            "Week\t1\t2\t3",
+            "| Week | 1 | 2 |",
+            "Topic\tWeek",
+            "Week\tOct 26\u{2013}30\tReading week",
+            "Week | Oct 26\u{2013}30 | Reading week",
+            "Week by week, the course goes from the pit to the kiln and from there to the museum shelf",
+        ] {
+            assert!(!heads_week_column(line), "{line}");
+        }
     }
 
     /// The reader left the header out, or the table is written in Markdown: the text itself
@@ -2092,6 +2500,63 @@ mod tests {
             &context(),
         );
         assert_eq!(starts(&result)[7], (8, Some(date(2026, 10, 27))));
+    }
+
+    /// A few rows with their days are a half of their own; without a day, they are no half.
+    #[test]
+    fn numbers_start_again_after_dated_rows() {
+        let runs = |dated: bool| {
+            let day = |date: &'static str| dated.then_some(date);
+            let first = match dated {
+                true => ["Week 1 (Sept 8)", "Week 12 (Dec 1)"],
+                false => ["Week 1: Sampling", "Week 12: Review"],
+            };
+            let text = format!(
+                "{}\n{}\nWeek 1 (Jan 5)\nWeek 2 (Jan 12)",
+                first[0], first[1]
+            );
+            let weeks = vec![
+                row(1, day("09-08"), first[0], None),
+                row(12, day("12-01"), first[1], None),
+                row(1, Some("01-05"), "Week 1 (Jan 5)", None),
+                row(2, Some("01-12"), "Week 2 (Jan 12)", None),
+            ];
+            let halves = extraction(good_claims(), weeks);
+            let weeks = validate(&halves, &with_schedule(&text), &context()).weeks;
+            let runs = weeks.iter().map(|week| (week.run, week.week));
+            runs.collect::<Vec<_>>()
+        };
+        assert_eq!(runs(true), [(0, 1), (0, 12), (1, 1), (1, 2)]);
+        assert!(runs(false).iter().all(|(run, _)| *run == 0));
+        // A day named in passing isn't one of theirs; one by which something is due is.
+        let runs = |words: &str, first: &str, on| {
+            let text = format!("Week 3: {words}\nWeek 12: Review\n{first}");
+            let weeks = vec![
+                row(3, None, text.lines().next().unwrap(), None),
+                row(12, None, "Week 12: Review", None),
+                row(1, Some(on), first, None),
+            ];
+            let result = validate(
+                &extraction(good_claims(), weeks),
+                &with_schedule(&text),
+                &context(),
+            );
+            result
+                .weeks
+                .iter()
+                .map(|week| week.run)
+                .collect::<HashSet<_>>()
+                .len()
+        };
+        assert_eq!(
+            runs("see the list of September 2", "Week 1 (Sept 8)", "09-08"),
+            1
+        );
+        assert_eq!(
+            runs("essay due September 25", "Week 1 (Sept 8)", "09-08"),
+            1
+        );
+        assert_eq!(runs("essay due September 25", "Week 1 (Jan 5)", "01-05"), 2);
     }
 
     #[test]
@@ -2319,6 +2784,39 @@ mod tests {
     }
 
     #[test]
+    fn a_week_off_keeps_its_name_and_one_day_of_it_has_none() {
+        for (line, week, day, label) in [
+            (
+                "Week 8 | Oct 26–30 | No classes (term break)",
+                8,
+                "10-26",
+                "term break",
+            ),
+            (
+                "Week 8 | Oct 26 | No classes October 26–30 (term break)",
+                8,
+                "10-26",
+                "term break",
+            ),
+            (
+                "Week 10 | Nov 9 | No class on November 11 (fall break)",
+                10,
+                "11-09",
+                "No class",
+            ),
+        ] {
+            let result = validate(
+                &extraction(no_break_claims(), vec![break_row(week, day, line, "")]),
+                &with_schedule(line),
+                &context(),
+            );
+            let breaks = result.row_breaks.iter();
+            let found: Vec<_> = breaks.map(|b| (b.label.as_str(), b.date, b.end)).collect();
+            assert_eq!(found.first().map(|b| b.0), Some(label), "{line}");
+        }
+    }
+
+    #[test]
     fn a_break_claim_comes_before_the_break_row() {
         let text = "Week 8 | Oct 26–30 | Reading week\nWeek 9 | Oct 28 | Reading week";
         // The claim has the same days, or the row only a day in them.
@@ -2452,5 +2950,17 @@ mod tests {
         assert_eq!(stated_term_start("2026 秋季"), Some(date(2026, 9, 1)));
         assert_eq!(stated_term_start("Summer 2026 (F)"), Some(date(2026, 5, 1)));
         assert_eq!(stated_term_start("the course"), None);
+        for (text, start) in [
+            ("Wintersemester 2026/27", date(2026, 10, 1)),
+            ("SoSe 2027", date(2027, 4, 1)),
+            ("2026—2027学年第一学期", date(2026, 9, 1)),
+            ("2026-2027學年第二學期", date(2027, 2, 1)),
+            ("2027年春季", date(2027, 1, 1)),
+            ("2026-2027 Fall", date(2026, 9, 1)),
+            ("2026/27 Autumn", date(2026, 9, 1)),
+            ("2026–2027 Winter", date(2027, 1, 1)),
+        ] {
+            assert_eq!(stated_term_start(text), Some(start), "{text}");
+        }
     }
 }
