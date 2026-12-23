@@ -162,7 +162,8 @@ extension AppModel {
     /// Remove…: asks first (`removalQuestion`). For Canvas the question waits for the download
     /// folders' count, at most `Timing.removalCount`: the system alert that asks can't change its
     /// text once shown, so a count that comes later is left out, and the question says the same
-    /// without it (as when the core can't tell). Only the latest Remove… asks.
+    /// without it (as when the core can't tell). Only the latest Remove… asks, and none over what
+    /// came up while it waited (a sheet, another question, a sync, another data source).
     public func askToRemove(_ source: SourceRecord) async {
         guard removingSourceId == nil else { return }
         removalAsks += 1
@@ -171,8 +172,10 @@ extension AppModel {
             removalQuestion = RemovalQuestion(source: source, preview: nil)
             return
         }
+        let generation = serviceGeneration
         let preview = await removalCount(source.id)
-        guard ask == removalAsks, removingSourceId == nil else { return }
+        guard ask == removalAsks, generation == serviceGeneration, canShowAddSource,
+              !isSyncing, !externalSyncRunning else { return }
         removalQuestion = RemovalQuestion(source: source, preview: preview)
     }
 

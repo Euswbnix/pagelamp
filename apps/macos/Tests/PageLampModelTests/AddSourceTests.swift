@@ -226,12 +226,15 @@ struct AddSourceTests {
         let folderText = SourceRemovalText.question(source: folder, preview: nil, l10n: model.l10n)
         #expect(folderText == [model.l10n("sources.remove.description.folder")])
 
+        model.removalQuestion = nil  // Cancel: the alert is answered before the next Remove…
+
         // Nothing downloaded: nothing goes to the Trash, and the question doesn't say it does.
         await model.askToRemove(canvas)
         let nothing = try! #require(model.removalQuestion?.preview)
         #expect(nothing.downloadedFiles == 0)
         #expect(SourceRemovalText.question(source: canvas, preview: nothing, l10n: model.l10n).count == 2)
 
+        model.removalQuestion = nil
         await mock.simulateDownloadedFiles(course: "\(canvas.id)/course/205")
         await model.askToRemove(canvas)
         let preview = try! #require(model.removalQuestion?.preview)
@@ -390,6 +393,37 @@ struct AddSourceTests {
         await hold.release()
         await asking.value
         #expect(model.removalQuestion?.source.id == folder.id)
+    }
+
+    /// What can come up while Remove… waits for the count.
+    enum Meanwhile: CaseIterable { case sheet, sync, dataSource }
+
+    @Test("Remove…: it doesn't ask over a sheet, a sync or another data source that came while it waited", arguments: Meanwhile.allCases)
+    func removalAsksOverNothing(_ meanwhile: Meanwhile) async throws {
+        let hold = CallHold()
+        let gate = SyncStepGate()
+        let (model, _) = makeModel(scenario: .demo, gate: gate, wrap: { HeldSources(base: $0, previewHold: hold) })
+        await model.refresh()
+        let canvas = try #require(model.sources.first { $0.kind == .canvas })
+        await hold.arm()
+        let asking = Task { await model.askToRemove(canvas) }
+        await hold.waitUntilHeld()
+        var sync: Task<SyncAttempt, Never>?
+        switch meanwhile {
+        case .sheet:
+            model.sourceSheet = .replace(canvas)
+        case .sync:
+            sync = Task { await model.syncAll() }
+            #expect(await until { model.isSyncing })
+        case .dataSource:
+            await model.useMock(.expired)
+            #expect(model.phase == .ready)
+        }
+        await hold.release()
+        await asking.value
+        #expect(model.removalQuestion == nil)
+        await gate.open()
+        _ = await sync?.value
     }
 
     @Test("A removal in progress: nothing else removes or replaces, a shown result stays, a failure reads the list again")
