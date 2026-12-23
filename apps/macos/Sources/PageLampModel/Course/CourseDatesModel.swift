@@ -19,7 +19,8 @@ public final class CourseDatesModel {
 
     /// The form's fields while its sheet is shown; nil when it is closed.
     public private(set) var draft: CourseDatesDraft?
-    /// The form is being read (the course's timeline) before it shows.
+    /// The course's timeline is being read for the form. The form may show already, over the
+    /// course list's dates; Save and Clear wait until the read is done.
     public private(set) var opening = false
     /// Why the form couldn't be read to open (said on the course page).
     public private(set) var openFailure: PageLampFailure?
@@ -90,20 +91,18 @@ public final class CourseDatesModel {
     /// the course list has it (read with it moments ago), reads the course's timeline, and
     /// follows it if it differs (as when the dates in force change); then lists the other
     /// courses of the session. Without the course in the list, the form shows once the read is
-    /// in. One read at a time, none while saving; `closeForm` or `cancelOpen` stops it. A failed
+    /// in. One read at a time, none while saving, and no Save or Clear before it is done (the
+    /// student saves over dates they have seen); `closeForm` or `cancelOpen` stops it. A failed
     /// read keeps the form open over the course list's dates, and without them leaves it closed
     /// (`openFailure`).
     public func showForm(using model: AppModel) {
         guard draft == nil, !opening, !saving else { return }
-        opening = true
-        openSerial += 1
-        let serial = openSerial
         clearMessages()
         openFailure = nil
         if let timeline = model.course(id: courseId)?.timeline {
             draft = CourseDatesDraft(timeline: timeline)
         }
-        openTask = Task { await read(serial, using: model) }
+        startRead(using: model)
     }
 
     /// `showForm`, until the form shows with the courses listed (tests, snapshots).
@@ -139,22 +138,24 @@ public final class CourseDatesModel {
     /// the CLI): as the desktop's, the form starts again from them. A break still there keeps its
     /// row; what was wrong with the dates typed before goes with them; a failed copy is said on
     /// while the dates are those it was said for. The same dates: only what the form says of them
-    /// follows. While saving, it waits until the save is done.
+    /// follows. While saving, it waits until the save is done. While the form's own read runs, that
+    /// one starts again: begun before the change, it could bring the dates of before.
     public func follow(_ timeline: CourseTimeline, using model: AppModel) async {
         guard let draft else { return }
         guard !saving else {
             followLater = true
             return
         }
+        if opening { startRead(using: model) }
         await restart(draft, over: timeline, using: model)
     }
 
     /// Save: what the core's plan says, in its order (save or confirm here, then give the dates
     /// to the courses ticked). The form closes when all of it went through; it stays with the
     /// message when something didn't. Undo of what was given is registered on `undoManager`
-    /// (the main window's).
+    /// (the main window's). Nothing before the form's read is done (`opening`).
     public func save(using model: AppModel, undoManager: UndoManager?) async {
-        guard let draft, !saving else { return }
+        guard let draft, !saving, !opening else { return }
         clearMessages()
         let plan = draft.submit()
         if let problem = plan.problem {
@@ -213,9 +214,10 @@ public final class CourseDatesModel {
         await finish(using: model)
     }
 
-    /// "Clear my dates": back to the dates PageLamp finds. Closes the form.
+    /// "Clear my dates": back to the dates PageLamp finds. Closes the form. Nothing before the
+    /// form's read is done (`opening`).
     public func clear(using model: AppModel) async {
-        guard draft != nil, !saving else { return }
+        guard draft != nil, !saving, !opening else { return }
         clearMessages()
         saving = true
         defer {
@@ -286,7 +288,16 @@ public final class CourseDatesModel {
         if outcome != nil { outcomeSaid += 1 }
     }
 
-    /// The read `showForm` started, unless the form was closed or opened again since.
+    /// Reads the course's timeline for the form; a read still on its way doesn't count any more.
+    private func startRead(using model: AppModel) {
+        openTask?.cancel()
+        opening = true
+        openSerial += 1
+        let serial = openSerial
+        openTask = Task { await read(serial, using: model) }
+    }
+
+    /// The read `startRead` started, unless the form was closed or the read started again since.
     private func read(_ serial: Int, using model: AppModel) async {
         let read: Result<CourseTimeline, PageLampFailure>
         do throws(PageLampFailure) {
@@ -313,10 +324,7 @@ public final class CourseDatesModel {
                 await list(draft, using: model)
                 return
             }
-            if saving {
-                // A Save already pressed: the form follows the dates once it is done.
-                followLater = true
-            } else if datesFormFields(term: timeline.term, proposal: shown.proposal) != shown.initial {
+            if datesFormFields(term: timeline.term, proposal: shown.proposal) != shown.initial {
                 await restart(shown, over: timeline, using: model)
                 return
             } else {

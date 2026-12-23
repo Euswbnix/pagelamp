@@ -324,7 +324,7 @@ package struct CourseDatesSheet: View {
                 Button(l10n("calendar.form.clear")) {
                     Task { await dates.clear(using: model) }
                 }
-                .disabled(dates.saving)
+                .disabled(dates.saving || dates.opening)
             }
             Spacer()
             Button(l10n("common.actions.cancel"), role: .cancel) { dates.closeForm() }
@@ -334,7 +334,7 @@ package struct CourseDatesSheet: View {
                 Task { await dates.save(using: model, undoManager: undoManager) }
             }
             .keyboardShortcut(.defaultAction)
-            .disabled(!status.canSave || dates.saving)
+            .disabled(!status.canSave || dates.saving || dates.opening)
         }
     }
 

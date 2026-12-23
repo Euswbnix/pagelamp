@@ -655,15 +655,81 @@ struct CourseDatesFormTests {
         #expect(shown.session != nil)
         #expect(dates.openFailure == nil)
     }
+
+    @Test("Save and Clear wait for the form's read, also when it fails; saved after it, the form stays closed", arguments: [false, true])
+    func savesAfterTheRead(fails: Bool) async throws {
+        let hold = CallHold()
+        let (model, mock) = makeModel { HeldTimeline(base: $0, hold: hold) }
+        await model.refresh()
+        let dates = CourseDatesModel(courseId: try course(model, "DEMO101").course.id)
+        await hold.arm(failing: fails ? PageLampFailure(kind: .internal, message: "database locked") : nil)
+        let opening = Task { await dates.openForm(using: model) }
+        await hold.waitUntilHeld()
+        let shown = try #require(dates.draft)
+        let changed = plus(try #require(shown.firstClass), 7)
+        shown.firstClass = changed
+
+        // The read isn't in: neither sends anything, and the form stays as it is.
+        #expect(dates.opening)
+        await dates.save(using: model, undoManager: nil)
+        await dates.clear(using: model)
+        #expect(dates.draft === shown)
+        #expect(dates.outcome == nil)
+        #expect(await mock.callCount("setCourseDates") == 0)
+
+        // It is (or it failed): Save goes through and the form stays closed.
+        await hold.release()
+        await opening.value
+        #expect(!dates.opening)
+        #expect(dates.draft === shown)
+        #expect(shown.firstClass == changed)
+        shown.chosen = []  // these dates stay here
+        await dates.save(using: model, undoManager: nil)
+        #expect(await mock.callCount("setCourseDates") == 1)
+        #expect(dates.outcome == .saved([]))
+        for _ in 0 ..< 20 { await Task.yield() }
+        #expect(dates.draft == nil)
+        #expect(!dates.opening)
+    }
+
+    @Test("dates that change while the form's read runs win over what that read brings")
+    func changeDuringTheRead() async throws {
+        let hold = CallHold()
+        let (model, mock) = makeModel { HeldTimeline(base: $0, hold: hold) }
+        await model.refresh()
+        let summary = try course(model, "DEMO101")
+        let first = try #require(summary.timeline.term.teaching.first?.firstClass)
+        let dates = CourseDatesModel(courseId: summary.course.id)
+        await hold.arm()
+        let opening = Task { await dates.openForm(using: model) }
+        // The read has the dates of now, and is on its way with them …
+        await hold.waitUntilHeld()
+        // … when they change elsewhere, and a refresh brings the new ones to the page.
+        _ = try await mock.setCourseDates(course: summary.course.id, dates: CourseDatesInput(
+            firstClass: plus(first, -7), firstWeekNumber: 1, lastClass: plus(first, 80), examsEnd: nil,
+            finalExamOn: nil, noFinalExam: false, breaks: [], secondSegment: nil
+        ))
+        await model.refresh()
+        await dates.follow(try course(model, "DEMO101").timeline, using: model)
+        #expect(dates.draft?.firstClass == plus(first, -7))
+        // The read started again; the older one's answer changes nothing.
+        #expect(await until { !dates.opening })
+        await hold.release()
+        await opening.value
+        for _ in 0 ..< 20 { await Task.yield() }
+        #expect(dates.draft?.firstClass == plus(first, -7))
+        #expect(dates.draft?.session != nil)
+    }
 }
 
-/// The mock, with the course's timeline read held (`hold`), or failing as it is armed.
+/// The mock, with the course's timeline held after it was read (`hold`), or failing as it is armed.
 private struct HeldTimeline: ForwardingService {
     let base: any PageLampService
     let hold: CallHold
 
     func courseTimeline(course: String) async throws(PageLampFailure) -> CourseTimeline {
+        let timeline = try await base.courseTimeline(course: course)
         if let failure = await hold.pass() { throw failure }
-        return try await base.courseTimeline(course: course)
+        return timeline
     }
 }
