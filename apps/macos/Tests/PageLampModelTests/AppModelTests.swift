@@ -83,13 +83,17 @@ struct AppModelTests {
     @Test("Sync Now on one source shows it running from the click; the core's start changes nothing")
     func syncOneFromTheClick() async throws {
         let gate = SyncStepGate()
-        let (model, _) = makeModel(scenario: .demo, gate: gate)
+        let call = CallHold()
+        let (model, _) = makeModel(scenario: .demo, gate: gate) { HeldSync(base: $0, hold: call) }
         await model.refresh()
         let source = try #require(model.sources.first { $0.id == "ical:demo-calendar" })
         let started = SyncProgress(starting: source.id, label: source.label)
 
+        // The core has the call and has said nothing yet.
+        await call.arm()
         let sync = Task { await model.syncSource(source.id) }
-        #expect(await until { model.isSyncing })
+        await call.waitUntilHeld()
+        #expect(model.isSyncing)
         // From the click: the source's block (no message yet) and the capsule's words.
         #expect(model.syncProgress == started)
         #expect(model.capsule == .syncing(.init(sourceIndex: 1, sourceCount: 1, sourceLabel: source.label)))
@@ -101,6 +105,7 @@ struct AppModelTests {
         #expect(rows.filter { $0.progress != nil }.count == 1)
 
         // The core has said the source started (it is held before its first step): nothing moved.
+        await call.release()
         #expect(await gate.held() == SyncStepPosition(sourceId: source.id, step: 1))
         for _ in 0 ..< 20 { await Task.yield() }
         #expect(model.syncProgress == started)
@@ -120,11 +125,13 @@ struct AppModelTests {
         let (model, _) = makeModel(scenario: .demo, gate: gate)
         await model.refresh()
         let source = try #require(model.sources.first { $0.id == "ical:demo-calendar" })
+        model.destination = .sources
         final class Changes: @unchecked Sendable { var count = 0 }  // main actor only
         let tintChanges = Changes()
+        // What the page and the toolbar ask for their tint.
         withObservationTracking {
-            _ = model.capsuleNeedsAttention
-            _ = model.sourcesPrimaryCandidates
+            _ = model.showsCapsuleFix
+            _ = model.primaryActionWinner(for: model.sourcesPrimaryCandidates)
         } onChange: {
             tintChanges.count += 1
         }
@@ -349,5 +356,16 @@ struct AppModelTests {
         model.dismissDiagnosticReport()
         await model.showDiagnosticReport()
         #expect(model.diagnosticReportHost == .main)
+    }
+}
+
+/// The mock, with a source's sync held (`hold`) before the core has said anything of it.
+private struct HeldSync: ForwardingService {
+    let base: any PageLampService
+    let hold: CallHold
+
+    func syncSource(sourceId: String, request: SyncRequest, observer: any SyncObserver) async throws(PageLampFailure) -> SourceSyncResult {
+        if let failure = await hold.pass() { throw failure }
+        return try await base.syncSource(sourceId: sourceId, request: request, observer: observer)
     }
 }
