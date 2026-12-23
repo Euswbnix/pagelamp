@@ -1381,7 +1381,7 @@
     "thinking_always_on": false
    },
    "gemini-flash-latest": {
-    "input": 1500000,
+    "input": 1875000,
     "output": 7500000,
     "cache_read": 150000,
     "cache_write": null,
@@ -1420,15 +1420,15 @@
     "thinking_always_on": false
    },
    "gemini-pro-latest": {
-    "input": 2000000,
-    "output": 12000000,
+    "input": 5000000,
+    "output": 20000000,
     "cache_read": 200000,
     "cache_write": null,
     "tiers": [
      {
       "above": 200000,
-      "input": 4000000,
-      "output": 18000000,
+      "input": 5000000,
+      "output": 20000000,
       "cache_read": 400000,
       "cache_write": null
      }
