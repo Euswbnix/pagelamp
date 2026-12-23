@@ -424,6 +424,11 @@ final class PerfProbe: NSObject {
             guard begins <= (workUntil == 0 ? 5 : workUntil + 3) else { break }
             workUntil = (times[j] - start) * 1000
         }
+        // The longest piece of main-thread work, whatever its length (2 ms is the timer's own step):
+        // from the first display frame on, and from when the change's own work was done as well.
+        let pieces = times.indices.dropFirst().map { (begins: times[$0 - 1], length: (times[$0] - times[$0 - 1]) * 1000) }
+        let longestPiece = pieces.filter { $0.begins >= firstFrame }.map(\.length).max() ?? 0
+        let longestAfterWork = pieces.filter { $0.begins >= max(firstFrame, start + workUntil / 1000) }.map(\.length).max() ?? 0
         let window = stamps.filter { $0 >= start - 0.001 }
         var gaps: [Double] = []
         if window.count > 1 { for j in 1..<window.count { gaps.append(window[j] - window[j - 1]) } }
@@ -440,6 +445,8 @@ final class PerfProbe: NSObject {
         let cpuTotal = (cpuStamps.last?.1 ?? cpuStart) - cpuStart
         var result: [String: Double] = [
             "workUntilMs": workUntil,
+            "longestPieceMs": longestPiece,
+            "longestAfterWorkMs": longestAfterWork,
             "instructionsM": Double(work.instructions &- workBefore.instructions) / 1e6,
             "cyclesM": Double(work.cycles &- workBefore.cycles) / 1e6,
             "cpuFirstMs": cpuFirst,
@@ -464,6 +471,15 @@ final class PerfProbe: NSObject {
         return result
     }
 
+    /// Which clock these runs had: the process's cycles per nanosecond of main-thread CPU time. Not the
+    /// frequency itself (the other threads' cycles count in it), but a launch at the processor's low
+    /// clock and one at its high clock are far apart in it (about 3 and over 4 on an M5 Max). Lengths
+    /// in milliseconds compare only between runs at the same clock; the low one is the strict case.
+    static func clock(of runs: [[String: Double]]) -> Double {
+        let cpu = runs.map { $0["cpuTotalMs"] ?? 0 }.reduce(0, +)
+        return cpu > 0 ? runs.map { $0["cyclesM"] ?? 0 }.reduce(0, +) / cpu : 0
+    }
+
     /// Medians and the worst of `runs`, without the first `skip`: the first use after a start builds
     /// things once. Those are reported by themselves (`round1…`, `round2…`), not left out silently.
     static func summarise(_ runs: [[String: Double]], skip: Int = 2) -> [String: Double] {
@@ -479,7 +495,9 @@ final class PerfProbe: NSObject {
                 "medStallsAfterFirst": median("stallsAfterFirstFrame"), "worstStallsAfterFirst": worst("stallsAfterFirstFrame"),
                 "worstStallAfterFirstMs": worst("longestStallAfterFirstMs"), "worstFirstFrameMs": worst("firstFrameMs"),
                 "medHitchAfterFirstMsPerS": median("hitchAfterFirstMsPerS"), "worstHitchAfterFirstMsPerS": worst("hitchAfterFirstMsPerS"),
-                "medInstructionsM": median("instructionsM"), "medCyclesM": median("cyclesM"),
+                "medInstructionsM": median("instructionsM"), "medCyclesM": median("cyclesM"), "clock": Self.clock(of: Array(r)),
+                "medLongestPieceMs": median("longestPieceMs"), "worstLongestPieceMs": worst("longestPieceMs"),
+                "medLongestAfterWorkMs": median("longestAfterWorkMs"), "worstLongestAfterWorkMs": worst("longestAfterWorkMs"),
                 "medWorkUntilMs": median("workUntilMs"), "worstWorkUntilMs": worst("workUntilMs"),
                 "n": Double(r.count)]
         for (index, run) in runs.prefix(skip).enumerated() {
