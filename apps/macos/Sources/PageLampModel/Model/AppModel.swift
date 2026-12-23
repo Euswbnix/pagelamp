@@ -238,6 +238,15 @@ public final class AppModel {
     public var sourceSheet: SourceSheet?
     /// Remove…'s question, until the student answers it.
     public var removalQuestion: RemovalQuestion?
+    /// Sources & Sync is on screen (its view sets it): the counts Remove… asks with are read.
+    @ObservationIgnored public var showsSourcesPage = false {
+        didSet { if showsSourcesPage, !oldValue { readRemovalCounts() } }
+    }
+    /// By source: what removing it takes to the Trash, read ahead for the list on screen. Nothing
+    /// is drawn from it, so nothing follows it.
+    @ObservationIgnored var removalCounts: [String: SourceRemovalPreview] = [:]
+    @ObservationIgnored var removalCountReads = 0
+    @ObservationIgnored var removalCountTask: Task<Void, Never>?
     /// The source being removed: Remove… and Replace… wait for it, and so does another removal.
     public internal(set) var removingSourceId: String?
     /// When the student confirmed the AI disclosure; nil: not yet.
@@ -523,6 +532,7 @@ public final class AppModel {
         phase = .ready
         updateAttention()
         scheduleBusyPoll()
+        if showsSourcesPage { readRemovalCounts() } else { dropRemovalCounts() }
         appliedRefresh = sequence
         // After a sync, a plan saved elsewhere, a new day: the week ahead again.
         reminderDelivery?.requestPass()
@@ -986,6 +996,7 @@ public final class AppModel {
         status = nil
         courses = []
         sources = []
+        dropRemovalCounts()
         upcomingDeadlines = []
         studyPlan = nil
         lastCrash = nil

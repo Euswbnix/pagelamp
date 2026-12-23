@@ -54,6 +54,8 @@ struct SourcesView: View {
                 .presentationSizing(.form)
         }
         .sourceRemovalDialog(model)
+        .onAppear { model.showsSourcesPage = true }
+        .onDisappear { model.showsSourcesPage = false }
     }
 }
 

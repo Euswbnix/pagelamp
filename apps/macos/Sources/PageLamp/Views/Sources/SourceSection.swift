@@ -123,7 +123,7 @@ struct SourceSection: View {
             }
             Spacer(minLength: 0)
             Button(l10n("mac.actions.remove")) {
-                Task { await model.askToRemove(row.source) }
+                model.askToRemove(row.source)
             }
             .linkButtonStyle()
             .disabled(model.isSyncing || model.externalSyncRunning || model.removingSourceId != nil)

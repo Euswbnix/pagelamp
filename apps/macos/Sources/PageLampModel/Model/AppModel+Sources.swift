@@ -159,17 +159,39 @@ extension AppModel {
         phase == .ready && sourceSheet == nil && removalQuestion == nil && removingSourceId == nil
     }
 
-    /// Remove…: asks first (`removalQuestion`) at once; for Canvas the download folders' count
-    /// fills in when the core has it (the question says the same without it when it can't tell),
-    /// and only while the question is still about that source.
-    public func askToRemove(_ source: SourceRecord) async {
+    /// Remove…: asks first (`removalQuestion`), at once. For Canvas with the count of what goes to
+    /// the Trash, if it was read for the list on screen (`readRemovalCounts`): the system alert
+    /// that asks can't change its text once shown. Without it the question says the same without
+    /// the number.
+    public func askToRemove(_ source: SourceRecord) {
         guard removingSourceId == nil else { return }
-        removalQuestion = RemovalQuestion(source: source, preview: nil)
-        guard source.kind == .canvas, let preview = try? await service.sourceRemovalPreview(sourceId: source.id) else {
-            return
+        removalQuestion = RemovalQuestion(source: source, preview: source.kind == .canvas ? removalCounts[source.id] : nil)
+    }
+
+    /// Reads each Canvas source's download count ahead of Remove…: when Sources & Sync shows, and
+    /// after each refresh while it does. (Waiting for the count at the click took the alert past
+    /// 100 ms.) So whatever changes the downloaded files has to end in a refresh, as a sync and a
+    /// removal do. A count that can't be read isn't there until the next refresh.
+    func readRemovalCounts() {
+        dropRemovalCounts()
+        let read = removalCountReads
+        let service = self.service
+        let canvases = sources.filter { $0.kind == .canvas }.map(\.id)
+        guard !canvases.isEmpty else { return }
+        removalCountTask = Task { [weak self] in
+            for id in canvases {
+                guard let count = try? await service.sourceRemovalPreview(sourceId: id) else { continue }
+                guard let self, read == removalCountReads else { return }
+                removalCounts[id] = count
+            }
         }
-        guard removalQuestion?.source.id == source.id else { return }
-        removalQuestion?.preview = preview
+    }
+
+    /// The counts belong to a list or to files that are no longer: Remove… asks without them, and
+    /// a read still on its way brings nothing.
+    func dropRemovalCounts() {
+        removalCountReads += 1
+        removalCounts = [:]
     }
 
     /// Removes the source, one at a time. When folders were moved, or a secret or backup was
@@ -178,6 +200,7 @@ extension AppModel {
     public func removeSource(_ source: SourceRecord) async {
         guard removingSourceId == nil else { return }
         removalQuestion = nil
+        dropRemovalCounts()
         removingSourceId = source.id
         defer { removingSourceId = nil }
         let removal: SourceRemoval
