@@ -1298,6 +1298,117 @@ fn an_explanation_says_what_was_read_in_part_and_what_was_taken_out() {
     assert!(!shown.contains("too long"), "{shown}");
 }
 
+/// `explain --delete` and `note --delete`: the number is the one `--saved` shows, or the id. It
+/// shows which one and asks; without a terminal and without `--yes` nothing goes, and a number
+/// that isn't in the listing deletes nothing either.
+#[test]
+fn one_saved_explanation_or_note_can_be_deleted() {
+    let explanation = serde_json::json!({
+        "sections": [{ "heading": "How leaves breathe", "paragraphs": [
+            { "text": "Leaves breathe through stomata.", "citations": ["c1"] }
+        ] }],
+        "check_questions": ["What do stomata do?"],
+    });
+    let focus = [serde_json::json!({ "text": "Read the week 1 notes", "course_id": null })];
+    let note = serde_json::json!({ "note": "Week 1 is about photosynthesis.", "focus": focus });
+    for (feature, command, write, answer, shown, what) in [
+        (
+            "weekly-explanation",
+            &["explain", "DEMO101"][..],
+            &["--week", "1"][..],
+            explanation,
+            "How leaves breathe",
+            "explanation",
+        ),
+        (
+            "weekly-note",
+            &["note"],
+            &[],
+            note,
+            "Week 1 is about photosynthesis.",
+            "weekly note",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        synced_demo_course(&home, &temp.path().join("Courses"));
+        let start = (Utc::now().date_naive() - chrono::TimeDelta::days(7)).to_string();
+        ok(&pagelamp(
+            &home,
+            &["course", "term", "DEMO101", "--start", &start],
+        ));
+        let (url, _) = local_model_server_answering(Some(&answer.to_string()));
+        let add = ["--json", "ai", "add", "lm_studio", "--base-url", &url];
+        let added = json_out(&pagelamp(&home, &add));
+        let id = added["provider_id"].as_str().unwrap().to_string();
+        ok(&pagelamp(
+            &home,
+            &["ai", "use", feature, &id, "local-model", "--yes"],
+        ));
+        let run = |options: &[&str]| pagelamp(&home, &[command, options].concat());
+        for _ in 0..3 {
+            ok(&run(write));
+        }
+        let ids = || -> Vec<String> {
+            let saved = json_out(&run(&["--saved", "--json"]));
+            let saved = saved.as_array().unwrap().iter();
+            saved
+                .map(|one| one["meta"]["generation_id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let before = ids();
+        assert_eq!(before.len(), 3);
+        let listing = ok(&run(&["--saved"]));
+        for n in ["1. ", "2. ", "3. "] {
+            assert!(
+                listing.lines().any(|line| line.trim_start().starts_with(n)),
+                "{listing}"
+            );
+        }
+
+        // Not on a terminal: which one it is, and nothing changes.
+        let refused = failed(&run(&["--delete", "2"]));
+        assert!(refused.contains(shown), "{refused}");
+        assert!(refused.contains("nothing changed"), "{refused}");
+        for wrong in ["0", "4", "no-such-id"] {
+            let refused = failed(&run(&["--delete", wrong, "--yes"]));
+            let said = format!(
+                "there is no saved {what} {wrong} (there are 3): run `pagelamp {} --saved`",
+                command.join(" ")
+            );
+            assert!(refused.contains(&said), "{refused}");
+        }
+        // `--yes` belongs to `--delete`.
+        failed(&run(&["--yes"]));
+        assert_eq!(ids(), before);
+
+        let done = run(&["--delete", "2", "--yes"]);
+        assert!(ok(&done).starts_with(&format!("Deleted the {what} ")));
+        assert_eq!(stderr(&done), "", "neither shown nor asked");
+        assert_eq!(ids(), [before[0].clone(), before[2].clone()]);
+        let done = json_out(&run(&["--delete", &before[0], "--yes", "--json"]));
+        assert_eq!(done, serde_json::json!({ "deleted": before[0] }));
+        assert_eq!(ids(), [before[2].clone()]);
+    }
+}
+
+/// Neither the ChatGPT nor the Claude plan is offered in this build, so the help of the commands
+/// that run a model doesn't speak of them.
+#[test]
+fn the_help_names_no_plan_that_is_not_offered() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("home"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    assert!(!app.chatgpt_plan_offered(), "the help has to say it then");
+    for command in ["plan", "explain", "note"] {
+        let help = ok(&pagelamp(temp.path(), &[command, "--help"]));
+        assert!(
+            !help.contains("ChatGPT") && !help.contains("Claude"),
+            "{help}"
+        );
+    }
+}
+
 /// DEMO101 with a syllabus that states its dates, and DEMO202 with slides only.
 fn synced_syllabus_courses(home: &Path, root: &Path, syllabus: &str) {
     for (file, text) in [

@@ -341,8 +341,8 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   login item on Windows. On macOS and Linux it stays behind: turn the switch off before you delete
   PageLamp, or delete that file yourself.
 - **(next) Plans, explanations and weekly notes:** *Delete…* removes one explanation or weekly note
-  (in the app; its screens are still turned off; `pagelamp explain <course> --saved` and `pagelamp
-  note --saved` list them). Turn off *Settings → Weekly note → Prepare my weekly note when I open
+  (in the app; its screens are still turned off), and so does `pagelamp explain <course> --delete
+  <N>` or `pagelamp note --delete <N>` (`--saved` lists them with their numbers). Turn off *Settings → Weekly note → Prepare my weekly note when I open
   PageLamp on Monday* to stop the Monday note. A plan you chose to use (*Use this plan*, or
   `pagelamp plan --save` / `--accept <id>`) becomes your study plan, and earlier ones stay:
   PageLamp keeps the latest 50 study plans, its own and those your AI app saved. *Remove all AI

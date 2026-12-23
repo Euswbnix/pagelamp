@@ -96,7 +96,9 @@ export function FeatureModels({
         <h3 id={headingId} className="font-medium">
           {t("features.title")}
         </h3>
-        <p className="text-sm text-muted-foreground">{t("features.hint")}</p>
+        <p className="text-sm text-muted-foreground">
+          {t(AI_WRITING_ENABLED ? "features.hint" : "features.hintReading")}
+        </p>
       </div>
       {usable.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("features.turnOnFirst")}</p>
