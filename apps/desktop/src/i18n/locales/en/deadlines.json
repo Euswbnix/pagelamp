@@ -25,7 +25,7 @@
   "past": {
     "title_one": "Past and not ticked ({{count}})",
     "title_other": "Past and not ticked ({{count}})",
-    "hint": "Due in the last {{days}} days. A calendar feed or a course folder never says that something was handed in: tick off what is done."
+    "hint": "Due in the last {{days}} days. A calendar feed never says that something was handed in: tick off what is done."
   },
   "done": {
     "title_one": "Done ({{count}})",

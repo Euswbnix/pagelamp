@@ -198,6 +198,8 @@ export function useSetDeadlineDone() {
       void client.invalidateQueries(lists);
       void client.invalidateQueries({ queryKey: queryKeys.courses() });
       void client.invalidateQueries({ queryKey: [...queryKeys.all, "course"] });
+      // A reminder that is waiting may be for this one.
+      void client.invalidateQueries({ queryKey: queryKeys.startupTasks() });
     },
   });
 }

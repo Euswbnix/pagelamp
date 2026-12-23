@@ -1146,7 +1146,7 @@
 "deadlines.open.nothing" = "Nothing due in the next %1$@ days";
 "deadlines.open.nothingHint" = "What is done or past is below.";
 "deadlines.open.title" = "Open";
-"deadlines.past.hint" = "Due in the last %1$@ days. A calendar feed or a course folder never says that something was handed in: tick off what is done.";
+"deadlines.past.hint" = "Due in the last %1$@ days. A calendar feed never says that something was handed in: tick off what is done.";
 "deadlines.title" = "Deadlines";
 "explain.blocked.course_hidden" = "This course is hidden. Show it again to explain its weeks.";
 "explain.blocked.no_readable_materials" = "This week has no materials with readable text to explain.";

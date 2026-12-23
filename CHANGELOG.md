@@ -21,7 +21,8 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
   (which can't hold back a model that PageLamp has no price for).
 
 ### Changed
-- *This week* lists only what is still open, and what was due earlier today stays until midnight.
+- *This week* lists only what is still open. What was due earlier today stays there until midnight,
+  and on a course's *Deadlines* tab under *Coming up*.
 - On a Mac, a token, feed link or API key that you add or replace is stored so that both the app and
   the `pagelamp` command inside it may read it. Until now each was a program of its own to the
   keychain, and macOS could ask for its password when one read what the other had stored. What an

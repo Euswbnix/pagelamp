@@ -20,7 +20,7 @@ import {
 import { groupByDay } from "@/features/courses/lib/thisWeek";
 import { Section } from "@/features/courses/parts/Section";
 import { ThisWeekSkeleton } from "@/features/courses/Skeletons";
-import { isDone, placeDeadlines } from "@/lib/deadlines";
+import { countOpen, placeDeadlines } from "@/lib/deadlines";
 import { paths } from "@/lib/routes";
 import { useToday } from "@/lib/useToday";
 import { CalendarFile } from "./CalendarFile";
@@ -45,12 +45,20 @@ export function DeadlinesPage() {
   const [days, setDays] = useState(DAYS);
   const deadlines = useDeadlines(null, days, DAYS_BACK, today);
   const tick = useTick();
+  const status = useStatus();
+  // The days that the list has: while more are on their way, still the ones before.
+  const [loadedDays, setLoadedDays] = useState(DAYS);
+  if (deadlines.isSuccess && !deadlines.isPlaceholderData && loadedDays !== days) {
+    setLoadedDays(days);
+  }
   const openHeading = useId();
   const more = useRef(false);
   useEffect(() => {
-    // The button is gone with its press: the focus goes to what it opened.
-    if (more.current && days === MORE_DAYS) document.getElementById(openHeading)?.focus();
-  }, [days, openHeading]);
+    // The button is gone once they are in: the focus goes to what it opened.
+    if (!more.current || loadedDays !== MORE_DAYS) return;
+    more.current = false;
+    document.getElementById(openHeading)?.focus();
+  }, [loadedDays, openHeading]);
 
   let summary: string | undefined;
   let body: ReactNode;
@@ -67,13 +75,16 @@ export function DeadlinesPage() {
   } else {
     const now = new Date();
     const { open, past, done } = placeDeadlines(deadlines.data, tick.shownDone, now);
-    const count = open.filter((row) => !isDone(row)).length;
-    // Not while the longer list is on its way: the count is still the shorter one's.
-    if (count > 0 && !deadlines.isPlaceholderData) summary = t("summary", { count, days });
+    // Wherever a row stands: one opened again under Done counts at once.
+    const count = countOpen(deadlines.data, now);
+    if (count > 0) summary = t("summary", { count, days: loadedDays });
     const showMore =
-      days < MORE_DAYS ? (
+      loadedDays < MORE_DAYS ? (
         <Button
           variant="outline"
+          // Not `disabled`: it keeps the focus until the days are in.
+          aria-disabled={days === MORE_DAYS}
+          className="aria-disabled:opacity-50"
           onClick={() => {
             more.current = true;
             setDays(MORE_DAYS);
@@ -82,23 +93,40 @@ export function DeadlinesPage() {
           {t("open.more", { days: MORE_DAYS })}
         </Button>
       ) : null;
-    const nothing = open.length + past.length + done.length === 0;
+    const below = past.length + done.length > 0;
+    let empty: ReactNode;
+    if (below) {
+      empty = (
+        <Nothing
+          title={t("open.nothing", { days: loadedDays })}
+          hint={t("open.nothingHint")}
+          action={showMore}
+        />
+      );
+    } else if (status.isPending) {
+      // Whether there is a source at all isn't known yet.
+      empty = <ThisWeekSkeleton />;
+    } else if (status.data?.sources.length === 0) {
+      empty = (
+        <Nothing
+          title={t("empty.noSources")}
+          hint={t("empty.noSourcesDescription")}
+          action={<SourcesLink primary />}
+        />
+      );
+    } else if (showMore) {
+      // Between terms there can be nothing for a month: that isn't "no deadlines".
+      empty = <Nothing title={t("open.nothing", { days: loadedDays })} action={showMore} />;
+    } else {
+      empty = (
+        <Nothing title={t("empty.title")} hint={t("empty.description")} action={<SourcesLink />} />
+      );
+    }
     body = (
       <>
         <Section title={t("open.title")} headingId={openHeading}>
-          {nothing ? (
-            <NoDeadlines action={showMore} />
-          ) : open.length === 0 ? (
-            <Empty className="border p-6">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <CalendarCheck aria-hidden />
-                </EmptyMedia>
-                <EmptyTitle>{t("open.nothing", { days })}</EmptyTitle>
-                <EmptyDescription>{t("open.nothingHint")}</EmptyDescription>
-              </EmptyHeader>
-              {showMore ? <EmptyContent>{showMore}</EmptyContent> : null}
-            </Empty>
+          {open.length === 0 ? (
+            empty
           ) : (
             <>
               <ol className="divide-y">
@@ -145,31 +173,28 @@ export function DeadlinesPage() {
   );
 }
 
-/** No row at all: no source, or none that has deadlines. */
-function NoDeadlines({ action }: { action: ReactNode }) {
-  const { t } = useTranslation("deadlines");
-  const status = useStatus();
-  const none = status.data?.sources.length === 0;
+/** Where the list would be: why it is empty, and what to do. */
+function Nothing({ title, hint, action }: { title: string; hint?: string; action: ReactNode }) {
   return (
     <Empty className="border p-6">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <CalendarCheck aria-hidden />
         </EmptyMedia>
-        <EmptyTitle>{t(none ? "empty.noSources" : "empty.title")}</EmptyTitle>
-        <EmptyDescription>
-          {t(none ? "empty.noSourcesDescription" : "empty.description")}
-        </EmptyDescription>
+        <EmptyTitle>{title}</EmptyTitle>
+        {hint ? <EmptyDescription>{hint}</EmptyDescription> : null}
       </EmptyHeader>
-      <EmptyContent>
-        <div className="flex flex-wrap justify-center gap-2">
-          <Button asChild variant={none ? "default" : "outline"}>
-            <Link to={paths.sources}>{t("empty.action")}</Link>
-          </Button>
-          {none ? null : action}
-        </div>
-      </EmptyContent>
+      {action ? <EmptyContent>{action}</EmptyContent> : null}
     </Empty>
+  );
+}
+
+function SourcesLink({ primary = false }: { primary?: boolean }) {
+  const { t } = useTranslation("deadlines");
+  return (
+    <Button asChild variant={primary ? "default" : "outline"}>
+      <Link to={paths.sources}>{t("empty.action")}</Link>
+    </Button>
   );
 }
 
