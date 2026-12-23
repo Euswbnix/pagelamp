@@ -29,6 +29,12 @@ tracing-subscriber.workspace = true
 directories = "6.0"
 keyring = "4.2"
 
+# The macOS keychain items that both of PageLamp's programs may read (`secrets::mac`).
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+security-framework = "3.7"
+security-framework-sys = "2.17"
+
 [features]
 # `ai_gate::RenderedPrompt::for_tests`, for the model drivers' tests only. Enabled only by
 # dev-dependencies (pagelamp-app's crate-graph test checks it).

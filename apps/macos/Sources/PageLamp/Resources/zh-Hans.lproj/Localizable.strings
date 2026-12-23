@@ -2166,8 +2166,8 @@
 "sources.remove.outcome.unreadable" = "读不出来（它所在的磁盘连接着吗？），所以里面的文件夹都没有移动，仍在 %1$@";
 "sources.remove.removing" = "正在移除…";
 "sources.remove.resultTitle" = "已移除 %1$@";
-"sources.remove.secretLeft.canvas" = "它的访问令牌没能从系统钥匙串中删除。你可以自己到钥匙串里删掉这一项：服务名称是 %1$@，账户是 %2$@。";
-"sources.remove.secretLeft.ical" = "它的日历订阅地址没能从系统钥匙串中删除。你可以自己到钥匙串里删掉这一项：服务名称是 %1$@，账户是 %2$@。";
+"sources.remove.secretLeft.canvas" = "它的访问令牌没能从系统钥匙串中删除。你可以自己到钥匙串里删掉这一项：服务名称以 %1$@ 开头，账户是 %2$@。";
+"sources.remove.secretLeft.ical" = "它的日历订阅地址没能从系统钥匙串中删除。你可以自己到钥匙串里删掉这一项：服务名称以 %1$@ 开头，账户是 %2$@。";
 "sources.remove.title" = "移除 %1$@？";
 "sources.remove.uncounted" = "%1$@ 里有些内容无法读取，所以可能还有别的文件。";
 "sources.replace.descriptionFeed" = "从教学平台重新复制日历订阅地址，然后粘贴到这里。%1$@ 和它的日程都会保留。";

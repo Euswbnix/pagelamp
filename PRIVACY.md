@@ -18,7 +18,7 @@ who build PageLamp never receive your data.
 | Files you ask PageLamp to download from Canvas | the `files/` folder next to the database, one folder per course | so their text can be indexed |
 | **(alpha.2)** Your earlier copy of a downloaded file, when the file was downloaded again and you changed the copy | the same folder, beside the new one; it goes to the system Trash with that folder, or is kept with it, when you remove the course or the source | so that you don't lose your changes; PageLamp doesn't read this copy |
 | **(alpha.2)** For each file PageLamp downloaded: a checksum (SHA-256) of it as it came from Canvas, where it was saved, and its name and folder number in Canvas | the same database; deleted when you remove the source, or with a removed course's data | to see whether you changed the copy and which file a new upload replaces, so that a sync never replaces your changes |
-| Canvas access token, calendar-feed link | your operating system's keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service) — never in the database, logs or AI output | to sync on your behalf |
+| Canvas access token, calendar-feed link | your operating system's keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service) — never in the database, logs or AI output; **(next)** on macOS as an entry that both the app and the `pagelamp` command inside it may read | to sync on your behalf |
 | **(v0.3)** Your update settings, the result of the last update check, and the version you last ran | the same database | to know when the next check is due and to show "What's new" once |
 | **(v0.3)** Your automatic sync setting, and when PageLamp last synced or tried to; **(alpha.4)** for each calendar feed, which version of PageLamp's feed reader last read it and when, and for which version and when an automatic sync last tried to read it again | the same database; a feed's entry is deleted when you remove the feed | to know when the next sync is due, and which feeds to read again after an update |
 | **(v0.3)** For each Canvas course, a list of what PageLamp didn't read and why: the title Canvas shows for the item (a tab, a module item, a page or a file), its link and a reason; and which pages and files the texts it read link to (addresses only, never a link's words) | the same database; deleted when you remove the source or, **(alpha.2)**, with a removed course's data | to tell you and your AI app what isn't in PageLamp, and to avoid reading a page again just to follow its links |
@@ -465,11 +465,12 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   Uninstalling the app doesn't do this. The database, downloaded files (**(alpha.2)** also those you
   kept from removed courses), **(v0.3)** the backup, the logs and the list of course names stay
   until you delete the folder. Your Canvas token or feed link isn't in that folder: it stays in your
-  system's keychain, under the service name `dev.pagelamp`, until you remove the source in PageLamp
-  or delete the entry there yourself. **(alpha.2)** So do your providers' API keys (entries named
-  `llm:` and the provider's id), until you remove the provider in PageLamp or delete the entry
-  yourself; removing a source doesn't delete them. The desktop app also keeps its display
-  preferences (such as theme, language, **(v0.3)** transparency and contrast, which lists are open,
+  system's keychain, under the service name `dev.pagelamp` (**(next)** on macOS that or
+  `dev.pagelamp.shared`; search for `dev.pagelamp` in Keychain Access to find both), until you
+  remove the source in PageLamp or delete the entry there yourself. **(alpha.2)** So do your
+  providers' API keys (entries named `llm:` and the provider's id), until you remove the provider in
+  PageLamp or delete the entry yourself; removing a source doesn't delete them. The desktop app also
+  keeps its display preferences (such as theme, language, **(v0.3)** transparency and contrast, which lists are open,
   that the first-run setup is done, and when you ticked "I understand" under the note on AI) in its
   own app storage under `dev.pagelamp.desktop`; they contain no course data.
 
