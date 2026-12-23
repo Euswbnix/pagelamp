@@ -20,6 +20,7 @@ export function WeeklyNoteSettingsSection() {
   const save = useSetPrepareOnMonday();
   const id = useId();
   const hintId = useId();
+  const whenId = useId();
   if (!settings.data) return null;
   const { prepare_on_monday: on, prepare_on_monday_allowed: allowed } = settings.data;
   if (!on && !allowed) return null;
@@ -30,11 +31,17 @@ export function WeeklyNoteSettingsSection() {
         <Switch
           id={id}
           checked={on}
-          aria-describedby={hintId}
+          aria-describedby={allowed ? `${whenId} ${hintId}` : hintId}
           onCheckedChange={(next) => save.mutate(next)}
         />
         <div className="min-w-0 flex-1 space-y-0.5">
           <Label htmlFor={id}>{t("settings.prepare")}</Label>
+          {allowed ? (
+            // The one model run that no click starts: said here, before it is turned on.
+            <p id={whenId} className="text-xs text-muted-foreground">
+              {t("settings.when")}
+            </p>
+          ) : null}
           <p id={hintId} className="text-xs text-muted-foreground">
             {allowed ? <CostLine /> : t("settings.paused")}
           </p>

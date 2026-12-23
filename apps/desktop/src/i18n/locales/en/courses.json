@@ -41,7 +41,6 @@
     "showLess": "Show less",
     "nothingSoon": "Nothing planned for today or the next 2 days.",
     "noItems": "This plan has no tasks yet.",
-    "readOnly": "Read-only here. To change the plan, ask your AI app.",
     "tickHint": "Tick tasks off as you finish them. To change the plan, ask your AI app or plan again with {{product}}.",
     "tickFailed": "That task couldn't be ticked off. Try again.",
     "emptyTitle": "No study plan yet",

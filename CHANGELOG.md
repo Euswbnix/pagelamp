@@ -11,6 +11,14 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
   says so (you, or Canvas). The next 30 days' exams are above them. *Save as calendar file…* writes
   what `pagelamp export ics` writes.
 - Deadlines can be ticked off there, under *This week* and on a course's *Deadlines* tab.
+- The app's screens for what a model you set up can write, until now only on the command line: *Plan
+  with PageLamp…* beside your study plan, whose tasks can be ticked off; the *Explain* tab of a
+  course; and the *Weekly note* on the *Courses* page. *Settings* has a model for each of them and
+  the language of explanations.
+- *Settings → Weekly note → Prepare my weekly note when I open PageLamp on Monday*: off until you
+  turn it on, and only with your own API key or a model on your computer. PageLamp then writes the
+  note by itself once each Monday, also when it was open already, and never over your monthly budget
+  (which can't hold back a model that PageLamp has no price for).
 
 ### Changed
 - *This week* lists only what is still open, and what was due earlier today stays until midnight.

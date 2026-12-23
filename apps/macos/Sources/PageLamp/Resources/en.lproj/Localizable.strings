@@ -228,7 +228,6 @@
 "ai.features.effortName.lowest" = "Lowest";
 "ai.features.effortName.medium" = "Medium";
 "ai.features.hint" = "A small, cheap model is enough to read a syllabus: every date it finds is checked against the course's own words. Explanations read your materials and do better with a stronger one.";
-"ai.features.hintReading" = "A small, cheap model is enough to read a syllabus: every date it finds is checked against the course's own words.";
 "ai.features.model" = "Model for %1$@";
 "ai.features.modelsAfterNote" = "%1$@'s models appear here once you accept its note above.";
 "ai.features.modelsFailed" = "Couldn't load the models from %1$@.";
@@ -316,8 +315,7 @@
 "ai.replaceKey.title" = "Replace the key for %1$@";
 "ai.settings.addKey" = "Add an API key";
 "ai.settings.backendsLabel" = "Your models";
-"ai.settings.description" = "Let PageLamp read course dates from your syllabi with a model you choose. PageLamp sends no course data to an AI service until you set one up and accept the note about what it receives.";
-"ai.settings.descriptionWriting" = "Let PageLamp read course dates from your syllabi, write study plans and weekly notes, and explain a week's materials with a model you choose. PageLamp sends no course data to an AI service until you set one up and accept the note about what it receives.";
+"ai.settings.description" = "Let PageLamp read course dates from your syllabi, write study plans and weekly notes, and explain a week's materials with a model you choose. PageLamp sends no course data to an AI service until you set one up and accept the note about what it receives.";
 "ai.settings.empty" = "No model set up yet. Add an API key, or use a model on this computer.";
 "ai.settings.loadFailed" = "Couldn't load the AI settings.";
 "ai.settings.title" = "AI models";
@@ -726,9 +724,7 @@
 "common.disclosure.acknowledge" = "I understand";
 "common.disclosure.acknowledgedOn" = "You confirmed this on %1$@.";
 "common.disclosure.full" = "When you ask your AI app about a course, it reads that course's materials from PageLamp and sends them to your AI provider under your own account. PageLamp itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. If you turn on the weekly note for Mondays, PageLamp also writes one by itself once on a Monday while it's running (when it starts, or within the hour if it's already open), unless you already wrote one that day, and never over your monthly budget. For it, PageLamp sends the titles and dates of your courses' materials and deadlines and how much of your study plan you've done, but no text from your materials, to the model you chose for weekly notes. You're responsible for following each course's AI policy — and you can turn sharing off for any course.";
-"common.disclosure.fullOnAsk" = "When you ask your AI app about a course, it reads that course's materials from PageLamp and sends them to your AI provider under your own account. PageLamp itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. You're responsible for following each course's AI policy — and you can turn sharing off for any course.";
 "common.disclosure.short" = "PageLamp keeps your courses on this computer. AI reads them only when you ask, or once on a Monday for the weekly note if you turn that on.";
-"common.disclosure.shortOnAsk" = "PageLamp keeps your courses on this computer. AI reads them only when you ask.";
 "common.disclosure.title" = "Privacy";
 "common.doneBy.done" = "Done";
 "common.doneBy.excused" = "Done: excused, says Canvas";
@@ -1100,7 +1096,6 @@
 "courses.plan.notesLabel" = "Notes from your AI app";
 "courses.plan.nothingSoon" = "Nothing planned for today or the next 2 days.";
 "courses.plan.prompt" = "Make me a study plan for the next two weeks.";
-"courses.plan.readOnly" = "Read-only here. To change the plan, ask your AI app.";
 "courses.plan.showFull" = "Show full plan";
 "courses.plan.showLess" = "Show less";
 "courses.plan.stale" = "This plan may be out of date — ask your AI app for a new one.";
@@ -1423,6 +1418,7 @@
 "mac.onboarding.canvasFilesNote" = "Canvas files aren't downloaded automatically, because Canvas can count a download as viewing the file.";
 "mac.plan.closeHint" = "Closing this stops it; nothing is saved.";
 "mac.plan.readOnly" = "Read-only here. To change the plan, plan again with PageLamp.";
+"mac.plan.readOnlyAiApp" = "Read-only here. To change the plan, ask your AI app.";
 "mac.plan.reason" = " (%1$@)";
 "mac.plan.useThisPlan" = "Use This Plan";
 "mac.plan.writeAgain" = "Write Again";
@@ -2313,6 +2309,7 @@
 "weeklyNote.settings.prepare" = "Prepare my weekly note when I open PageLamp on Monday";
 "weeklyNote.settings.saveFailed" = "The setting couldn't be saved.";
 "weeklyNote.settings.title" = "Weekly note";
+"weeklyNote.settings.when" = "PageLamp writes it by itself, once each Monday: when you open it, or within the hour if it's already open. Not if you wrote one that day.";
 "weeklyNote.title" = "Weekly note";
 "weeklyNote.write" = "Write my weekly note";
 "weeklyNote.writeAgain" = "Write a new note";

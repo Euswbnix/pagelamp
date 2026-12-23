@@ -228,7 +228,6 @@
 "ai.features.effortName.lowest" = "最低";
 "ai.features.effortName.medium" = "中";
 "ai.features.hint" = "读取课程大纲，小而便宜的模型就够了：它找到的每个日期都会和课程原文核对。讲解要读你的课程资料，用更强的模型效果更好。";
-"ai.features.hintReading" = "读取课程大纲，小而便宜的模型就够了：它找到的每个日期都会和课程原文核对。";
 "ai.features.model" = "%1$@使用的模型";
 "ai.features.modelsAfterNote" = "在上面接受 %1$@ 的说明之后，这里才会列出它的模型。";
 "ai.features.modelsFailed" = "无法从 %1$@ 获取模型列表。";
@@ -316,8 +315,7 @@
 "ai.replaceKey.title" = "更换 %1$@ 的密钥";
 "ai.settings.addKey" = "添加 API 密钥";
 "ai.settings.backendsLabel" = "你的模型";
-"ai.settings.description" = "让 PageLamp 用你选的模型从课程大纲中读取课程日期。在你设置好一个模型，并接受关于它会收到哪些内容的说明之前，PageLamp 不会把任何课程内容发给 AI 服务。";
-"ai.settings.descriptionWriting" = "让 PageLamp 用你选的模型从课程大纲中读取课程日期、写学习计划和每周笔记、讲解一周的资料。在你设置好一个模型，并接受关于它会收到哪些内容的说明之前，PageLamp 不会把任何课程内容发给 AI 服务。";
+"ai.settings.description" = "让 PageLamp 用你选的模型从课程大纲中读取课程日期、写学习计划和每周笔记、讲解一周的资料。在你设置好一个模型，并接受关于它会收到哪些内容的说明之前，PageLamp 不会把任何课程内容发给 AI 服务。";
 "ai.settings.empty" = "还没有设置模型。可以添加一个 API 密钥，或者使用这台电脑上的模型。";
 "ai.settings.loadFailed" = "无法加载 AI 设置。";
 "ai.settings.title" = "AI 模型";
@@ -726,9 +724,7 @@
 "common.disclosure.acknowledge" = "我已了解";
 "common.disclosure.acknowledgedOn" = "你已于 %1$@ 确认过。";
 "common.disclosure.full" = "当你向 AI 应用询问某门课时，它会从 PageLamp 读取这门课的资料，并用你自己的账号发送给 AI 服务商。PageLamp 本身不会把任何数据存到网上。只有在你设置了云端 AI 服务、回答过这门课的资料可以分享，并且自己开始读取时，它才会把课程资料发给那个服务。如果你开启了周一的每周笔记，PageLamp 还会在每周一运行时自己写一篇，只写一次（启动时，或已经开着时在一小时内）；那天你已经写过就不写，也绝不会超出你的每月预算。为此，PageLamp 会把各门课资料和截止事项的标题与日期、以及你的学习计划完成了多少，发给你为每周笔记选的模型，但不发送任何资料原文。每门课的 AI 使用规定需要你自己遵守——你也可以随时关闭任意一门课的资料共享。";
-"common.disclosure.fullOnAsk" = "当你向 AI 应用询问某门课时，它会从 PageLamp 读取这门课的资料，并用你自己的账号发送给 AI 服务商。PageLamp 本身不会把任何数据存到网上。只有在你设置了云端 AI 服务、回答过这门课的资料可以分享，并且自己开始读取时，它才会把课程资料发给那个服务。每门课的 AI 使用规定需要你自己遵守——你也可以随时关闭任意一门课的资料共享。";
 "common.disclosure.short" = "PageLamp 只把课程资料保存在这台电脑上，只有在你要求时，或你开启了周一的每周笔记后每周一写一次时，AI 才会读取。";
-"common.disclosure.shortOnAsk" = "PageLamp 只把课程资料保存在这台电脑上，只有在你要求时，AI 才会读取。";
 "common.disclosure.title" = "隐私";
 "common.doneBy.done" = "已完成";
 "common.doneBy.excused" = "已完成：Canvas 显示免交";
@@ -1100,7 +1096,6 @@
 "courses.plan.notesLabel" = "AI 应用的备注";
 "courses.plan.nothingSoon" = "今天和接下来两天没有安排。";
 "courses.plan.prompt" = "帮我做一份接下来两周的学习计划。";
-"courses.plan.readOnly" = "这里仅供查看。想调整计划，直接跟你的 AI 应用说就行。";
 "courses.plan.showFull" = "查看完整计划";
 "courses.plan.showLess" = "收起";
 "courses.plan.stale" = "这份计划可能已经过时了，让你的 AI 应用重新做一份吧。";
@@ -1423,6 +1418,7 @@
 "mac.onboarding.canvasFilesNote" = "Canvas 上的文件不会自动下载，因为 Canvas 可能会把下载算作“已查看”。";
 "mac.plan.closeHint" = "关闭后会停止生成，不会保存任何内容。";
 "mac.plan.readOnly" = "这里仅供查看。想调整计划，可以用 PageLamp 重新规划。";
+"mac.plan.readOnlyAiApp" = "这里仅供查看。想调整计划，直接跟你的 AI 应用说就行。";
 "mac.plan.reason" = "（%1$@）";
 "mac.plan.useThisPlan" = "使用这份计划";
 "mac.plan.writeAgain" = "重新生成";
@@ -2313,6 +2309,7 @@
 "weeklyNote.settings.prepare" = "周一打开 PageLamp 时自动准备我的每周笔记";
 "weeklyNote.settings.saveFailed" = "无法保存这项设置。";
 "weeklyNote.settings.title" = "每周笔记";
+"weeklyNote.settings.when" = "每周一由 PageLamp 自动写一次：打开时写；如果已经开着，会在一小时之内写。当天你已经写过的话就不会再写。";
 "weeklyNote.title" = "每周笔记";
 "weeklyNote.write" = "写我的每周笔记";
 "weeklyNote.writeAgain" = "重新写一份";

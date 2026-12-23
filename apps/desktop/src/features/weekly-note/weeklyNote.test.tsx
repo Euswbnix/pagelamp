@@ -673,6 +673,11 @@ describe("Monday's note and the automatic sync", () => {
 });
 
 describe("Settings → Weekly note", () => {
+  /** Before what it costs: that no click starts it, and when it runs. */
+  const WHEN =
+    "PageLamp writes it by itself, once each Monday: when you open it, or within the hour if it's already open. Not if you wrote one that day.";
+  const WHEN_ONLY = /^PageLamp writes it by itself, .* Not if you wrote one that day\.\s*$/;
+
   async function prepareSwitch() {
     return screen.findByRole("switch", {
       name: "Prepare my weekly note when I open PageLamp on Monday",
@@ -684,6 +689,9 @@ describe("Settings → Weekly note", () => {
     const set = vi.spyOn(api, "setPrepareWeeklyNoteOnMonday");
     const { user } = renderRoute("/settings", { api });
     const toggle = await prepareSwitch();
+    // Off until the student turns it on, and it says that no click starts it.
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(WHEN)).toBeVisible();
     await waitFor(() =>
       expect(toggle).toHaveAccessibleDescription(/each Monday, counted toward your monthly budget/),
     );
@@ -699,7 +707,7 @@ describe("Settings → Weekly note", () => {
     const toggle = await prepareSwitch();
     await waitFor(() =>
       expect(toggle).toHaveAccessibleDescription(
-        "With OpenAI · gpt-5.4-mini, counted toward your monthly budget (what it costs depends on the week).",
+        `${WHEN} With OpenAI · gpt-5.4-mini, counted toward your monthly budget (what it costs depends on the week).`,
       ),
     );
   });
@@ -716,7 +724,7 @@ describe("Settings → Weekly note", () => {
       const toggle = await prepareSwitch();
       await waitFor(() =>
         expect(toggle).toHaveAccessibleDescription(
-          "With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged.",
+          `${WHEN} With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged.`,
         ),
       );
     },
@@ -734,7 +742,7 @@ describe("Settings → Weekly note", () => {
       expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" });
     });
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(toggle).not.toHaveAccessibleDescription();
+    expect(toggle).toHaveAccessibleDescription(WHEN_ONLY);
   });
 
   it("says a model Ollama runs here is on this computer, and one it runs in the cloud isn't", async () => {
@@ -742,7 +750,7 @@ describe("Settings → Weekly note", () => {
     const first = renderRoute("/settings", { api });
     await waitFor(async () =>
       expect(await prepareSwitch()).toHaveAccessibleDescription(
-        "With Ollama · qwen3.5:9b, on this computer.",
+        `${WHEN} With Ollama · qwen3.5:9b, on this computer.`,
       ),
     );
     first.unmount();
@@ -754,7 +762,7 @@ describe("Settings → Weekly note", () => {
     const second = renderRoute("/settings", { api });
     await waitFor(async () =>
       expect(await prepareSwitch()).toHaveAccessibleDescription(
-        "With Ollama · gpt-oss:120b-cloud, which may run in the cloud (no cost estimate).",
+        `${WHEN} With Ollama · gpt-oss:120b-cloud, which may run in the cloud (no cost estimate).`,
       ),
     );
     second.unmount();
@@ -763,7 +771,7 @@ describe("Settings → Weekly note", () => {
     renderRoute("/settings", { api });
     await waitFor(async () =>
       expect(await prepareSwitch()).toHaveAccessibleDescription(
-        "With Ollama · gpt-oss:120b-cloud, which may run in the cloud (no cost estimate).",
+        `${WHEN} With Ollama · gpt-oss:120b-cloud, which may run in the cloud (no cost estimate).`,
       ),
     );
   });
@@ -791,7 +799,7 @@ describe("Settings → Weekly note", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     await waitFor(() =>
       expect(toggle).toHaveAccessibleDescription(
-        "With Ollama · qwen3.5:9b, which may run in the cloud (no cost estimate).",
+        `${WHEN} With Ollama · qwen3.5:9b, which may run in the cloud (no cost estimate).`,
       ),
     );
   });
@@ -801,7 +809,7 @@ describe("Settings → Weekly note", () => {
     await api.setPrepareWeeklyNoteOnMonday(true);
     const { user } = renderRoute("/settings", { api });
     const toggle = await prepareSwitch();
-    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/each Monday/));
+    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/≈.* each Monday, counted/));
     await user.click(await screen.findByRole("combobox", { name: "Model for Weekly notes" }));
     await user.click(await screen.findByRole("option", { name: "Not set" }));
     await waitFor(() => expect(toggle).toHaveAccessibleDescription(/^Paused: /));
@@ -842,7 +850,7 @@ describe("Settings → Weekly note", () => {
     await user.click(model);
     await user.click(await screen.findByRole("option", { name: /gpt-5\.4-mini/ }));
     const toggle = await prepareSwitch();
-    expect(toggle).not.toHaveAccessibleDescription();
+    expect(toggle).toHaveAccessibleDescription(WHEN_ONLY);
     act(answer);
     await waitFor(() => expect(toggle).toHaveAccessibleDescription(/each Monday, counted toward/));
   });
@@ -863,7 +871,7 @@ describe("Settings → Weekly note", () => {
     renderRoute("/settings", { api });
     await waitFor(async () =>
       expect(await prepareSwitch()).toHaveAccessibleDescription(
-        "With Ollama · qwen3.5:9b, on this computer.",
+        `${WHEN} With Ollama · qwen3.5:9b, on this computer.`,
       ),
     );
   });
@@ -885,7 +893,7 @@ describe("Settings → Weekly note", () => {
     const first = renderRoute("/settings", { api: studio });
     await waitFor(async () =>
       expect(await prepareSwitch()).toHaveAccessibleDescription(
-        "With LM Studio · qwen3.5-4b, on this computer.",
+        `${WHEN} With LM Studio · qwen3.5-4b, on this computer.`,
       ),
     );
     first.unmount();
@@ -902,7 +910,7 @@ describe("Settings → Weekly note", () => {
       expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" });
     });
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(toggle).not.toHaveAccessibleDescription();
+    expect(toggle).toHaveAccessibleDescription(WHEN_ONLY);
     second.unmount();
   });
 
@@ -928,10 +936,12 @@ describe("Settings → Weekly note", () => {
     const toggle = await prepareSwitch();
     await waitFor(() => expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" }));
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(toggle).not.toHaveAccessibleDescription();
+    expect(toggle).toHaveAccessibleDescription(WHEN_ONLY);
     act(answer);
     await waitFor(() =>
-      expect(toggle).toHaveAccessibleDescription("With Ollama · qwen3.5:9b, on this computer."),
+      expect(toggle).toHaveAccessibleDescription(
+        `${WHEN} With Ollama · qwen3.5:9b, on this computer.`,
+      ),
     );
   });
 

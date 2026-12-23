@@ -374,18 +374,10 @@ describe("what the other screens say is sent", () => {
       en: "{{product}} sends no course data to an AI service until you set one up and accept the note about what it receives.",
       zh: "在你设置好一个模型，并接受关于它会收到哪些内容的说明之前，{{product}} 不会把任何课程内容发给 AI 服务。",
     };
-    for (const text of [
-      en.settings.description,
-      en.settings.descriptionWriting,
-      enOnboarding.aiOffer.body,
-    ]) {
+    for (const text of [en.settings.description, enOnboarding.aiOffer.body]) {
       expect(text.endsWith(sentence.en), text).toBe(true);
     }
-    for (const text of [
-      zh.settings.description,
-      zh.settings.descriptionWriting,
-      zhOnboarding.aiOffer.body,
-    ]) {
+    for (const text of [zh.settings.description, zhOnboarding.aiOffer.body]) {
       expect(text.endsWith(sentence.zh), text).toBe(true);
     }
   });
@@ -548,9 +540,8 @@ describe("the disclosure's wording", () => {
     );
     const sha256 = createHash("sha256").update(JSON.stringify(paragraphs)).digest("hex");
     // Failing here: the paragraphs changed. Raise the version in Rust (so whoever accepted the
-    // old ones is asked again), then both values here. One exception: no release has carried
-    // version 5 yet (v0.3.0-alpha.3 has 3), so nobody has accepted its paragraphs and they may
-    // still change under it. From the first release with 5 on, every change raises it.
+    // old ones is asked again), then both values here. v0.3.0-alpha.4 was released with version 5
+    // and these paragraphs.
     expect({ version, sha256 }).toEqual({
       version: 5,
       sha256: "756ccb0b0a01f59625c4726d2e3b1900d3f41f3086bc091bfe896c94248a5d88",

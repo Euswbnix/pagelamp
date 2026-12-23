@@ -1,8 +1,7 @@
 {
   "settings": {
     "title": "AI models",
-    "description": "Let {{product}} read course dates from your syllabi with a model you choose. {{product}} sends no course data to an AI service until you set one up and accept the note about what it receives.",
-    "descriptionWriting": "Let {{product}} read course dates from your syllabi, write study plans and weekly notes, and explain a week's materials with a model you choose. {{product}} sends no course data to an AI service until you set one up and accept the note about what it receives.",
+    "description": "Let {{product}} read course dates from your syllabi, write study plans and weekly notes, and explain a week's materials with a model you choose. {{product}} sends no course data to an AI service until you set one up and accept the note about what it receives.",
     "empty": "No model set up yet. Add an API key, or use a model on this computer.",
     "loadFailed": "Couldn't load the AI settings.",
     "addKey": "Add an API key",
@@ -191,7 +190,6 @@
   "features": {
     "title": "Which model does what",
     "hint": "A small, cheap model is enough to read a syllabus: every date it finds is checked against the course's own words. Explanations read your materials and do better with a stronger one.",
-    "hintReading": "A small, cheap model is enough to read a syllabus: every date it finds is checked against the course's own words.",
     "name": {
       "study_plan": "Study plans",
       "weekly_explanation": "Weekly explanations",

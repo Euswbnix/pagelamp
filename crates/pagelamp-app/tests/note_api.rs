@@ -1043,6 +1043,138 @@ async fn an_automatic_note_is_tried_once_a_monday_whatever_the_outcome() {
     );
 }
 
+/// Two PageLamps on one computer (two windows, the desktop app and the Mac app) that are told at the
+/// same moment to prepare the note: one of them does, and one note is asked for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_pagelamps_at_once_prepare_one_note() {
+    let temp = tempfile::tempdir().unwrap();
+    let (first, secrets) = app_with_courses(temp.path());
+    first.set_time_zone(Some("America/Toronto")).unwrap();
+    let server = with_local_model(&first).await;
+    // Slow, so that both are at it at once.
+    Mock::given(method("POST"))
+        .respond_with(answer(&a_note()).set_delay(std::time::Duration::from_millis(300)))
+        .mount(&server)
+        .await;
+    first.set_prepare_weekly_note_on_monday(true).unwrap();
+    let second = App::open_at_with_secrets(temp.path().join("data"), secrets).unwrap();
+    let monday = next_monday();
+    for app in [&first, &second] {
+        assert!(app.startup_tasks(monday).unwrap().prepare_weekly_note);
+    }
+    let run = |app: &App, id: &'static str| {
+        let app = app.clone();
+        let options = WeeklyNoteOptions {
+            automatic: true,
+            ..click()
+        };
+        tokio::spawn(async move { app.write_weekly_note_at(monday, id, options, |_| {}).await })
+    };
+    // The same window twice as well.
+    let runs = [
+        run(&first, "one"),
+        run(&second, "two"),
+        run(&first, "three"),
+    ];
+    let mut written = 0;
+    for run in runs {
+        match run.await.unwrap() {
+            Ok(note) => {
+                assert!(note.automatic);
+                written += 1;
+            }
+            Err(err) => assert_eq!(err.kind, AppErrorKind::Invalid, "{}", err.message),
+        }
+    }
+    assert_eq!(written, 1);
+    assert_eq!(chat_requests(&server).await.len(), 1);
+    assert_eq!(second.weekly_notes().unwrap().len(), 1);
+}
+
+/// The computer slept between the answer "prepare it" and the run: what counts is the day the run
+/// starts. On the Tuesday nothing is asked, nothing is recorded, and the next Monday has its note.
+#[tokio::test]
+async fn an_answer_from_before_a_sleep_starts_nothing_on_another_day() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_with_courses(temp.path());
+    app.set_time_zone(Some("America/Toronto")).unwrap();
+    let server = with_local_model(&app).await;
+    app.set_prepare_weekly_note_on_monday(true).unwrap();
+    let prepare = |at| app.startup_tasks(at).unwrap().prepare_weekly_note;
+    let monday = next_monday();
+    assert!(prepare(monday));
+    let tuesday = monday + Duration::days(1);
+    let err = app
+        .write_weekly_note_at(
+            tuesday,
+            "auto-woken",
+            WeeklyNoteOptions {
+                automatic: true,
+                ..click()
+            },
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, AppErrorKind::Invalid);
+    assert!(chat_requests(&server).await.is_empty());
+    assert!(!prepare(tuesday));
+    assert!(prepare(monday + Duration::days(7)));
+}
+
+/// "Remove all AI data" ends it: a note being prepared stops and keeps nothing, the switch is off,
+/// and it stays off when the student sets up a model again.
+#[tokio::test]
+async fn removing_all_ai_data_ends_the_notes_on_mondays() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_with_courses(temp.path());
+    app.set_time_zone(Some("America/Toronto")).unwrap();
+    let server = with_local_model(&app).await;
+    // An answer that would take long: a stopped run doesn't wait for it.
+    Mock::given(method("POST"))
+        .respond_with(answer(&a_note()).set_delay(std::time::Duration::from_secs(10)))
+        .mount(&server)
+        .await;
+    app.set_prepare_weekly_note_on_monday(true).unwrap();
+    let monday = next_monday();
+    let preparing = {
+        let app = app.clone();
+        let options = WeeklyNoteOptions {
+            automatic: true,
+            ..click()
+        };
+        tokio::spawn(async move {
+            app.write_weekly_note_at(monday, "auto", options, |_| {})
+                .await
+        })
+    };
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    while chat_requests(&server).await.is_empty() {
+        assert!(Instant::now() < deadline, "the note was never asked for");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let removed_at = Instant::now();
+    app.remove_all_ai_data().unwrap();
+    let err = preparing.await.unwrap().unwrap_err();
+    assert_eq!(err.kind, AppErrorKind::Cancelled);
+    assert!(removed_at.elapsed() < std::time::Duration::from_secs(5));
+    assert!(app.weekly_notes().unwrap().is_empty());
+
+    let off = |app: &App| {
+        let settings = app.weekly_note_settings().unwrap();
+        let next = monday + Duration::days(7);
+        !settings.prepare_on_monday
+            && [monday, next]
+                .iter()
+                .all(|at| !app.startup_tasks(*at).unwrap().prepare_weekly_note)
+    };
+    assert!(off(&app));
+    let _server = with_local_model(&app).await;
+    let settings = app.weekly_note_settings().unwrap();
+    assert!(settings.prepare_on_monday_allowed, "a model again");
+    assert!(off(&app), "but nobody turned it on");
+}
+
 /// An automatic run never goes over the monthly budget, whatever its options say.
 #[tokio::test]
 async fn an_automatic_note_never_goes_over_the_budget() {
