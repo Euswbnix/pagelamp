@@ -614,7 +614,7 @@ describe("SourcesPage", () => {
       await user.click(within(question).getByRole("button", { name: "Remove source" }));
       const result = await screen.findByRole("alertdialog", { name: `${label} was removed` });
       expect(result).toHaveAccessibleDescription(
-        `Its ${secret} couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name is dev.pagelamp, its account ${account}. The pre-update backup couldn't be deleted. It's still in the data folder, and PageLamp tries again at each start and each sync.`,
+        `Its ${secret} couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name begins with dev.pagelamp, its account is ${account}. The pre-update backup couldn't be deleted. It's still in the data folder, and PageLamp tries again at each start and each sync.`,
       );
       await user.click(within(result).getByRole("button", { name: "Close" }));
       await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());

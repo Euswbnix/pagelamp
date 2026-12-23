@@ -777,8 +777,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     if removal.secret_left {
                         eprintln!(
                             "Its token or feed link couldn't be deleted from your system's \
-                             keychain. Delete the entry there yourself: its service name is {}, its \
-                             account is {source_id}.",
+                             keychain. Delete the entry there yourself: its service name begins with \
+                             {}, its account is {source_id}.",
                             pagelamp_core::secrets::KEYCHAIN_SERVICE
                         );
                     }
