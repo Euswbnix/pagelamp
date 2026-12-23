@@ -104,6 +104,7 @@ package struct WelcomePage: View {
                     column
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .revealsProblems(of: welcome.form)
                 .welcomeButtonBar(secondary: secondary, primary: primary)
             }
         }

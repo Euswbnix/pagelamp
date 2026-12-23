@@ -167,6 +167,8 @@
     "title": "Privacy",
     "short": "{{product}} keeps your courses on this computer. AI reads them only when you ask, or once on a Monday for the weekly note if you turn that on.",
     "full": "When you ask your AI app about a course, it reads that course's materials from {{product}} and sends them to your AI provider under your own account. {{product}} itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. If you turn on the weekly note for Mondays, {{product}} also writes one by itself once on a Monday while it's running (when it starts, or within the hour if it's already open), unless you already wrote one that day, and never over your monthly budget. For it, {{product}} sends the titles and dates of your courses' materials and deadlines and how much of your study plan you've done, but no text from your materials, to the model you chose for weekly notes. You're responsible for following each course's AI policy — and you can turn sharing off for any course.",
+    "shortOnAsk": "{{product}} keeps your courses on this computer. AI reads them only when you ask.",
+    "fullOnAsk": "When you ask your AI app about a course, it reads that course's materials from {{product}} and sends them to your AI provider under your own account. {{product}} itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. You're responsible for following each course's AI policy — and you can turn sharing off for any course.",
     "acknowledge": "I understand",
     "acknowledgedOn": "You confirmed this on {{date}}."
   },

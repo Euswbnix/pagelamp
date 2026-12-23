@@ -178,7 +178,9 @@ on `main`.
 Use test versions between the last release and the coming tag, so the test can be repeated without
 using up a real version. For `v0.3.0-alpha.2`: N = `0.3.0-alpha.1.1`, N+1 = `0.3.0-alpha.1.2` (both
 come after `0.3.0-alpha.1` and before `0.3.0-alpha.2`; a second round goes on with `.1.3` and
-`.1.4`).
+`.1.4`). For `v0.3.0-beta.1`: `0.3.0-beta.0.1`, `0.3.0-beta.0.2` and so on, not another
+`0.3.0-alpha.n.k`. What's new depends on it: a test build `X.n.k` shows the topics of the release
+`X.(n+1)`, so an alpha number would leave out those of the beta.
 
 1. **Build N:** set the Cargo workspace version (and `tauri.conf.json`'s, if it has the full
    version) to N, update `Cargo.lock` (`cargo update --workspace --offline`) and commit both, then

@@ -1,9 +1,9 @@
-// What's new in the mock: the facade's WHATS_NEW table (pagelamp-app updates.rs) and its
-// topics_since, with semver's pre-release order (alpha.2 < alpha.10 < beta.1 < 0.3.0).
+// What's new in the mock: the facade's WHATS_NEW table (pagelamp-app updates.rs), its topics_since
+// and release_of, with semver's pre-release order (alpha.2 < alpha.10 < beta.1 < 0.3.0).
 
 import type { WhatsNewTopic } from "../types";
 
-/** Each topic with the version that introduced it, in the order the sheet lists them. */
+/** Each topic with the release that introduces it, in the order the sheet lists them. */
 export const WHATS_NEW: readonly (readonly [WhatsNewTopic, string])[] = [
   ["update_check", "0.3.0-alpha.1"],
   ["course_weeks", "0.3.0-alpha.1"],
@@ -16,11 +16,20 @@ export const WHATS_NEW: readonly (readonly [WhatsNewTopic, string])[] = [
   ["reminders", "0.3.0-beta.1"],
 ];
 
-/** The topics introduced after `since` (null: from 0.1, which recorded no version: all). */
-export function topicsSince(since: string | null): WhatsNewTopic[] {
+/** The topics `running` has and `since` hadn't (null: from 0.1, which recorded no version: all). */
+export function topicsSince(since: string | null, running: string): WhatsNewTopic[] {
+  const release = releaseOf(running);
   return WHATS_NEW.filter(
-    ([, introduced]) => since === null || compareVersions(since, introduced) < 0,
+    ([, introduced]) =>
+      compareVersions(introduced, release) <= 0 &&
+      (since === null || compareVersions(since, introduced) < 0),
   ).map(([topic]) => topic);
+}
+
+/** The release a version stands for: a test build X.n.k is built for the release X.(n+1). */
+export function releaseOf(version: string): string {
+  const test = /^([^-]+)-([^.]+)\.(\d+)\..+$/.exec(version);
+  return test ? `${test[1]}-${test[2]}.${Number(test[3]) + 1}` : version;
 }
 
 function parse(version: string) {
@@ -56,10 +65,11 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** startup_tasks.whats_new for an upgrader from `since`. */
-export function whatsNewSince(since: string | null): {
-  since: string | null;
-  topics: WhatsNewTopic[];
-} {
-  return { since, topics: topicsSince(since) };
+/** startup_tasks.whats_new for an upgrader from `since` to `running` (null: nothing to show). */
+export function whatsNewSince(
+  since: string | null,
+  running: string,
+): { since: string | null; topics: WhatsNewTopic[] } | null {
+  const topics = topicsSince(since, running);
+  return topics.length > 0 ? { since, topics } : null;
 }

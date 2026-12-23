@@ -2,9 +2,13 @@
 //! deadlines, and the study plan's progress.
 
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
+use pagelamp_core::dates::time_zone;
 use pagelamp_core::model::*;
+use pagelamp_core::reminders::{
+    DayOfWeek, ReminderInputs, ReminderKind, ReminderSettings, schedule,
+};
 use pagelamp_core::store::Store;
-use pagelamp_core::views::{AsOf, weekly_digest};
+use pagelamp_core::views::{AsOf, deadlines_between, weekly_digest};
 
 const SOURCE: &str = "folder:demo";
 
@@ -80,8 +84,7 @@ fn item(date: NaiveDate, title: &str, done: bool) -> StudyPlanItem {
     }
 }
 
-#[test]
-fn the_digest_lists_this_week_deadlines_and_plan_progress() {
+fn store() -> Store {
     let store = Store::open_in_memory().unwrap();
     store
         .upsert_source(&SourceRecord {
@@ -94,6 +97,12 @@ fn the_digest_lists_this_week_deadlines_and_plan_progress() {
             last_error_kind: None,
         })
         .unwrap();
+    store
+}
+
+#[test]
+fn the_digest_lists_this_week_deadlines_and_plan_progress() {
+    let store = store();
     let visible = course(&store, "DEMO101");
     let hidden = course(&store, "DEMO404");
     store.set_course_hidden(&hidden, true).unwrap();
@@ -148,4 +157,84 @@ fn the_digest_lists_this_week_deadlines_and_plan_progress() {
     assert_eq!((plan.last_week_done, plan.last_week_planned), (1, 2));
     assert_eq!(plan.today.len(), 1);
     assert_eq!(plan.today[0].title, "Practice problems");
+}
+
+/// "Your week: 4 deadline(s)" stands above the digest, so the digest lists those four: not the
+/// lectures of a calendar, a done one or a hidden course's, but those no course is linked to.
+#[test]
+fn the_digest_lists_what_its_reminder_counts() {
+    let store = store();
+    let visible = course(&store, "DEMO101");
+    let other = course(&store, "DEMO202");
+    let hidden = course(&store, "DEMO404");
+    store.set_course_hidden(&hidden, true).unwrap();
+    let of_kind = |kind, event| Event { kind, ..event };
+    let unlinked = |event| Event {
+        course_id: None,
+        ..event
+    };
+    let lecture =
+        |id, course: &str, days| of_kind(EventKind::ClassEvent, event(id, course, "Lecture", days));
+    store
+        .replace_events(
+            SOURCE,
+            &[
+                lecture("l1", &visible, 1),
+                event("e1", &visible, "A2", 2),
+                event("e2", &visible, "A1, handed in", 3),
+                of_kind(EventKind::QuizDue, event("e3", &other, "Quiz 1", 6)),
+                event("e4", &other, "After the week", 8),
+                event("e5", &hidden, "Hidden", 1),
+                unlinked(of_kind(EventKind::Exam, event("u1", &other, "Eye exam", 5))),
+                unlinked(event("u2", &other, "Form due", 4)),
+                unlinked(lecture("u3", &other, 2)),
+            ],
+        )
+        .unwrap();
+    store.set_deadline_done("e2", true, at().now).unwrap();
+
+    let digest = weekly_digest(&store, at()).unwrap();
+    let titles = |deadlines: &[pagelamp_core::views::Deadline]| -> Vec<String> {
+        deadlines.iter().map(|d| d.event.title.clone()).collect()
+    };
+    let of_courses: Vec<(Option<&str>, Vec<String>)> = digest
+        .courses
+        .iter()
+        .map(|c| (c.code.as_deref(), titles(&c.deadlines)))
+        .collect();
+    assert_eq!(
+        of_courses,
+        [
+            (Some("DEMO101"), vec!["A2".to_string()]),
+            (Some("DEMO202"), vec!["Quiz 1".to_string()]),
+        ]
+    );
+    assert_eq!(titles(&digest.unlinked_deadlines), ["Form due", "Eye exam"]);
+
+    // The reminder that fires at this very minute (Thursday, 12:00 UTC).
+    let now = at().now;
+    let settings = ReminderSettings {
+        deadline_soon: false,
+        weekly_digest: true,
+        digest_day: DayOfWeek::Thursday,
+        digest_time: "12:00".into(),
+        ..ReminderSettings::default()
+    };
+    let deadlines = deadlines_between(&store, now, now + Duration::days(9)).unwrap();
+    let inputs = ReminderInputs {
+        deadlines: &deadlines,
+        plan: None,
+        has_courses: true,
+    };
+    let zone = time_zone("UTC").unwrap();
+    let reminders = schedule(&settings, zone, now, now + Duration::minutes(1), &inputs);
+    let counts: Vec<_> = reminders.iter().map(|r| (r.kind, r.count)).collect();
+    let listed = digest
+        .courses
+        .iter()
+        .map(|c| c.deadlines.len())
+        .sum::<usize>()
+        + digest.unlinked_deadlines.len();
+    assert_eq!(counts, [(ReminderKind::WeeklyDigest, Some(listed as u32))]);
+    assert_eq!(listed, 4);
 }

@@ -1469,6 +1469,107 @@ fn the_lane_calls_reach_the_facade() {
     block_on(lamp.cancel_sync()).unwrap();
 }
 
+/// A proposal's card crosses as the facade builds it, and Edit…'s dates are previewed and saved
+/// through the bindings as the student's own.
+#[test]
+fn a_proposals_card_crosses_and_its_form_saves_the_students_dates() {
+    use pagelamp_core::calendar::assemble::{AlternativeDate, DateKind};
+
+    let temp = tempfile::tempdir().unwrap();
+    let courses = temp.path().join("Courses");
+    let course = courses.join("DEMO303 Field Methods");
+    std::fs::create_dir_all(course.join("Admin")).unwrap();
+    // A Tuesday two weeks back: the same words whatever day the test runs.
+    let today = Local::now().date_naive();
+    let monday = today - TimeDelta::days(i64::from(today.weekday().num_days_from_monday()));
+    let first = monday - TimeDelta::days(13);
+    let last = first + TimeDelta::days(84);
+    let spoken = |day: NaiveDate| day.format("%B %-d, %Y").to_string();
+    std::fs::write(
+        course.join("Admin").join("outline.md"),
+        format!(
+            "# Field Methods\n\nClasses begin {}. The last class is on {}. {}\n",
+            spoken(first),
+            spoken(last),
+            "Fieldwork, readings and the tests are in the outline. ".repeat(8)
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        course.join("course.toml"),
+        "code = \"DEMO303\"\noutline = \"Admin/outline.md\"\n",
+    )
+    .unwrap();
+    let lamp = block_on(PageLamp::open_with_memory_secrets(path_string(
+        &temp.path().join("data"),
+    )))
+    .unwrap();
+    block_on(lamp.add_folder_source(path_string(&courses), None, None)).unwrap();
+    assert!(
+        block_on(lamp.sync_all(SyncRequest::default(), Arc::new(Collect::default())))
+            .unwrap()
+            .ok
+    );
+    let proposal = block_on(lamp.scan_course_calendar("DEMO303".into()))
+        .unwrap()
+        .expect("the outline's dates");
+    assert_eq!(proposal.calendar.segments[0].first_class, first);
+
+    // The card, as the facade builds it: without answers, then with one.
+    let card = proposal_card(proposal.clone(), None, Vec::new());
+    assert_eq!(card, pagelamp_app::proposal_card(&proposal, None, &[]));
+    assert_eq!(card.edits, None);
+    let mut asked = proposal.clone();
+    let at = asked
+        .dates
+        .iter()
+        .position(|d| d.kind == DateKind::FirstClass)
+        .expect("a first class");
+    let later = first + TimeDelta::days(7);
+    asked.dates[at].alternatives = vec![AlternativeDate {
+        date: later,
+        end: None,
+        label: String::new(),
+        evidence: Vec::new(),
+        numbered: None,
+        first_week_number: None,
+    }];
+    let question = proposal_card(asked.clone(), None, Vec::new()).questions[0].clone();
+    let answer = ProposalAnswer {
+        key: question.key.clone(),
+        answer: question.answers[1].clone(),
+        among: question.answers.clone(),
+    };
+    let chosen = proposal_card(asked.clone(), None, vec![answer.clone()]);
+    assert_eq!(
+        chosen,
+        pagelamp_app::proposal_card(&asked, None, std::slice::from_ref(&answer))
+    );
+    assert!(chosen.chose && !chosen.unanswered);
+    assert_eq!(proposal_no_break(), pagelamp_app::NO_BREAK);
+    let dates = chosen.edits.expect("the choice");
+    assert_eq!(dates.first_class, Some(later));
+
+    // What accepting would put in force, then the form's dates saved.
+    let preview =
+        block_on(lamp.preview_calendar_proposal(proposal.id, Some(dates.clone()))).unwrap();
+    assert_eq!(preview.calendar.segments[0].first_class, later);
+    let view = block_on(lamp.save_proposal_dates(proposal.id, dates.clone())).unwrap();
+    let accepted = view.accepted.expect("in force");
+    assert_eq!(accepted.calendar.segments[0].first_class, later);
+    assert!(!accepted.in_doubt);
+    assert!(view.proposals.is_empty());
+    // Decided: there is nothing to save or preview any more.
+    assert!(matches!(
+        block_on(lamp.save_proposal_dates(proposal.id, dates)),
+        Err(PageLampError::NotFound { .. })
+    ));
+    assert!(matches!(
+        block_on(lamp.preview_calendar_proposal(proposal.id, None)),
+        Err(PageLampError::NotFound { .. })
+    ));
+}
+
 #[test]
 fn the_mac_app_has_its_own_whats_new() {
     // A folder used before (0.1 recorded no version), then opened by the Mac app.

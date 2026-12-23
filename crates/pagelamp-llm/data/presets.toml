@@ -80,8 +80,14 @@ pattern = "gemini-3*flash*"
 thinking_always_on = true
 
 [[preset.quirks.models]]
-# Answered by gemini-3.8-flash since 2026-12-01 (its price is in the overlay for the same reason),
-# so it thinks as that one does. The snapshot still describes the retired model.
+# Nor on this one: `minimal`, its lowest level, is "near-off thinking"
+# (https://ai.google.dev/gemini-api/docs/thinking, read 2026-12-23).
+pattern = "gemini-helium*"
+thinking_always_on = true
+
+[[preset.quirks.models]]
+# Answered by gemini-3.8-flash since 2026-12-01, so it thinks as that one does. The snapshot has
+# that one's price, and otherwise still describes the retired model.
 pattern = "gemini-2.5-pro*"
 thinking_always_on = true
 
