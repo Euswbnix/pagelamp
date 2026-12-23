@@ -21,6 +21,12 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
   earlier version stored stays as it is, and macOS can still ask for that, as for what a `pagelamp`
   that you installed on its own stores. The new entries have the service name `dev.pagelamp.shared`:
   v0.3.0-alpha.4 and earlier don't find them and need the token, link or key again.
+- `pagelamp course calendar` also says on which day a model read a course's dates.
+
+### Fixed
+- A study plan that PageLamp wrote with a model, and whose label with the model's name can't be
+  read, is still called AI-generated: in the calendar file, which said that your AI app had made it,
+  and on the *Courses* page, which didn't say so.
 
 ## [0.3.0-alpha.4] — 2026-12-23
 

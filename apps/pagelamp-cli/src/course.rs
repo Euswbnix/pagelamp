@@ -709,7 +709,11 @@ fn print_calendar_view(view: &CourseCalendarView, course: &str) {
             };
             println!(
                 "In force: {}{stale}",
-                provenance(accepted.origin, accepted.ai_label.as_ref())
+                provenance(
+                    accepted.origin,
+                    accepted.ai_label.as_ref(),
+                    &AsOf::now_local()
+                )
             );
             print_course_calendar(&accepted.calendar, "  ");
             if accepted.in_doubt {
@@ -780,7 +784,11 @@ fn print_proposal(proposal: &CalendarProposal) {
     println!(
         "Proposal #{}: {}; {verdict}; after accepting: {week}, {}",
         proposal.id,
-        provenance(proposal.origin, proposal.ai_label.as_ref()),
+        provenance(
+            proposal.origin,
+            proposal.ai_label.as_ref(),
+            &AsOf::now_local()
+        ),
         phase_word(proposal.resulting_phase)
     );
     for date in &proposal.dates {
@@ -860,12 +868,14 @@ fn print_course_calendar(calendar: &CourseCalendar, indent: &str) {
     }
 }
 
-fn provenance(origin: CalendarOrigin, label: Option<&AiLabel>) -> String {
+/// Where a calendar's dates came from; for a model's, also which one and on which day.
+fn provenance(origin: CalendarOrigin, label: Option<&AiLabel>, at: &AsOf) -> String {
     match (origin, label) {
         (_, Some(label)) => format!(
-            "read by AI · {} · {}{}",
+            "read by AI · {} · {} · {}{}",
             label.backend_label,
             label.model,
+            at.local_date(label.created_at),
             if label.on_device {
                 " (on this computer — check the dates)"
             } else {
@@ -1648,6 +1658,7 @@ mod tests {
     /// still says where it came from, in words.
     #[test]
     fn a_calendar_without_its_label_still_says_where_it_came_from() {
+        let provenance = |origin, label| provenance(origin, label, &AsOf::now_local());
         assert_eq!(provenance(CalendarOrigin::Ai, None), "read by AI");
         assert_eq!(
             provenance(CalendarOrigin::AiApp, None),
@@ -1687,6 +1698,11 @@ mod tests {
                 assert_eq!(
                     read_by(&label, &at),
                     "read by Demo · demo-1 on 2026-09-29, confirmed by you",
+                    "{zone} {hour}:{minute}"
+                );
+                assert_eq!(
+                    provenance(CalendarOrigin::Ai, Some(&label), &at),
+                    "read by AI · Demo · demo-1 · 2026-09-29",
                     "{zone} {hour}:{minute}"
                 );
                 let deadline = Deadline {

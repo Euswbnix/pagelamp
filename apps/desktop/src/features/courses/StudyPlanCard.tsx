@@ -103,7 +103,7 @@ function PlanMeta({ stored }: { stored: StoredStudyPlan }) {
         />
       </p>
       {/* Written by PageLamp: the AI-generated line (Canvas §2E), kept with the saved plan. */}
-      {stored.ai_label ? <AiGeneratedLabel meta={stored.ai_label} /> : null}
+      {stored.origin === "pagelamp" ? <AiGeneratedLabel meta={stored.ai_label ?? null} /> : null}
       {isPlanStale(stored) ? (
         <p className="flex items-center gap-1.5 text-foreground">
           <Clock className="size-4 shrink-0 text-warning" aria-hidden />
