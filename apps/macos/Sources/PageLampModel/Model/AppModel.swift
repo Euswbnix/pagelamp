@@ -190,10 +190,12 @@ public final class AppModel {
     /// at once, or two display frames later while the sidebar capsule leads (a Debug comparison,
     /// spec §2.3 "Motion order").
     public private(set) var pageDestination: Destination = .thisWeek
-    /// The destination whose items the toolbar shows: the page's, two display frames after it
-    /// (tiling the toolbar in the page's first frame made every page come later). What an item
-    /// does, and the menus, follow the page at once.
+    /// The destination whose items the toolbar shows: the page's, a moment after it (tiling the
+    /// toolbar in the page's first frame made every page come later). What an item does, and the
+    /// menus, follow the page at once.
     public private(set) var toolbarDestination: Destination = .thisWeek
+    /// Whether the sidebar's selection waits to slide (its capsule says so; the toolbar waits for it).
+    @ObservationIgnored public let sidebarSlide = SidebarSlide()
     public var inspectorShown = false
     /// Whether a main window restored its stored destination and inspector in this run. Only the
     /// first one does: a window reopened later (say by ⌘2 with only Settings open) shows where

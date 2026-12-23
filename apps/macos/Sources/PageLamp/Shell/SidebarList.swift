@@ -66,7 +66,8 @@ struct SidebarList: View {
                         style: SidebarCapsuleStyle(focusRing: showsFocusRing && focused && appearsActive, border: showBorders),
                         handle: state.capsule,
                         onPageDrawn: { apply(.pageDrawn, layout, proxy) },
-                        onPreviewSettled: { apply(.previewSettled, layout, proxy) }
+                        onPreviewSettled: { apply(.previewSettled, layout, proxy) },
+                        onSlideWaits: { model.sidebarSlide.setWaiting($0) }
                     )
                     .accessibilityHidden(true)
                 }

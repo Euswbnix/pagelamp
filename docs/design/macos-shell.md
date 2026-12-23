@@ -120,6 +120,7 @@ Students open PageLamp for twenty seconds at a time, often late, one lamp on: wh
 
 - The page switch goes first: a selection sets `AppModel.destination` at once, and the bold title moves with it.
 - The capsule starts only after the page's first frame has been drawn and the main thread has been free for a whole display frame, detected with a display link (`SidebarMotionGate`), with a cap of 0.25 s. (SwiftUI animations and the segmented control's thumb are advanced on the main thread; a slide that shares frames with a 60–126 ms page build steps 30–90 px per frame.)
+- The toolbar's items change one display frame after the capsule has started to slide, so their tiling (about 25 ms) neither delays the page nor the slide, and lies under a movement the render server draws. With no slide to wait for (Reduce Motion, a course without a row, the sidebar closed): two frames after the page; at the latest 0.25 s after it.
 - Selections made while a page is building are coalesced: the latest wins, and at most one page waits.
 - Holding ↑/↓, or dragging, glides the capsule without building pages; release commits once the capsule is within 1 pt, at most 0.2 s.
 - Retargets add to the running spring (the velocity carries over). Reduce Motion: the capsule jumps. `scripts/perf-probe.sh capsule` measures it with real input events.
@@ -209,7 +210,7 @@ enum CourseSection: String, CaseIterable, Codable { case week, deadlines, timeli
 | Sources & Sync [M1] | — | "Sources & Sync" / "Where PageLamp gets your course data" | **Add Source…** (`plus`) [M2] · `ToolbarSpacer(.fixed)` · **Sync All** (`.glassProminent` + `.sharedBackgroundVisibility(.hidden)` when it wins §3.0, else a default toolbar button) |
 | Connect [M1] | — | "Connect AI App" | — |
 
-All screens: `.searchable(placement: .toolbar)` [M2]. The items change two display frames after the page (tiling them in the page's first frame made every page come later); what they do follows the page at once. Every item is also a menu command; items hide whole; icon-only items carry a `Label`; text and icon-only items never share a background. Overflow order (narrow, zh-CN): website, then download; week controls never. On 26.0 (no `visibilityPriority`) the website item is dropped below 900 pt (it stays in the Course menu). Download progress never morphs a toolbar item; it runs in the capsule.
+All screens: `.searchable(placement: .toolbar)` [M2]. The items change after the page (§2.3 "Motion order"); what they do follows the page at once. Every item is also a menu command; items hide whole; icon-only items carry a `Label`; text and icon-only items never share a background. Overflow order (narrow, zh-CN): website, then download; week controls never. On 26.0 (no `visibilityPriority`) the website item is dropped below 900 pt (it stays in the Course menu). Download progress never morphs a toolbar item; it runs in the capsule.
 
 ### 2.6 Inspector [M1 read-only · M2 editable]
 

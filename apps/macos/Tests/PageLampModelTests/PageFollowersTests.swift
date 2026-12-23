@@ -1,6 +1,7 @@
 // The toolbar's items and the closed inspector's content come after the page: a quick change from
 // page to page leaves nothing of the pages in between, and builds nothing for a page that is gone.
 
+import AppKit
 import PageLampModel
 import Testing
 
@@ -8,7 +9,7 @@ import Testing
 
 @Suite("What follows a change of page") @MainActor
 struct PageFollowersTests {
-    /// Display frames by hand: the latest request, run by `fire`.
+    /// Display frames (or milliseconds) by hand: the latest request, run by `fire`.
     @MainActor private final class Frames {
         var frames: Int?
         private var work: (() -> Void)?
@@ -28,7 +29,7 @@ struct PageFollowersTests {
         let (model, _) = makeModel(scenario: .demo)
         await model.refresh()
         let frames = Frames()
-        let pages = PageSwitch(toolbar: frames.later)
+        let pages = PageSwitch(toolbar: frames.later, latest: Frames().later)
         pages.start(model)
         #expect(model.pageDestination == .thisWeek && model.toolbarDestination == .thisWeek)
 
@@ -62,6 +63,131 @@ struct PageFollowersTests {
         pages.destinationChanged(model)
         frames.fire()
         #expect(model.pageDestination == course && model.toolbarDestination == course)
+    }
+
+    @Test("with a slide waiting, the items come one frame after it starts, not two after the page, and only once")
+    func toolbarWaitsForTheSlide() async {
+        let (model, _) = makeModel(scenario: .demo)
+        await model.refresh()
+        let frames = Frames(), latest = Frames()
+        let pages = PageSwitch(toolbar: frames.later, latest: latest.later)
+        pages.start(model)
+
+        model.destination = .sources
+        pages.destinationChanged(model)
+        model.sidebarSlide.setWaiting(true)
+        frames.fire()  // two frames after the page: the slide still waits
+        #expect(model.pageDestination == .sources && model.toolbarDestination == .thisWeek)
+        #expect(frames.frames == nil)
+        model.sidebarSlide.setWaiting(false)
+        #expect(model.toolbarDestination == .thisWeek)  // not in the slide's own frame
+        #expect(frames.frames == PageSwitch.toolbarFramesAfterSlide)
+        frames.fire()
+        #expect(model.toolbarDestination == .sources)
+        #expect(frames.frames == nil && latest.frames == nil)
+
+        // The slide starts before the two frames are over: from then on its own frame counts.
+        model.destination = .connect
+        pages.destinationChanged(model)
+        model.sidebarSlide.setWaiting(true)
+        #expect(frames.frames == PageSwitch.toolbarFrames)
+        model.sidebarSlide.setWaiting(false)
+        #expect(frames.frames == PageSwitch.toolbarFramesAfterSlide)
+        frames.fire()
+        #expect(model.toolbarDestination == .connect)
+
+        // A slide with no change of page (a preview's glide) moves no items.
+        model.sidebarSlide.setWaiting(true)
+        model.sidebarSlide.setWaiting(false)
+        #expect(frames.frames == nil)
+    }
+
+    @Test("another choice while the slide waits: the last page's items, one frame after the slide")
+    func quickChangeWhileTheSlideWaits() async {
+        let (model, _) = makeModel(scenario: .demo)
+        await model.refresh()
+        let frames = Frames(), latest = Frames()
+        let pages = PageSwitch(toolbar: frames.later, latest: latest.later)
+        pages.start(model)
+        model.destination = .sources
+        pages.destinationChanged(model)
+        model.sidebarSlide.setWaiting(true)
+        frames.fire()
+        model.destination = .connect
+        pages.destinationChanged(model)
+        frames.fire()
+        #expect(model.pageDestination == .connect && model.toolbarDestination == .thisWeek)
+        model.sidebarSlide.setWaiting(false)
+        frames.fire()
+        #expect(model.toolbarDestination == .connect)
+    }
+
+    @Test("a slide that never starts doesn't keep the items: they come after a quarter of a second at the latest")
+    func toolbarAtTheLatest() async {
+        let (model, _) = makeModel(scenario: .demo)
+        await model.refresh()
+        let frames = Frames(), latest = Frames()
+        let pages = PageSwitch(toolbar: frames.later, latest: latest.later)
+        pages.start(model)
+        model.destination = .sources
+        pages.destinationChanged(model)
+        model.sidebarSlide.setWaiting(true)
+        frames.fire()
+        #expect(Double(latest.frames ?? 0) == SidebarMotionGate.maxSlideWait * 1000)
+        latest.fire()
+        #expect(model.toolbarDestination == .sources)
+        // Should it start after all, nothing is due any more.
+        model.sidebarSlide.setWaiting(false)
+        #expect(frames.frames == nil)
+
+        // By the clock, for real: the latest request, once.
+        let clock = Later.milliseconds()
+        var ran: [String] = []
+        clock.run(20) { ran.append("first") }
+        clock.run(20) { ran.append("second") }
+        for _ in 0 ..< 100 where ran.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(ran == ["second"])
+        clock.run(20) { ran.append("cancelled") }
+        clock.cancel()
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(ran == ["second"])
+    }
+
+    @Test("the capsule says when a slide waits and when it's over, and waits for none where nobody sees it")
+    func capsuleSaysWhenItWaits() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let sidebar = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 400))
+        window.contentView = sidebar
+        let host = SidebarCapsuleHostView(frame: sidebar.bounds)
+        var waits: [Bool] = []
+        host.onSlideWaits = { waits.append($0) }
+        sidebar.addSubview(host)
+        func choose(_ destination: Destination, row: CGFloat, animates: Bool = true) {
+            host.update(
+                target: SidebarCapsuleTarget(destination: destination, top: row * 32, height: 32), committed: destination,
+                animates: animates, leadsPage: false, style: SidebarCapsuleStyle()
+            )
+        }
+        choose(.thisWeek, row: 0)
+        #expect(waits.isEmpty)  // it appears in its place
+        choose(.sources, row: 5)
+        #expect(waits == [true])
+        choose(.thisWeek, row: 0)  // back before it started: no slide
+        #expect(waits == [true, false])
+
+        // Reduce Motion, then the sidebar closed: no slide, nothing to wait for.
+        choose(.sources, row: 5, animates: false)
+        choose(.sources, row: 5)
+        sidebar.isHidden = true
+        choose(.connect, row: 6)
+        #expect(waits == [true, false])
+        sidebar.isHidden = false
+        choose(.thisWeek, row: 0)
+        #expect(waits == [true, false, true])
+        // Out of the window: whatever waits is over.
+        host.removeFromSuperview()
+        #expect(waits == [true, false, true, false])
     }
 
     @Test("a closed inspector gets the course a little after the page, only the last one's, and none once the page is gone")
