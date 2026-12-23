@@ -11,7 +11,7 @@ Include steps to reproduce with **synthetic** data only — never real tokens, c
 course materials.
 
 We aim to acknowledge reports within 7 days. During the 0.x series we fix security problems in
-the latest stable release (now v0.1.0) and in the latest pre-release (now v0.3.0-alpha.3). Tell us
+the latest stable release (now v0.1.0) and in the latest pre-release (now v0.3.0-alpha.4). Tell us
 which one you use.
 
 ## In scope
@@ -27,6 +27,10 @@ which one you use.
   without your answer that sharing is allowed for the course; a cloud model treated as one on your
   computer; and any way for course content to have dates accepted without you, or to make PageLamp
   do more than propose dates.
+- From v0.3.0-alpha.4: the same for an explanation of a week. Any material text sent for a study plan
+  or a weekly note, which must hold titles and dates only; material text, or a link parameter as
+  below, in an exported calendar file; and dates your AI app proposes that count before you accept
+  them.
 - From v0.3: a link address in stored text, or in anything PageLamp gives an AI app, that still
   carries a parameter which, as far as we can tell, opens a file (`verifier`, `sf_verifier`,
   `access_token`). v0.1.0 keeps such addresses; that is known (see PRIVACY.md), and v0.3 removes
@@ -37,7 +41,8 @@ which one you use.
 ## Out of scope
 
 What your AI app or AI provider does with the data you choose to show it, vulnerabilities in
-third-party AI apps, and a model that reads a date wrongly (please open an issue for that).
+third-party AI apps, and a model that reads a date wrongly, plans badly or explains something wrongly
+(please open an issue for that).
 
 ## Verifying downloads
 

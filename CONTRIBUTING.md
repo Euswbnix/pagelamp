@@ -64,7 +64,7 @@ cargo run -p pagelamp-cli -- mcp-config claude-desktop
 | `crates/pagelamp-local`, `crates/pagelamp-canvas` | folder + calendar-feed sources, Canvas (read-only) |
 | `crates/pagelamp-mcp` | MCP server — **all wording sent to AI apps is in `src/text.rs`** (editable without Rust knowledge) |
 | `crates/pagelamp-app` | the facade used by the CLI and the apps |
-| `crates/pagelamp-llm` | model access for features that aren't released yet |
+| `crates/pagelamp-llm` | access to AI models, for PageLamp's own AI features |
 | `crates/pagelamp-ffi` | the facade for the native macOS app |
 | `tools/eval` | development only: measures the AI features against invented outlines and courses |
 | `apps/pagelamp-cli` | the `pagelamp` command |
