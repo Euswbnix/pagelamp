@@ -1381,6 +1381,10 @@ fn deadlines_are_numbered_and_ticked_by_number_or_id() {
                 event(1, EventKind::AssignmentDue, "Essay plan", 2),
                 event(2, EventKind::ClassEvent, "Lecture 4", 3),
                 event(3, EventKind::QuizDue, "Quiz 2", 4),
+                Event {
+                    course_id: None,
+                    ..event(4, EventKind::Exam, "Eye exam", 5)
+                },
             ],
         )
         .unwrap();
@@ -1398,6 +1402,14 @@ fn deadlines_are_numbered_and_ticked_by_number_or_id() {
         !listed.contains("Lecture 4"),
         "classes aren't deadlines:\n{listed}"
     );
+    // The weekly digest has the same ones, and those of no course under a heading of their own.
+    let digest = ok(&pagelamp(&home, &["remind", "--digest"]));
+    let (of_courses, unlinked) = digest.split_once("\n  Not linked to a course\n").unwrap();
+    for title in ["Essay plan", "Quiz 2"] {
+        assert!(of_courses.contains(&format!(": {title}")), "{digest}");
+    }
+    assert!(unlinked.contains(": Eye exam"), "{digest}");
+    assert!(!digest.contains("Lecture 4"), "{digest}");
 
     assert_eq!(
         ok(&pagelamp(&home, &["deadlines", "--done", "1"])).trim(),

@@ -41,10 +41,12 @@ use pagelamp_app::{
     Activity, App, AppError, AppStatus, ApplyDatesReport, CalendarExport, CalendarExportOptions,
     DatesFormBreak, DatesFormFields, DatesFormOthers, DatesFormPlan, DatesFormProblem,
     DatesFormProposal, DatesFormStatus, LifecycleSummary, McpClientConfig, McpLaunch,
-    ReplacedDates, SessionCourse, SessionCourses, Shell, SourceRemoval, SourceRemovalPreview,
-    SourceSyncResult, StartupTasks, SyncEvent, SyncPrefs, SyncRequest, SyncSummary, UpdateChannel,
-    UpdateCheckRecord, UpdatePrefs,
+    ProposalAnswer, ProposalCard, ReplacedDates, SessionCourse, SessionCourses, Shell,
+    SourceRemoval, SourceRemovalPreview, SourceSyncResult, StartupTasks, SyncEvent, SyncPrefs,
+    SyncRequest, SyncSummary, UpdateChannel, UpdateCheckRecord, UpdatePrefs,
 };
+use pagelamp_core::calendar::CourseCalendar;
+use pagelamp_core::calendar::proposal::CalendarProposal;
 use pagelamp_core::calendar_entry::deadline_kind;
 use pagelamp_core::lifecycle::SnoozeKind;
 use pagelamp_core::model::{
@@ -727,6 +729,27 @@ pub fn dates_form_ticked_at_first(course: SessionCourse) -> bool {
 #[uniffi::export]
 pub fn dates_form_can_tick(course: SessionCourse) -> bool {
     pagelamp_app::dates_form_can_tick(&course)
+}
+
+// A calendar proposal's card (`pagelamp_app::course::proposal_card`): the questions it asks,
+// what it only shows, and, with the student's answers, what Accept sends and where Edit… starts.
+// Pure: no store, no clock.
+
+/// The card of `proposal`, with `in_force` the course's calendar now (`accepted.calendar` of its
+/// `course_calendar`) and the student's `answers` so far (the last one for a question counts).
+#[uniffi::export(default(in_force = None, answers = []))]
+pub fn proposal_card(
+    proposal: CalendarProposal,
+    in_force: Option<CourseCalendar>,
+    answers: Vec<ProposalAnswer>,
+) -> ProposalCard {
+    pagelamp_app::proposal_card(&proposal, in_force.as_ref(), &answers)
+}
+
+/// The answer that there is no break then ("No break then").
+#[uniffi::export]
+pub fn proposal_no_break() -> String {
+    pagelamp_app::NO_BREAK.to_string()
 }
 
 /// Sets up log files (`<data dir>/logs`), redacted stderr logging and the crash hook for this
