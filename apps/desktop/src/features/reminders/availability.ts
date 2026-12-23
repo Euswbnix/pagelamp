@@ -3,7 +3,7 @@ import { mockScreensEnabled } from "@/lib/features";
 /**
  * The reminders screens and delivery (M3): Settings → Reminders, onboarding's "Remind me", the
  * catch-up card and the notifications. src-tauri has the commands (tray, login item, ticker);
- * real builds keep the screens off until the release turns them on (beta.1), like
+ * real builds keep the screens off until the release turns them on (beta.2), like
  * AI_WRITING_ENABLED. VITE_PAGELAMP_REMINDERS_UI=1 turns them on in a real build for testing.
  * `?shipped` hides them in the mock (lib/features.ts).
  */

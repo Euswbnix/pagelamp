@@ -24,7 +24,8 @@
     "summary_other": "{{count}} deadlines in the next 7 days",
     "nothingDue": "Nothing due in the next 7 days",
     "emptyHint": "Deadlines from your courses and calendar feed show up here.",
-    "errorTitle": "Couldn't load this week's deadlines"
+    "errorTitle": "Couldn't load this week's deadlines",
+    "all": "All deadlines"
   },
   "plan": {
     "title": "Your study plan",

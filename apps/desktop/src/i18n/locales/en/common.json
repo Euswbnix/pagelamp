@@ -2,6 +2,7 @@
   "nav": {
     "label": "Main",
     "courses": "Courses",
+    "deadlines": "Deadlines",
     "sources": "Sources & sync",
     "connect": "Connect your AI app",
     "settings": "Settings"
@@ -136,6 +137,14 @@
     "class_event": "Class",
     "planner_item": "To-do",
     "other": "Event"
+  },
+  "doneBy": {
+    "done": "Done",
+    "student": "Done: you ticked it",
+    "submitted": "Done: handed in, says Canvas",
+    "excused": "Done: excused, says Canvas",
+    "marked_complete": "Done: marked complete in Canvas",
+    "failed": "Couldn't save that. Try again."
   },
   "textStatus": {
     "ok": "Readable by your AI app",

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useDeadlines } from "@/api/queries";
 import type { Deadline } from "@/api/types";
-import { DeadlineRow } from "@/components/common/DeadlineRow";
+import { DeadlineRow, type Tick } from "@/components/common/DeadlineRow";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,20 +16,22 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useTick } from "@/features/deadlines/useTick";
+import { isOver } from "@/lib/deadlines";
 import { paths } from "@/lib/routes";
+import { useToday } from "@/lib/useToday";
 
 const DAYS_AHEAD = 21;
 const DAYS_BACK = 7;
 
-function isPast(deadline: Deadline, now: number) {
-  const when = deadline.due_at ?? deadline.starts_at;
-  return when ? Date.parse(when) < now : false;
-}
-
-/** Upcoming deadlines (next 21 days) and, de-emphasised, the ones from the last 7 days. */
+/**
+ * Upcoming deadlines (today and the next 21 days) and, de-emphasised, the ones from the last 7 days.
+ * Done ones stay in their place, ticked.
+ */
 export function DeadlinesTab({ courseId }: { courseId: string }) {
   const { t } = useTranslation("course");
-  const query = useDeadlines(courseId, DAYS_AHEAD, DAYS_BACK);
+  const query = useDeadlines(courseId, DAYS_AHEAD, DAYS_BACK, useToday());
+  const tick = useTick();
 
   let body: ReactNode;
   if (query.isError) {
@@ -41,18 +43,18 @@ export function DeadlinesTab({ courseId }: { courseId: string }) {
       />
     );
   } else if (query.data) {
-    const now = Date.now();
+    const now = new Date();
     // Class meetings are calendar events, not deadlines.
     const deadlines = query.data.filter((d) => d.kind !== "class_event");
-    const upcoming = deadlines.filter((d) => !isPast(d, now));
-    const past = deadlines.filter((d) => isPast(d, now)).reverse(); // most recent first
+    const upcoming = deadlines.filter((d) => !isOver(d, now));
+    const past = deadlines.filter((d) => isOver(d, now)).reverse(); // most recent first
     body = (
       <>
         <DeadlineSection
           title={t("deadlines.upcomingTitle")}
           description={t("deadlines.upcomingDescription", { days: DAYS_AHEAD })}
         >
-          {upcoming.length > 0 ? <DeadlineList deadlines={upcoming} /> : <NothingDue />}
+          {upcoming.length > 0 ? <DeadlineList deadlines={upcoming} tick={tick} /> : <NothingDue />}
         </DeadlineSection>
         <DeadlineSection
           title={t("deadlines.pastTitle")}
@@ -60,7 +62,7 @@ export function DeadlinesTab({ courseId }: { courseId: string }) {
           muted
         >
           {past.length > 0 ? (
-            <DeadlineList deadlines={past} />
+            <DeadlineList deadlines={past} tick={tick} />
           ) : (
             <p className="text-sm text-muted-foreground">
               {t("deadlines.pastEmpty", { days: DAYS_BACK })}
@@ -116,11 +118,11 @@ function DeadlineSection({
   );
 }
 
-function DeadlineList({ deadlines }: { deadlines: Deadline[] }) {
+function DeadlineList({ deadlines, tick }: { deadlines: Deadline[]; tick: Tick }) {
   return (
     <ul className="divide-y border-t">
       {deadlines.map((deadline) => (
-        <DeadlineRow key={deadline.id} deadline={deadline} />
+        <DeadlineRow key={deadline.id} deadline={deadline} tick={tick} showWho />
       ))}
     </ul>
   );

@@ -1,6 +1,7 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { afterAll, expect, it, vi } from "vitest";
 import { DEMO101 } from "@/features/course/testing";
+import { REMINDERS_UI } from "@/features/reminders/availability";
 import i18n from "@/i18n";
 import { AI_WRITING_ENABLED } from "@/lib/features";
 import { paths } from "@/lib/routes";
@@ -39,6 +40,7 @@ it.each([
     "Proposed dates",
   ],
   ["the syllabi card on the Courses page", paths.courses, "ai-key", "Read syllabi with AI"],
+  ["the Deadlines page", paths.deadlines, "demo", "Deadlines"],
 ] as const)("a release shows %s", async (_, path, scenario, heading) => {
   expect(AI_WRITING_ENABLED).toBe(false);
   renderRoute(path, { scenario });
@@ -54,6 +56,18 @@ it.each([
   renderRoute(path, { scenario: "demo" });
   expect(await screen.findByText(i18n.t(words))).toBeInTheDocument();
   expect(screen.queryByText(/Monday/)).toBeNull();
+});
+
+it("Deadlines can be ticked off and saved as a file, with no word of reminders", async () => {
+  expect(REMINDERS_UI).toBe(false);
+  const { user } = renderRoute(paths.courses, { scenario: "demo" });
+  const nav = await screen.findByRole("navigation", { name: "Main" });
+  await user.click(within(nav).getByRole("link", { name: "Deadlines" }));
+  const box = await screen.findByRole("checkbox", { name: /Problem Set 2$/ });
+  await user.click(box);
+  await waitFor(() => expect(box).toBeChecked());
+  expect(screen.getByRole("button", { name: "Save as calendar file…" })).toBeEnabled();
+  expect(document.body).not.toHaveTextContent(/remind/i);
 });
 
 it("Settings: AI models gives advice only for what it lists", async () => {

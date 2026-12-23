@@ -217,7 +217,7 @@ fn an_upgrade_from_0_1_shows_whats_new_before_the_first_check() {
         WhatsNewTopic::TermDates,
         WhatsNewTopic::SyllabusReading,
     ];
-    topics.extend(from_beta_1());
+    topics.extend(from_the_betas());
     assert_eq!(whats_new.topics, topics);
     assert_eq!(tasks.updated_from, None);
     assert!(!tasks.update_check_due, "not while What's new waits");
@@ -290,13 +290,18 @@ fn whats_new_comes_back_until_it_is_closed() {
     assert!(next.update_check_due, "what it said is known from now on");
 }
 
-/// The topics of v0.3.0-beta.1, once this build is that release (or a test build of it): their
-/// screens are off before.
-fn from_beta_1() -> Vec<WhatsNewTopic> {
-    if env!("CARGO_PKG_VERSION").starts_with("0.3.0-alpha.") {
+/// The topics of the betas, once this build is that release (or a test build of it): their screens
+/// are off before.
+fn from_the_betas() -> Vec<WhatsNewTopic> {
+    let version = env!("CARGO_PKG_VERSION");
+    if version.starts_with("0.3.0-alpha.") {
         return Vec::new();
     }
-    vec![WhatsNewTopic::AiWriting, WhatsNewTopic::Reminders]
+    let mut topics = vec![WhatsNewTopic::Deadlines, WhatsNewTopic::AiWriting];
+    if version != "0.3.0-beta.1" && !version.starts_with("0.3.0-beta.0.") {
+        topics.push(WhatsNewTopic::Reminders);
+    }
+    topics
 }
 
 /// An update to a release whose topics are all still to come (v0.3.0-alpha.3 to alpha.4) shows no
@@ -314,7 +319,7 @@ fn an_update_without_topics_of_its_own_shows_no_sheet() {
         .unwrap();
     assert_eq!(tasks.updated_from.as_deref(), Some(ALPHA_3));
     let shown = tasks.whats_new.map(|w| w.topics).unwrap_or_default();
-    assert_eq!(shown, from_beta_1());
+    assert_eq!(shown, from_the_betas());
     let closed: Option<String> = Store::open(&data.join("pagelamp.db"))
         .unwrap()
         .setting("app.whats_new_acknowledged")
@@ -348,7 +353,7 @@ fn an_update_shows_what_an_earlier_one_left_unread() {
         WhatsNewTopic::TermDates,
         WhatsNewTopic::SyllabusReading,
     ];
-    new.extend(from_beta_1());
+    new.extend(from_the_betas());
     let alpha_1 = || Some(ALPHA_1.to_string());
 
     // Closed in v0.3.0-alpha.1: only what came after it.

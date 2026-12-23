@@ -9,6 +9,7 @@ import type common from "./locales/en/common.json";
 import type connect from "./locales/en/connect.json";
 import type course from "./locales/en/course.json";
 import type courses from "./locales/en/courses.json";
+import type deadlines from "./locales/en/deadlines.json";
 import type explain from "./locales/en/explain.json";
 import type onboarding from "./locales/en/onboarding.json";
 import type plan from "./locales/en/plan.json";
@@ -31,6 +32,7 @@ declare module "i18next" {
       connect: typeof connect;
       course: typeof course;
       courses: typeof courses;
+      deadlines: typeof deadlines;
       explain: typeof explain;
       onboarding: typeof onboarding;
       plan: typeof plan;

@@ -5,7 +5,16 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Added
+- A Deadlines page in the app: the open deadlines of all your courses by day, for the next 30 or 120
+  days, and folded below them those that are past without a tick and those that are done, with who
+  says so (you, or Canvas). The next 30 days' exams are above them. *Save as calendar file…* writes
+  what `pagelamp export ics` writes.
+- Deadlines can be ticked off there, under *This week* and on a course's *Deadlines* tab.
+
 ### Changed
+- *This week* lists only what is still open. What was due earlier today stays there until midnight,
+  and on a course's *Deadlines* tab under *Coming up*.
 - On a Mac, a token, feed link or API key that you add or replace is stored so that both the app and
   the `pagelamp` command inside it may read it. Until now each was a program of its own to the
   keychain, and macOS could ask for its password when one read what the other had stored. What an

@@ -65,6 +65,14 @@ export function WhatsNewSheet() {
   );
 }
 
+/** The page that a topic's button opens. */
+const OPENS: Partial<
+  Record<WhatsNewTopic, { path: string; label: "whatsNew.openCourses" | "whatsNew.openDeadlines" }>
+> = {
+  term_dates: { path: paths.courses, label: "whatsNew.openCourses" },
+  deadlines: { path: paths.deadlines, label: "whatsNew.openDeadlines" },
+};
+
 /** Nothing to show: still count What's new as read, once, so the update check isn't held. */
 function AcknowledgeUnshown() {
   const acknowledge = useAcknowledgeWhatsNew();
@@ -155,6 +163,7 @@ function Sheet({
         <ul className="space-y-4">
           {topics.map((topic) => {
             const Icon = TOPIC_ICON[topic];
+            const opens = OPENS[topic];
             return (
               <li key={topic} className="flex gap-3">
                 <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -181,7 +190,7 @@ function Sheet({
                       <Label htmlFor={syncSwitchId}>{t("whatsNew.autoSync")}</Label>
                     </div>
                   ) : null}
-                  {topic === "term_dates" ? (
+                  {opens ? (
                     <Button
                       type="button"
                       variant="link"
@@ -191,10 +200,10 @@ function Sheet({
                         // Going there closes the sheet, which counts as read.
                         void done();
                         onLeave();
-                        navigate(paths.courses);
+                        navigate(opens.path);
                       }}
                     >
-                      {t("whatsNew.openCourses")}
+                      {t(opens.label)}
                     </Button>
                   ) : null}
                 </div>
