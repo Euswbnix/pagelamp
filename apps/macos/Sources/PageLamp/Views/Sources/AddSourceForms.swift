@@ -214,6 +214,7 @@ struct FolderFeedFields: View {
                     PrivateLine(text: l10n("sources.folderFeed.feedPrivate"))
                     if form.missing.contains(.feed) {
                         MissingLine(text: l10n("sources.replace.requiredFeed"))
+                            .id(AddSourceForm.Problem.missing(.feed))
                     }
                     FailureLine(form: form, part: .feed)
                 }
@@ -222,6 +223,7 @@ struct FolderFeedFields: View {
 
         if form.missing.contains(.folderOrFeed) {
             MissingLine(text: l10n("sources.folderFeed.missing"))
+                .id(AddSourceForm.Problem.missing(.folderOrFeed))
         }
     }
 }
@@ -272,6 +274,7 @@ struct CanvasFields: View {
                 }
                 if form.missing.contains(.canvasAddress) {
                     MissingLine(text: l10n("sources.canvasForm.missingUrl"))
+                        .id(AddSourceForm.Problem.missing(.canvasAddress))
                 }
             }
             FieldRow(l10n("sources.canvasForm.tokenLabel")) {
@@ -290,6 +293,7 @@ struct CanvasFields: View {
                 )
                 if form.missing.contains(.token) {
                     MissingLine(text: l10n("sources.canvasForm.missingToken"))
+                        .id(AddSourceForm.Problem.missing(.token))
                 }
                 DisclosureGroup(l10n("mac.sources.add.howTo"), isExpanded: $showsHowTo) {
                     VStack(alignment: .leading, spacing: PLSpace.s2) {
@@ -461,6 +465,29 @@ struct FailureLine: View {
     var body: some View {
         if let failure = form.failures[part] {
             SourceFailureNote(failure: failure, part: part)
+                .id(AddSourceForm.Problem.failure(part))
+        }
+    }
+}
+
+extension View {
+    /// On the scroll view that holds `form`'s fields: a submit that didn't add everything scrolls
+    /// to the first line that says why, which may be below what shows (the student would only see
+    /// the emptied field). At once, not animated: the fields are AppKit's, redrawn at each frame of
+    /// a scroll.
+    func revealsProblems(of form: AddSourceForm) -> some View {
+        modifier(RevealedProblem(form: form))
+    }
+}
+
+private struct RevealedProblem: ViewModifier {
+    let form: AddSourceForm
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content.onChange(of: form.failedAttempts) {
+                if let problem = form.firstProblem { proxy.scrollTo(problem) }
+            }
         }
     }
 }
