@@ -211,16 +211,27 @@ public final class AppModel {
 
     // MARK: Sync and the capsule (spec §6.2)
 
+    // A sync's steps come several times a second, and each used to draw the whole Sources page and
+    // the capsule's glass again: 9 to 18 ms of the main thread a step. What a step changes is read
+    // only by the small views that show it (the bar, "12 of 40", the message, the ring:
+    // `syncProgress`, `capsule`); everything around them follows the outlines, which change when a
+    // source starts or ends (an equal value notifies no one).
     public private(set) var isSyncing = false
-    public private(set) var syncProgress: SyncProgress?
+    public package(set) var syncProgress: SyncProgress? {
+        didSet { syncOutline = syncProgress?.outline }
+    }
+    public private(set) var syncOutline: SyncProgress?
     /// The last run's results, shown on Sources & Sync until Hide Results.
     public internal(set) var lastRun: SyncRun?
-    public internal(set) var capsule: CapsuleState = .hidden {
-        didSet { capsuleNeedsAttention = capsule.isAttention }
+    public package(set) var capsule: CapsuleState = .hidden {
+        didSet {
+            capsuleOutline = capsule.outline
+            capsuleNeedsAttention = capsule.isAttention
+        }
     }
-    /// Whether the capsule is in the attention state: what the tint arbiter needs from it. A
-    /// property of its own so pages and the toolbar are not updated at every step of a sync
-    /// (the syncing capsule changes with each one; an equal value notifies no one).
+    /// The capsule without its ring's progress: what its glass and words follow.
+    public private(set) var capsuleOutline: CapsuleState = .hidden
+    /// Whether the capsule is in the attention state: what the tint arbiter needs from it.
     public private(set) var capsuleNeedsAttention = false
     @ObservationIgnored private var dismissedAttention: Set<String> = []
     @ObservationIgnored private var capsuleTimer: Task<Void, Never>?

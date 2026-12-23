@@ -107,7 +107,7 @@ package struct SourcesPage: View {
     package var body: some View {
 
         let _ = PerfProbe.bodyRan("sourcesPage")  // the perf probe's body counter: does nothing unless it runs
-        let rows = model.sourceRows
+        let rows = model.sourceOutlineRows  // not the running source's numbers: see `AppModel.syncOutline`
         ReadingPage {
             LampBand(lit: false) {
                 PageHeader(title: l10n("mac.nav.sources"), subtitle: l10n("sources.description"))

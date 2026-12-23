@@ -8,6 +8,8 @@ import PageLampKit
 import PageLampModel
 
 struct StatusCapsule: View {
+    /// `AppModel.capsuleOutline`: without the ring's progress (`SyncRing` reads it), so a sync's
+    /// steps don't draw the glass again.
     let state: CapsuleState
     var ns: Namespace.ID
 
@@ -17,14 +19,6 @@ struct StatusCapsule: View {
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.colorScheme) private var colorScheme
     @State private var showsDetails = false
-    /// What the capsule animates on: its kind and its words, not a sync step's progress (the
-    /// ring follows by itself; an animated step would redraw the capsule's glass at every step).
-    private var motion: CapsuleState {
-        guard case .syncing(var syncing) = state else { return state }
-        syncing.fraction = nil
-        return .syncing(syncing)
-    }
-
     /// Black or white on the student's accent (the fix bubble's tint, `ProminentLabel`), kept
     /// current when the appearance or the accent (System Settings) changes.
     @State private var darkLabelOnAccent = false
@@ -107,7 +101,7 @@ struct StatusCapsule: View {
         }
         .frame(maxWidth: PLLayout.capsuleMax)
         .opacity(appearsActive ? 1 : 0.6)
-        .animation(reduceMotion ? PLMotion.reduced : PLMotion.quick, value: motion)
+        .animation(reduceMotion ? PLMotion.reduced : PLMotion.quick, value: state)
         .onChange(of: state) { old, new in announce(from: old, to: new) }
         .task(id: colorScheme) {
             let dark = colorScheme == .dark
@@ -148,6 +142,18 @@ struct StatusCapsule: View {
     }
 }
 
+/// The syncing capsule's ring, from start to end: spinning until the core gives a total, then
+/// filling. Drawn again at each step, by itself.
+private struct SyncRing: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ProgressView(value: model.capsule.fraction)
+            .progressViewStyle(.circular)
+            .controlSize(.mini)
+    }
+}
+
 /// Glyph + words for a capsule state.
 struct CapsuleLabel: View {
     let state: CapsuleState
@@ -170,11 +176,8 @@ struct CapsuleLabel: View {
 
     @ViewBuilder private var glyph: some View {
         switch state {
-        case .syncing(let syncing):
-            // One ring from start to end: spinning until the core gives a total, then filling.
-            ProgressView(value: syncing.fraction)
-                .progressViewStyle(.circular)
-                .controlSize(.mini)
+        case .syncing:
+            SyncRing()
         case .finished(let finished):
             Image(systemName: finished.problems == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle")
                 .foregroundStyle(finished.problems == 0 ? PLColor.success : PLColor.warning)

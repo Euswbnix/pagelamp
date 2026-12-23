@@ -5,8 +5,9 @@ import AppKit
 import Foundation
 import Observation
 import PageLampKit
-import PageLampModel
 import Testing
+
+@testable import PageLampModel
 
 @Suite("AppModel") @MainActor
 struct AppModelTests {
@@ -142,13 +143,31 @@ struct AppModelTests {
         await gate.advance()
         #expect(await until { model.syncProgress?.current == 1 })
         let first = model.capsule
+        // What the page, its sections and the capsule's glass are drawn from.
+        let outlineChanges = Changes()
+        withObservationTracking {
+            _ = model.sourceOutlineRows
+            _ = model.capsuleOutline
+        } onChange: {
+            outlineChanges.count += 1
+        }
         await gate.advance()
         #expect(await until { model.syncProgress?.current == 2 })
-        // The capsule moved with the step; the tint's inputs did not.
+        // The capsule's ring moved with the step; the tint's inputs and the outlines did not.
         #expect(model.capsule != first)
         #expect(tintChanges.count == 0)
+        #expect(outlineChanges.count == 0)
+        // The running row is there, without its numbers, which its own views read.
+        let row = try #require(model.sourceOutlineRows.first { $0.id == source.id })
+        #expect(row.progress == SourceLiveProgress())
+        #expect(row.status == .syncing(current: nil, total: nil))
+        #expect(model.liveProgress(of: source)?.current == 2)
+        #expect(model.sources.filter { model.liveProgress(of: $0) != nil }.map(\.id) == [source.id])
         await gate.open()
         _ = await sync.value
+        // The end of the source is no step: the outlines follow it.
+        #expect(outlineChanges.count == 1)
+        #expect(model.syncOutline == nil && model.liveProgress(of: source) == nil)
         #expect(!model.capsuleNeedsAttention)
     }
 

@@ -39,6 +39,17 @@ public struct SyncProgress: Equatable, Sendable {
         sourceLabel = label
     }
 
+    /// This progress without what each step changes (the message, the numbers) and the warnings:
+    /// which source runs, how many there are and how the others ended.
+    public var outline: SyncProgress {
+        var outline = self
+        outline.message = nil
+        outline.current = nil
+        outline.total = nil
+        outline.warnings = [:]
+        return outline
+    }
+
     /// Progress of the running source, 0…1, when the core reports a total.
     public var fraction: Double? {
         guard let current, let total, total > 0 else { return nil }
