@@ -1230,6 +1230,45 @@ async fn a_run_that_ends_by_itself_uses_up_the_monday_and_was_not_cut_off() {
     assert_eq!(err.kind, AppErrorKind::Cancelled);
     dated(&app, monday);
     used_up(&app);
+
+    // Its provider went while the model wrote: nothing of the run is kept but its use.
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_with_courses(temp.path());
+    app.set_time_zone(Some("America/Toronto")).unwrap();
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&a_note()).set_delay(std::time::Duration::from_millis(500)))
+        .mount(&server)
+        .await;
+    app.set_prepare_weekly_note_on_monday(true).unwrap();
+    let run = preparing(&app, "provider-gone", monday);
+    asked_for_the_note(&server).await;
+    provider_added_again(&Store::open(&app.db_path()).unwrap());
+    run.await.unwrap().unwrap_err();
+    let runs = Store::open(&app.db_path())
+        .unwrap()
+        .course_free_generations(AiFeature::WeeklyNote, None)
+        .unwrap();
+    assert!(runs.is_empty());
+    dated(&app, monday);
+    used_up(&app);
+
+    // Today's try, and a request that was cut off, but on another day.
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_with_courses(temp.path());
+    app.set_time_zone(Some("America/Toronto")).unwrap();
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&a_note()).set_delay(std::time::Duration::from_secs(10)))
+        .mount(&server)
+        .await;
+    app.set_prepare_weekly_note_on_monday(true).unwrap();
+    let closed = preparing(&app, "closed", monday);
+    asked_for_the_note(&server).await;
+    closed.abort();
+    assert!(closed.await.unwrap_err().is_cancelled());
+    dated(&app, monday - Duration::days(1));
+    assert_eq!(cut_off_on(&app, monday), None, "a row of another day");
 }
 
 /// Two PageLamps on one computer (two windows, the desktop app and the Mac app) that are told at the
