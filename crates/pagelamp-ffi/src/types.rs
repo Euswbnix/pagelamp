@@ -1397,6 +1397,8 @@ pub struct DigestPlan {
 pub struct WeeklyDigest {
     pub generated_at: Timestamp,
     pub courses: Vec<DigestCourse>,
+    #[uniffi(default)]
+    pub unlinked_deadlines: Vec<Deadline>,
     pub plan: Option<DigestPlan>,
 }
 
