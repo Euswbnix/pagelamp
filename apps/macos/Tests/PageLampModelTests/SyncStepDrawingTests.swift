@@ -58,8 +58,16 @@ struct SyncStepDrawingTests {
             window.layoutIfNeeded()
             return Set(PerfProbe.trace.map { String($0.prefix { $0 != " " }) })
         }
-        #expect(drawn(step(2)) == ["sourceProgress"])
-        #expect(drawn(step(3)) == ["sourceProgress"])
+        // The bar's and the ring's values, as the controls have them.
+        func shown() -> [Double] {
+            progressIndicators(in: window.contentView).filter { !$0.isIndeterminate }
+                .map { ($0.doubleValue - $0.minValue) / ($0.maxValue - $0.minValue) }
+        }
+        for current in [2, 3] as [UInt32] {
+            #expect(drawn(step(current)) == ["sourceProgress"])
+            let fraction = Double(current) / 9
+            #expect(shown().count == 2 && shown().allSatisfy { abs($0 - fraction) < 0.001 }, "\(shown()), expected \(fraction) twice")
+        }
         let end = drawn(.sourceFinished(sourceId: source.id, ok: true, error: nil, errorKind: nil))
         #expect(end.isSuperset(of: ["sourcesPage", "sourceSection"]))
         if syncAll {
@@ -68,5 +76,10 @@ struct SyncStepDrawingTests {
             let started = drawn(.sourceStarted(sourceId: next.id, label: next.label))
             #expect(started.isSuperset(of: ["sourcesPage", "sourceSection", "sourceProgress", "capsule"]))
         }
+    }
+
+    private func progressIndicators(in view: NSView?) -> [NSProgressIndicator] {
+        guard let view else { return [] }
+        return (view as? NSProgressIndicator).map { [$0] } ?? view.subviews.flatMap(progressIndicators(in:))
     }
 }
