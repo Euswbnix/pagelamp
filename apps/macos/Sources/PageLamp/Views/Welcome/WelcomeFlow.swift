@@ -1,4 +1,4 @@
-// The welcome window (spec §3.6; 680 × 620 pt, hidden title bar, 520 pt column): Welcome (what
+// The welcome window (spec §3.6; 680 × 700 pt, hidden title bar, 520 pt column): Welcome (what
 // PageLamp does, the full AI disclosure and "I understand"), Add a source (the Add Source sheet's
 // tiles and forms), First sync (per-source progress, then what was found). The step bar's glass
 // buttons are Chrome's (`welcomeButtonBar`); everything else is content.
@@ -45,7 +45,7 @@ package struct WelcomeWindow: View {
             if !model.welcomeAsked, !model.sources.isEmpty, welcome?.step == .welcome {
                 finish(nil)
             }
-            if let welcome { PerfProbe.runWelcomeIfRequested(welcome: welcome) }
+            if let welcome { PerfProbe.runWelcomeIfRequested(welcome: welcome, model: model) }
         }
         .onDisappear {
             // Closing the window is Skip for Now (spec §2.2): the main window from now on.
@@ -56,7 +56,9 @@ package struct WelcomeWindow: View {
         }
     }
 
-    package static let size = CGSize(width: 680, height: 620)
+    /// Tall enough for the first step without scrolling, in both languages: the student can't go
+    /// on without its "I understand".
+    package static let size = CGSize(width: PLSize.windowWelcomeWidth, height: PLSize.windowWelcomeHeight)
 
     /// To the main window (at `destination` when given), and this one closes.
     private func finish(_ destination: Destination?) {
@@ -100,11 +102,26 @@ package struct WelcomePage: View {
                     StandInBar(secondary: secondary, primary: primary)
                 }
             } else {
-                ScrollView {
-                    column
+                // The header stays above the scroll view, which holds only the step. With the
+                // header inside it, each frame of a step's push redrew the step's AppKit controls
+                // (the date picker, the fields): about 20 main-thread stalls per push. Each step
+                // has a scroll view of its own: it starts at its top, however far the one before
+                // was scrolled.
+                VStack(spacing: PLSpace.s6) {
+                    header
+                        .frame(width: Self.column)
+                        .padding(.top, PLSpace.s10)
+                    ScrollView {
+                        step
+                            .frame(width: Self.column)
+                            .padding(.bottom, PLSpace.s6)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .revealsProblems(of: welcome.form)
+                    .id(welcome.step)
+                    .transition(reduceMotion ? .opacity : .push(from: .trailing))
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .revealsProblems(of: welcome.form)
                 .welcomeButtonBar(secondary: secondary, primary: primary)
             }
         }
@@ -128,18 +145,11 @@ package struct WelcomePage: View {
         }
     }
 
+    /// The header and the step in one column (snapshots: offscreen a scroll view draws nothing).
     private var column: some View {
         VStack(spacing: PLSpace.s6) {
             header
-            Group {
-                switch welcome.step {
-                case .welcome: welcomeStep
-                case .source: sourceStep
-                case .sync: syncStep
-                }
-            }
-            .id(welcome.step)
-            .transition(reduceMotion ? .opacity : .push(from: .trailing))
+            step
         }
         .frame(width: Self.column)
         .padding(.top, PLSpace.s10)
@@ -148,6 +158,15 @@ package struct WelcomePage: View {
     }
 
     private static let column: CGFloat = 520
+
+    /// The current step (on screen a new one pushes in from the trailing side).
+    @ViewBuilder private var step: some View {
+        switch welcome.step {
+        case .welcome: welcomeStep
+        case .source: sourceStep
+        case .sync: syncStep
+        }
+    }
 
     // MARK: - Header
 

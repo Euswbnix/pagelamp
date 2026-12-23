@@ -3,9 +3,11 @@
 
 import AppKit
 import Foundation
+import Observation
 import PageLampKit
-import PageLampModel
 import Testing
+
+@testable import PageLampModel
 
 @Suite("AppModel") @MainActor
 struct AppModelTests {
@@ -77,6 +79,107 @@ struct AppModelTests {
         #expect(await until { model.capsule == .hidden })
         model.hideResults()
         #expect(model.lastRun == nil)
+    }
+
+    @Test("Sync Now on one source shows it running from the click; the core's start changes nothing")
+    func syncOneFromTheClick() async throws {
+        let gate = SyncStepGate()
+        let call = CallHold()
+        let (model, _) = makeModel(scenario: .demo, gate: gate) { HeldSync(base: $0, hold: call) }
+        await model.refresh()
+        let source = try #require(model.sources.first { $0.id == "ical:demo-calendar" })
+        let started = SyncProgress(starting: source.id, label: source.label)
+
+        // The core has the call and has said nothing yet.
+        await call.arm()
+        let sync = Task { await model.syncSource(source.id) }
+        await call.waitUntilHeld()
+        #expect(model.isSyncing)
+        // From the click: the source's block (no message yet) and the capsule's words.
+        #expect(model.syncProgress == started)
+        #expect(model.capsule == .syncing(.init(sourceIndex: 1, sourceCount: 1, sourceLabel: source.label)))
+        let rows = model.sourceRows
+        let row = try #require(rows.first { $0.source.id == source.id })
+        let live = try #require(row.progress)
+        #expect(live.message == nil && live.fraction == nil)
+        #expect(row.status == .syncing(current: nil, total: nil))
+        #expect(rows.filter { $0.progress != nil }.count == 1)
+
+        // The core has said the source started (it is held before its first step): nothing moved.
+        await call.release()
+        #expect(await gate.held() == SyncStepPosition(sourceId: source.id, step: 1))
+        for _ in 0 ..< 20 { await Task.yield() }
+        #expect(model.syncProgress == started)
+
+        // Its first step moves the bar.
+        await gate.advance()
+        #expect(await until { model.syncProgress?.current == 1 })
+        #expect(model.syncProgress?.sourceIndex == 1)
+        await gate.open()
+        _ = await sync.value
+        #expect(model.syncProgress == nil)
+    }
+
+    @Test("a sync's steps update the source's block, not the tint or the toolbar's inputs")
+    func syncStepsStayNarrow() async throws {
+        let gate = SyncStepGate()
+        let (model, _) = makeModel(scenario: .demo, gate: gate)
+        await model.refresh()
+        let source = try #require(model.sources.first { $0.id == "ical:demo-calendar" })
+        model.destination = .sources
+        final class Changes: @unchecked Sendable { var count = 0 }  // main actor only
+        let tintChanges = Changes()
+        // What the page and the toolbar ask for their tint.
+        withObservationTracking {
+            _ = model.showsCapsuleFix
+            _ = model.primaryActionWinner(for: model.sourcesPrimaryCandidates)
+        } onChange: {
+            tintChanges.count += 1
+        }
+
+        let sync = Task { await model.syncSource(source.id) }
+        #expect(await until { model.isSyncing })
+        #expect(await gate.held() == SyncStepPosition(sourceId: source.id, step: 1))
+        await gate.advance()
+        #expect(await until { model.syncProgress?.current == 1 })
+        let first = model.capsule
+        // What the page, its sections and the capsule's glass are drawn from.
+        let outlineChanges = Changes()
+        withObservationTracking {
+            _ = model.sourceOutlineRows
+            _ = model.capsuleOutline
+        } onChange: {
+            outlineChanges.count += 1
+        }
+        await gate.advance()
+        #expect(await until { model.syncProgress?.current == 2 })
+        // The capsule's ring moved with the step; the tint's inputs and the outlines did not.
+        #expect(model.capsule != first)
+        #expect(tintChanges.count == 0)
+        #expect(outlineChanges.count == 0)
+        // The running row is there, without its numbers, which its own views read.
+        let row = try #require(model.sourceOutlineRows.first { $0.id == source.id })
+        #expect(row.progress == SourceLiveProgress())
+        #expect(row.status == .syncing(current: nil, total: nil))
+        #expect(model.liveProgress(of: source)?.current == 2)
+        #expect(model.sources.filter { model.liveProgress(of: $0) != nil }.map(\.id) == [source.id])
+        await gate.open()
+        _ = await sync.value
+        // The end of the source is no step: the outlines follow it.
+        #expect(outlineChanges.count == 1)
+        #expect(model.syncOutline == nil && model.liveProgress(of: source) == nil)
+        #expect(!model.capsuleNeedsAttention)
+    }
+
+    @Test("a Sync All shows its first source once the core starts it")
+    func syncAllWaitsForTheCore() async {
+        var progress = SyncProgress(sourceCount: 3)
+        #expect(progress.sourceIndex == 0 && progress.sourceId == nil)
+        progress.apply(.sourceStarted(sourceId: "folder:demo-courses", label: "Demo courses"))
+        #expect(progress.sourceIndex == 1 && progress.sourceId == "folder:demo-courses")
+        progress.apply(.sourceFinished(sourceId: "folder:demo-courses", ok: true, error: nil, errorKind: nil))
+        progress.apply(.sourceStarted(sourceId: "ical:demo-calendar", label: "Demo calendar"))
+        #expect(progress.sourceIndex == 2 && progress.sourceLabel == "Demo calendar")
     }
 
     @Test("an expired token needs attention at launch; × dismisses it until it fails again")
@@ -272,5 +375,16 @@ struct AppModelTests {
         model.dismissDiagnosticReport()
         await model.showDiagnosticReport()
         #expect(model.diagnosticReportHost == .main)
+    }
+}
+
+/// The mock, with a source's sync held (`hold`) before the core has said anything of it.
+private struct HeldSync: ForwardingService {
+    let base: any PageLampService
+    let hold: CallHold
+
+    func syncSource(sourceId: String, request: SyncRequest, observer: any SyncObserver) async throws(PageLampFailure) -> SourceSyncResult {
+        if let failure = await hold.pass() { throw failure }
+        return try await base.syncSource(sourceId: sourceId, request: request, observer: observer)
     }
 }

@@ -199,6 +199,10 @@ public final class AppModel {
     /// The course page on screen (its view sets it): a refresh reads the page's parts with the
     /// course list and lands both in one change, so a sync or a Save draws the page once.
     @ObservationIgnored public weak var shownCourse: CourseDetailModel?
+    /// The Connect page's data, kept while the app runs: coming back to the page shows what was
+    /// read (one build), and the page reads it again behind it (an AI app set up meanwhile gets
+    /// its mark). A switch of the data source starts it over (`replaceService`).
+    public let connect = ConnectModel()
 
     /// The detail column caught up with `destination`.
     public func showDestinationPage() {
@@ -207,11 +211,28 @@ public final class AppModel {
 
     // MARK: Sync and the capsule (spec §6.2)
 
+    // A sync's steps come several times a second, and each used to draw the whole Sources page and
+    // the capsule's glass again: 9 to 18 ms of the main thread a step. What a step changes is read
+    // only by the small views that show it (the bar, "12 of 40", the message, the ring:
+    // `syncProgress`, `capsule`); everything around them follows the outlines, which change when a
+    // source starts or ends (an equal value notifies no one).
     public private(set) var isSyncing = false
-    public private(set) var syncProgress: SyncProgress?
+    public package(set) var syncProgress: SyncProgress? {
+        didSet { syncOutline = syncProgress?.outline }
+    }
+    public private(set) var syncOutline: SyncProgress?
     /// The last run's results, shown on Sources & Sync until Hide Results.
     public internal(set) var lastRun: SyncRun?
-    public internal(set) var capsule: CapsuleState = .hidden
+    public package(set) var capsule: CapsuleState = .hidden {
+        didSet {
+            capsuleOutline = capsule.outline
+            capsuleNeedsAttention = capsule.isAttention
+        }
+    }
+    /// The capsule without its ring's progress: what its glass and words follow.
+    public private(set) var capsuleOutline: CapsuleState = .hidden
+    /// Whether the capsule is in the attention state: what the tint arbiter needs from it.
+    public private(set) var capsuleNeedsAttention = false
     @ObservationIgnored private var dismissedAttention: Set<String> = []
     @ObservationIgnored private var capsuleTimer: Task<Void, Never>?
     /// The source row Sources & Sync scrolls to and highlights (spec §3.3; the fix bubble).
@@ -731,7 +752,11 @@ public final class AppModel {
         isSyncing = true
         capsuleTimer?.cancel()
         let observer = SyncEventStream()
-        let progress = SyncProgress(sourceCount: sourceId == nil ? max(sources.count, 1) : 1)
+        let progress = if let sourceId, let source = sources.first(where: { $0.id == sourceId }) {
+            SyncProgress(starting: sourceId, label: source.label)
+        } else {
+            SyncProgress(sourceCount: sourceId == nil ? max(sources.count, 1) : 1)
+        }
         syncProgress = progress
         capsule = .syncing(progress.capsule)
 
@@ -1010,6 +1035,7 @@ public final class AppModel {
         highlightTimer?.cancel()
         sourceHighlight = nil
         courseStates = [:]
+        connect.reset()
         whatsNew = nil
         menuBarWeek = nil
         menuBarWeekFailure = nil

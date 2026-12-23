@@ -9,6 +9,8 @@ import PageLampKit
 import PageLampModel
 
 struct SourceSection: View {
+    /// From `AppModel.sourceOutlineRows`: without the running sync's numbers, which
+    /// `RunningSourceStatus` and `SourceProgressBlock` read themselves.
     let row: SourceRow
     /// A fix elsewhere led here: an accent outline for a moment (selection colour, not glass),
     /// and VoiceOver moves to the source.
@@ -25,8 +27,8 @@ struct SourceSection: View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(PLSpace.s4)
-            if let progress = row.progress {
-                SourceProgressBlock(label: row.source.label, progress: progress, warnings: row.liveWarnings)
+            if row.progress != nil {
+                SourceProgressBlock(source: row.source)
                     .padding(.horizontal, PLSpace.s4)
                     .padding(.bottom, PLSpace.s4)
             }
@@ -81,7 +83,11 @@ struct SourceSection: View {
                 }
             }
             Spacer(minLength: PLSpace.s4)
-            SourceStatusLabel(status: row.status)
+            if row.progress != nil {
+                RunningSourceStatus(source: row.source)
+            } else {
+                SourceStatusLabel(status: row.status)
+            }
         }
     }
 
@@ -202,29 +208,37 @@ struct SourceStatusLabel: View {
 }
 
 
-/// The running source's bar, the core's message (English) and its warnings so far.
+/// "Syncing · 12 of 40" of the running source: drawn again at each step, by itself.
+private struct RunningSourceStatus: View {
+    let source: SourceRecord
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let progress = model.liveProgress(of: source)
+        SourceStatusLabel(status: .syncing(current: progress?.current, total: progress?.total))
+    }
+}
+
+/// The running source's bar, the core's message (English) and its warnings so far: drawn again at
+/// each step, by itself.
 private struct SourceProgressBlock: View {
-    let label: String
-    let progress: SourceLiveProgress
-    let warnings: [String]
+    let source: SourceRecord
+    @Environment(AppModel.self) private var model
     @Environment(\.l10n) private var l10n
 
     var body: some View {
 
         let _ = PerfProbe.bodyRan("sourceProgress")  // the perf probe's body counter: does nothing unless it runs
+        let progress = model.liveProgress(of: source)
+        let warnings = model.liveWarnings(of: source)
         VStack(alignment: .leading, spacing: PLSpace.s2) {
+            // One bar from start to end: moving until the core gives a total, then filling.
+            ProgressView(value: progress?.fraction)
+                .progressViewStyle(.linear)
+                .accessibilityLabel(l10n("sources.progress.barLabel", ["label": source.label]))
+                .accessibilityValue(steps(progress) ?? l10n("sources.status.syncing"))
             Group {
-                if let fraction = progress.fraction {
-                    ProgressView(value: fraction)
-                } else {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                }
-            }
-            .accessibilityLabel(l10n("sources.progress.barLabel", ["label": label]))
-            .accessibilityValue(steps ?? l10n("sources.status.syncing"))
-            Group {
-                if let message = progress.message {
+                if let message = progress?.message {
                     Text.english(message)
                 } else {
                     Text(l10n("sources.progress.starting"))
@@ -239,8 +253,8 @@ private struct SourceProgressBlock: View {
         }
     }
 
-    private var steps: String? {
-        guard let current = progress.current, let total = progress.total, total > 0 else { return nil }
+    private func steps(_ progress: SourceLiveProgress?) -> String? {
+        guard let current = progress?.current, let total = progress?.total, total > 0 else { return nil }
         return l10n("sources.progress.steps", ["current": l10n.number(current), "total": l10n.number(total)])
     }
 }

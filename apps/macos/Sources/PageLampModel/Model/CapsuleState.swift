@@ -69,4 +69,21 @@ public enum CapsuleState: Equatable, Sendable {
     }
 
     public var isVisible: Bool { self != .hidden }
+
+    /// The running source's progress, 0…1 (the ring); nil without a total, or when nothing syncs.
+    public var fraction: Double? {
+        if case .syncing(let syncing) = self { syncing.fraction } else { nil }
+    }
+
+    /// The state without the ring's progress: its kind and its words.
+    public var outline: CapsuleState {
+        guard case .syncing(var syncing) = self else { return self }
+        syncing.fraction = nil
+        return .syncing(syncing)
+    }
+
+    /// The attention state (a source needs the student's fix).
+    public var isAttention: Bool {
+        if case .attention = self { true } else { false }
+    }
 }

@@ -30,6 +30,26 @@ public struct SyncProgress: Equatable, Sendable {
         self.sourceCount = sourceCount
     }
 
+    /// A one-source run, shown as started from the click: the source's block and the capsule's
+    /// words come with the click, and the core's start event changes nothing.
+    public init(starting sourceId: String, label: String) {
+        self.init(sourceCount: 1)
+        sourceIndex = 1
+        self.sourceId = sourceId
+        sourceLabel = label
+    }
+
+    /// This progress without what each step changes (the message, the numbers) and the warnings:
+    /// which source runs, how many there are and how the others ended.
+    public var outline: SyncProgress {
+        var outline = self
+        outline.message = nil
+        outline.current = nil
+        outline.total = nil
+        outline.warnings = [:]
+        return outline
+    }
+
     /// Progress of the running source, 0…1, when the core reports a total.
     public var fraction: Double? {
         guard let current, let total, total > 0 else { return nil }
@@ -39,6 +59,11 @@ public struct SyncProgress: Equatable, Sendable {
     public mutating func apply(_ event: SyncEvent) {
         switch event {
         case .sourceStarted(let sourceId, let label):
+            // The source shown as started from the click (`init(starting:label:)`).
+            if sourceId == self.sourceId, outcomes[sourceId] == nil, message == nil, current == nil, total == nil {
+                sourceLabel = label
+                return
+            }
             sourceIndex += 1
             self.sourceId = sourceId
             sourceLabel = label

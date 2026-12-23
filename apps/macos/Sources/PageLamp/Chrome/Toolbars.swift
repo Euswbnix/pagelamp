@@ -51,7 +51,7 @@ struct WindowToolbar: ToolbarContent {
         let awayFromNow = courseId.map { model.ui(for: $0).isAwayFromDefault } ?? false
         let hasWebsite = courseId.flatMap { model.course(id: $0) }.flatMap { Links.web($0.course.url) } != nil
         let prominent = model.pageDestination == .sources
-            && model.primaryActionWinner(for: SourceRow.primaryActionCandidates(model.sourceRows)) == .page(.pagePrimary)
+            && model.primaryActionWinner(for: model.sourcesPrimaryCandidates) == .page(.pagePrimary)
 
         // Never reads the course section: the items disable themselves outside This Week.
         ToolbarItem(placement: .navigation) { WeekStepperControl() }

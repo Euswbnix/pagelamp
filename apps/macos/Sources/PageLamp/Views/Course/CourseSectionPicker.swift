@@ -14,8 +14,9 @@ struct CourseSectionPicker: View {
     @Environment(\.drawsControlStandIns) private var standIns
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Preview builds, to compare on device (Debug ▸ Course Pages Use the System Section Picker):
-    /// the system control of before the glass thumb. Removed once the user has signed off.
-    @AppStorage(DebugPreferences.systemSectionPicker) private var systemPicker = false
+    /// the system control of before the glass thumb. Removed once the user has signed off. Read
+    /// from `DebugSwitches`: an `@AppStorage` re-runs the body on every write to the app's defaults.
+    private var systemPicker: Bool { DebugSwitches.shared.systemSectionPicker }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {

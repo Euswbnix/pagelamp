@@ -72,9 +72,20 @@ public final class ConnectModel {
         attempt += 1
     }
 
+    /// Another data source: nothing read from the one before is left (steps, marks, the chosen
+    /// client, an error), and a load still running for it applies nothing.
+    func reset() {
+        loads += 1
+        phase = .loading
+        selectedClient = nil
+        reloadFailure = nil
+        loadedDataMode = nil
+    }
+
     /// Loads the configs for the bundled CLI at `binary`, then which clients are already set up
-    /// (a failing `doctor()` only loses the "Set up" marks). Keeps the student's selection. A
-    /// failure keeps what the page already shows and reports it in `reloadFailure`, unless the
+    /// (a failing `doctor()` only loses the "Set up" marks). Keeps the student's selection. An
+    /// earlier load's `reloadFailure` goes as this one starts (the page may show again long after
+    /// it). A failure keeps what the page already shows and reports it in `reloadFailure`, unless the
     /// data source changed (`dataMode`): the other source's steps would be wrong there, so the
     /// page starts over. When loads overlap, only the latest to start applies its result.
     public func load(
@@ -85,11 +96,9 @@ public final class ConnectModel {
     ) async {
         loads += 1
         let load = loads
+        reloadFailure = nil
         if let dataMode, dataMode != loadedDataMode {
-            if loadedDataMode != nil {
-                phase = .loading
-                reloadFailure = nil
-            }
+            if loadedDataMode != nil { phase = .loading }
             loadedDataMode = dataMode
         }
         if data == nil { phase = .loading }
@@ -114,7 +123,6 @@ public final class ConnectModel {
         guard load == loads else { return }
         let data = ConnectData(configs: configs, presence: presence, temporaryLocation: temporaryLocation)
         phase = .loaded(data)
-        reloadFailure = nil
         if selectedClient == nil || !data.configs.contains(where: { $0.client == selectedClient }) {
             selectedClient = ConnectSetup.preselected(data.configs, presence: presence)
         }

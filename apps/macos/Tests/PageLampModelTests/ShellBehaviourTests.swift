@@ -210,7 +210,8 @@ actor CallHold {
     private var armed = false
     private var failure: PageLampFailure?
     private var held: CheckedContinuation<Void, Never>?
-    private var watchers: [CheckedContinuation<Void, Never>] = []
+    private var watchers: [Int: CheckedContinuation<Void, Never>] = [:]
+    private var waits = 0
 
     /// The next call is held (and fails with `failing`, if given).
     func arm(failing: PageLampFailure? = nil) {
@@ -218,9 +219,25 @@ actor CallHold {
         failure = failing
     }
 
-    func waitUntilHeld() async {
+    /// Until a call is held. A call that never comes fails the test after 10 s; it doesn't hang
+    /// the run.
+    func waitUntilHeld(sourceLocation: SourceLocation = #_sourceLocation) async {
         if held != nil { return }
-        await withCheckedContinuation { watchers.append($0) }
+        waits += 1
+        let wait = waits
+        let limit = Task {
+            guard (try? await Task.sleep(for: .seconds(10))) != nil else { return }
+            giveUp(wait, sourceLocation)
+        }
+        await withCheckedContinuation { watchers[wait] = $0 }
+        limit.cancel()
+    }
+
+    private func giveUp(_ wait: Int, _ sourceLocation: SourceLocation) {
+        guard let watcher = watchers.removeValue(forKey: wait) else { return }
+        armed = false  // a later call isn't held: nobody would release it
+        Issue.record("the call to hold never came", sourceLocation: sourceLocation)
+        watcher.resume()
     }
 
     func release() {
@@ -235,8 +252,8 @@ actor CallHold {
         let failure = self.failure
         await withCheckedContinuation { continuation in
             held = continuation
-            for watcher in watchers { watcher.resume() }
-            watchers = []
+            for watcher in watchers.values { watcher.resume() }
+            watchers = [:]
         }
         return failure
     }

@@ -42,7 +42,7 @@ struct CourseHeader: View {
 
     /// The course's own source is being synced right now (not just any source).
     private var isSourceSyncing: Bool {
-        guard model.isSyncing, let progress = model.syncProgress else { return false }
+        guard model.isSyncing, let progress = model.syncOutline else { return false }
         let sourceId = summary.course.sourceId
         return progress.sourceId == sourceId && progress.outcomes[sourceId] == nil
     }
