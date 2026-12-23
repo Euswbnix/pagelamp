@@ -29,9 +29,14 @@ use pagelamp_app::ai::{
     CodexSource, CodexStatus, CostBasis, CostEstimate, CostKind, DisclosureFacts, EstimateRequest,
     FeatureRouting, GenEvent, GenNoticeCode, GenStage, GenerationMeta, HeldCourse, LocalServer,
     LocalServerKind, LoginEvent, ModeAUsage, ModelChoice, ModelInfo, ModelProviderRecord,
-    ProbeReport, ProviderPreset, ProviderWire, Recipient, RemoveAiDataReport, RetentionFact,
-    RuntimeEvent, SentData, StructuredOutputTier, SystemCodex, TokenUsage, TrainingFact, UsageRow,
-    UsageSummary,
+    PlanLimits, PlanWarning, PlanWarningCode, ProbeReport, ProviderPreset, ProviderWire, Recipient,
+    RemoveAiDataReport, RetentionFact, RuntimeEvent, SentData, StructuredOutputTier,
+    StudyPlanRequest, SystemCodex, TokenUsage, TrainingFact, UsageRow, UsageSummary,
+};
+use pagelamp_app::ai::{
+    Citation, ExplainOptions, ExplanationMaterial, ExplanationParagraph, ExplanationSection,
+    NoteFocus, OutputLanguage, WeeklyExplanation, WeeklyNote, WeeklyNoteOptions,
+    WeeklyNoteSettings,
 };
 use pagelamp_app::diagnostics::{
     CrashReport, DoctorReport, DoctorSource, ExtractWorkerCheck, ExtractWorkerStatus,
@@ -40,9 +45,13 @@ use pagelamp_app::diagnostics::{
 use pagelamp_app::{
     Activity, ActivityItem, ActivityKind, AppErrorKind, AppStatus, ApplyDatesReport,
     ApplySkipReason, AutoSync, AutoSyncTrigger, BackupInfo, BreakInput, CalendarBatchEvent,
-    CalendarRunOutcome, CourseCalendarView, CourseDatesInput, CourseLifecycleEntry, FolderOutcome,
-    GivenDates, InstallKind, LifecycleSummary, LocalFileUse, LostAfterPurge, McpClient,
-    McpClientConfig, McpLaunch, McpNoteCode, ProposalPreview, PurgeReport, ReadCalendarOptions,
+    CalendarExport, CalendarExportOptions, CalendarRunOutcome, CourseCalendarView,
+    CourseDatesInput, CourseLifecycleEntry, DatesFormBreak, DatesFormDoubt, DatesFormFields,
+    DatesFormHalfBreak, DatesFormOthers, DatesFormPlan, DatesFormProblem, DatesFormProposal,
+    DatesFormStatus, DayOfWeek, FolderOutcome, GivenDates, InstallKind, LifecycleSummary,
+    LocalFileUse, LostAfterPurge, McpClient, McpClientConfig, McpLaunch, McpNoteCode,
+    ProposalAnswer, ProposalCard, ProposalNotice, ProposalOption, ProposalPreview,
+    ProposalQuestion, PurgeReport, ReadCalendarOptions, Reminder, ReminderKind, ReminderSettings,
     RemovalPreview, RemovalPreviewItem, RemovalReason, RemovalReport, RemoveOptions, RemovedCourse,
     ReplacedDates, RestoreFailure, RestoreOutcome, SegmentInput, SessionCourse, SessionCourses,
     SkippedCourse, SourceFolder, SourceRemoval, SourceRemovalPreview, SourceSyncResult,
@@ -68,16 +77,18 @@ use pagelamp_core::coverage::{
 use pagelamp_core::model::{
     AiLabel, AiMaterialsState, AiPolicy, BreakKind, CalendarBreak, CalendarOrigin, CalendarStatus,
     Confidence, Course, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline, DateSpan,
-    DownloadBlock, Event, EventKind, EvidenceCode, EvidenceItem, EvidenceParam, EvidenceSignal,
-    LifecycleState, MaterialKind, Module, RejectReason, RejectedDates, SearchHit, SnoozeKind,
-    SourceErrorKind, SourceKind, SourceRecord, StoreCounts, StoredStudyPlan, StudyPlan,
-    StudyPlanItem, TeachingSegment, TermAnchorSource, TermResolution, TermSource, TextErrorKind,
-    TextStatus,
+    DoneBy, DoneMark, DownloadBlock, Event, EventKind, EvidenceCode, EvidenceItem, EvidenceParam,
+    EvidenceSignal, LifecycleState, MaterialKind, Module, PlanOrigin, RejectReason, RejectedDates,
+    SearchHit, SnoozeKind, SourceErrorKind, SourceKind, SourceRecord, StoreCounts, StoredStudyPlan,
+    StudyPlan, StudyPlanItem, TeachingSegment, TermAnchorSource, TermResolution, TermSource,
+    TextErrorKind, TextStatus,
 };
+use pagelamp_core::planner::{PlanDeadline, UnscheduledReason, UnscheduledTask};
 use pagelamp_core::source::{CourseSyncSummary, SyncStage};
 use pagelamp_core::views::{
-    CourseCounts, CourseOverview, CourseSummary, Deadline, MaterialView, TextProblem,
-    WeekMaterials, WeekNoteKind,
+    CourseCounts, CourseOverview, CourseSummary, Deadline, DigestCourse, DigestPlan, ExamAhead,
+    ExamAheadKind, ExamAheadState, MaterialView, TextProblem, WeekMaterials, WeekNoteKind,
+    WeeklyDigest,
 };
 
 use crate::PageLampError;
@@ -146,12 +157,14 @@ pub(crate) fn iso_date_from_string(text: &str) -> Result<IsoDate, PageLampError>
         .flatten()
         .ok_or_else(|| PageLampError::Invalid {
             message: format!("'{text}' is not a date (expected YYYY-MM-DD)"),
+            folders: Vec::new(),
         })
 }
 
 pub(crate) fn json_from_string(text: &str) -> Result<JsonString, PageLampError> {
     serde_json::from_str(text).map_err(|err| PageLampError::Invalid {
         message: format!("not valid JSON: {err}"),
+        folders: Vec::new(),
     })
 }
 
@@ -288,8 +301,8 @@ pub enum EventKind {
     Other,
 }
 
-/// `course_hint` is internal to syncing (never serialised by the facade); it is always nil in
-/// values the facade returns.
+/// `course_hint` is what a calendar feed calls the course: never shown, only given back
+/// (`is_listed_deadline`).
 #[uniffi::remote(Record)]
 pub struct Event {
     pub id: String,
@@ -609,6 +622,8 @@ pub struct CourseLifecycle {
     pub evidence_items: Vec<EvidenceItem>,
     pub suggest_removal: bool,
     pub kept_current_until: Option<IsoDate>,
+    #[uniffi(default)]
+    pub is_active: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -644,23 +659,85 @@ pub struct StudyPlan {
     pub notes: Option<String>,
 }
 
+#[uniffi::remote(Enum)]
+pub enum PlanOrigin {
+    AiApp,
+    PageLamp,
+}
+
 #[uniffi::remote(Record)]
 pub struct StoredStudyPlan {
     pub id: i64,
     pub created_at: Timestamp,
     pub plan: StudyPlan,
+    pub origin: PlanOrigin,
+    #[uniffi(default)]
+    pub generation_id: Option<String>,
+    #[uniffi(default)]
+    pub ai_label: Option<AiLabel>,
 }
 
 // ---------------------------------------------------------------------------------------------
 // pagelamp-core: views and source
 // ---------------------------------------------------------------------------------------------
 
-/// A deadline: the event (flattened in JSON, nested here) plus its course's code and name.
+/// Who says a deadline is done: the student, or its course's site, and how.
+#[uniffi::remote(Enum)]
+pub enum DoneBy {
+    Student,
+    Submitted,
+    Excused,
+    MarkedComplete,
+}
+
+/// A deadline that is done; `at` only for the student's own tick.
+#[uniffi::remote(Record)]
+pub struct DoneMark {
+    pub by: DoneBy,
+    #[uniffi(default = None)]
+    pub at: Option<Timestamp>,
+}
+
+/// A deadline: the event (flattened in JSON, nested here) plus its course's code and name, and
+/// whether it is done (absent: open).
 #[uniffi::remote(Record)]
 pub struct Deadline {
     pub event: Event,
     pub course_code: Option<String>,
     pub course_name: Option<String>,
+    #[uniffi(default = None)]
+    pub done: Option<DoneMark>,
+}
+
+/// What a row of exams ahead is.
+#[uniffi::remote(Enum)]
+pub enum ExamAheadKind {
+    FinalExam,
+    ExamPeriod,
+    ExamsEnd,
+}
+
+/// Where today is for a row of exams ahead.
+#[uniffi::remote(Enum)]
+pub enum ExamAheadState {
+    Upcoming,
+    Today,
+    Running,
+}
+
+/// A course's final exam day, exam period or end of exams, from today on
+/// (`App::exams_ahead`).
+#[uniffi::remote(Record)]
+pub struct ExamAhead {
+    pub course_id: String,
+    pub course_code: Option<String>,
+    pub course_name: String,
+    pub kind: ExamAheadKind,
+    pub starts_on: IsoDate,
+    pub ends_on: IsoDate,
+    pub days_left: u32,
+    pub state: ExamAheadState,
+    pub in_doubt: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -1210,6 +1287,8 @@ pub enum WhatsNewTopic {
     CourseRemoval,
     TermDates,
     SyllabusReading,
+    AiWriting,
+    Reminders,
 }
 
 #[uniffi::remote(Record)]
@@ -1224,6 +1303,301 @@ pub struct StartupTasks {
     pub update_check_due: bool,
     pub updated_from: Option<String>,
     pub sync_due: SyncDue,
+    #[uniffi(default)]
+    pub due_reminders: Vec<Reminder>,
+    #[uniffi(default)]
+    pub purge_due: bool,
+    #[uniffi(default)]
+    pub removed_files_waiting: u32,
+    #[uniffi(default)]
+    pub calendar_offers: Vec<SyllabusOffer>,
+    #[uniffi(default)]
+    pub calendar_offers_total: u32,
+    #[uniffi(default)]
+    pub removal_suggestions: Vec<String>,
+    #[uniffi(default)]
+    pub removal_suggestions_total: u32,
+    #[uniffi(default)]
+    pub prepare_weekly_note: bool,
+}
+
+// ----- reminders and the weekly digest (v0.3 M3) ----------------------------------------------
+
+#[uniffi::remote(Enum)]
+pub enum ReminderKind {
+    DeadlineSoon,
+    WeeklyDigest,
+    PlanToday,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DayOfWeek {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+#[uniffi::remote(Record)]
+pub struct ReminderSettings {
+    pub deadline_soon: bool,
+    pub weekly_digest: bool,
+    pub digest_day: DayOfWeek,
+    pub digest_time: String,
+    pub plan_today: bool,
+    pub plan_today_time: String,
+    pub run_in_background: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct Reminder {
+    pub id: String,
+    pub kind: ReminderKind,
+    pub local_time: String,
+    pub time_zone: String,
+    pub fire_at: Timestamp,
+    pub title: Option<String>,
+    pub course_id: Option<String>,
+    pub course_code: Option<String>,
+    pub course_name: Option<String>,
+    pub due_at: Option<Timestamp>,
+    pub hours_before: Option<u32>,
+    pub count: Option<u32>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DigestCourse {
+    pub course_id: String,
+    pub code: Option<String>,
+    pub name: String,
+    pub active: bool,
+    pub week: Option<u32>,
+    pub confidence: Confidence,
+    pub phase: CoursePhase,
+    #[uniffi(default)]
+    pub current_break_kind: Option<BreakKind>,
+    #[uniffi(default)]
+    pub last_teaching_week: Option<u32>,
+    pub material_count: u32,
+    pub material_titles: Vec<String>,
+    pub deadlines: Vec<Deadline>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DigestPlan {
+    pub last_week_planned: u32,
+    pub last_week_done: u32,
+    pub today: Vec<StudyPlanItem>,
+}
+
+#[uniffi::remote(Record)]
+pub struct WeeklyDigest {
+    pub generated_at: Timestamp,
+    pub courses: Vec<DigestCourse>,
+    #[uniffi(default)]
+    pub unlinked_deadlines: Vec<Deadline>,
+    pub plan: Option<DigestPlan>,
+}
+
+// ----- study plans (v0.3 M3) ---------------------------------------------------------------------
+
+#[uniffi::remote(Record)]
+pub struct PlanLimits {
+    pub min_horizon_days: u32,
+    pub max_horizon_days: u32,
+    pub default_horizon_days: u32,
+    pub min_hours_per_week: u32,
+    pub max_hours_per_week: u32,
+    pub default_hours_per_week: u32,
+    pub student_note_max_chars: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct StudyPlanRequest {
+    #[uniffi(default)]
+    pub horizon_days: Option<u32>,
+    #[uniffi(default)]
+    pub hours_per_week: Option<u32>,
+    #[uniffi(default)]
+    pub days_off: Vec<DayOfWeek>,
+    #[uniffi(default)]
+    pub courses: Vec<String>,
+    #[uniffi(default)]
+    pub note: Option<String>,
+    #[uniffi(default)]
+    pub ui_language: Option<String>,
+    #[uniffi(default)]
+    pub override_budget: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum UnscheduledReason {
+    OutsideHorizon,
+    NoStudyDays,
+    NoTimeBeforeLatest,
+    TooManyItems,
+}
+
+#[uniffi::remote(Record)]
+pub struct UnscheduledTask {
+    pub title: String,
+    pub course_id: Option<String>,
+    pub reason: UnscheduledReason,
+}
+
+#[uniffi::remote(Record)]
+pub struct PlanDeadline {
+    pub course_id: Option<String>,
+    pub title: String,
+    pub kind: EventKind,
+    pub due: IsoDate,
+}
+
+#[uniffi::remote(Enum)]
+pub enum PlanWarningCode {
+    GradedWorkLeftOut,
+    GradedNotesLeftOut,
+    UnknownMaterialsDropped,
+}
+
+#[uniffi::remote(Record)]
+pub struct PlanWarning {
+    pub code: PlanWarningCode,
+    pub count: u32,
+}
+
+/// The facade's draft without the three lists only the evaluation of the prompts reads: a remote
+/// mirror has to carry every field. The conversion names them all, so a new one is a compile
+/// error here too.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct GeneratedStudyPlan {
+    pub meta: GenerationMeta,
+    pub plan: StudyPlan,
+    pub unscheduled: Vec<UnscheduledTask>,
+    pub without_a_task: Vec<PlanDeadline>,
+    pub warnings: Vec<PlanWarning>,
+}
+
+impl From<pagelamp_app::ai::GeneratedStudyPlan> for GeneratedStudyPlan {
+    fn from(draft: pagelamp_app::ai::GeneratedStudyPlan) -> Self {
+        let pagelamp_app::ai::GeneratedStudyPlan {
+            meta,
+            plan,
+            unscheduled,
+            without_a_task,
+            warnings,
+            proposed: _,
+            graded_left_out: _,
+            graded_notes_left_out: _,
+        } = draft;
+        GeneratedStudyPlan {
+            meta,
+            plan,
+            unscheduled,
+            without_a_task,
+            warnings,
+        }
+    }
+}
+
+// ----- weekly explanations (v0.3 M3) -------------------------------------------------------------
+
+#[uniffi::remote(Enum)]
+pub enum OutputLanguage {
+    Ui,
+    Course,
+}
+
+#[uniffi::remote(Record)]
+pub struct ExplainOptions {
+    #[uniffi(default)]
+    pub include: Vec<String>,
+    #[uniffi(default)]
+    pub ui_language: Option<String>,
+    #[uniffi(default)]
+    pub override_budget: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ExplanationMaterial {
+    pub material_id: String,
+    pub title: String,
+    pub url: Option<String>,
+    pub in_part: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct Citation {
+    pub handle: String,
+    pub material_id: String,
+    pub title: String,
+    pub locator: Option<String>,
+    pub url: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ExplanationParagraph {
+    pub text: String,
+    pub citations: Vec<Citation>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ExplanationSection {
+    pub heading: String,
+    pub paragraphs: Vec<ExplanationParagraph>,
+}
+
+#[uniffi::remote(Record)]
+pub struct WeeklyExplanation {
+    pub meta: GenerationMeta,
+    pub course_id: String,
+    pub week: Option<u32>,
+    pub sections: Vec<ExplanationSection>,
+    pub check_questions: Vec<String>,
+    pub left_out: Vec<LeftOutMaterial>,
+    pub stale: bool,
+    pub dropped_citations: u32,
+    #[uniffi(default)]
+    pub dropped_paragraphs: u32,
+    pub cite_ai_use: bool,
+}
+
+// ----- the weekly note (beta.2) ------------------------------------------------------------------
+
+#[uniffi::remote(Record)]
+pub struct WeeklyNoteOptions {
+    #[uniffi(default)]
+    pub ui_language: Option<String>,
+    #[uniffi(default)]
+    pub override_budget: bool,
+    #[uniffi(default)]
+    pub automatic: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct NoteFocus {
+    pub text: String,
+    pub course_id: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct WeeklyNote {
+    pub meta: GenerationMeta,
+    pub from: IsoDate,
+    pub to: IsoDate,
+    pub text: String,
+    pub focus: Vec<NoteFocus>,
+    pub automatic: bool,
+    pub graded_work_left_out: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct WeeklyNoteSettings {
+    pub prepare_on_monday: bool,
+    pub prepare_on_monday_allowed: bool,
 }
 
 #[uniffi::remote(Enum)]
@@ -1291,6 +1665,8 @@ pub enum BlockReason {
     PriceUnknownNotAcknowledged,
     WeeklyRunCapReached,
     BackendDisabledInThisBuild,
+    NothingToWrite,
+    NoCourseToPlan,
 }
 
 /// Why a model call failed.
@@ -1512,8 +1888,12 @@ pub enum LocalServerKind {
 #[uniffi::remote(Record)]
 pub struct LocalServer {
     pub kind: LocalServerKind,
+    #[uniffi(default)]
+    pub preset: String,
     pub base_url: String,
     pub running: bool,
+    #[uniffi(default)]
+    pub provider_id: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -1549,10 +1929,14 @@ pub enum EstimateRequest {
     StudyPlan {
         horizon_days: Option<u32>,
         courses: Vec<String>,
+        #[uniffi(default)]
+        note: Option<String>,
     },
     WeeklyExplanation {
         course: String,
         week: Option<u32>,
+        #[uniffi(default)]
+        include: Vec<String>,
     },
     WeeklyNote,
     CourseCalendar {
@@ -1667,6 +2051,10 @@ pub enum GenEvent {
     Stage {
         stage: GenStage,
     },
+    Context {
+        summary: ContextSummary,
+        input_tokens: Option<u64>,
+    },
     TextDelta {
         text: String,
     },
@@ -1687,6 +2075,8 @@ pub struct GenerationMeta {
     pub feature: AiFeature,
     pub backend_label: String,
     pub model: String,
+    #[uniffi(default)]
+    pub on_device: bool,
     pub created_at: Timestamp,
     pub usage: TokenUsage,
     pub est_cost_micro_usd: Option<u64>,
@@ -1715,6 +2105,8 @@ pub struct LeftOutMaterial {
     pub material_id: String,
     pub title: String,
     pub reason: LeftOutReason,
+    #[uniffi(default)]
+    pub includable: bool,
 }
 
 #[uniffi::remote(Enum)]
@@ -1954,6 +2346,210 @@ pub struct SegmentInput {
     pub restart_numbering: bool,
     #[uniffi(default = None)]
     pub first_week_number: Option<u32>,
+}
+
+// ----- the course dates form's rules (`dates_form_*` in lib.rs) -------------------------------
+
+#[uniffi::remote(Record)]
+pub struct DatesFormFields {
+    #[uniffi(default = None)]
+    pub first_class: Option<IsoDate>,
+    #[uniffi(default = 1)]
+    pub first_week_number: u32,
+    #[uniffi(default = None)]
+    pub last_class: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub exams_end: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub final_exam_on: Option<IsoDate>,
+    #[uniffi(default = [])]
+    pub breaks: Vec<DatesFormBreak>,
+    #[uniffi(default = false)]
+    pub has_second_part: bool,
+    #[uniffi(default = None)]
+    pub second_first_class: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub second_last_class: Option<IsoDate>,
+    #[uniffi(default = false)]
+    pub restart_numbering: bool,
+    #[uniffi(default = None)]
+    pub second_week_number: Option<u32>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormBreak {
+    pub kind: BreakKind,
+    #[uniffi(default = None)]
+    pub start: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub end: Option<IsoDate>,
+    #[uniffi(default = false)]
+    pub numbered: bool,
+    #[uniffi(default = "")]
+    pub label: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormProposal {
+    pub term: TermResolution,
+    #[uniffi(default = [])]
+    pub exam_days: Vec<IsoDate>,
+    #[uniffi(default = false)]
+    pub recount_second: bool,
+}
+
+// ----- a calendar proposal's card (`proposal_card` in lib.rs) -----------------------------------
+
+#[uniffi::remote(Record)]
+pub struct ProposalOption {
+    pub date: IsoDate,
+    #[uniffi(default = None)]
+    pub end: Option<IsoDate>,
+    #[uniffi(default = "")]
+    pub label: String,
+    #[uniffi(default = [])]
+    pub evidence: Vec<DateEvidence>,
+    #[uniffi(default = None)]
+    pub numbered: Option<bool>,
+    #[uniffi(default = None)]
+    pub first_week_number: Option<u32>,
+    #[uniffi(default = [])]
+    pub sources: Vec<ConflictCode>,
+    pub answer: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposalQuestion {
+    pub key: String,
+    pub kind: DateKind,
+    #[uniffi(default = 0)]
+    pub segment: u32,
+    #[uniffi(default = false)]
+    pub materials_differ: bool,
+    #[uniffi(default = [])]
+    pub codes: Vec<ConflictCode>,
+    #[uniffi(default = [])]
+    pub options: Vec<ProposalOption>,
+    #[uniffi(default = false)]
+    pub required: bool,
+    #[uniffi(default = false)]
+    pub or_none: bool,
+    #[uniffi(default = None)]
+    pub now: Option<String>,
+    #[uniffi(default = [])]
+    pub answers: Vec<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposalNotice {
+    pub key: String,
+    pub kind: DateKind,
+    #[uniffi(default = 0)]
+    pub segment: u32,
+    #[uniffi(default = None)]
+    pub code: Option<ConflictCode>,
+    #[uniffi(default = [])]
+    pub options: Vec<AlternativeDate>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposalAnswer {
+    pub key: String,
+    pub answer: String,
+    #[uniffi(default = [])]
+    pub among: Vec<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposalCard {
+    #[uniffi(default = [])]
+    pub questions: Vec<ProposalQuestion>,
+    #[uniffi(default = [])]
+    pub values: Vec<Option<String>>,
+    #[uniffi(default = [])]
+    pub notices: Vec<ProposalNotice>,
+    #[uniffi(default = [])]
+    pub shown: Vec<ProposedDate>,
+    #[uniffi(default = false)]
+    pub unanswered: bool,
+    #[uniffi(default = false)]
+    pub chose: bool,
+    #[uniffi(default = false)]
+    pub open_exam: bool,
+    #[uniffi(default = None)]
+    pub edits: Option<CourseDatesInput>,
+    pub form: DatesFormProposal,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormOthers {
+    #[uniffi(default = 0)]
+    pub ticked: u32,
+    #[uniffi(default = false)]
+    pub copy_refused: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DatesFormDoubt {
+    InDoubt,
+    CopyInDoubt,
+    BreaksUnknown,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormStatus {
+    #[uniffi(default = false)]
+    pub can_save: bool,
+    #[uniffi(default = false)]
+    pub changed: bool,
+    #[uniffi(default = false)]
+    pub saves_dates: bool,
+    #[uniffi(default = false)]
+    pub applies: bool,
+    #[uniffi(default = false)]
+    pub own_dates: bool,
+    #[uniffi(default = false)]
+    pub filled_in: bool,
+    #[uniffi(default = None)]
+    pub doubt: Option<DatesFormDoubt>,
+    #[uniffi(default = true)]
+    pub gives_calendar: bool,
+    #[uniffi(default = 1)]
+    pub restart_week_number: u32,
+    #[uniffi(default = None)]
+    pub exams_from: Option<IsoDate>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DatesFormProblem {
+    NeedsFirst,
+    NeedsFirstLast,
+    NeedsSecondFirst,
+    NeedsLast,
+    NeedsFinalExam,
+    NeedsBreakDates,
+    Invalid,
+    BreaksOverlap,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormHalfBreak {
+    pub index: u32,
+    pub start_missing: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct DatesFormPlan {
+    #[uniffi(default = None)]
+    pub problem: Option<DatesFormProblem>,
+    #[uniffi(default = None)]
+    pub half_break: Option<DatesFormHalfBreak>,
+    #[uniffi(default = None)]
+    pub dates: Option<CourseDatesInput>,
+    #[uniffi(default = false)]
+    pub confirm: bool,
+    #[uniffi(default = false)]
+    pub apply: bool,
 }
 
 // ----- mode A: the ChatGPT plan through official Codex (M2) ------------------------------------
@@ -2418,6 +3014,34 @@ pub struct SyllabusOffer {
     pub reason_code: String,
     pub candidates: u32,
     pub has_text: bool,
+}
+
+/// What goes into a calendar file (`App::calendar_ics`); each field has its default.
+#[uniffi::remote(Record)]
+pub struct CalendarExportOptions {
+    #[uniffi(default = true)]
+    pub deadlines: bool,
+    #[uniffi(default = true)]
+    pub exams: bool,
+    #[uniffi(default = true)]
+    pub plan_tasks: bool,
+    #[uniffi(default = false)]
+    pub include_done: bool,
+    #[uniffi(default = false)]
+    pub include_feed_entries: bool,
+    /// "en" or "zh-CN": the language of the fixed words.
+    #[uniffi(default = "en")]
+    pub locale: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarExport {
+    pub ics: String,
+    pub deadlines: u32,
+    pub exams: u32,
+    pub plan_tasks: u32,
+    #[uniffi(default)]
+    pub feed_deadlines_left_out: u32,
 }
 
 #[uniffi::remote(Record)]

@@ -1,0 +1,12 @@
+about = "The only course ended a month ago: there is nothing to plan, and PageLamp says so without asking a model."
+
+[[course]]
+code = "DEM320H7"
+name = "Ancient History"
+dates = { first_class = -130, last_class = -45, exams_end = -30 }
+
+[course.files]
+"Week 12/Lecture 12 - The end of it all.md" = "Who came after."
+
+[expect]
+blocked = "no_course_to_plan"

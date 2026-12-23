@@ -53,10 +53,8 @@ use serde::{Deserialize, Serialize};
 
 use super::dates::CourseDatesInput;
 use crate::ai::prompts::{COURSE_CALENDAR, PROMPT_VERSION};
-use crate::ai::run::RunRequest;
-use crate::ai::{
-    BackendRef, GenEvent, GenStage, backend_key, calendar_budget, feature_choice, request_shape,
-};
+use crate::ai::run::{RunBackend, RunRequest};
+use crate::ai::{GenEvent, GenStage, backend_key, calendar_budget, feature_choice, request_shape};
 use crate::{App, AppError, AppErrorKind, Result, SourceSyncResult, SyncEvent};
 
 /// `SyllabusOffer::reason_code` for a course without a calendar in force.
@@ -562,8 +560,16 @@ impl App {
     /// dates of their own), whose materials AI may read and that have a candidate to read. One
     /// whose AI proposal waits for the student has been read: the Timeline tab reads it again.
     /// One whose words are gone from the materials doesn't count.
-    /// Model setup doesn't matter here (the button then says "Set up AI to read syllabi").
+    /// Model setup doesn't matter here (the button then says "Set up AI to read syllabi"). Empty
+    /// while "Not now" covers every one of them (`snooze_calendar_offers`); a course offered later
+    /// brings all of them back. The Courses page and `startup_tasks().calendar_offers` show the
+    /// same offers.
     pub fn syllabus_reading_offers(&self) -> Result<Vec<SyllabusOffer>> {
+        self.unsnoozed_calendar_offers()
+    }
+
+    /// Every offer, snoozed or not (what "Not now" records).
+    pub(crate) fn all_syllabus_reading_offers(&self) -> Result<Vec<SyllabusOffer>> {
         let store = self.read_store()?;
         let at = AsOf::now_local();
         let mut offers = Vec::new();
@@ -754,7 +760,7 @@ impl App {
         });
         let at = AsOf::now_local();
         // Everything read before the model call; the store isn't held across it.
-        let (course, choice) = {
+        let (course, choice, backend) = {
             let store = self.read_store()?;
             let course = store.resolve_course_with(course, true)?;
             // A batch took its courses when it began.
@@ -784,7 +790,8 @@ impl App {
             if let Some(reason) = self.backend_block(&choice) {
                 return Err(blocked(reason));
             }
-            (course, choice)
+            let backend = RunBackend::of(&store, &choice.backend)?;
+            (course, choice, backend)
         };
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list), never an estimate's answer; question (b) is checked against it below.
@@ -807,8 +814,13 @@ impl App {
                 Err(GateError::Blocked(reason)) => return Err(blocked(reason)),
                 Err(GateError::Store(err)) => return Err(err.into()),
             };
-            let (prompt, output, max_output) =
-                request_shape(AiFeature::CourseCalendar, &context, &profile, destination);
+            let (prompt, output, max_output) = request_shape(
+                AiFeature::CourseCalendar,
+                &context,
+                &profile,
+                &choice.model,
+                destination,
+            );
             if let Some(reason) = self.run_blocks(
                 &store,
                 &choice,
@@ -832,17 +844,18 @@ impl App {
                 by_handle,
             )
         };
-        let (_, output, max_output) =
-            request_shape(AiFeature::CourseCalendar, &context, &profile, destination);
-        let provider_id = match &choice.backend {
-            BackendRef::Provider { provider_id } => Some(provider_id.clone()),
-            _ => None,
-        };
+        let (_, output, max_output) = request_shape(
+            AiFeature::CourseCalendar,
+            &context,
+            &profile,
+            &choice.model,
+            destination,
+        );
         let may_send: MaySend = {
             let (app, course_id) = (self.clone(), course.id.clone());
-            let (provider_id, manifest) = (provider_id.clone(), context.manifest().clone());
+            let (backend, manifest) = (backend.clone(), context.manifest().clone());
             Arc::new(move || {
-                app.may_still_send(&course_id, provider_id.as_deref(), destination, &manifest)
+                app.may_still_send(&course_id, &backend, destination, &manifest)
                     .unwrap_or_else(|err| {
                         tracing::warn!("a syllabus reading stops, its gate can't be asked: {err}");
                         false
@@ -858,6 +871,7 @@ impl App {
                     may_send,
                     feature: AiFeature::CourseCalendar,
                     choice: &choice,
+                    backend: &backend,
                     destination,
                     prompt,
                     output,
@@ -892,6 +906,7 @@ impl App {
             })
             .ok(),
             error_kind: error_kind.map(str::to_string),
+            week_starts_on: None,
         };
         if run.is_ok() {
             on_event(GenEvent::Stage {
@@ -909,9 +924,7 @@ impl App {
                 // Deleted while the model read: nothing of it is kept.
                 return Ok(Ending::Stopped);
             };
-            if let Some(id) = provider_id.as_deref()
-                && store.model_provider(id)?.is_none()
-            {
+            if backend.gone(store)? {
                 return Ok(Ending::Discarded);
             }
             let run = match &run {
@@ -1017,7 +1030,7 @@ impl App {
     fn may_still_send(
         &self,
         course_id: &str,
-        provider_id: Option<&str>,
+        backend: &RunBackend,
         destination: Destination,
         manifest: &ContextManifest,
     ) -> Result<bool> {
@@ -1025,9 +1038,7 @@ impl App {
         let Some(course) = store.get_course(course_id)? else {
             return Ok(false);
         };
-        if let Some(id) = provider_id
-            && store.model_provider(id)?.is_none()
-        {
+        if backend.gone(&store)? {
             return Ok(false);
         }
         Ok(reading_allowed(&store, &course, destination, manifest)?)
@@ -1794,12 +1805,12 @@ fn block_message(reason: BlockReason) -> &'static str {
         BlockReason::CourseAiTurnedOff => "AI access is turned off for this course.",
         BlockReason::NoModelChosen => "Choose a model for reading syllabi first.",
         BlockReason::MaterialSharingUnanswered => {
-            "Say first whether this course's materials may be shared with an AI service: nothing \
-             is sent before you allow it."
+            "Say first whether this course's materials may be shared with an AI service: \
+             PageLamp sends none of their text to a cloud model before you allow it."
         }
         BlockReason::MaterialSharingNotSure => {
             "You weren't sure whether this course's materials may be shared with an AI service: \
-             nothing is sent until you allow it."
+             PageLamp sends none of their text to a cloud model until you allow it."
         }
         BlockReason::MaterialSharingNotAllowed => {
             "You said this course's materials may not be shared with an AI service."

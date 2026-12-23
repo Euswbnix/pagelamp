@@ -1,5 +1,5 @@
 // The setup screens in their states (Sources & Sync, Connect, Settings) for the snapshot
-// catalogue: expired token (Replace… disabled until M2), a fix leading to its source
+// catalogue: expired token (its Replace… the page's tinted action), a fix leading to its source
 // (highlighted), mid-sync, results, busy (S17), empty; each Connect client, S15, the error and a
 // failed reload; each Settings tab.
 //
@@ -18,7 +18,11 @@ enum SetupSnapshots {
     // MARK: Sources & Sync
 
     static let sourcesPages: [SnapshotPage] = [
-        SnapshotPage(name: "sources-expired", width: SnapshotCatalog.detailWidth, setup: SnapshotSetup(scenario: .expired)) { _ in AnyView(SourcesPage()) },
+        // On Sources & Sync (the capsule's fix bubble hides there): the expired token's Replace… holds the tint.
+        SnapshotPage(name: "sources-expired", width: SnapshotCatalog.detailWidth, setup: SnapshotSetup(scenario: .expired)) { model in
+            model.destination = .sources
+            return AnyView(SourcesPage())
+        },
         // The capsule's fix bubble (or "Open Sources & Sync") led here: the source is outlined for
         // a moment (the scroll itself needs a window).
         SnapshotPage(name: "sources-highlighted", width: SnapshotCatalog.detailWidth, setup: SnapshotSetup(scenario: .expired)) { model in
@@ -134,7 +138,7 @@ enum SetupSnapshots {
         },
     ]
 
-    private static func waitUntil(timeout: Duration = .seconds(10), _ condition: () -> Bool) async -> Bool {
+    static func waitUntil(timeout: Duration = .seconds(10), _ condition: () -> Bool) async -> Bool {
         let clock = ContinuousClock()
         let deadline = clock.now + timeout
         while !condition() {

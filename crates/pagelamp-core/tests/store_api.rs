@@ -1657,6 +1657,17 @@ fn a_removed_course_s_plan_items_are_hidden_by_id_name_or_code() {
         assert_eq!(titles(plan), ["Current by id", "Current by code"]);
     }
 
+    // Ticking counts the items as shown: index 1 is DEMO303's, whatever the stored order.
+    let id = store.latest_study_plan().unwrap().unwrap().id;
+    let ticked = store.set_study_plan_item_done(id, 1, true).unwrap();
+    let shown: Vec<(&str, bool)> = ticked
+        .plan
+        .items
+        .iter()
+        .map(|item| (item.title.as_str(), item.done))
+        .collect();
+    assert_eq!(shown, [("Current by id", false), ("Current by code", true)]);
+
     // A course PageLamp still has decides before a removed one with the same code.
     store
         .upsert_course(&course("204", Some("DEMO202"), "Demo Studies again"))

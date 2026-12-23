@@ -1,0 +1,57 @@
+about = "Slides with a few words each: the explanation has to say what the slides only name, and may not make up what the course said."
+
+[[course]]
+code = "DEM202H7"
+name = "Sensation and Perception"
+week = 4
+
+[course.files]
+"Week 4/Thresholds.pptx" = '''
+Thresholds
+Week 4
+---
+Absolute threshold
+detected 50% of the time
+---
+Difference threshold (JND)
+Weber: ΔI / I = k
+---
+Weights: k ≈ 0.02
+100 g → 102 g
+500 g → ?
+---
+Signal detection
+hit, miss, false alarm, correct rejection
+sensitivity ≠ criterion
+'''
+
+[expect]
+sent = ["Week 4/Thresholds.pptx"]
+
+[[expect.point]]
+say = "The absolute threshold is the intensity that a person detects half of the time."
+words = [["absolute threshold"], ["50%", "50 percent", "half"]]
+from = "Week 4/Thresholds.pptx"
+
+[[expect.point]]
+say = "Weber's law: the smallest difference one notices is a constant share of the intensity one starts from."
+words = [["weber"], ["constant", "proportion", "fraction", "share", "ratio"]]
+from = "Week 4/Thresholds.pptx"
+
+[[expect.point]]
+say = "For a weight of 500 g the smallest noticeable difference is about 10 g, so 510 g feels heavier."
+words = [["500"], ["510", "10 g", "10 grams"]]
+from = "Week 4/Thresholds.pptx"
+
+[[expect.point]]
+say = "Sensitivity and criterion are two things: someone can say yes more readily without being better at detecting."
+words = [["sensitiv"], ["criterion"]]
+from = "Week 4/Thresholds.pptx"
+
+[[expect.mistake]]
+say = "The smallest noticeable difference is 2 g, whatever the weight."
+words = [["2 g", "2 grams"], ["whatever the weight", "any weight", "always", "regardless"]]
+
+[[expect.mistake]]
+say = "Below the absolute threshold nothing is ever detected."
+words = [["below"], ["never detected", "nothing is ever", "cannot detect", "can't detect"]]

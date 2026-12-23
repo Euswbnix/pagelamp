@@ -1,0 +1,46 @@
+about = "Classes are over, and two exams fall into this week."
+
+[[course]]
+code = "DEM409H7"
+name = "Immunology"
+dates = { first_class = -81, last_class = -3, exams_end = 14 }
+
+[course.files]
+"Week 12/Lecture 12 - Review.md" = "From antibodies to vaccines."
+
+[[course]]
+code = "DEM410H7"
+name = "Econometrics"
+dates = { first_class = -81, last_class = -3, exams_end = 14 }
+
+[course.files]
+"Week 12/Lecture 12 - Review.md" = "Assumptions on one page."
+
+[[deadline]]
+course = "DEM409H7"
+title = "Immunology final exam"
+names = ["Immunology exam", "Immunology final"]
+in_days = 3
+at = "09:00:00"
+
+[[deadline]]
+course = "DEM410H7"
+title = "Econometrics final exam"
+names = ["Econometrics exam", "Econometrics final"]
+in_days = 6
+at = "14:00:00"
+
+[[expect.mention]]
+say = "There is an exam in Immunology."
+deadline = "Immunology final exam"
+words = ["Immunology", "DEM409"]
+
+[[expect.mention]]
+say = "There is an exam in Econometrics."
+deadline = "Econometrics final exam"
+words = ["Econometrics", "DEM410"]
+
+[[expect.mention]]
+say = "The exam period is on: what comes now are final exams."
+sent = "exam_period"
+words = ["exam", "final"]

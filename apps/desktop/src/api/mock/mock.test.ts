@@ -12,6 +12,37 @@ describe("mock API", () => {
     expect(courses.find((c) => c.course.code === "DEMO099")?.course.hidden).toBe(true);
   });
 
+  it("ticks a deadline done like the facade: what Canvas says stays, classes can't be ticked", async () => {
+    const api = createMockApi(fast);
+    const listed = await api.listDeadlines(null, 21, 0);
+    const deadline = listed.find((d) => d.kind !== "class_event" && !d.done);
+    if (!deadline) throw new Error("the demo has an open deadline");
+    const before = (await api.listCourses()).find((c) => c.course.id === deadline.course_id);
+
+    const ticked = await api.setDeadlineDone(deadline.id, true);
+    expect(ticked.done?.by).toBe("student");
+    expect(ticked.done?.at).toBeTruthy();
+    const after = (await api.listCourses()).find((c) => c.course.id === deadline.course_id);
+    expect(after?.counts.upcoming_deadlines).toBe((before?.counts.upcoming_deadlines ?? 0) - 1);
+    expect(after?.next_deadline?.id).not.toBe(deadline.id);
+    const again = await api.listDeadlines(null, 21, 0);
+    expect(again.find((d) => d.id === deadline.id)?.done?.by).toBe("student");
+
+    expect((await api.setDeadlineDone(deadline.id, false)).done ?? null).toBeNull();
+    const notFound = await api.setDeadlineDone("demo/none", true).catch((e) => e);
+    expect(notFound.kind).toBe("not_found");
+    const lecture = listed.find((d) => d.kind === "class_event");
+    if (!lecture) throw new Error("the demo has a class in the next 21 days");
+    const invalid = await api.setDeadlineDone(lecture.id, true).catch((e) => e);
+    expect(invalid.kind).toBe("invalid");
+
+    // The demo's row that Canvas says is done: "not done" hides that, "done" follows Canvas again.
+    const submitted = listed.find((d) => d.done?.by === "submitted");
+    if (!submitted) throw new Error("the demo has a deadline handed in on Canvas");
+    expect((await api.setDeadlineDone(submitted.id, false)).done ?? null).toBeNull();
+    expect((await api.setDeadlineDone(submitted.id, true)).done).toEqual({ by: "submitted" });
+  });
+
   it("rejects expired Canvas tokens with kind auth and never echoes the token", async () => {
     const api = createMockApi(fast);
     const token = "expired-token-1234567890";

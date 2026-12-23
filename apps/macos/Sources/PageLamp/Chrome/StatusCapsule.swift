@@ -22,6 +22,8 @@ struct StatusCapsule: View {
     @State private var darkLabelOnAccent = false
 
     var body: some View {
+
+        let _ = PerfProbe.bodyRan("capsule")  // the perf probe's body counter: does nothing unless it runs
         // Resting gap 14 > container spacing 12: the two shapes stay separate (no union in M1).
         HStack(spacing: PLLayout.accessoryGap) {
             if state.isVisible {
@@ -78,6 +80,22 @@ struct StatusCapsule: View {
                 .glassEffectID("status.fix", in: ns)
                 .glassEffectTransition(reduceMotion ? .identity : .materialize)
             }
+            if case .replaced(let replaced) = state {
+                // "Sync now to catch up": fused to the notice, untinted (the page keeps its tint).
+                Button {
+                    Task { await model.syncSource(replaced.sourceId) }
+                } label: {
+                    Text(l10n("mac.actions.syncNow"))
+                        .padding(.horizontal, PLSpace.s4)
+                        .frame(height: PLSize.accessoryHeight)
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.canStartSync)
+                .help(l10n("sources.replace.syncHint"))
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffectID("status.action", in: ns)
+                .glassEffectTransition(reduceMotion ? .identity : .materialize)
+            }
         }
         .frame(maxWidth: PLLayout.capsuleMax)
         .opacity(appearsActive ? 1 : 0.6)
@@ -111,7 +129,7 @@ struct StatusCapsule: View {
         let message: String? = switch (old, new) {
         case (.syncing, .syncing): nil
         case (_, .syncing): l10n("mac.a11y.syncStarted")
-        case (_, .finished), (_, .failed): CapsuleLabel.text(for: new, l10n: l10n)
+        case (_, .finished), (_, .failed), (_, .replaced): CapsuleLabel.text(for: new, l10n: l10n)
         case (.attention(let before), .attention(let after)) where before == after: nil
         case (_, .attention): CapsuleLabel.text(for: new, l10n: l10n)
         case (_, .hidden): nil
@@ -156,6 +174,9 @@ struct CapsuleLabel: View {
         case .attention:
             Image(systemName: "key")
                 .foregroundStyle(PLColor.danger)
+        case .replaced:
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(PLColor.success)
         case .failed(let kind):
             Image(systemName: kind == .network ? "wifi.slash" : kind == .busy ? "circle.dotted" : "exclamationmark.triangle")
                 .foregroundStyle(kind == .busy ? AnyShapeStyle(.secondary) : AnyShapeStyle(PLColor.warning))
@@ -184,6 +205,10 @@ struct CapsuleLabel: View {
             attention.fix == .replaceFeed
                 ? l10n("mac.capsule.needsFeed", ["source": attention.sourceLabel])
                 : l10n("mac.capsule.needsToken", ["source": attention.sourceLabel])
+        case .replaced(let replaced):
+            replaced.fix == .replaceFeed
+                ? l10n("sources.replace.doneFeed", ["label": replaced.sourceLabel])
+                : l10n("sources.replace.doneToken", ["label": replaced.sourceLabel])
         case .failed(let kind):
             switch kind {
             case .busy: l10n("mac.capsule.busy")

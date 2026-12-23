@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { GenEvent } from "@/api/ai";
+import type { EstimateRequest, GenEvent } from "@/api/ai";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
 import { proposalKeys } from "@/api/proposalQueries";
@@ -389,16 +389,19 @@ describe("Read the syllabus with AI: setup and staleness", () => {
     // Nor for a moment, while PageLamp doesn't know yet that there is no model.
     const real = api.estimateGeneration;
     let answer: () => void = () => {};
-    api.estimateGeneration = vi.fn(async (request) => {
+    // Only the calendar reading's estimate waits: other cards on the page ask for theirs.
+    const calendar = vi.fn(async (request: EstimateRequest) => {
       await new Promise<void>((resolve) => {
         answer = resolve;
       });
       return real(request);
     });
+    api.estimateGeneration = (request) =>
+      request.feature === "course_calendar" ? calendar(request) : real(request);
     const { queryClient } = renderRoute("/courses", { api });
     await screen.findByRole("heading", { level: 2, name: "This week" });
     const batch = () => screen.queryByRole("region", { name: "Read syllabi with AI" });
-    await waitFor(() => expect(api.estimateGeneration).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(calendar).toHaveBeenCalledTimes(1));
     expect(batch()).toBeNull();
     await act(async () => answer());
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
@@ -459,7 +462,8 @@ describe("Read syllabi for N courses", () => {
     const api = await batchApi();
     const real = api.estimateGeneration;
     let answer: () => void = () => {};
-    api.estimateGeneration = vi
+    // Only the calendar reading's estimate: other cards on the page ask for theirs.
+    const calendar = vi
       .fn<typeof real>()
       .mockRejectedValueOnce(new ApiError("internal", "Synthetic failure"))
       .mockImplementation(async (request) => {
@@ -468,12 +472,14 @@ describe("Read syllabi for N courses", () => {
         });
         return real(request);
       });
+    api.estimateGeneration = (request) =>
+      request.feature === "course_calendar" ? calendar(request) : real(request);
     renderRoute("/courses", { api });
     const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
     const read = within(region).getByRole("button", { name: /^Read syllabi for/ });
     expect(read).toHaveAttribute("aria-disabled", "true");
     // The button in it asks once more as it comes.
-    await waitFor(() => expect(api.estimateGeneration).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(calendar).toHaveBeenCalledTimes(2));
     expect(region).toBeInTheDocument();
     await act(async () => answer());
     await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
@@ -718,6 +724,25 @@ describe("Read syllabi for N courses", () => {
     expect(accepted.mock.calls.map(([ids]) => ids.length)).toEqual([1]);
     expect(within(second).getByText("Dates accepted")).toBeInTheDocument();
     expect(within(region).queryByRole("alert")).toBeNull();
+  });
+
+  it("goes away for two weeks with Not now, and focus moves to the heading", async () => {
+    const api = await mockApi();
+    const snooze = vi.spyOn(api, "snoozeCalendarOffers");
+    const { user } = renderRoute("/courses", { api });
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    await user.click(
+      within(region).getByRole("button", { name: "Not now: reading syllabi with AI" }),
+    );
+    expect(await screen.findByText("We'll offer it again in two weeks.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Read syllabi with AI" })).toBeNull(),
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    expect(snooze).toHaveBeenCalledTimes(1);
+    // The facade offers none of them now, on the card and at startup alike.
+    expect(await api.syllabusReadingOffers()).toEqual([]);
+    expect((await api.startupTasks()).calendar_offers_total).toBe(0);
   });
 
   it("stops the rest when asked", async () => {

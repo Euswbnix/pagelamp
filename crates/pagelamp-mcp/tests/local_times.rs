@@ -343,7 +343,21 @@ async fn no_tool_gives_a_time_in_utc() {
     ] {
         let temp = tempfile::tempdir().unwrap();
         let at = student(zone, "2026-09-28 09:30");
-        let client = connect(fixture(temp.path(), at), at).await;
+        let db = fixture(temp.path(), at);
+        // A date for the calendar proposal: it has to be in a material's words.
+        let first_class = "Classes begin on Monday, September 7, 2026";
+        let slides = format!("{SOURCE}/file/slides");
+        let chunk = Chunk {
+            material_id: slides.clone(),
+            ord: 0,
+            locator: None,
+            text: format!("Bring your notebook tomorrow. {first_class}."),
+        };
+        Store::open(&db)
+            .unwrap()
+            .replace_chunks(&slides, &[chunk])
+            .unwrap();
+        let client = connect(db, at).await;
         let plan = json!({ "plan": {
             "horizon_start": "2026-09-28", "horizon_end": "2026-10-04",
             "items": [{ "date": "2026-09-29", "title": "Review week 4" }]
@@ -364,6 +378,17 @@ async fn no_tool_gives_a_time_in_utc() {
                 "read_material" => json!({"material_id": format!("{SOURCE}/file/slides")}),
                 "search_materials" => json!({"query": "notebook"}),
                 "save_study_plan" => plan.clone(),
+                "propose_course_calendar" => {
+                    let extraction = json!({
+                        "stated_term": { "text": null, "quote": null, "source": null },
+                        "claims": [{
+                            "kind": "first_class", "date": "2026-09-07", "end_date": null,
+                            "label": "First class", "quote": first_class, "source": slides,
+                        }],
+                        "weeks": [], "not_found": [],
+                    });
+                    json!({"course": "DEMO101", "extraction": extraction})
+                }
                 other => panic!("add the new tool `{other}` to this test"),
             };
             let out = call(&client, &tool.name, args).await;
@@ -375,7 +400,10 @@ async fn no_tool_gives_a_time_in_utc() {
             }
             // Whatever has a date in it says what today is, and its description says whose
             // clock that is.
-            if !matches!(tool.name.as_ref(), "search_materials" | "save_study_plan") {
+            if !matches!(
+                tool.name.as_ref(),
+                "search_materials" | "save_study_plan" | "propose_course_calendar"
+            ) {
                 assert!(out.contains("Today is Monday, 2026-09-28"), "{out}");
                 let description = tool.description.unwrap();
                 for said in ["student's local time", "today's date"] {
@@ -396,6 +424,27 @@ async fn no_tool_gives_a_time_in_utc() {
             }
         }
         assert!(with_times > 10, "only {with_times} times seen");
+
+        // A plan that PageLamp made also says when, in its label.
+        let label = pagelamp_core::term::AiLabel {
+            backend_label: "Ollama".into(),
+            model: "local-model".into(),
+            created_at: at.now,
+            on_device: true,
+        };
+        Store::open(&temp.path().join("pagelamp.db"))
+            .unwrap()
+            .save_study_plan_as(
+                &serde_json::from_value(plan["plan"].clone()).unwrap(),
+                PlanOrigin::PageLamp,
+                None,
+                Some(&label),
+            )
+            .unwrap();
+        let out = call(&client, "get_study_plan", json!({})).await;
+        assert!(!in_utc.is_match(&out), "{out}");
+        let made = format!("\"created_at\":\"2026-09-28T09:30:00{offset}\"");
+        assert!(out.contains(&made), "{out}");
         client.cancel().await.unwrap();
     }
     let instructions = text::instructions();

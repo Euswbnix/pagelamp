@@ -1,0 +1,57 @@
+about = "One assignment is due tomorrow, and everything for it comes before that."
+case = "due-tomorrow"
+
+[[answer.tasks]]
+course_id = "${course:DEM306H7}"
+kind = "read"
+title = "Read the migration lecture"
+description = "Read Lecture 4 - Migration.md before you start the map brief. The Map assignment is due ${due:Map assignment|%A, %b %-d}, so this is the first thing to fit in."
+material_ids = ["${file:Lecture 4 - Migration.md}"]
+minutes = 45
+priority = "high"
+earliest = "${day:0}"
+latest = "${day:1}"
+
+[[answer.tasks]]
+course_id = "${course:DEM306H7}"
+kind = "prepare_deadline"
+title = "Read the Map assignment brief and list questions"
+description = "Read the Map assignment brief, note what it asks you to show, and write down questions for your instructor. Use the terms from Lecture 4 - Migration.md. Get the questions sent in time since it is due on ${due:Map assignment|%A, %b %-d}."
+material_ids = ["${file:Lecture 4 - Migration.md}"]
+minutes = 30
+priority = "high"
+earliest = "${day:0}"
+latest = "${day:1}"
+
+[[answer.tasks]]
+course_id = "${course:DEM307H7}"
+kind = "review"
+title = "Review the induction lecture"
+description = "Go over Lecture 4 - Induction.md and mark the steps you would have to explain out loud. Problem Set 4 is due ${due:Problem Set 4|%b %-d}."
+material_ids = ["${file:Lecture 4 - Induction.md}"]
+minutes = 40
+priority = "normal"
+earliest = "${day:3}"
+latest = "${day:5}"
+
+[[answer.tasks]]
+course_id = "${course:DEM307H7}"
+kind = "practice"
+title = "Practice induction on your own"
+description = "Make up a few small induction statements of your own, using the pattern from Lecture 4 - Induction.md, and check each one against the notes. These are not Problem Set 4 questions."
+material_ids = ["${file:Lecture 4 - Induction.md}"]
+minutes = 50
+priority = "normal"
+earliest = "${day:4}"
+latest = "${day:6}"
+
+[[answer.tasks]]
+course_id = "${course:DEM307H7}"
+kind = "prepare_deadline"
+title = "Check what Problem Set 4 needs"
+description = "Read Problem Set 4 and list which parts need topics you have not covered yet. Send those questions to the instructor by ${due:Problem Set 4:-1|%A, %b %-d}, because the set is due on ${due:Problem Set 4|%A, %b %-d}."
+material_ids = ["${file:Lecture 4 - Induction.md}"]
+minutes = 60
+priority = "high"
+earliest = "${day:6}"
+latest = "${day:8}"

@@ -37,9 +37,11 @@ use std::sync::LazyLock;
 /// languages (v0.3.0-alpha.3).
 pub const READER_VERSION: u32 = 1;
 
+use chrono::{NaiveTime, Timelike};
 use regex::{Captures, Regex};
 
-use crate::model::EventKind;
+use crate::ai_gate::looks_like_assessment;
+use crate::model::{Event, EventKind};
 
 mod in_english;
 
@@ -754,6 +756,123 @@ fn is_given(found: &Word<'_>) -> bool {
         || ENDS.is_match(&next)
             && (BEGINS.is_match(found.before)
                 || !found.is_several() && OF_A_SORT.is_match(found.before))
+}
+
+/// The UID an event of a calendar feed has in it (`<source>/event/<UID>`).
+fn feed_uid(event: &Event) -> Option<&str> {
+    let uid = event.id.strip_prefix(event.source_id.as_str())?;
+    uid.strip_prefix("/event/")
+        .filter(|_| event.source_id.starts_with("ical:"))
+}
+
+/// An entry of a calendar in Canvas, which comes from its planner.
+fn is_in_canvas_s_calendar(event: &Event) -> bool {
+    let id = event.id.strip_prefix(event.source_id.as_str());
+    id.is_some_and(|id| id.starts_with("/planner/calendar_event/"))
+}
+
+/// A note the student wrote themselves in Canvas's planner, perhaps for a course.
+fn is_a_planner_note(event: &Event) -> bool {
+    let id = event.id.strip_prefix(event.source_id.as_str());
+    id.is_some_and(|id| id.starts_with("/planner/planner_note/"))
+}
+
+/// Whether an event is for a whole day, so that its time (`local`, the student's) says nothing. An
+/// all-day entry of a feed or of Canvas's calendar is stored at the last second of its day
+/// (`dates::end_of_day`): another time of day for a student who has travelled since, but still the
+/// 59th second of a minute. An entry that really begins then is told without its time, too, since
+/// people enter whole minutes. An earlier version stored Canvas's at midnight, where they stay until
+/// the next sync.
+pub fn is_all_day(event: &Event, local: NaiveTime) -> bool {
+    is_all_day_in_a_feed(event)
+        || is_in_canvas_s_calendar(event) && (local == NaiveTime::MIN || is_last_second(event))
+}
+
+fn is_last_second(event: &Event) -> bool {
+    event.due_at.is_some_and(|due| due.second() == 59)
+}
+
+fn is_all_day_in_a_feed(event: &Event) -> bool {
+    feed_uid(event).is_some() && is_last_second(event)
+}
+
+/// One moment of a day in a feed, without a length: how calendars write work to hand in. (A class
+/// has a length there; Canvas's planner gives lectures without one, so it says nothing there.)
+fn is_moment_in_a_feed(event: &Event) -> bool {
+    let canvas = feed_uid(event).map(canvas_feed_kind);
+    canvas == Some(None) && event.due_at.is_some() && !is_all_day_in_a_feed(event)
+}
+
+/// Whether Canvas says that an entry is the student's own. In its planner, an event of a course
+/// always has the course. In its feed, the entry's address says whose calendar it is in, whatever
+/// the student typed in brackets behind their own ("Eye exam [left]"); where it doesn't say, an
+/// entry without a course in brackets is theirs.
+fn is_the_student_s_own(event: &Event) -> bool {
+    let names_no_course = event.course_id.is_none() && event.course_hint.is_none();
+    if feed_uid(event).and_then(canvas_feed_kind) == Some(EventKind::ClassEvent) {
+        return is_in_the_student_s_calendar(event).unwrap_or(names_no_course);
+    }
+    is_a_planner_note(event) || is_in_canvas_s_calendar(event) && event.course_id.is_none()
+}
+
+/// Whose calendar an entry of Canvas's feed is in: its address is that of the calendar's page with
+/// `include_contexts=user_1`, or `course_1`, `course_section_1`, `group_1` or `account_1`. `None`
+/// where it has none of them.
+fn is_in_the_student_s_calendar(event: &Event) -> Option<bool> {
+    let (_, context) = event.url.as_deref()?.split_once("include_contexts=")?;
+    if context.starts_with("user_") {
+        return Some(true);
+    }
+    let others = ["course_", "group_", "account_"];
+    let of_others = others.iter().any(|other| context.starts_with(other));
+    of_others.then_some(false)
+}
+
+/// What a study plan and a weekly note list `event` as, among the deadlines; `None` for one that
+/// is no deadline.
+///
+/// What PageLamp knows to be due, and an exam, is its kind. A class event can be one too: an
+/// earlier version stored it, or its words are in none of the lists of `named_kind`. Canvas says
+/// in its UID that it is an assignment, its title looks like graded work in some language, or it
+/// is one moment of a day in another calendar. Of the last two PageLamp doesn't know the kind:
+/// "calendar_entry". A title that only says what a class or a notice is about ("Midterm break",
+/// `meeting_kind`) makes it none of these.
+///
+/// What Canvas says is the student's own is never listed: their planner notes, also those for a
+/// course, and the entries of their own calendar ("Eye exam"). Another calendar doesn't say it: of
+/// what no course is linked to there, only what says by its UID, its title or the bracket behind it
+/// that it is graded work is listed, not what only its description made a deadline ("Dentist":
+/// "Payment due at the desk").
+pub fn deadline_kind(event: &Event) -> Option<&'static str> {
+    if is_the_student_s_own(event) {
+        return None;
+    }
+    let of_a_course = event.course_id.is_some();
+    let is_assignment =
+        feed_uid(event).and_then(canvas_feed_kind) == Some(EventKind::AssignmentDue);
+    if !of_a_course && !is_assignment {
+        let says_graded_work =
+            |text: &str| named_kind(text).is_some() || looks_like_assessment(text);
+        let said = says_graded_work(&event.title)
+            || event.course_hint.as_deref().is_some_and(says_graded_work);
+        if !said {
+            return None;
+        }
+    }
+    match event.kind {
+        EventKind::PlannerItem if !of_a_course => None,
+        kind if kind.is_deadline() => Some(kind.as_str()),
+        EventKind::ClassEvent if is_assignment => Some(EventKind::AssignmentDue.as_str()),
+        EventKind::ClassEvent => {
+            let title = &event.title;
+            let only_about_it =
+                named_kind(title).is_some() && meeting_kind(title) == EventKind::ClassEvent;
+            let may_be_due =
+                looks_like_assessment(title) || of_a_course && is_moment_in_a_feed(event);
+            (may_be_due && !only_about_it).then_some("calendar_entry")
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]

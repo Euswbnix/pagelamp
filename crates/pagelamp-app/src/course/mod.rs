@@ -9,7 +9,8 @@
 //! |-----------------------------------|---------------------------------------------------|
 //! | `course_dates.confirmed`          | ids of courses whose student dates are confirmed  |
 //! | `course_dates.copied_from`        | {course id: the course its dates were copied from} |
-//! | `lifecycle.banner_snoozed`        | `BannerSnooze`: until when, for which courses     |
+//! | `lifecycle.banner_snoozed`        | `Snooze`: until when, for which courses           |
+//! | `calendar.offers_snoozed`         | the same, for the syllabus reading offers         |
 //! | `removal.set_aside:<course id>`   | the renames of a purge that keeps the files       |
 //! | `removal.set_aside:<source id>`   | the renames of a source's removal (no Trash)      |
 //! | `removal.delete_backup`           | `BackupDeletion`: the pre-update backup is to go  |
@@ -17,7 +18,9 @@
 
 pub(crate) mod calendar;
 pub(crate) mod dates;
+pub(crate) mod dates_form;
 pub(crate) mod downloads;
+pub(crate) mod proposal_card;
 pub(crate) mod removal;
 #[cfg(test)]
 mod removal_walk;
@@ -28,6 +31,7 @@ use std::collections::BTreeSet;
 use chrono::NaiveDate;
 use pagelamp_core::dates::add_days;
 use pagelamp_core::model::{Course, CourseLifecycle, CourseTimeline, SnoozeKind};
+use pagelamp_core::snooze::{CALENDAR_OFFERS_KEY, LIFECYCLE_BANNER_KEY, Snooze};
 use pagelamp_core::store::Store;
 use pagelamp_core::term::CONFIRMED_DATES_KEY;
 use pagelamp_core::views::{self, AsOf};
@@ -44,8 +48,6 @@ pub const KEEP_CURRENT_DAYS: i64 = 120;
 pub fn keep_forever() -> NaiveDate {
     NaiveDate::from_ymd_opt(9999, 12, 31).expect("9999-12-31 is a date")
 }
-
-const BANNER_KEY: &str = "lifecycle.banner_snoozed";
 
 /// Every course's lifecycle, and whether the Courses page shows "N courses look finished".
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -67,13 +69,6 @@ pub struct CourseLifecycleEntry {
     pub name: String,
     pub hidden: bool,
     pub lifecycle: CourseLifecycle,
-}
-
-/// The banner's "Not now": until `until`, for the courses suggested when it was pressed.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct BannerSnooze {
-    until: Option<NaiveDate>,
-    courses: Vec<String>,
 }
 
 impl App {
@@ -155,13 +150,49 @@ impl App {
     }
 
     /// "Not now" on the banner: hidden for 14 days, until another course becomes a suggestion.
+    /// "Not now" on the syllabus reading offers (`syllabus_reading_offers`, which
+    /// `startup_tasks().calendar_offers` lists): silent for 14 days for the courses offered
+    /// now; a course offered later shows them again.
+    pub fn snooze_calendar_offers(&self) -> Result<()> {
+        let offered: Vec<String> = self
+            .all_syllabus_reading_offers()?
+            .into_iter()
+            .map(|offer| offer.course_id)
+            .collect();
+        let today = AsOf::now_local().today;
+        self.write_store()?.set_setting(
+            CALENDAR_OFFERS_KEY,
+            &Snooze {
+                until: Some(add_days(today, NOT_NOW_DAYS)),
+                courses: offered,
+            },
+        )?;
+        Ok(())
+    }
+
+    /// The offers to show now: every current offer when one of them isn't covered by an
+    /// unexpired "Not now" (like the lifecycle banner), else none.
+    pub(crate) fn unsnoozed_calendar_offers(&self) -> Result<Vec<calendar::SyllabusOffer>> {
+        let offers = self.all_syllabus_reading_offers()?;
+        let snooze: Snooze = self
+            .read_store()?
+            .setting_or_absent(CALENDAR_OFFERS_KEY)?
+            .unwrap_or_default();
+        let today = AsOf::now_local().today;
+        let quiet = snooze.until.is_some_and(|until| until >= today)
+            && offers
+                .iter()
+                .all(|offer| snooze.courses.contains(&offer.course_id));
+        Ok(if quiet { Vec::new() } else { offers })
+    }
+
     pub fn snooze_lifecycle_banner(&self) -> Result<()> {
         let store = self.write_store()?;
         let at = AsOf::now_local();
         let summary = lifecycle_summary(&store, at)?;
         store.set_setting(
-            BANNER_KEY,
-            &BannerSnooze {
+            LIFECYCLE_BANNER_KEY,
+            &Snooze {
                 until: Some(add_days(at.today, NOT_NOW_DAYS)),
                 courses: summary.suggested,
             },
@@ -226,8 +257,8 @@ fn lifecycle_summary(store: &Store, at: AsOf) -> Result<LifecycleSummary> {
         .filter(|entry| entry.lifecycle.suggest_removal)
         .map(|entry| entry.course_id.clone())
         .collect();
-    let snooze: BannerSnooze = store
-        .setting_or_absent::<BannerSnooze>(BANNER_KEY)?
+    let snooze: Snooze = store
+        .setting_or_absent::<Snooze>(LIFECYCLE_BANNER_KEY)?
         .unwrap_or_default();
     let banner_snoozed_until = snooze.until.filter(|until| *until >= at.today);
     let show_banner = match banner_snoozed_until {

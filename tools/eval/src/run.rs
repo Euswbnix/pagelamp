@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{SubsecRound, TimeDelta, Utc};
@@ -23,14 +23,14 @@ use pagelamp_app::ai::{
 };
 use pagelamp_app::{App, AppError, AppErrorKind, ReadCalendarOptions};
 use pagelamp_core::ai::{AiFeature, BlockReason, Effort, ModelErrorKind, ProviderRow, UsageRecord};
-use pagelamp_core::model::CalendarOrigin;
+use pagelamp_core::model::{CalendarOrigin, Timestamp};
 use pagelamp_core::store::Store;
 use pagelamp_core::views::AsOf;
 use pagelamp_llm::catalog::{self, Prices, cost_micro_usd};
 use pagelamp_llm::request::Usage;
 use pagelamp_llm::{check_base_url, is_loopback, profile};
 
-use crate::calls::{self, CallCosts, LastCall, Meter, may_be_billed};
+use crate::calls::{self, CallCosts, Charge, LastCall, Meter, may_be_billed};
 use crate::course::Course;
 use crate::key::{EvalKey, EvalSecrets};
 use crate::record::{Estimate, Outcome, PricedBy, RunRecord, SCAN, UsageCounts};
@@ -39,15 +39,19 @@ use crate::truth::Fixture;
 /// The file the records go to, in the output folder.
 pub const RUNS_FILE: &str = "runs.jsonl";
 
-/// This many failed readings in a row (busy, offline, too slow) end the evaluation.
+/// This many failed calls in a row (busy, offline, too slow) end a run.
 const MAX_FAILURES_IN_A_ROW: u32 = 5;
+
+/// How long a run waits after the first of them, for what passes by itself. Then twice as long
+/// each time.
+const FIRST_WAIT: Duration = Duration::from_secs(30);
 
 /// The ceiling counts this many times the estimated input tokens: the estimate has come out as
 /// much as a quarter below what Claude models were billed for.
-const INPUT_MARGIN: u64 = 2;
+pub(crate) const INPUT_MARGIN: u64 = 2;
 
 /// The code of a reading that was stopped because another call might not have fitted.
-const NO_ROOM: &str = "ceiling";
+pub(crate) const NO_ROOM: &str = "ceiling";
 
 /// What to run.
 #[derive(Clone, Debug)]
@@ -67,6 +71,38 @@ pub struct Settings {
     pub out: PathBuf,
     /// Go on with the records already in `out`.
     pub resume: bool,
+}
+
+/// The calls that failed in a row.
+#[derive(Default)]
+pub(crate) struct Failures(u32);
+
+impl Failures {
+    /// A call worked.
+    pub(crate) fn none(&mut self) {
+        self.0 = 0;
+    }
+
+    /// One more failed, with `code`. What passes by itself gets the time to, but for a rehearsal.
+    /// Returns why the run is over, if it is.
+    pub(crate) async fn another(
+        &mut self,
+        code: &str,
+        rehearsal: bool,
+        say: &(dyn Fn(&str) + Send + Sync),
+    ) -> Option<String> {
+        self.0 += 1;
+        if self.0 >= MAX_FAILURES_IN_A_ROW {
+            return Some(format!("{} calls failed in a row ({code})", self.0));
+        }
+        let passes = ["overloaded", "network", "timeout", "rate_limited"].contains(&code);
+        if passes && !rehearsal {
+            let wait = FIRST_WAIT * 2_u32.pow(self.0 - 1);
+            say(&format!("  the next call is in {} s", wait.as_secs()));
+            tokio::time::sleep(wait).await;
+        }
+        None
+    }
 }
 
 /// How the evaluation ended.
@@ -94,7 +130,7 @@ pub async fn run(
         );
     }
     calls::listen()?;
-    let mut log = RunLog::open(settings, &key)?;
+    let mut log = RunLog::open(settings, &key, say)?;
     for fixture in fixtures {
         if !log.has_scan(fixture) {
             let record = scan(settings, fixture).await?;
@@ -111,7 +147,7 @@ pub async fn run(
     let total = settings.repeats as usize * fixtures.len() * settings.models.len();
     let mut number = 0;
     let mut given_up: BTreeSet<&str> = BTreeSet::new();
-    let mut failures = 0;
+    let mut failures = Failures::default();
     // Models side by side: an evaluation that stops early still compares them fairly.
     for repeat in 1..=settings.repeats {
         for fixture in fixtures {
@@ -153,7 +189,7 @@ pub async fn run(
                 let outcome = record.outcome.clone();
                 log.append(record, &key)?;
                 let Outcome::Error { code, message } = outcome else {
-                    failures = 0;
+                    failures.none();
                     continue;
                 };
                 say(&format!("  {message}"));
@@ -178,11 +214,10 @@ pub async fn run(
                         given_up.insert(model);
                         summary.stopped = Some(format!("{model} was left out ({code})"));
                     }
-                    _ => {
-                        failures += 1;
-                        if failures >= MAX_FAILURES_IN_A_ROW {
-                            summary.stopped =
-                                Some(format!("{failures} calls failed in a row ({code})"));
+                    code => {
+                        let over = failures.another(code, settings.rehearsal, say).await;
+                        if over.is_some() {
+                            summary.stopped = over;
                             return Ok(summary);
                         }
                     }
@@ -254,7 +289,7 @@ pub fn dollars(micro_usd: u64) -> String {
     }
 }
 
-fn no_price(model: &str) -> anyhow::Error {
+pub(crate) fn no_price(model: &str) -> anyhow::Error {
     anyhow!(
         "PageLamp's price table doesn't have {model}, so the ceiling can't be kept. Give its \
          price with --price {model}=<input>/<output> (US dollars per million tokens)."
@@ -265,7 +300,7 @@ fn no_price(model: &str) -> anyhow::Error {
 
 /// The provider the readings use, checked once: its free model list accepts the key and names
 /// every model.
-async fn connect(settings: &Settings, key: &Arc<EvalKey>) -> Result<ProviderRow> {
+pub(crate) async fn connect(settings: &Settings, key: &Arc<EvalKey>) -> Result<ProviderRow> {
     let temp = tempfile::tempdir()?;
     let secrets = Arc::new(EvalSecrets(key.clone()));
     let app = App::open_at_with_secrets(temp.path().join("data"), secrets)?;
@@ -323,7 +358,7 @@ fn has_fixed_address(preset: &str) -> Result<bool> {
 
 /// The provider's row as PageLamp would store it. A provider with a fixed address may only be
 /// replaced by a server on this computer: the key never goes to another host.
-fn provider_row(settings: &Settings) -> Result<ProviderRow> {
+pub(crate) fn provider_row(settings: &Settings) -> Result<ProviderRow> {
     let preset = profile::preset(&settings.preset)
         .ok_or_else(|| anyhow!("there is no provider preset named {}", settings.preset))?;
     let url = match (&settings.base_url, &preset.base_url) {
@@ -351,11 +386,11 @@ fn provider_row(settings: &Settings) -> Result<ProviderRow> {
     })
 }
 
-fn insert_provider(app: &App, row: &ProviderRow) -> Result<()> {
+pub(crate) fn insert_provider(app: &App, row: &ProviderRow) -> Result<()> {
     Ok(Store::open(&app.db_path())?.insert_model_provider(row)?)
 }
 
-fn backend(row: &ProviderRow) -> BackendRef {
+pub(crate) fn backend(row: &ProviderRow) -> BackendRef {
     BackendRef::Provider {
         provider_id: row.id.clone(),
     }
@@ -363,6 +398,196 @@ fn backend(row: &ProviderRow) -> BackendRef {
 
 fn plain(err: &AppError) -> anyhow::Error {
     anyhow!("{}", err.message)
+}
+
+// ----- what calls cost -------------------------------------------------------------------------
+
+/// The most one request can take: what the facade's estimate and a judge's have in common.
+#[derive(Clone, Copy)]
+pub(crate) struct Upper {
+    pub(crate) input_tokens: u64,
+    pub(crate) max_output_tokens: u64,
+    pub(crate) reasoning_allowance: u64,
+    pub(crate) repair_possible: bool,
+    /// `None`: the estimate knew no price.
+    pub(crate) micro_usd: Option<u64>,
+}
+
+impl From<CostEstimate> for Upper {
+    fn from(facade: CostEstimate) -> Upper {
+        Upper {
+            input_tokens: facade.input_tokens,
+            max_output_tokens: facade.max_output_tokens,
+            reasoning_allowance: facade.reasoning_allowance,
+            repair_possible: facade.repair_possible,
+            micro_usd: facade.micro_usd_upper,
+        }
+    }
+}
+
+/// A model's prices: PageLamp's table, else `--price`.
+#[derive(Clone, Copy)]
+pub(crate) struct Pricing<'a> {
+    settings: &'a Settings,
+    model: &'a str,
+}
+
+impl<'a> Pricing<'a> {
+    pub(crate) fn of(settings: &'a Settings, model: &'a str) -> Pricing<'a> {
+        Pricing { settings, model }
+    }
+
+    pub(crate) fn is_known(&self) -> bool {
+        self.prices(0).is_some()
+    }
+
+    /// PageLamp's estimate (its tokens are priced here where it has no price), and the most each
+    /// call can cost. `None`: no price is known.
+    pub(crate) fn estimate(&self, upper: &Upper) -> (Estimate, Option<CallCosts>) {
+        let output_tokens = upper.max_output_tokens + upper.reasoning_allowance;
+        // One call with `input` tokens and the longest answer.
+        let cost = |input: u64| {
+            self.cost(&Usage {
+                input_uncached: input,
+                output: output_tokens,
+                ..Usage::default()
+            })
+        };
+        let repair_input = upper.input_tokens + upper.max_output_tokens;
+        let costs = if upper.micro_usd == Some(0) {
+            // A model on this computer, or an outline that won't be sent.
+            Some(CallCosts::default())
+        } else {
+            cost(upper.input_tokens * INPUT_MARGIN)
+                .zip(cost(repair_input * INPUT_MARGIN))
+                .map(|(first, repair)| CallCosts { first, repair })
+        };
+        let (micro_usd, priced_by) = match (upper.micro_usd, self.prices(0)) {
+            (Some(known), _) => (Some(known), PricedBy::Pagelamp),
+            (None, Some((_, priced_by))) => {
+                // As `pagelamp_llm::estimate` counts a possible repair call.
+                let repair = if upper.repair_possible {
+                    cost(repair_input).unwrap_or(0)
+                } else {
+                    0
+                };
+                (
+                    cost(upper.input_tokens).map(|first| first + repair),
+                    priced_by,
+                )
+            }
+            (None, None) => (None, PricedBy::Nothing),
+        };
+        let estimate = Estimate {
+            input_tokens: upper.input_tokens,
+            output_tokens,
+            micro_usd,
+            priced_by,
+        };
+        (estimate, costs)
+    }
+
+    /// The model's prices for a prompt of `input_tokens`: PageLamp's table, else `--price`.
+    fn prices(&self, input_tokens: u64) -> Option<(Prices, PricedBy)> {
+        match catalog::lookup(&self.settings.preset, self.model) {
+            Some(entry) => Some((entry.prices(input_tokens), PricedBy::Table)),
+            None => {
+                let prices = self.settings.prices.get(self.model)?;
+                Some((*prices, PricedBy::CommandLine))
+            }
+        }
+    }
+
+    pub(crate) fn cost(&self, usage: &Usage) -> Option<u64> {
+        let input = usage.input_uncached + usage.cache_read + usage.cache_write;
+        let (prices, _) = self.prices(input)?;
+        Some(cost_micro_usd(prices, usage))
+    }
+}
+
+/// What a run of the facade left: how it ended, its tokens and what it counts.
+pub(crate) struct Settled {
+    pub outcome: Outcome,
+    pub usage: Option<UsageCounts>,
+    pub cost_micro_usd: Option<u64>,
+    pub charge: Charge,
+}
+
+/// Tell `meter` what an event of a run says about its calls.
+pub(crate) fn hear(meter: &Meter, event: &GenEvent) {
+    match event {
+        GenEvent::Started { .. } => meter.started(),
+        GenEvent::Stage {
+            stage: GenStage::Repairing,
+        } => meter.repairing(),
+        _ => {}
+    }
+}
+
+/// Wait for `run`, and stop it when another call might not fit under the ceiling.
+pub(crate) async fn within_the_ceiling<T>(
+    app: &App,
+    generation_id: &str,
+    meter: &Meter,
+    run: impl Future<Output = pagelamp_app::Result<T>>,
+) -> Result<pagelamp_app::Result<T>> {
+    let mut run = std::pin::pin!(run);
+    Ok(tokio::select! {
+        biased;
+        result = &mut run => result,
+        // The driver waits half a second or more before it tries again: time to stop it.
+        () = meter.no_room_left() => {
+            app.cancel_generation(generation_id)?;
+            run.await
+        }
+    })
+}
+
+/// What a run that started at `started_at` left in the facade's ledger. `err`: how it failed.
+pub(crate) fn settle(
+    app: &App,
+    started_at: Timestamp,
+    err: Option<&AppError>,
+    meter: &Meter,
+    pricing: Pricing<'_>,
+) -> Result<Settled> {
+    let hour = TimeDelta::hours(1);
+    let ledger =
+        Store::open(&app.db_path())?.ai_usage_between(started_at - hour, Utc::now() + hour)?;
+    let ledger = ledger.last();
+    let mut outcome = outcome_of(err, ledger);
+    // Where the provider gave no count for one of the calls, PageLamp guesses it: too little to
+    // hold a ceiling with, so every call of that run counts at the most it can cost.
+    let ledger = ledger.filter(|row| !row.estimated);
+    if meter.stopped() && outcome.code() == "error:cancelled" {
+        outcome = Outcome::Error {
+            code: NO_ROOM.into(),
+            message: "stopped: another try might not have fitted under the ceiling".into(),
+        };
+    }
+    let cost_micro_usd = ledger.filter(|row| has_tokens(row)).and_then(|row| {
+        row.micro_usd.or_else(|| {
+            pricing.cost(&Usage {
+                input_uncached: row.input_uncached,
+                cache_read: row.cache_read,
+                cache_write: row.cache_write,
+                output: row.output,
+                ..Usage::default()
+            })
+        })
+    });
+    let charge = meter.charge(cost_micro_usd, last_call(&outcome, meter));
+    Ok(Settled {
+        usage: ledger.map(|row| UsageCounts {
+            input_tokens: row.input_uncached + row.cache_read + row.cache_write,
+            output_tokens: row.output,
+            reasoning_tokens: row.reasoning,
+            micro_usd: row.micro_usd,
+        }),
+        outcome,
+        cost_micro_usd,
+        charge,
+    })
 }
 
 // ----- one reading -----------------------------------------------------------------------------
@@ -432,68 +657,13 @@ impl<'a> Reading<'a> {
             })?)
     }
 
-    /// PageLamp's estimate (its tokens are priced here where the facade has no price), and the
-    /// most each call can cost. `None`: no price is known.
+    /// PageLamp's estimate, and the most each call can cost (`Pricing::estimate`).
     fn estimate(&self) -> Result<(Estimate, Option<CallCosts>)> {
-        let facade = self.facade_estimate()?;
-        let output_tokens = facade.max_output_tokens + facade.reasoning_allowance;
-        // One call with `input` tokens and the longest answer.
-        let cost = |input: u64| {
-            self.cost(&Usage {
-                input_uncached: input,
-                output: output_tokens,
-                ..Usage::default()
-            })
-        };
-        let repair_input = facade.input_tokens + facade.max_output_tokens;
-        let costs = if facade.micro_usd_upper == Some(0) {
-            // A model on this computer, or an outline that won't be sent.
-            Some(CallCosts::default())
-        } else {
-            cost(facade.input_tokens * INPUT_MARGIN)
-                .zip(cost(repair_input * INPUT_MARGIN))
-                .map(|(first, repair)| CallCosts { first, repair })
-        };
-        let (micro_usd, priced_by) = match (facade.micro_usd_upper, self.prices(0)) {
-            (Some(upper), _) => (Some(upper), PricedBy::Pagelamp),
-            (None, Some((_, priced_by))) => {
-                // As `pagelamp_llm::estimate` counts a possible repair call.
-                let repair = if facade.repair_possible {
-                    cost(repair_input).unwrap_or(0)
-                } else {
-                    0
-                };
-                (
-                    cost(facade.input_tokens).map(|first| first + repair),
-                    priced_by,
-                )
-            }
-            (None, None) => (None, PricedBy::Nothing),
-        };
-        let estimate = Estimate {
-            input_tokens: facade.input_tokens,
-            output_tokens,
-            micro_usd,
-            priced_by,
-        };
-        Ok((estimate, costs))
+        Ok(self.pricing().estimate(&self.facade_estimate()?.into()))
     }
 
-    /// The model's prices for a prompt of `input_tokens`: PageLamp's table, else `--price`.
-    fn prices(&self, input_tokens: u64) -> Option<(Prices, PricedBy)> {
-        match catalog::lookup(&self.settings.preset, self.model) {
-            Some(entry) => Some((entry.prices(input_tokens), PricedBy::Table)),
-            None => {
-                let prices = self.settings.prices.get(self.model)?;
-                Some((*prices, PricedBy::CommandLine))
-            }
-        }
-    }
-
-    fn cost(&self, usage: &Usage) -> Option<u64> {
-        let input = usage.input_uncached + usage.cache_read + usage.cache_write;
-        let (prices, _) = self.prices(input)?;
-        Some(cost_micro_usd(prices, usage))
+    fn pricing(&self) -> Pricing<'a> {
+        Pricing::of(self.settings, self.model)
     }
 
     /// Read the outline through the facade, and note what it left behind. `meter` counts the
@@ -512,63 +682,23 @@ impl<'a> Reading<'a> {
         let today = AsOf::now_local().today;
         let clock = Instant::now();
         let watching = meter.watch();
-        let hear = |event: GenEvent| {
-            match event {
-                GenEvent::Started { .. } => meter.started(),
-                GenEvent::Stage {
-                    stage: GenStage::Repairing,
-                } => meter.repairing(),
-                _ => {}
-            }
-            let mut events = events.lock().unwrap_or_else(|e| e.into_inner());
-            events.push(event);
-        };
-        let result = {
-            let options = ReadCalendarOptions::default();
-            let course = &self.course.course_id;
-            let reading = app.read_course_calendar(course, &generation_id, options, hear);
-            let mut reading = std::pin::pin!(reading);
-            tokio::select! {
-                biased;
-                result = &mut reading => result,
-                // The driver waits half a second or more before it tries again: time to stop it.
-                () = meter.no_room_left() => {
-                    app.cancel_generation(&generation_id)?;
-                    reading.await
-                }
-            }
-        };
+        let reading = app.read_course_calendar(
+            &self.course.course_id,
+            &generation_id,
+            ReadCalendarOptions::default(),
+            |event: GenEvent| {
+                hear(meter, &event);
+                events.lock().unwrap_or_else(|e| e.into_inner()).push(event);
+            },
+        );
+        let result = within_the_ceiling(app, &generation_id, meter, reading).await?;
         drop(watching);
         let latency_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
         let events = events.into_inner().unwrap_or_else(|e| e.into_inner());
 
-        let store = Store::open(&app.db_path())?;
-        let hour = TimeDelta::hours(1);
-        let ledger = store.ai_usage_between(started_at - hour, Utc::now() + hour)?;
-        let ledger = ledger.last();
-        let mut outcome = outcome_of(result.as_ref().err(), ledger);
-        // Where the provider gave no count for one of the calls, PageLamp guesses it: too little
-        // to hold a ceiling with, so every call of that reading counts at the most it can cost.
-        let ledger = ledger.filter(|row| !row.estimated);
-        if meter.stopped() && outcome.code() == "error:cancelled" {
-            outcome = Outcome::Error {
-                code: NO_ROOM.into(),
-                message: "stopped: another try might not have fitted under the ceiling".into(),
-            };
-        }
-        let cost = ledger.filter(|row| has_tokens(row)).and_then(|row| {
-            row.micro_usd.or_else(|| {
-                self.cost(&Usage {
-                    input_uncached: row.input_uncached,
-                    cache_read: row.cache_read,
-                    cache_write: row.cache_write,
-                    output: row.output,
-                    ..Usage::default()
-                })
-            })
-        });
-        let charge = meter.charge(cost, last_call(&outcome, meter));
-        let answer = store
+        let err = result.as_ref().err();
+        let settled = settle(app, started_at, err, meter, self.pricing())?;
+        let answer = Store::open(&app.db_path())?
             .generation(&generation_id)?
             .and_then(|row| row.output_json)
             .and_then(|json| serde_json::from_str(&json).ok());
@@ -581,21 +711,16 @@ impl<'a> Reading<'a> {
             model: self.model.to_string(),
             model_reported,
             repeat,
-            outcome,
+            outcome: settled.outcome,
             notices: notices(&events),
             latency_ms,
             proposal: proposal.map(Into::into),
             answer,
             estimate: Some(estimate),
-            usage: ledger.map(|row| UsageCounts {
-                input_tokens: row.input_uncached + row.cache_read + row.cache_write,
-                output_tokens: row.output,
-                reasoning_tokens: row.reasoning,
-                micro_usd: row.micro_usd,
-            }),
-            cost_micro_usd: cost,
-            charged_micro_usd: charge.micro_usd,
-            unrecorded_calls: charge.unrecorded_calls,
+            usage: settled.usage,
+            cost_micro_usd: settled.cost_micro_usd,
+            charged_micro_usd: settled.charge.micro_usd,
+            unrecorded_calls: settled.charge.unrecorded_calls,
             started_at,
             today,
             ..blank(self.settings, fixture)
@@ -710,7 +835,7 @@ fn has_tokens(row: &UsageRecord) -> bool {
     row.input_uncached + row.cache_read + row.cache_write + row.output > 0
 }
 
-fn notices(events: &[GenEvent]) -> Vec<String> {
+pub(crate) fn notices(events: &[GenEvent]) -> Vec<String> {
     events
         .iter()
         .filter_map(|event| match event {
@@ -734,10 +859,13 @@ struct RunLog {
 }
 
 impl RunLog {
-    fn open(settings: &Settings, key: &EvalKey) -> Result<RunLog> {
+    fn open(settings: &Settings, key: &EvalKey, say: &dyn Fn(&str)) -> Result<RunLog> {
         std::fs::create_dir_all(&settings.out)
             .with_context(|| format!("could not make {}", settings.out.display()))?;
         let path = settings.out.join(RUNS_FILE);
+        if settings.resume {
+            mend(&path, say)?;
+        }
         let records = if path.exists() {
             if !settings.resume {
                 bail!(
@@ -779,15 +907,57 @@ impl RunLog {
     }
 
     fn append(&mut self, record: RunRecord, key: &EvalKey) -> Result<()> {
-        let line = key.redact(&serde_json::to_string(&record)?);
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        writeln!(file, "{line}")?;
+        append_line(&self.path, &key.redact(&serde_json::to_string(&record)?))?;
         self.records.push(record);
         Ok(())
     }
+}
+
+/// Adds a record to a log, in one piece with its newline.
+pub(crate) fn append_line(path: &Path, line: &str) -> Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    file.write_all(format!("{line}\n").as_bytes())?;
+    Ok(())
+}
+
+/// Puts right the end of a log whose last record wasn't written completely (a full disk, a power
+/// cut): a newline that is missing is added, and half a record goes to a file of its own.
+pub(crate) fn mend(path: &Path, say: &dyn Fn(&str)) -> Result<()> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("could not read {}", path.display()));
+        }
+    };
+    if bytes.is_empty() || bytes.ends_with(b"\n") {
+        return Ok(());
+    }
+    let start = bytes.iter().rposition(|byte| *byte == b'\n');
+    let start = start.map_or(0, |at| at + 1);
+    if serde_json::from_slice::<serde_json::Value>(&bytes[start..]).is_ok() {
+        return append_line(path, "");
+    }
+    let half = path.with_extension("half.jsonl");
+    let mut aside = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&half)?;
+    aside.write_all(&[&bytes[start..], b"\n"].concat())?;
+    // (Windows cuts no file that is open for appending only.)
+    let log = std::fs::OpenOptions::new().write(true).open(path)?;
+    log.set_len(u64::try_from(start)?)?;
+    let name = |path: &Path| path.file_name().map(|name| name.display().to_string());
+    say(&format!(
+        "The last record of {} was only half written. It is in {} now, and its call is made again. \
+         What that one cost isn't counted: lower --max-usd by it.",
+        name(path).unwrap_or_default(),
+        name(&half).unwrap_or_default()
+    ));
+    Ok(())
 }
 
 /// Every record of an output folder, in the order they were made.
@@ -806,6 +976,68 @@ pub fn read_records(out: &Path) -> Result<Vec<RunRecord>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A provider that is busy for a minute, or a network that comes back, doesn't end a run of
+    /// hours. What doesn't pass by itself isn't waited for, nor is anything in a rehearsal.
+    #[tokio::test(start_paused = true)]
+    async fn a_run_waits_for_what_passes() {
+        async fn waits(code: &str, rehearsal: bool) -> (Vec<u64>, Option<String>) {
+            let mut failures = Failures::default();
+            // (One that worked in between begins the count again.)
+            failures.another(code, true, &|_| ()).await;
+            failures.none();
+            let mut waits = Vec::new();
+            loop {
+                let before = tokio::time::Instant::now();
+                let over = failures.another(code, rehearsal, &|_| ()).await;
+                if over.is_some() {
+                    return (waits, over);
+                }
+                waits.push(before.elapsed().as_secs());
+            }
+        }
+        for code in ["overloaded", "network", "timeout", "rate_limited"] {
+            let over = Some(format!("5 calls failed in a row ({code})"));
+            assert_eq!(waits(code, false).await, (vec![30, 60, 120, 240], over));
+            assert_eq!(waits(code, true).await.0, [0; 4]);
+        }
+        assert_eq!(waits("bad_output", false).await.0, [0; 4]);
+    }
+
+    /// A full disk or a power cut can leave half a record at the end of a log.
+    #[test]
+    fn a_log_is_put_right_before_more_is_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runs.jsonl");
+        let mended = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            let said = std::cell::RefCell::new(Vec::new());
+            mend(&path, &|line| said.borrow_mut().push(line.to_string())).unwrap();
+            append_line(&path, "{\"a\":3}").unwrap();
+            (std::fs::read_to_string(&path).unwrap(), said.into_inner())
+        };
+        let whole = "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n";
+        assert_eq!(mended("{\"a\":1}\n{\"a\":2}\n"), (whole.into(), vec![]));
+        // Only the newline is missing.
+        assert_eq!(mended("{\"a\":1}\n{\"a\":2}"), (whole.into(), vec![]));
+        assert_eq!(mended(""), ("{\"a\":3}\n".into(), vec![]));
+        let half = dir.path().join("runs.half.jsonl");
+        assert!(!half.exists());
+        // Half a record is kept, but not among the others. (A cut can go through a letter.)
+        let (left, said) = mended("{\"a\":1}\n{\"a\":\"hal");
+        assert_eq!(left, "{\"a\":1}\n{\"a\":3}\n");
+        assert!(said[0].contains("runs.half.jsonl") && said[0].contains("--max-usd"));
+        assert_eq!(said.len(), 1);
+        assert_eq!(std::fs::read_to_string(&half).unwrap(), "{\"a\":\"hal\n");
+        assert_eq!(mended("{\"a").0, "{\"a\":3}\n");
+        std::fs::write(&path, b"{\"a\":\"\xe4\xbd").unwrap();
+        mend(&path, &|_| {}).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        mend(&dir.path().join("none.jsonl"), &|_| {
+            panic!("nothing to say")
+        })
+        .unwrap();
+    }
 
     fn row(outcome: &str, output: u64) -> UsageRecord {
         UsageRecord {

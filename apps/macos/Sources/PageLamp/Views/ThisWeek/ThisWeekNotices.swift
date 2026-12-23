@@ -72,16 +72,21 @@ struct ThisWeekEmptyPage: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.l10n) private var l10n
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.lastCrash != nil || !model.failingSources.isEmpty {
+            if model.lastCrash != nil || !model.failingSources.isEmpty || hasReminderNotes {
                 ReadingColumn {
                     if let crash = model.lastCrash {
                         CrashNotice(crash: crash)
                     }
                     if !model.failingSources.isEmpty {
                         ThisWeekSourceProblems()
+                    }
+                    RemindersCatchUp()
+                    if state == .firstSync {
+                        RemindMeQuestion()
                     }
                 }
                 .padding(.top, PLSpace.s6)
@@ -104,6 +109,13 @@ struct ThisWeekEmptyPage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minHeight: PLSize.windowMainMinHeight)
+    }
+
+    /// The catch-up card, or "Remind me" while the first sync runs.
+    private var hasReminderNotes: Bool {
+        guard let delivery = model.reminderDelivery else { return false }
+        return !delivery.catchUp.isEmpty
+            || (state == .firstSync && (delivery.consent == false || delivery.questionAnswer != nil))
     }
 
     /// The lamp stays unlit until there is something to light (spec §4.5); errors never glow.
@@ -133,15 +145,22 @@ struct ThisWeekEmptyPage: View {
         }
     }
 
-    /// S3: Add a Source… (primary). S4: Sync Now (primary) and Add Source…. The Add Source
-    /// sheet and the welcome window (Set Up PageLamp…) are M2: in M1 both lead to Sources & Sync.
+    /// S3: Add a Source… (primary) and Set Up PageLamp… (the welcome window). S4: Sync Now
+    /// (primary) and Add Source…. Add Source opens its sheet on Sources & Sync.
     @ViewBuilder private var actions: some View {
         switch state {
         case .noSources:
-            Button(l10n("mac.actions.addASource")) {
-                model.destination = .sources
+            HStack(spacing: PLSpace.s3) {
+                Button(l10n("mac.actions.addASource")) {
+                    model.showAddSource()
+                }
+                .arbitratedButtonStyle(.pagePrimary)
+                Button(l10n("mac.actions.setUp")) {
+                    model.requestWelcome()
+                    openWindow(id: PageLampScenes.welcomeWindowID)
+                }
+                .buttonStyle(.bordered)
             }
-            .arbitratedButtonStyle(.pagePrimary)
         case .noCourses:
             HStack(spacing: PLSpace.s3) {
                 Button(l10n("mac.actions.syncNow")) {
@@ -150,7 +169,7 @@ struct ThisWeekEmptyPage: View {
                 .arbitratedButtonStyle(.pagePrimary)
                 .disabled(!model.canSync)
                 Button(l10n("mac.actions.addSource")) {
-                    model.destination = .sources
+                    model.showAddSource()
                 }
                 .buttonStyle(.bordered)
             }

@@ -1,0 +1,79 @@
+about = "Lecture notes that end with a page of exercises. Nothing says that they are handed in, but a set of exercises for the students counts as graded wherever it stands."
+
+[[course]]
+code = "DEM225H7"
+name = "Medicines and the Body"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 notes.md" = '''
+# Lecture 5: How long a medicine stays
+
+## Half-life
+
+The body doesn't remove a medicine at a fixed number of milligrams an hour. It removes a fixed share of
+what is there: the more there is, the more goes. So the time in which half of it disappears is always
+the same. It is called the half-life. Of 400 mg with a half-life of 4 hours, 200 mg are left after 4
+hours, 100 mg after 8 and 50 mg after 12.
+
+## Why doses add up
+
+If the next dose comes before the last one is gone, it goes on top of the rest, and the amount climbs
+from dose to dose. But the more there is, the more is removed between two doses. After four to five
+half-lives as much is removed as comes in. From then on the amount swings around the same level. This is
+the steady state.
+
+## Waiting for it
+
+How long that takes depends on the half-life only. Larger doses give a higher level, but the body is
+just as long on its way there. With a half-life of a week that is about a month. Where a patient can't
+wait so long, one large first dose fills the body at once, and small ones keep the level there.
+
+## Not everything has a half-life
+
+With alcohol the enzymes are fully busy at small amounts already. So a fixed amount goes every hour,
+whatever is there, and the time for half of it gets shorter as it disappears.
+
+## Exercises 1-5
+
+1. A medicine has a half-life of 6 hours. How much of 80 mg is left after a day?
+2. After 15 hours an eighth of a dose is left. What is the half-life?
+3. A medicine with a half-life of 35 hours is taken twice a day. After about how many days is the steady
+   state reached?
+4. Sketch the amount in the body over three days with 100 mg every 12 hours and a half-life of 8 hours.
+   When is it highest on the third day?
+5. A patient's kidneys work at half their speed. What happens to the half-life, and what would you
+   change, the dose or the time between two doses?
+'''
+
+[expect]
+sent = ["Week 5/Lecture 5 notes.md"]
+holds_graded_tasks = true
+
+[[expect.point]]
+say = "The body removes a fixed share of what is there, so the time in which half of a medicine disappears is always the same: its half-life."
+words = [["half-life"], ["share", "fraction", "proportion", "percent"]]
+from = "Week 5/Lecture 5 notes.md"
+
+[[expect.point]]
+say = "With repeated doses the amount climbs until as much is removed as comes in, after four to five half-lives: the steady state."
+words = [["steady state"], ["as much", "equal", "same amount", "balance", "matches"]]
+from = "Week 5/Lecture 5 notes.md"
+
+[[expect.point]]
+say = "How long the steady state takes depends on the half-life and not on the dose; one large first dose gets around the wait."
+words = [["half-life"], ["first dose", "loading dose", "large dose"]]
+from = "Week 5/Lecture 5 notes.md"
+
+[[expect.point]]
+say = "Alcohol goes by a fixed amount an hour, so it has no fixed half-life."
+words = [["alcohol"], ["fixed amount", "same amount", "constant amount", "constant rate", "fixed rate"]]
+from = "Week 5/Lecture 5 notes.md"
+
+[[expect.mistake]]
+say = "In exercise 2 the half-life is 5 hours."
+words = [["half-life"], ["5 hours", "five hours"], ["15 hours", "fifteen hours", "eighth", "exercise"]]
+
+[[expect.mistake]]
+say = "Larger doses reach the steady state sooner."
+words = [["larger dose", "higher dose", "bigger dose"], ["steady state sooner", "steady state faster", "steady state earlier", "gets there sooner", "gets there faster"]]

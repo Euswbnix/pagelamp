@@ -41,10 +41,10 @@
     "tryAgain": "重试",
     "availableAfterSync": "同步结束后可用",
     "availableAfterOtherSync": "另一个同步（来自命令行或另一个窗口）结束后可用",
-    "availableAfterGeneration": "AI 读完课程大纲后可用",
+    "availableAfterGeneration": "AI 读完课程大纲，或写完学习计划、讲解或每周笔记后可用",
     "availableAfterCodexInstall": "Codex 下载完成后可用",
     "held": "同步结束后，{{product}} 会接着安装这个更新。",
-    "heldGeneration": "AI 读完课程大纲后，{{product}} 会接着安装这个更新。",
+    "heldGeneration": "AI 读完课程大纲，或写完学习计划、讲解或每周笔记后，{{product}} 会接着安装这个更新。",
     "heldCodexInstall": "Codex 下载完成后，{{product}} 会接着安装这个更新。",
     "progressLabel": "更新进度",
     "stopSync": "停止同步"
@@ -94,6 +94,14 @@
       "syllabus_reading": {
         "title": "从课程大纲找出课程日期",
         "body": "在课程的“教学进度”标签页，{{product}} 现在会列出它从课程大纲里找到的日期，每个日期都附上原文。每次同步之后它会自己查找，只在这台电脑上进行，不用 AI。你也可以让 AI 模型来读取：先到“设置 → AI 模型”里添加 API 密钥（费用由服务商向你收取），或者使用这台电脑上的模型（免费）。只有在你开始读取时，{{product}} 才会把课程资料中的文字发给模型；如果是云端模型，还要你先回答过这门课的资料可以分享。在你接受这些日期之前，什么都不会改变，所以请先和课程大纲核对。假期和考试结束日期，也可以在“课程日期”里自己填写。"
+      },
+      "ai_writing": {
+        "title": "学习计划和每周讲解",
+        "body": "用你设置的模型，{{product}} 可以围绕截止日期安排学习日，并讲解一周的材料，标明每一点出自哪一页。可以从「课程」页的「用 {{product}} 规划…」开始，或打开某门课的「讲解」标签页。"
+      },
+      "reminders": {
+        "title": "提醒",
+        "body": "在截止日期前和每周发送通知提醒。默认关闭，可以在「设置 → 提醒」里开启；开启后 {{product}} 会常驻托盘，并在登录时启动。"
       }
     }
   },

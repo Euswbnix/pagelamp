@@ -1,0 +1,28 @@
+{
+  "ai": {
+    "addKey": "Add an API Key…",
+    "turnOn": "Review and Turn On…",
+    "whatsShared": "What's Shared…",
+    "replaceKey": "Replace Key…",
+    "remove": "Remove…",
+    "lookAgain": "Look Again",
+    "checkAndAdd": "Check and Add",
+    "checkAndReplace": "Check and Replace",
+    "saveBudget": "Save Budget",
+    "removeAll": "Remove All AI Data…",
+    "removeAllConfirm": "Remove All",
+    "turnOnName": "Turn On {{name}}",
+    "notNow": "Not Now",
+    "useUnpriced": "Use It Anyway",
+    "sharingAllowed": "Yes, It's Allowed",
+    "sharingNotSure": "Not Sure",
+    "sharingNotAllowed": "No, It's Not Allowed",
+    "sharingScope": "For this course, and for every cloud model {{product}} runs itself. Your own AI app isn't affected. You can change this answer in the inspector, under “Sharing Materials”.",
+    "sharingLater": "Close Without Answering",
+    "sharingChange": "Change the Answer",
+    "blocked": {
+      "material_sharing_unanswered": "You haven't said yet whether this course's materials may be shared with AI services, so {{product}} sends none of their text to a cloud model. Answer in the inspector, under “Sharing Materials”.",
+      "material_sharing_not_sure": "You weren't sure whether this course's materials may be shared with AI services, so {{product}} sends none of their text to a cloud model. Once you know, answer in the inspector, under “Sharing Materials”."
+    }
+  }
+}

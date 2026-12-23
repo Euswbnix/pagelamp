@@ -28,9 +28,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { AI_WRITING_ENABLED } from "@/lib/features";
 import { hasOwnNote } from "./BackendRow";
 import { stateText } from "./lib/backend";
 import { useAiErrorText } from "./useAiErrorText";
+
+/** What a model writes for the student has its rows only where those screens are on. */
+const WRITES: readonly AiFeature[] = ["study_plan", "weekly_explanation", "weekly_note"];
+const SHOWN_FEATURES = AI_WRITING_ENABLED
+  ? AI_FEATURES
+  : AI_FEATURES.filter((feature) => !WRITES.includes(feature));
 
 const NONE = "none";
 
@@ -89,14 +96,16 @@ export function FeatureModels({
         <h3 id={headingId} className="font-medium">
           {t("features.title")}
         </h3>
-        <p className="text-sm text-muted-foreground">{t("features.hint")}</p>
+        <p className="text-sm text-muted-foreground">
+          {t(AI_WRITING_ENABLED ? "features.hint" : "features.hintReading")}
+        </p>
       </div>
       {usable.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("features.turnOnFirst")}</p>
       ) : (
         <>
           <ul className="divide-y border-y">
-            {AI_FEATURES.map((feature) => (
+            {SHOWN_FEATURES.map((feature) => (
               <FeatureRow
                 key={feature}
                 feature={feature}

@@ -1,5 +1,6 @@
 import { defaultScheduler, notifyManager } from "@tanstack/react-query";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { type AiBackendStatus, backendKey, type EstimateRequest } from "@/api/ai";
 import { ApiError } from "@/api/errors";
@@ -53,6 +54,53 @@ describe("≈ $x before Generate", () => {
     expect(onGenerate).toHaveBeenCalledWith({ overrideBudget: true });
   });
 
+  it("keeps the tick through a refetch of the same request with the same block", async () => {
+    const onGenerate = vi.fn();
+    const { user, api, queryClient } = renderWithProviders(
+      <GenerateButton request={reading(DEMO101)} onGenerate={onGenerate} />,
+      { scenario: "ai-budget" },
+    );
+    const estimate = vi.spyOn(api, "estimateGeneration");
+    expect(await screen.findByText("This could go over this month's budget.")).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Go over the budget this time"));
+    expect(generate()).not.toHaveAttribute("aria-disabled");
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+    expect(estimate).toHaveBeenCalled();
+    expect(screen.getByLabelText("Go over the budget this time")).toBeChecked();
+    expect(generate()).not.toHaveAttribute("aria-disabled");
+    await user.click(generate());
+    expect(onGenerate).toHaveBeenCalledWith({ overrideBudget: true });
+  });
+
+  it("waits for a changed request's own estimate before it runs", async () => {
+    const onGenerate = vi.fn();
+    function Switching() {
+      const [include, setInclude] = useState<string[]>([]);
+      return (
+        <>
+          <button type="button" onClick={() => setInclude(["no-such-material"])}>
+            Change
+          </button>
+          <GenerateButton
+            request={{ feature: "weekly_explanation", course: DEMO101, include }}
+            onGenerate={onGenerate}
+          />
+        </>
+      );
+    }
+    const { user } = renderWithProviders(<Switching />, { scenario: "ai-key" });
+    expect(await screen.findByText("≈ $0.10 at most")).toBeInTheDocument();
+    await vi.waitFor(() => expect(generate()).not.toHaveAttribute("aria-disabled"));
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    // The previous request's "≈ $x" is still shown, but nothing runs from it.
+    expect(generate()).toHaveAttribute("aria-disabled", "true");
+    await user.click(generate());
+    expect(onGenerate).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(generate()).not.toHaveAttribute("aria-disabled"));
+  });
+
   it("asks once before using a model with no price", async () => {
     const { user, api } = renderWithProviders(
       <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
@@ -101,6 +149,35 @@ describe("≈ $x before Generate", () => {
     expect(generate()).toHaveAttribute("aria-disabled", "true");
   });
 
+  it("says there's nothing to write about, with no cost, no tokens and no Settings link", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
+    vi.spyOn(api, "estimateGeneration").mockResolvedValue({
+      micro_usd_upper: null,
+      input_tokens: 0,
+      max_output_tokens: 0,
+      reasoning_allowance: 0,
+      repair_possible: false,
+      price_known: false,
+      would_block: "nothing_to_write",
+      courses: 0,
+      held: [],
+      awaiting_answer: 0,
+    });
+    const onGenerate = vi.fn();
+    const { user } = renderWithProviders(
+      <GenerateButton request={{ feature: "weekly_note" }} onGenerate={onGenerate} />,
+      { api },
+    );
+    expect(await screen.findByText(/nothing to write about yet/)).toBeInTheDocument();
+    expect(generate()).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("link", { name: "AI models" })).toBeNull();
+    // No cost line at all: not even "No price for this model", which the blocked estimate's empty
+    // price would read as if the cost line showed for it.
+    expect(screen.queryByText(/No price for this model/)).toBeNull();
+    await user.click(generate());
+    expect(onGenerate).not.toHaveBeenCalled();
+  });
+
   it("never sends a course whose materials may not be shared to a cloud model", async () => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
     await api.setCourseMaterialSharing(DEMO101, "not_allowed");
@@ -113,21 +190,20 @@ describe("≈ $x before Generate", () => {
     expect(generate()).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("speaks of a week only for a feature that has one", async () => {
-    // The week's materials for an explanation, the outline for a syllabus reading.
+  it("names what there is none of: readable materials, or an outline for a reading", async () => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
     const estimate = api.estimateGeneration;
     vi.spyOn(api, "estimateGeneration").mockImplementation(async (req) => ({
       ...(await estimate(req)),
       would_block: "no_readable_materials",
     }));
-    const WEEK = "This week has no materials PageLamp can read.";
+    const MATERIALS = "No materials PageLamp can read.";
     const OUTLINE = /^There's no readable outline or schedule yet\. /;
     const explain: EstimateRequest = { feature: "weekly_explanation", course: DEMO101 };
     const first = renderWithProviders(<GenerateButton request={explain} onGenerate={() => {}} />, {
       api,
     });
-    expect(await screen.findByText(WEEK)).toBeInTheDocument();
+    expect(await screen.findByText(MATERIALS)).toBeInTheDocument();
     expect(screen.queryByText(OUTLINE)).toBeNull();
     first.unmount();
 
@@ -135,7 +211,7 @@ describe("≈ $x before Generate", () => {
       api,
     });
     expect(await screen.findByText(OUTLINE)).toBeInTheDocument();
-    expect(screen.queryByText(WEEK)).toBeNull();
+    expect(screen.queryByText(MATERIALS)).toBeNull();
   });
 });
 

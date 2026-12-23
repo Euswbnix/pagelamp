@@ -1,11 +1,12 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import type { UserEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BackendRef } from "@/api/ai";
+import { AI_FEATURES, type BackendRef } from "@/api/ai";
 import { aiKeys } from "@/api/ai-queries";
 import type { PageLampApi } from "@/api/client";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
+import en from "@/i18n/locales/en/ai.json";
 import { useSyncStore } from "@/stores/sync";
 import { useUiStore } from "@/stores/ui";
 import { useUpdateStore } from "@/stores/updates";
@@ -478,9 +479,9 @@ describe("Settings → AI models", () => {
     const features = heading.closest("section");
     if (!features) throw new Error("no features");
     const models = within(features).getAllByRole("combobox", { name: /^Model for / });
-    expect(models.map((m) => m.getAttribute("aria-label"))).toEqual([
-      "Model for Reading course calendars",
-    ]);
+    expect(models.map((m) => m.getAttribute("aria-label"))).toEqual(
+      AI_FEATURES.map((feature) => `Model for ${en.features.name[feature]}`),
+    );
   });
 
   it("chooses and tests a model per feature", async () => {
@@ -498,6 +499,31 @@ describe("Settings → AI models", () => {
     await user.click(model);
     await user.click(await screen.findByRole("option", { name: /gpt-6-preview-0929/ }));
     expect(await within(row).findByText(/has no price for gpt-6-preview-0929/)).toBeInTheDocument();
+  });
+
+  it("marks a model for the features it is suggested for, at providers that have one", async () => {
+    // Keys of two providers: OpenAI has a mark for course calendars alone.
+    const { user } = renderRoute("/settings", { scenario: "ai-keychain-locked" });
+    const section = await aiSection();
+    const marked = {
+      study_plan: ["claude-sonnet-5 (suggested)"],
+      weekly_explanation: ["claude-sonnet-5 (suggested)"],
+      weekly_note: ["claude-haiku-4-5 (suggested)"],
+      course_calendar: ["gpt-6-luna (suggested)", "claude-haiku-4-5 (suggested)"],
+    };
+    for (const feature of AI_FEATURES) {
+      const name = `Model for ${en.features.name[feature]}`;
+      await user.click(await within(section).findByRole("combobox", { name }));
+      await screen.findByRole("option", { name: /claude-opus-5-5/ });
+      const options = screen.getAllByRole("option").map((option) => option.textContent ?? "");
+      expect(options.length, feature).toBeGreaterThan(5);
+      const suggested = options.filter((text) => text.includes("suggested"));
+      expect(
+        suggested.map((text) => text.replace(/\s*\(/, " (")),
+        feature,
+      ).toEqual(marked[feature]);
+      await user.keyboard("{Escape}");
+    }
   });
 
   it("shows the budget, warns near it, and can remove it", async () => {
@@ -564,6 +590,13 @@ describe("asking a provider for its models, which contacts it with the key", () 
     expect(list).toHaveBeenCalledTimes(2);
     list.mockClear();
     return { ...rendered, section, list };
+  }
+
+  /** The Test button of the calendar reading's row: the other features have rows of their own. */
+  async function calendarTest(section: HTMLElement) {
+    const row = (await within(section).findByRole("combobox", PICKER)).closest("li");
+    if (!row) throw new Error("no row of the calendar reading");
+    return within(row).getByRole("button", { name: "Test" });
   }
 
   async function rowOf(section: HTMLElement, name: string) {
@@ -663,7 +696,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     const probe = vi.spyOn(api, "testModel");
     const { user, queryClient } = renderRoute("/settings", { api });
     const section = await aiSection();
-    const test = await within(section).findByRole("button", { name: "Test" });
+    const test = await calendarTest(section);
     // It can still be reached, so the reason is heard with it.
     expect(test).toHaveAttribute("aria-disabled", "true");
     expect(test).toBeEnabled();
@@ -697,7 +730,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     const probe = vi.spyOn(api, "testModel");
     const { user, queryClient } = renderRoute("/settings", { api });
     const section = await aiSection();
-    const test = await within(section).findByRole("button", { name: "Test" });
+    const test = await calendarTest(section);
     expect(test).toHaveAttribute("aria-disabled", "true");
     // Ollama's own note is accepted: not that one.
     expect(test).toHaveAccessibleDescription(
@@ -727,7 +760,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     const probe = vi.spyOn(api, "testModel");
     const { user } = renderRoute("/settings", { api });
     const section = await aiSection();
-    const test = await within(section).findByRole("button", { name: "Test" });
+    const test = await calendarTest(section);
     // Nothing says yet where the model runs, so nothing says which of the two it needs.
     expect(test).toHaveAttribute("aria-disabled", "true");
     expect(test).toHaveAccessibleDescription(
@@ -766,9 +799,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     });
     renderRoute("/settings", { api });
     const section = await aiSection();
-    expect(
-      await within(section).findByRole("button", { name: "Test" }),
-    ).toHaveAccessibleDescription(
+    expect(await calendarTest(section)).toHaveAccessibleDescription(
       /You can test this model once you have read and accepted Ollama's note above\.\s*$/,
     );
   });
@@ -784,7 +815,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     const row = await rowOf(section, "Other (OpenAI-compatible)");
     expect(within(row).getByRole("button", { name: "Allow its cloud models" })).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: "Review and turn on" })).toBeNull();
-    expect(within(section).getByRole("button", { name: "Test" })).toHaveAccessibleDescription(
+    expect(await calendarTest(section)).toHaveAccessibleDescription(
       /accepted the note about Other \(OpenAI-compatible\)'s cloud models above\.\s*$/,
     );
   });
@@ -817,7 +848,7 @@ describe("asking a provider for its models, which contacts it with the key", () 
     const probe = vi.spyOn(api, "testModel");
     const { user, queryClient } = renderRoute("/settings", { api });
     const section = await aiSection();
-    const test = await within(section).findByRole("button", { name: "Test" });
+    const test = await calendarTest(section);
     expect(test).toHaveAttribute("aria-disabled", "true");
     expect(test).toHaveAccessibleDescription(
       /You can test this model once Anthropic is set up\. See above what is missing\.\s*$/,

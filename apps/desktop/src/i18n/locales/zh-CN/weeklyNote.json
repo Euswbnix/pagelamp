@@ -1,0 +1,59 @@
+{
+  "title": "每周笔记",
+  "empty": "根据课程结构和学习计划，用几句话概括今天和接下来的 7 天，并列出最多三件该关注的事。不会发送任何资料正文。",
+  "write": "写我的每周笔记",
+  "writeAgain": "重新写一份",
+  "covers": "涵盖 {{from}} 至 {{to}}",
+  "automatic": "周一自动准备",
+  "over": "这份笔记涵盖的日子已经过去。",
+  "regionLabel": "{{from}} 至 {{to}} 的每周笔记",
+  "focusTitle": "重点",
+  "gradedLeftOut_one": "笔记里有 {{count}} 处看起来像是在替你完成计分作业，已略去。",
+  "gradedLeftOut_other": "笔记里有 {{count}} 处看起来像是在替你完成计分作业，已略去。",
+  "copy": "复制",
+  "delete": "删除…",
+  "deleteTitle": "删除这份笔记？",
+  "deleteBody": "笔记会从这台电脑上删除，无法撤销。",
+  "deleteConfirm": "删除",
+  "deleted": "笔记已删除。",
+  "deleteFailed": "无法删除这份笔记。",
+  "automaticProblem": "周一的笔记没能准备好：{{reason}}",
+  "serverDidntAnswer": "这台电脑上的 {{name}} 没有回应。它在运行吗？",
+  "history": {
+    "title": "之前的笔记",
+    "show": "查看",
+    "showing": "正在查看"
+  },
+  "running": {
+    "starting": "正在开始…",
+    "withModel": "正在用 {{backend}} · {{model}} 写",
+    "automatic": "正在准备周一的笔记",
+    "stage": {
+      "building_context": "正在整理课程和截止日期",
+      "waiting_for_model": "正在等待模型",
+      "validating": "正在检查笔记",
+      "repairing": "正在修正回答格式",
+      "scheduling": "正在整理笔记"
+    },
+    "stop": "停止",
+    "stopping": "正在停止…",
+    "writingNow": "正在写你的笔记",
+    "leaveHint": "离开此页面不会中断；写完后笔记会保存。"
+  },
+  "result": {
+    "done": "每周笔记写好了。",
+    "stopped": "已停止，没有保存任何内容。",
+    "failed": "无法写出这份笔记。"
+  },
+  "settings": {
+    "title": "每周笔记",
+    "prepare": "周一打开 PageLamp 时自动准备我的每周笔记",
+    "costKey": "使用 {{backend}} · {{model}}：每周一 {{cost}}，计入你的每月预算。",
+    "costLocal": "使用 {{backend}} · {{model}}，在这台电脑上运行。",
+    "costCloudViaLocal": "使用 {{backend}} · {{model}}，可能在云端运行（无法预估费用）。",
+    "costUnpriced": "使用 {{backend}} · {{model}}。{{product}} 没有这个模型的价格，所以无法事先预估费用，每月预算也不会拦下它的运行。只有 OpenRouter 会告知实际收费，那部分会计入预算。",
+    "costWeekEmpty": "使用 {{backend}} · {{model}}，计入你的每月预算（费用取决于那一周的内容）。",
+    "paused": "已暂停：每周笔记用的模型不再是 API 密钥或这台电脑上的模型。",
+    "saveFailed": "无法保存这项设置。"
+  }
+}

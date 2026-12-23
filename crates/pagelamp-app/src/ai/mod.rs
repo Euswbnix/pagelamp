@@ -7,7 +7,10 @@
 
 pub(crate) mod codex;
 mod estimate;
+mod explain;
 mod ledger;
+mod note;
+mod plan;
 pub mod prompts;
 mod providers;
 pub(crate) mod run;
@@ -16,7 +19,19 @@ mod types;
 mod usage;
 
 pub use codex::{CHATGPT_PLAN_OFFERED, DEFAULT_WEEKLY_CAP};
-pub(crate) use estimate::{calendar_budget, feature_choice, request_shape};
+pub(crate) use estimate::{
+    calendar_budget, feature_choice, request_shape, request_shape_in, small_window,
+};
+pub use explain::{
+    Citation, ExplainOptions, ExplanationMaterial, ExplanationParagraph, ExplanationSection,
+    OutputLanguage, WeeklyExplanation,
+};
+pub use note::{MAX_FOCUS_ITEMS, NoteFocus, WeeklyNote, WeeklyNoteOptions, WeeklyNoteSettings};
+pub use plan::{
+    GeneratedStudyPlan, PlanLimits, PlanWarning, PlanWarningCode, StudyPlanRequest, plan_limits,
+};
+#[doc(hidden)]
+pub use run::RawAnswer;
 pub(crate) use settings::backend_key;
 pub use types::*;
 
@@ -25,6 +40,7 @@ use std::time::Duration;
 use chrono::NaiveDate;
 use pagelamp_core::ai::{AiFeature, Destination, MaterialSharing};
 use pagelamp_core::ingest::sha256_hex;
+use pagelamp_core::views::AsOf;
 use pagelamp_llm::profile::{self, ProviderProfile, Retention, Training, Wire};
 use pagelamp_llm::{Backend, CancellationToken, HttpDriver};
 
@@ -38,12 +54,17 @@ use crate::{App, AppError, AppErrorKind, Result};
 /// counts for nothing here; removing its provider, or all AI data, clears it. A version that has
 /// the feature shows the choice again, and runs it only once its model's note is accepted in that
 /// version's wording.
-pub const AI_FEATURES: &[AiFeature] = &[AiFeature::CourseCalendar];
+pub const AI_FEATURES: &[AiFeature] = &[
+    AiFeature::StudyPlan,
+    AiFeature::WeeklyExplanation,
+    AiFeature::WeeklyNote,
+    AiFeature::CourseCalendar,
+];
 
 /// Bumped whenever the fixed disclosure paragraphs (what AI is used for, what is sent, limitations
 /// and risks, ownership) change in the UIs: part of every `DisclosureFacts::version`, so the
 /// student is asked again, for each note accepted before.
-const DISCLOSURE_WORDING_VERSION: u32 = 3;
+const DISCLOSURE_WORDING_VERSION: u32 = 5;
 
 /// How long `detect_local_servers` waits for a local server.
 const DETECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -60,8 +81,10 @@ impl App {
         profile::presets().iter().map(provider_preset).collect()
     }
 
-    /// Ollama and LM Studio on this computer: which are running (a quick loopback call each).
+    /// Ollama and LM Studio on this computer: which are running (a quick loopback call each),
+    /// and which the student already added.
     pub async fn detect_local_servers(&self) -> Result<Vec<LocalServer>> {
+        let added = self.read_store()?.model_providers()?;
         let mut servers = Vec::new();
         for (preset_id, kind) in [
             ("ollama", LocalServerKind::Ollama),
@@ -86,10 +109,16 @@ impl App {
                 }
                 Err(_) => false,
             };
+            let provider_id = added
+                .iter()
+                .find(|row| row.preset == preset_id && same_address(&row.base_url, &base_url))
+                .map(|row| row.id.clone());
             servers.push(LocalServer {
                 kind,
+                preset: preset_id.to_string(),
                 base_url,
                 running,
+                provider_id,
             });
         }
         Ok(servers)
@@ -454,7 +483,18 @@ impl App {
     /// "≈ $x" before Generate (an upper bound), and what would block the run. Local and cheap:
     /// no network call.
     pub fn estimate_generation(&self, request: &EstimateRequest) -> Result<CostEstimate> {
-        self.estimate(request)
+        self.estimate_generation_at(AsOf::now_local(), request)
+    }
+
+    /// `estimate_generation` as if it were `at` (the evaluation of the prompts: a case has a day
+    /// of its own).
+    #[doc(hidden)]
+    pub fn estimate_generation_at(
+        &self,
+        at: AsOf,
+        request: &EstimateRequest,
+    ) -> Result<CostEstimate> {
+        self.estimate(at, request)
     }
 
     /// Token counts and estimated cost of a month (default: this month).
@@ -473,6 +513,19 @@ impl App {
             self.stop_course_runs(&course.id, true);
         }
         Ok(())
+    }
+
+    /// Delete generated content (design §8): the runs of `course` (its explanations and
+    /// syllabus readings), or with `None` every run, study plan drafts included. Calendars keep
+    /// their dates and label, and an accepted plan stays with its label. How many were deleted;
+    /// `NotFound` for an unknown course.
+    pub fn delete_generated(&self, course: Option<&str>) -> Result<u32> {
+        let store = self.write_store()?;
+        let course_id = match course {
+            Some(course) => Some(store.resolve_course_with(course, true)?.id),
+            None => None,
+        };
+        Ok(store.delete_generations(course_id.as_deref())?)
     }
 
     /// Keys, providers, generations, the usage ledger, AI settings and the pre-update backup
@@ -711,8 +764,11 @@ pub(crate) fn doctor_checks(
         let url = profile::preset(preset_id)?.base_url.clone()?;
         Some(LocalServer {
             kind,
+            preset: preset_id.to_string(),
             base_url: url.as_str().trim_end_matches('/').to_string(),
             running: accepts_connections(&url),
+            // Doctor output is shared in issues: no provider ids.
+            provider_id: None,
         })
     })
     .collect();
@@ -720,6 +776,16 @@ pub(crate) fn doctor_checks(
         providers,
         local_servers,
     }
+}
+
+/// Whether two addresses name the same server: a trailing `/`, and `localhost` for
+/// `127.0.0.1`, don't matter.
+fn same_address(a: &str, b: &str) -> bool {
+    let normal = |url: &str| {
+        url.trim_end_matches('/')
+            .replacen("//localhost", "//127.0.0.1", 1)
+    };
+    normal(a) == normal(b)
 }
 
 /// Whether something on this computer accepts connections at `url`'s port (loopback
@@ -957,22 +1023,18 @@ mod tests {
                 },
             )
         };
-        for (preset, id) in [
-            ("openai", "gpt-6-luna"),
-            ("anthropic", "claude-haiku-5-5-20261007"),
-            ("gemini", "gemini-3.5-flash-lite"),
-            ("openrouter", "openai/gpt-6-luna"),
+        let calendars: &[AiFeature] = &[AiFeature::CourseCalendar];
+        let and_notes = &[AiFeature::WeeklyNote, AiFeature::CourseCalendar];
+        let plans = &[AiFeature::StudyPlan, AiFeature::WeeklyExplanation];
+        for (preset, id, features) in [
+            ("openai", "gpt-6-luna", calendars),
+            ("anthropic", "claude-haiku-5-5-20261007", and_notes),
+            ("anthropic", "claude-sonnet-5-5", plans),
+            ("gemini", "gemini-3.5-flash-lite", calendars),
+            ("openrouter", "openai/gpt-6-luna", calendars),
         ] {
             let model = listed(preset, id);
-            // The file suggests it for these; of them, this build has those in `AI_FEATURES`.
-            let marked = [
-                AiFeature::StudyPlan,
-                AiFeature::WeeklyNote,
-                AiFeature::CourseCalendar,
-            ];
-            assert_eq!(suggested_in(&AiFeature::ALL, preset, id), marked, "{id}");
-            let here = marked.into_iter().filter(|f| AI_FEATURES.contains(f));
-            assert_eq!(model.suggested_for, here.collect::<Vec<_>>(), "{id}");
+            assert_eq!(model.suggested_for, features, "{id}");
             assert!(model.price_known && !model.runs_in_cloud, "{id}");
         }
         assert!(listed("openai", "gpt-6-astra").suggested_for.is_empty());
@@ -982,11 +1044,13 @@ mod tests {
     #[test]
     fn nothing_is_suggested_for_a_feature_this_build_does_not_have() {
         let luna = |features: &[AiFeature]| suggested_in(features, "openai", "gpt-6-luna");
+        assert_eq!(luna(&AiFeature::ALL), [AiFeature::CourseCalendar]);
         assert_eq!(
             luna(&[AiFeature::WeeklyExplanation, AiFeature::WeeklyNote]),
-            [AiFeature::WeeklyNote]
+            []
         );
-        assert_eq!(luna(&[]), []);
+        let haiku = suggested_in(&[AiFeature::WeeklyNote], "anthropic", "claude-haiku-5-5");
+        assert_eq!(haiku, [AiFeature::WeeklyNote]);
     }
 
     /// Ollama on this computer, set up without asking it anything.

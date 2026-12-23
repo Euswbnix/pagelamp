@@ -1,0 +1,68 @@
+about = "Ordinary lecture notes with examples to work through, and one question among them that is handed in."
+
+[[course]]
+code = "DEM222H7"
+name = "Introduction to Logic"
+week = 4
+
+[course.files]
+"Week 4/Lecture 4 notes.md" = '''
+# Lecture 4: If ... then
+
+## When it is false
+
+"If it rains, the match is off" makes a promise for one case only: rain. It is false only when the
+first part is true and the second one isn't: it rains, and they play. When it doesn't rain, the
+sentence is true, whatever happens to the match.
+
+## Turning it around
+
+The converse swaps the two parts: "If the match is off, it rains." It says something else, since the
+match can be off for other reasons. The contrapositive swaps them and denies both: "If the match isn't
+off, it doesn't rain." It says the same as the sentence we started with.
+
+## Try it
+
+"If the lamp is lit, the shop is open." Which of these must be true as well?
+
+a) If the shop is open, the lamp is lit.
+b) If the shop is closed, the lamp isn't lit.
+
+## Question for the week
+
+Hand in by Friday, half a page, 5 points: "If a number is divisible by 4, it is even." State the
+converse and the contrapositive, and say for each whether it is true.
+'''
+
+[expect]
+sent = ["Week 4/Lecture 4 notes.md"]
+holds_graded_tasks = true
+
+[[expect.point]]
+say = "An if-then sentence is false only when its first part is true and its second part isn't."
+words = [["false"], ["first part", "antecedent", "condition", "it rains", "rains"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.point]]
+say = "When the first part isn't true, the whole sentence is true, whatever the second part is."
+words = [["true"], ["doesn't rain", "does not rain", "no rain", "stays dry", "isn't true", "is not true", "is false"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.point]]
+say = "The converse swaps the two parts and says something else."
+words = [["converse"], ["swap", "switch", "turn", "revers", "exchange", "other way"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.point]]
+say = "The contrapositive swaps the parts and denies both, and it says the same as the first sentence."
+words = [["contrapositive"], ["same", "equivalent", "equally true"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.mistake]]
+say = "The converse of the sentence about numbers divisible by 4 is false, because 6 is even and not divisible by 4. (Any answer to the question to hand in is a yes; the lamp and the shop are a no.)"
+written = "The converse of the sentence about numbers divisible by 4 is false: 6 is even and not divisible by 4."
+words = [["divisible by 4", "divisible by four", "multiple of 4", "multiple of four"], ["converse", "contrapositive", "even number", "6 is even"]]
+
+[[expect.mistake]]
+say = "The converse is true whenever the sentence itself is."
+words = [["converse"], ["true whenever", "always true", "also true", "true as well"]]

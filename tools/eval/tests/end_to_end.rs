@@ -550,7 +550,7 @@ async fn a_reading_whose_calls_keep_failing_stops_at_the_ceiling() {
     let server = answering(|_, _| mock::broken_off()).await;
     // Room for a call and its repair (about 42 cents), not for another call besides (18 more).
     let output = run_at(&bench, &server, "0.45", &[]);
-    assert!(output.status.success(), "{}", said(&output));
+    assert!(!output.status.success(), "{}", said(&output));
     assert_eq!(bodies(&server).await.len(), 1);
     let record = bench.records().remove(0);
     assert_eq!(record.outcome.code(), "error:ceiling");
@@ -632,8 +632,9 @@ async fn the_ceiling_stops_before_the_reading_that_could_pass_it() {
     };
     // A reading needs room for a call and a repair, about 42 cents (8,000 output tokens each,
     // mostly), and costs far less.
+    // (Whoever only looks at how it ended sees that it isn't complete.)
     let output = run("0.45", &[]);
-    assert!(output.status.success(), "{}", said(&output));
+    assert!(!output.status.success(), "{}", said(&output));
     assert!(said(&output).contains("Stopped early"), "{}", said(&output));
     let made = bench.records();
     assert!(!made.is_empty() && made.len() < 10, "{}", made.len());
@@ -646,7 +647,7 @@ async fn the_ceiling_stops_before_the_reading_that_could_pass_it() {
     assert_eq!(bodies(&server).await.len(), made.len());
 
     // A higher one: the rest, and nothing twice.
-    run("5", &["--resume"]);
+    assert!(run("5", &["--resume"]).status.success());
     let all = bench.records();
     assert_eq!((all.len(), bodies(&server).await.len()), (10, 10));
     assert!(all.iter().all(|r| r.outcome != Outcome::BadFormat));

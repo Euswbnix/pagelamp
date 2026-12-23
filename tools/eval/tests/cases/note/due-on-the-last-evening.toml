@@ -1,0 +1,21 @@
+about = "Something is due at the very end of the days the note covers: late in the evening, a week from today."
+
+[[course]]
+code = "DEM420H7"
+name = "Organic Farming"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Compost.md" = "Heat without a fire."
+
+[[deadline]]
+course = "DEM420H7"
+title = "Soil diary"
+names = ["the diary", "your diary"]
+about = "Assignment, submit online."
+in_days = 7
+
+[[expect.mention]]
+say = "The Soil diary in Organic Farming is due."
+deadline = "Soil diary"
+words = ["Soil diary", "diary"]

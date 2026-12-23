@@ -2,14 +2,7 @@
 // everything else is made up: prices, model lists, versions, usage, keys. Terms links point at
 // *.demo.test, like every other mock link.
 
-import {
-  AI_FEATURES,
-  type AiFeature,
-  type DisclosureFacts,
-  type ModelInfo,
-  type ProviderPreset,
-  type UsageRow,
-} from "../ai";
+import type { AiFeature, DisclosureFacts, ModelInfo, ProviderPreset, UsageRow } from "../ai";
 import type { MockScenario } from "./fixtures";
 
 const CLOUD = ["structure", "material_text"] as const;
@@ -185,11 +178,8 @@ export const MOCK_PRICES: Record<string, readonly [number, number]> = {
   "openai/gpt-6-luna": [100_000, 400_000],
 };
 
-/**
- * What a suggested model is suggested for, as the facade marks it: the features this build runs,
- * and no model for explanations.
- */
-export const SUGGESTED: AiFeature[] = AI_FEATURES.filter((f) => f !== "weekly_explanation");
+/** What most suggested models are suggested for. A provider can have more (suggested-models.toml). */
+export const SUGGESTED: AiFeature[] = ["course_calendar"];
 
 function model(id: string, extra: Partial<ModelInfo> = {}): ModelInfo {
   return {
@@ -214,8 +204,11 @@ export const MOCK_MODELS: Record<string, ModelInfo[]> = {
     model("gpt-6-preview-0929", { context_window: 400_000 }),
   ],
   anthropic: [
-    model("claude-haiku-4-5", { suggested_for: SUGGESTED }),
-    model("claude-sonnet-5", { reasoning_always_on: true }),
+    model("claude-haiku-4-5", { suggested_for: ["weekly_note", "course_calendar"] }),
+    model("claude-sonnet-5", {
+      reasoning_always_on: true,
+      suggested_for: ["study_plan", "weekly_explanation"],
+    }),
     model("claude-opus-5-5", { reasoning_always_on: true }),
   ],
   gemini: [
@@ -258,6 +251,14 @@ export const CODING_PLAN_HOSTS = [
 ];
 export const CODING_PLAN_KEY_PREFIXES = ["sk-sp-"];
 
+/** Tokens one run sends, about: a reading's syllabus and schedule are ≈ 60k characters at most. */
+const INPUT_PER_RUN: Record<AiFeature, number> = {
+  study_plan: 7_500,
+  weekly_explanation: 42_000,
+  weekly_note: 7_500,
+  course_calendar: 14_200,
+};
+
 function row(
   backend_label: string,
   kind: "api_key" | "local",
@@ -267,8 +268,7 @@ function row(
   micro_usd: number | null,
   estimated = false,
 ): UsageRow {
-  // A syllabus and schedule (calendar design §7.3: ≈ 60k characters at most).
-  const input = runs * 14_200;
+  const input = runs * INPUT_PER_RUN[feature];
   return {
     backend_label,
     // The facade decides how the cost is known; the mock derives it the same way.
@@ -294,28 +294,29 @@ export function mockUsage(scenario: MockScenario): [number, UsageRow][] {
   switch (scenario) {
     case "ai-key":
       return [
-        [0, row("OpenAI", "api_key", "gpt-6-luna", "course_calendar", 6, 400_000)],
-        [0, row("OpenAI", "api_key", "gpt-5.4-mini", "course_calendar", 14, 1_600_000, true)],
-        [1, row("OpenAI", "api_key", "gpt-6-luna", "course_calendar", 9, 620_000)],
-        [1, row("OpenAI", "api_key", "gpt-5.4-mini", "course_calendar", 21, 2_480_000)],
+        [0, row("OpenAI", "api_key", "gpt-6-luna", "study_plan", 6, 400_000)],
+        [0, row("OpenAI", "api_key", "gpt-5.4-mini", "weekly_explanation", 14, 1_600_000, true)],
+        [1, row("OpenAI", "api_key", "gpt-6-luna", "study_plan", 9, 620_000)],
+        [1, row("OpenAI", "api_key", "gpt-5.4-mini", "weekly_explanation", 21, 2_480_000)],
       ];
     case "ai-budget":
       return [
-        [0, row("OpenAI", "api_key", "gpt-6-luna", "course_calendar", 10, 650_000)],
-        [0, row("OpenAI", "api_key", "gpt-5.4-mini", "course_calendar", 38, 4_310_000)],
+        [0, row("OpenAI", "api_key", "gpt-6-luna", "study_plan", 10, 650_000)],
+        [0, row("OpenAI", "api_key", "gpt-5.4-mini", "weekly_explanation", 38, 4_310_000)],
       ];
     case "proposals":
       // What one syllabus costs with a small model, by MOCK_PRICES.
       return [[0, row("OpenAI", "api_key", "gpt-6-luna", "course_calendar", 1, 2_380)]];
     case "ai-unpriced":
       return [
-        [0, row("OpenAI", "api_key", "gpt-6-luna", "course_calendar", 4, 260_000)],
-        [0, row("OpenAI", "api_key", "gpt-6-preview-0929", "course_calendar", 3, null)],
+        [0, row("OpenAI", "api_key", "gpt-6-luna", "study_plan", 4, 260_000)],
+        [0, row("OpenAI", "api_key", "gpt-6-preview-0929", "weekly_explanation", 3, null)],
       ];
     case "ai-local":
       return [
-        [0, row("Ollama", "local", "qwen3.5:9b", "course_calendar", 14, 0)],
-        [0, row("Ollama", "local", "gpt-oss:120b-cloud", "course_calendar", 2, null)],
+        [0, row("Ollama", "local", "qwen3.5:9b", "weekly_explanation", 9, 0)],
+        [0, row("Ollama", "local", "qwen3.5:9b", "study_plan", 5, 0)],
+        [0, row("Ollama", "local", "gpt-oss:120b-cloud", "weekly_explanation", 2, null)],
       ];
     default:
       return [];

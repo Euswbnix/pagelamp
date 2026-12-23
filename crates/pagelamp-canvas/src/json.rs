@@ -312,6 +312,31 @@ pub(crate) struct PlannerItem {
     pub html_url: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub plannable: Option<Plannable>,
+    /// What the student handed in: `false` for what can't be handed in, else the state of their
+    /// submission. Only these three fields are read (the rest, a teacher's feedback among it,
+    /// isn't kept).
+    #[serde(default, deserialize_with = "lenient")]
+    pub submissions: Option<PlannerSubmissions>,
+    /// The student's own "done" in Canvas's planner.
+    #[serde(default, deserialize_with = "lenient")]
+    pub planner_override: Option<PlannerOverride>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PlannerSubmissions {
+    #[serde(default, deserialize_with = "lenient")]
+    pub submitted: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub excused: Option<bool>,
+    /// The teacher asked for it again.
+    #[serde(default, deserialize_with = "lenient")]
+    pub redo_request: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PlannerOverride {
+    #[serde(default, deserialize_with = "lenient")]
+    pub marked_complete: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,6 +1,8 @@
 // The course page's Timeline section (spec §3.2 W3b; the term strip is M2): where the course is
-// now, how sure PageLamp is (in words), the evidence verbatim (English, tagged), and
-// "Wrong week? Set Term Dates…" (tinted only via the arbiter).
+// now, how sure PageLamp is (in words), the evidence (the core's items in the student's language;
+// an older core's English lines verbatim, tagged), the dates the weeks are counted from and those
+// left out (the desktop's "Where this course is"), and "Wrong week? Set Term Dates…" (tinted only
+// via the arbiter).
 
 import SwiftUI
 import PageLampKit
@@ -14,7 +16,12 @@ struct CourseTimelineSection: View {
     @Environment(\.l10n) private var l10n
 
     var body: some View {
+
+        let _ = PerfProbe.bodyRan("timelineSection")  // the perf probe's body counter: does nothing unless it runs
         VStack(alignment: .leading, spacing: PLLayout.sectionGapCourse) {
+            if CourseDatesModel.asksToCheck(timeline.term) {
+                CheckDatesPrompt(dates: detail.dates) { detail.showDatesForm(in: model) }
+            }
             VStack(alignment: .leading, spacing: PLSpace.s3) {
                 SectionHeader(title: l10n("course.timeline.title"))
                 InlineText.joined(weekParts)
@@ -34,19 +41,19 @@ struct CourseTimelineSection: View {
                 Text(l10n("course.timeline.evidenceTitle"))
                     .font(PLType.headline.font)
                     .accessibilityAddTraits(.isHeader)
-                if evidence.isEmpty {
+                if evidence.lines.isEmpty {
                     Text(l10n("course.timeline.evidenceEmpty"))
                         .font(PLType.body.font)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     VStack(alignment: .leading, spacing: PLSpace.s1) {
-                        ForEach(evidence, id: \.self) { reason in
+                        ForEach(evidence.lines, id: \.self) { reason in
                             HStack(alignment: .firstTextBaseline, spacing: PLSpace.s2) {
                                 Text(verbatim: "•")
                                     .foregroundStyle(.tertiary)
                                     .accessibilityHidden(true)
-                                Text.english(reason)
+                                (evidence.english ? Text.english(reason) : Text(verbatim: reason))
                                     .font(PLType.body.font)
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
@@ -56,10 +63,12 @@ struct CourseTimelineSection: View {
                     }
                 }
             }
+            DatesUsedList(rows: words.datesUsed(timeline.term, evidence: timeline.evidenceItems))
+            DatesNotUsedList(items: words.datesNotUsed(timeline.term.notUsed))
             HStack(alignment: .firstTextBaseline, spacing: PLSpace.s3) {
                 Text(l10n("mac.course.timeline.wrongWeek"))
                     .font(PLType.body.font)
-                Button(l10n("mac.actions.setTermDates")) { detail.showInspector(.termDates, in: model) }
+                Button(l10n("mac.actions.setTermDates")) { detail.showDatesForm(in: model) }
                     .arbitratedButtonStyle(.setTermDates)
             }
         }
@@ -80,9 +89,78 @@ struct CourseTimelineSection: View {
         return parts
     }
 
-    /// The core's reasons exactly as given, de-duplicated (like Tauri).
-    private var evidence: [String] {
-        var seen = Set<String>()
-        return timeline.evidence.filter { seen.insert($0).inserted }
+    private var words: CourseDatesText {
+        CourseDatesText(l10n: l10n, calendar: model.calendar)
+    }
+
+    /// The evidence in the student's language, without repeats (an older core's English lines).
+    private var evidence: (lines: [String], english: Bool) {
+        words.evidence(timeline)
+    }
+}
+
+/// "Dates used": label and value side by side, notes under the value.
+private struct DatesUsedList: View {
+    let rows: [CourseDatesText.Row]
+
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: PLSpace.s2) {
+                Text(l10n("calendar.where.datesUsed"))
+                    .font(PLType.headline.font)
+                    .accessibilityAddTraits(.isHeader)
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: PLSpace.s4, verticalSpacing: PLSpace.s2) {
+                    ForEach(rows, id: \.label) { row in
+                        GridRow {
+                            Text(row.label)
+                                .foregroundStyle(.secondary)
+                                .gridColumnAlignment(.leading)
+                            VStack(alignment: .leading, spacing: PLSpace.s1) {
+                                ForEach(Array(row.lines.enumerated()), id: \.offset) { _, line in
+                                    Text(verbatim: line.text)
+                                        .foregroundStyle(line.secondary ? .secondary : .primary)
+                                        .monospacedDigit()
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .font(PLType.body.font)
+            }
+        }
+    }
+}
+
+/// "Dates not used": each date a source gave that doesn't count weeks, and why.
+private struct DatesNotUsedList: View {
+    let items: [CourseDatesText.NotUsed]
+
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: PLSpace.s2) {
+                Text(l10n("calendar.where.datesNotUsed"))
+                    .font(PLType.headline.font)
+                    .accessibilityAddTraits(.isHeader)
+                // Two left out for two reasons can read alike: by place, not by words.
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    VStack(alignment: .leading, spacing: PLSpace.s1) {
+                        Text(item.what)
+                            .monospacedDigit()
+                        Text(item.why)
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(PLType.body.font)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
     }
 }

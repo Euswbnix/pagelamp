@@ -364,6 +364,8 @@ impl Store {
                 self.closed_text(course_id)?.files
             };
             self.hand_over_closed_text(course_id, &closed)?;
+            // (Marks have their events' courses before those events go.)
+            self.refresh_mark_courses(Some(&tombstone.source_id))?;
             self.conn.execute(
                 "DELETE FROM events WHERE course_id = ?1 AND source_id = ?2",
                 params![course_id, tombstone.source_id],
@@ -375,9 +377,14 @@ impl Store {
             crate::coverage::remove(self, course_id)?;
             // And what was downloaded for it: files kept on disk are the student's from now on.
             crate::downloads::remove(self, course_id)?;
-            // So do its entries in the dates records (confirmed, copied from or to it).
+            // So do its entries in the dates records (confirmed, copied from or to it), in "Not
+            // now" and in the count of proposals.
             crate::term::forget_dates_records(self, |id| id == course_id)?;
+            crate::snooze::forget_course_ids(self, |id| id == course_id)?;
             self.forget_file_records(|id| id == course_id)?;
+            // And the ticks of its deadlines: its own are gone; a calendar feed's deadline that is
+            // still there keeps its tick, with no course like the deadline.
+            self.forget_marks_of_removed_courses(|id| id == course_id)?;
             self.clean_up_after_delete()
         })
     }

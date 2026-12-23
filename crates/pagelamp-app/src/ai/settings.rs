@@ -25,6 +25,12 @@ pub(crate) const CODEX_SOURCE: &str = "ai.codex_source";
 pub(crate) const MODE_A_WEEKLY_CAP: &str = "ai.mode_a_weekly_cap";
 /// The last "requires a newer version of Codex" seen, and with which version.
 pub(crate) const CODEX_OUTDATED: &str = "ai.codex_outdated";
+/// The language of explanations (`OutputLanguage`; absent: the UI's).
+pub(crate) const OUTPUT_LANGUAGE: &str = "ai.output_language";
+/// "Prepare my weekly note when I open PageLamp on Monday" (bool; absent: off).
+pub(crate) const NOTE_ON_MONDAY: &str = "ai.weekly_note_on_monday";
+/// The Monday an automatic weekly note was last started (a date): at most one try a Monday.
+pub(crate) const NOTE_TRIED_ON: &str = "ai.weekly_note_tried_on";
 /// From the last model list of a model server on this computer that may run models in the
 /// cloud (Ollama), by backend key: which models it runs here (`true`) and which it runs in the
 /// cloud (`false`). Estimates read it; a run asks the server again.
@@ -35,7 +41,7 @@ pub(crate) const LISTED_MODELS: &str = "ai.listed_models";
 pub(crate) const KEYLESS: &str = "ai.keyless_providers";
 
 /// Every AI settings key ("Remove all AI data" deletes them).
-pub(crate) const ALL_KEYS: [&str; 9] = [
+pub(crate) const ALL_KEYS: [&str; 12] = [
     ROUTING,
     BUDGET,
     DISCLOSURES,
@@ -43,6 +49,9 @@ pub(crate) const ALL_KEYS: [&str; 9] = [
     CODEX_SOURCE,
     MODE_A_WEEKLY_CAP,
     CODEX_OUTDATED,
+    OUTPUT_LANGUAGE,
+    NOTE_ON_MONDAY,
+    NOTE_TRIED_ON,
     LISTED_MODELS,
     KEYLESS,
 ];

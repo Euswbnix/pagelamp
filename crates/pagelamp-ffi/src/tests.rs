@@ -157,8 +157,15 @@ const MIRRORED: &[&str] = &[
     "StudyPlanItem",
     "StudyPlan",
     "StoredStudyPlan",
+    "DoneBy",
+    "DoneMark",
     // pagelamp-core views / source
     "Deadline",
+    "ExamAhead",
+    "ExamAheadKind",
+    "ExamAheadState",
+    "CalendarExport",
+    "CalendarExportOptions",
     "CourseCounts",
     "CourseSummary",
     "MaterialView",
@@ -214,6 +221,36 @@ const MIRRORED: &[&str] = &[
     "ActivityKind",
     "ActivityItem",
     "Activity",
+    // v0.3 M3: reminders and the weekly digest
+    "ReminderKind",
+    "DayOfWeek",
+    "ReminderSettings",
+    "Reminder",
+    "DigestCourse",
+    "DigestPlan",
+    "WeeklyDigest",
+    // v0.3 M3: study plans
+    "PlanOrigin",
+    "PlanLimits",
+    "StudyPlanRequest",
+    "UnscheduledReason",
+    "UnscheduledTask",
+    "PlanDeadline",
+    "PlanWarningCode",
+    "PlanWarning",
+    "GeneratedStudyPlan",
+    // v0.3 M3: weekly explanations
+    "OutputLanguage",
+    "ExplainOptions",
+    "ExplanationMaterial",
+    "Citation",
+    "ExplanationParagraph",
+    "ExplanationSection",
+    "WeeklyExplanation",
+    "WeeklyNote",
+    "NoteFocus",
+    "WeeklyNoteOptions",
+    "WeeklyNoteSettings",
     // AI (v0.3 M1)
     "AiFeature",
     "BlockReason",
@@ -422,6 +459,57 @@ impl SyncObserver for Collect {
     }
 }
 
+/// A course with its own final exam day ahead is a row of `exams_ahead`, through the bindings.
+#[test]
+fn exams_ahead_lists_a_course_with_its_own_final_exam() {
+    use pagelamp_core::calendar::{DatesDraft, calendar_from_dates};
+    use pagelamp_core::store::Store;
+    use pagelamp_core::views::{ExamAheadKind, ExamAheadState};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let courses = temp.path().join("Courses");
+    course_folder(&courses);
+    let lamp = block_on(PageLamp::open_with_memory_secrets(path_string(&data))).unwrap();
+    block_on(lamp.add_folder_source(path_string(&courses), None, None)).unwrap();
+    let summary =
+        block_on(lamp.sync_all(SyncRequest::default(), Arc::new(Collect::default()))).unwrap();
+    assert!(summary.ok, "{summary:?}");
+    let db = block_on(lamp.db_path()).unwrap();
+    let store = Store::open(std::path::Path::new(&db)).unwrap();
+    let course = store
+        .list_courses(true)
+        .unwrap()
+        .into_iter()
+        .find(|course| course.code.as_deref() == Some("DEMO101"))
+        .unwrap();
+    // (Ten days ahead: a run across midnight still has it ahead.)
+    let today = Local::now().date_naive();
+    let exam = today + TimeDelta::days(10);
+    let calendar = calendar_from_dates(&DatesDraft {
+        first_class: today - TimeDelta::days(60),
+        first_week_number: 1,
+        last_class: Some(today + TimeDelta::days(1)),
+        exams_end: None,
+        final_exam_on: Some(exam),
+        breaks: Vec::new(),
+        second_segment: None,
+    })
+    .unwrap();
+    store
+        .set_student_calendar(&course.id, Some(&calendar), Utc::now())
+        .unwrap();
+    let rows = block_on(lamp.exams_ahead(30)).unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].course_id, course.id);
+    assert_eq!(rows[0].course_code.as_deref(), Some("DEMO101"));
+    assert_eq!(rows[0].kind, ExamAheadKind::FinalExam);
+    assert_eq!((rows[0].starts_on, rows[0].ends_on), (exam, exam));
+    assert_eq!(rows[0].state, ExamAheadState::Upcoming);
+    assert!(!rows[0].in_doubt);
+    assert!(block_on(lamp.exams_ahead(0)).unwrap().is_empty());
+}
+
 #[test]
 fn folder_source_sync_and_views() {
     let temp = tempfile::tempdir().unwrap();
@@ -484,6 +572,27 @@ fn folder_source_sync_and_views() {
             .unwrap()
             .is_empty()
     );
+    let unknown = block_on(lamp.set_deadline_done("folder:demo/event/none".into(), true));
+    assert!(unknown.is_err());
+    // (No course has a calendar of its own yet.)
+    assert!(block_on(lamp.exams_ahead(30)).unwrap().is_empty());
+    let options = CalendarExportOptions {
+        deadlines: true,
+        exams: true,
+        plan_tasks: true,
+        include_done: false,
+        include_feed_entries: false,
+        locale: "en".into(),
+    };
+    let ics = temp.path().join("PageLamp.ics");
+    let saved = block_on(lamp.save_calendar_ics(path_string(&ics), options.clone())).unwrap();
+    assert_eq!((saved.deadlines, saved.exams, saved.plan_tasks), (0, 0, 0));
+    assert!(
+        std::fs::read_to_string(&ics)
+            .unwrap()
+            .starts_with("BEGIN:VCALENDAR\r\n")
+    );
+    assert_eq!(block_on(lamp.calendar_ics(options)).unwrap().deadlines, 0);
     assert!(block_on(lamp.latest_study_plan()).unwrap().is_none());
 
     block_on(lamp.set_course_policy("DEMO202".into(), AiPolicy::Prohibited, Some("no AI".into())))
@@ -573,6 +682,92 @@ fn errors_map_to_cases() {
         block_on(PageLamp::open_with_memory_secrets(path_string(&file))),
         Err(PageLampError::Internal { .. })
     ));
+}
+
+/// A Trash of the test's own: never this computer's.
+struct TestTrash(std::path::PathBuf);
+
+impl pagelamp_app::trash::FileTrash for TestTrash {
+    fn trash(&self, path: &Path) -> std::result::Result<(), String> {
+        let name = path.file_name().ok_or("no name")?;
+        std::fs::rename(path, self.0.join(name)).map_err(|err| err.to_string())
+    }
+}
+
+/// A Canvas source whose removal fails after its download folder went to the Trash (the database
+/// refuses to delete the source): the error tells Swift where that folder is.
+#[test]
+fn a_half_failed_removal_carries_the_moved_folders() {
+    use pagelamp_core::model::{CourseUpsert, SourceKind, SourceRecord};
+    use pagelamp_core::store::Store;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let lamp = block_on(PageLamp::open_with_memory_secrets(path_string(&data))).unwrap();
+    let bin = temp.path().join("trash-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    lamp.app.set_trash(Arc::new(TestTrash(bin.clone())));
+
+    let canvas = "canvas:lms.example.edu";
+    let store = Store::open(&lamp.app.db_path()).unwrap();
+    store
+        .upsert_source(&SourceRecord {
+            id: canvas.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: serde_json::json!({ "base_url": "https://lms.example.edu" }),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    store
+        .upsert_course(&CourseUpsert {
+            id: format!("{canvas}/course/303"),
+            source_id: canvas.into(),
+            external_id: "303".into(),
+            code: Some("DEMO303".into()),
+            name: "Demo Seminar".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+    let downloads = pagelamp_core::paths::files_dir_in(&data).join("DEMO303-303");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::write(downloads.join("slides.txt"), "chlorophyll slides").unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "CREATE TRIGGER refused BEFORE DELETE ON sources
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+        )
+        .unwrap();
+
+    let err = block_on(lamp.remove_source(canvas.into())).unwrap_err();
+    let PageLampError::Internal { message, folders } = err else {
+        panic!("expected Internal, got {err:?}");
+    };
+    assert_eq!(
+        folders,
+        [pagelamp_app::SourceFolder {
+            name: "DEMO303-303".into(),
+            outcome: pagelamp_app::FolderOutcome::InTrash,
+            path: None,
+        }]
+    );
+    // Said once, by `folders`: the message has no line for them.
+    assert!(!message.contains("DEMO303-303"), "{message}");
+    assert!(
+        bin.join("DEMO303-303").join("slides.txt").exists(),
+        "in the test's Trash"
+    );
+    assert_eq!(
+        block_on(lamp.list_sources()).unwrap().len(),
+        1,
+        "the source stays"
+    );
 }
 
 /// Holds the first sync inside its first event until the test releases it.
@@ -704,6 +899,7 @@ fn course_lifecycle_calls_and_constants() {
             .ok
     );
 
+    assert_eq!(plan_limits(), pagelamp_app::ai::plan_limits());
     assert_eq!(not_now_days(), 14);
     assert_eq!(keep_current_days(), 120);
     assert_eq!(
@@ -743,6 +939,633 @@ fn course_lifecycle_calls_and_constants() {
     assert_eq!(confirmed.current_week, Some(2));
     assert!(matches!(
         block_on(lamp.course_timeline("NOPE999".into())),
+        Err(PageLampError::NotFound { .. })
+    ));
+}
+
+/// The course dates form's rules over FFI: the fields a course's term gives, what Save sends,
+/// and the form over the dates saved with it (the rules' own cases are pagelamp-app's).
+#[test]
+fn the_dates_form_rules_cross_and_fill_the_form_from_the_saved_dates() {
+    let temp = tempfile::tempdir().unwrap();
+    let courses = temp.path().join("Courses");
+    let term_start = course_folder(&courses);
+    let lamp = block_on(PageLamp::open_with_memory_secrets(path_string(
+        &temp.path().join("data"),
+    )))
+    .unwrap();
+    block_on(lamp.add_folder_source(path_string(&courses), None, None)).unwrap();
+    let observer = Arc::new(Collect::default());
+    assert!(
+        block_on(lamp.sync_all(SyncRequest::default(), observer))
+            .unwrap()
+            .ok
+    );
+
+    // `course.toml`'s term start: PageLamp's, so nothing to save without a change.
+    let timeline = block_on(lamp.course_timeline("DEMO101".into())).unwrap();
+    let initial = dates_form_fields(timeline.term.clone(), None);
+    assert_eq!(initial.first_class, Some(term_start));
+    let none = DatesFormOthers {
+        ticked: 0,
+        copy_refused: false,
+    };
+    let status = dates_form_status(
+        timeline.clone(),
+        None,
+        initial.clone(),
+        initial.clone(),
+        none.clone(),
+    );
+    assert!(!status.can_save && !status.own_dates);
+
+    let last = term_start + TimeDelta::days(81);
+    let mut fields = DatesFormFields {
+        last_class: Some(last),
+        exams_end: Some(last + TimeDelta::days(18)),
+        ..initial.clone()
+    };
+    let mut row = dates_form_new_break();
+    row.start = Some(term_start + TimeDelta::days(49));
+    fields.breaks.push(row);
+    let plan = dates_form_submit(
+        timeline.clone(),
+        None,
+        fields.clone(),
+        initial.clone(),
+        none.clone(),
+    );
+    assert_eq!(plan.problem, Some(DatesFormProblem::NeedsBreakDates));
+    let half = plan.half_break.unwrap();
+    assert_eq!((half.index, half.start_missing), (0, false));
+    assert_eq!(
+        dates_form_problem_name(DatesFormProblem::NeedsBreakDates),
+        "needsBreakDates"
+    );
+    // The plan crosses the boundary as it is.
+    assert_eq!(round_trip(plan.clone()).unwrap(), plan);
+
+    fields.breaks[0].end = Some(term_start + TimeDelta::days(53));
+    let plan = dates_form_submit(timeline, None, fields, initial.clone(), none.clone());
+    let dates = plan.dates.clone().unwrap();
+    assert!(plan.problem.is_none() && !plan.apply && !plan.confirm);
+    assert_eq!(dates.first_week_number, Some(1));
+    assert_eq!(round_trip(plan.clone()).unwrap(), plan);
+    block_on(lamp.set_course_dates("DEMO101".into(), Some(dates))).unwrap();
+
+    // Opened again: the student's calendar, whole, and Week 0 on its own number.
+    let timeline = block_on(lamp.course_timeline("DEMO101".into())).unwrap();
+    let saved = dates_form_fields(timeline.term.clone(), None);
+    assert_eq!(saved.last_class, Some(last));
+    assert_eq!(saved.breaks.len(), 1);
+    let status = dates_form_status(
+        timeline.clone(),
+        None,
+        saved.clone(),
+        saved.clone(),
+        none.clone(),
+    );
+    assert!(status.own_dates && !status.can_save && !status.filled_in);
+
+    // A proposal edited in the form: its own dates, and the day of the final exam to choose.
+    let proposal = DatesFormProposal {
+        term: TermResolution {
+            own_calendar: false,
+            student_start: None,
+            student_end: None,
+            anchor: pagelamp_core::model::TermAnchorSource::NoAnchor,
+            ..timeline.term.clone()
+        },
+        exam_days: vec![last + TimeDelta::days(10), last + TimeDelta::days(12)],
+        recount_second: false,
+    };
+    let proposed = dates_form_fields(timeline.term.clone(), Some(proposal.clone()));
+    assert_eq!(proposed.last_class, Some(last));
+    let ticking = DatesFormOthers {
+        ticked: 1,
+        copy_refused: false,
+    };
+    let status = dates_form_status(
+        timeline.clone(),
+        Some(proposal.clone()),
+        proposed.clone(),
+        proposed.clone(),
+        ticking.clone(),
+    );
+    assert!(status.can_save && status.changed && !status.applies && status.doubt.is_none());
+    let plan = dates_form_submit(
+        timeline.clone(),
+        Some(proposal),
+        proposed.clone(),
+        proposed,
+        ticking,
+    );
+    assert_eq!(plan.problem, Some(DatesFormProblem::NeedsFinalExam));
+    assert_eq!(round_trip(plan.clone()).unwrap(), plan);
+
+    // A calendar PageLamp isn't sure about: the form says so, and Save saves it as it is.
+    let doubted = CourseTimeline {
+        term: TermResolution {
+            anchor_confidence: pagelamp_core::model::Confidence::Medium,
+            ..timeline.term.clone()
+        },
+        ..timeline
+    };
+    let status = dates_form_status(doubted, None, saved.clone(), saved.clone(), none);
+    assert_eq!(status.doubt, Some(pagelamp_app::DatesFormDoubt::InDoubt));
+    assert!(status.can_save && status.saves_dates);
+    assert_eq!(round_trip(status.clone()).unwrap(), status);
+    assert_eq!(dates_form_week_zero(saved.clone(), true), 0);
+    assert_eq!(dates_form_week_zero(saved, false), 1);
+
+    // "Also use these dates in": the listing's courses as the form ticks them.
+    let listed = block_on(lamp.session_courses("DEMO101".into())).unwrap();
+    for course in listed.courses {
+        assert!(dates_form_can_tick(course.clone()));
+        assert_eq!(
+            dates_form_ticked_at_first(course.clone()),
+            !course.own_dates
+        );
+    }
+}
+
+// ----- model runs, observers and the rest of the lane (Part 2) -----------------------------------
+
+use pagelamp_app::ai::{
+    BackendRef, ExplainOptions, GenEvent, GenStage, ModelChoice, WeeklyNoteOptions,
+};
+use pagelamp_core::ai::{AiFeature, Effort};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// Synced demo courses with a model on this computer (an Ollama mock) chosen for weekly
+/// explanations and disclosed, all set up through the exported calls.
+struct LocalModel {
+    _temp: tempfile::TempDir,
+    lamp: Arc<PageLamp>,
+    server: MockServer,
+    /// Hosts the mock server.
+    runtime: tokio::runtime::Runtime,
+}
+
+fn with_local_model() -> LocalModel {
+    let temp = tempfile::tempdir().unwrap();
+    let courses = temp.path().join("Courses");
+    course_folder(&courses);
+    let lamp = block_on(PageLamp::open_with_memory_secrets(path_string(
+        &temp.path().join("data"),
+    )))
+    .unwrap();
+    block_on(lamp.add_folder_source(path_string(&courses), None, None)).unwrap();
+    assert!(
+        block_on(lamp.sync_all(SyncRequest::default(), Arc::new(Collect::default())))
+            .unwrap()
+            .ok
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(MockServer::start());
+    // Adding the provider lists its models.
+    runtime.block_on(
+        Mock::given(method("GET"))
+            .and(path("/api/tags"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"models": [{"name": "local-model"}]})),
+            )
+            .mount(&server),
+    );
+    let provider =
+        block_on(lamp.add_model_provider("ollama".into(), Some(server.uri()), None)).unwrap();
+    let backend = BackendRef::Provider {
+        provider_id: provider.provider_id,
+    };
+    block_on(lamp.set_feature_model(
+        AiFeature::WeeklyExplanation,
+        Some(ModelChoice {
+            backend: backend.clone(),
+            model: "local-model".into(),
+            effort: Effort::Lowest,
+        }),
+    ))
+    .unwrap();
+    let version = block_on(lamp.ai_status())
+        .unwrap()
+        .backends
+        .iter()
+        .find(|b| b.backend == backend)
+        .unwrap()
+        .disclosure
+        .version;
+    block_on(lamp.acknowledge_ai_disclosure(backend, version)).unwrap();
+    LocalModel {
+        _temp: temp,
+        lamp,
+        server,
+        runtime,
+    }
+}
+
+/// An Ollama answer carrying `content`, after `delay`.
+fn ollama_answer(content: &str, delay: Duration) -> ResponseTemplate {
+    let lines = [
+        serde_json::json!({"model": "local-model", "created_at": "2026-09-29T10:00:00Z",
+            "message": {"role": "assistant", "content": content}, "done": false}),
+        serde_json::json!({"model": "local-model", "created_at": "2026-09-29T10:00:01Z",
+            "message": {"role": "assistant", "content": ""}, "done": true,
+            "done_reason": "stop", "prompt_eval_count": 50, "eval_count": 20}),
+    ];
+    let body: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    ResponseTemplate::new(200)
+        .insert_header("content-type", "application/x-ndjson")
+        .set_body_string(body)
+        .set_delay(delay)
+}
+
+fn explanation() -> String {
+    serde_json::json!({
+        "sections": [{"heading": "The Calvin cycle", "paragraphs": [
+            {"text": "The Calvin cycle fixes carbon dioxide.", "citations": ["c1"]}
+        ]}],
+        "check_questions": ["What does the Calvin cycle fix?"]
+    })
+    .to_string()
+}
+
+/// Records every event and signals when the model is being waited for.
+struct Recorder {
+    events: Mutex<Vec<GenEvent>>,
+    waiting: Mutex<Option<mpsc::Sender<()>>>,
+}
+
+impl GenObserver for Recorder {
+    fn on_event(&self, event: GenEvent) {
+        if matches!(
+            event,
+            GenEvent::Stage {
+                stage: GenStage::WaitingForModel
+            }
+        ) && let Some(waiting) = self.waiting.lock().unwrap().take()
+        {
+            let _ = waiting.send(());
+        }
+        self.events.lock().unwrap().push(event);
+    }
+}
+
+#[test]
+fn a_generation_stops_when_swift_cancels_its_id() {
+    let model = with_local_model();
+    model.runtime.block_on(
+        Mock::given(method("POST"))
+            .respond_with(ollama_answer(&explanation(), Duration::from_secs(120)))
+            .mount(&model.server),
+    );
+    let (waiting_tx, waiting_rx) = mpsc::channel();
+    let recorder = Arc::new(Recorder {
+        events: Mutex::new(Vec::new()),
+        waiting: Mutex::new(Some(waiting_tx)),
+    });
+    let run = {
+        let lamp = model.lamp.clone();
+        let recorder = recorder.clone();
+        std::thread::spawn(move || {
+            block_on(lamp.explain_week(
+                "DEMO101".into(),
+                Some(2),
+                "explain-cancel".into(),
+                ExplainOptions::default(),
+                recorder,
+            ))
+        })
+    };
+    waiting_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the run reached the model");
+    let asked = std::time::Instant::now();
+    block_on(model.lamp.cancel_generation("explain-cancel".into())).unwrap();
+    let result = run.join().unwrap();
+    assert!(
+        matches!(result, Err(PageLampError::Cancelled { .. })),
+        "{result:?}"
+    );
+    assert!(
+        asked.elapsed() < Duration::from_secs(20),
+        "stopped promptly"
+    );
+    assert!(
+        matches!(
+            recorder.events.lock().unwrap().first(),
+            Some(GenEvent::Started { generation_id, .. }) if generation_id == "explain-cancel"
+        ) || recorder
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, GenEvent::Stage { .. }))
+    );
+    // Unknown and finished ids are fine.
+    block_on(model.lamp.cancel_generation("explain-cancel".into())).unwrap();
+    block_on(model.lamp.cancel_generation("never-ran".into())).unwrap();
+}
+
+/// Never returns from its first event until the test ends.
+struct Stuck(Mutex<mpsc::Receiver<()>>);
+
+impl GenObserver for Stuck {
+    fn on_event(&self, _event: GenEvent) {
+        let _ = self.0.lock().unwrap().recv();
+    }
+}
+
+struct Panics;
+
+impl GenObserver for Panics {
+    fn on_event(&self, _event: GenEvent) {
+        panic!("an observer that fails");
+    }
+}
+
+#[test]
+fn the_weekly_note_calls_reach_the_facade() {
+    let model = with_local_model();
+    let lamp = &model.lamp;
+    let settings = block_on(lamp.weekly_note_settings()).unwrap();
+    assert!(!settings.prepare_on_monday && !settings.prepare_on_monday_allowed);
+    assert!(matches!(
+        block_on(lamp.set_prepare_weekly_note_on_monday(true)),
+        Err(PageLampError::Invalid { .. })
+    ));
+    // The explanations' local model writes notes too.
+    let backend = block_on(lamp.ai_status()).unwrap().backends[0]
+        .backend
+        .clone();
+    block_on(lamp.set_feature_model(
+        AiFeature::WeeklyNote,
+        Some(ModelChoice {
+            backend,
+            model: "local-model".into(),
+            effort: Effort::Lowest,
+        }),
+    ))
+    .unwrap();
+    assert!(
+        block_on(lamp.set_prepare_weekly_note_on_monday(true))
+            .unwrap()
+            .prepare_on_monday_allowed
+    );
+    let note = serde_json::json!({
+        "note": "Week 2 of DEMO101 continues.",
+        "focus": [{"text": "Review the week 2 notes", "course_id": null}]
+    })
+    .to_string();
+    model.runtime.block_on(
+        Mock::given(method("POST"))
+            .respond_with(ollama_answer(&note, Duration::ZERO))
+            .mount(&model.server),
+    );
+    let recorder = Arc::new(Recorder {
+        events: Mutex::new(Vec::new()),
+        waiting: Mutex::new(None),
+    });
+    let written = block_on(lamp.write_weekly_note(
+        "note-ffi".into(),
+        WeeklyNoteOptions::default(),
+        recorder.clone(),
+    ))
+    .unwrap();
+    assert_eq!(written.text, "Week 2 of DEMO101 continues.");
+    assert_eq!(written.focus.len(), 1);
+    assert!(
+        recorder
+            .events
+            .lock()
+            .unwrap()
+            .contains(&GenEvent::Finished { ok: true })
+    );
+    assert_eq!(block_on(lamp.weekly_notes()).unwrap().len(), 1);
+    block_on(lamp.delete_weekly_note("note-ffi".into())).unwrap();
+    assert!(matches!(
+        block_on(lamp.delete_weekly_note("note-ffi".into())),
+        Err(PageLampError::NotFound { .. })
+    ));
+}
+
+#[test]
+fn an_observer_that_hangs_or_panics_cannot_hold_up_or_break_the_run() {
+    let model = with_local_model();
+    model.runtime.block_on(
+        Mock::given(method("POST"))
+            .respond_with(ollama_answer(&explanation(), Duration::ZERO))
+            .mount(&model.server),
+    );
+    let (release, stuck) = mpsc::channel();
+    let started = std::time::Instant::now();
+    let explained = block_on(model.lamp.explain_week(
+        "DEMO101".into(),
+        Some(2),
+        "explain-stuck".into(),
+        ExplainOptions::default(),
+        Arc::new(Stuck(Mutex::new(stuck))),
+    ))
+    .unwrap();
+    assert_eq!(explained.week, Some(2));
+    // The run finished; the call waited at most DRAIN_WAIT for the observer.
+    assert!(
+        started.elapsed() < observers::DRAIN_WAIT + Duration::from_secs(15),
+        "{:?}",
+        started.elapsed()
+    );
+
+    let explained = block_on(model.lamp.explain_week(
+        "DEMO101".into(),
+        Some(2),
+        "explain-panics".into(),
+        ExplainOptions::default(),
+        Arc::new(Panics),
+    ))
+    .unwrap();
+    assert_eq!(explained.week, Some(2));
+    assert_eq!(
+        block_on(model.lamp.saved_explanations("DEMO101".into(), Some(2)))
+            .unwrap()
+            .len(),
+        2
+    );
+    drop(release);
+}
+
+#[test]
+fn the_lane_calls_reach_the_facade() {
+    let temp = tempfile::tempdir().unwrap();
+    let courses = temp.path().join("Courses");
+    course_folder(&courses);
+    let lamp = block_on(PageLamp::open_with_memory_secrets(path_string(
+        &temp.path().join("data"),
+    )))
+    .unwrap();
+    block_on(lamp.add_folder_source(path_string(&courses), None, None)).unwrap();
+    assert!(
+        block_on(lamp.sync_all(SyncRequest::default(), Arc::new(Collect::default())))
+            .unwrap()
+            .ok
+    );
+
+    // Reminders and the digest.
+    let mut settings = block_on(lamp.reminder_settings()).unwrap();
+    settings.weekly_digest = !settings.weekly_digest;
+    block_on(lamp.set_reminder_settings(settings.clone())).unwrap();
+    assert_eq!(block_on(lamp.reminder_settings()).unwrap(), settings);
+    let digest = block_on(lamp.weekly_digest()).unwrap();
+    assert_eq!(digest.courses.len(), 2);
+    let now = Utc::now();
+    block_on(lamp.reminders(now, now + TimeDelta::days(7))).unwrap();
+    let due = block_on(lamp.due_reminders(now)).unwrap();
+    block_on(lamp.mark_reminders_shown(due.iter().map(|r| r.id.clone()).collect())).unwrap();
+
+    // Calendars (nothing to read in these folders) and the offers' snooze.
+    let view = block_on(lamp.course_calendar("DEMO101".into())).unwrap();
+    assert!(view.accepted.is_none());
+    block_on(lamp.calendar_candidates("DEMO101".into())).unwrap();
+    block_on(lamp.syllabus_reading_offers()).unwrap();
+    block_on(lamp.snooze_calendar_offers()).unwrap();
+    assert!(matches!(
+        block_on(lamp.dismiss_calendar_proposal(4242)),
+        Err(PageLampError::NotFound { .. })
+    ));
+
+    // AI settings that need no model.
+    assert!(!block_on(lamp.model_provider_presets()).unwrap().is_empty());
+    block_on(lamp.set_monthly_budget(Some(2_000_000))).unwrap();
+    block_on(lamp.usage_summary(None)).unwrap();
+    assert_eq!(block_on(lamp.delete_generated(None)).unwrap(), 0);
+    block_on(lamp.set_ai_output_language(block_on(lamp.ai_output_language()).unwrap())).unwrap();
+
+    // Removing a course, then undoing it.
+    let preview = block_on(lamp.removal_preview(vec!["DEMO202".into()])).unwrap();
+    assert_eq!(preview.items.len(), 1);
+    block_on(lamp.remove_courses(
+        vec!["DEMO202".into()],
+        pagelamp_app::RemoveOptions {
+            reason: None,
+            keep_downloaded_files: false,
+            purge_now: false,
+            delete_pre_update_backup: false,
+        },
+    ))
+    .unwrap();
+    let removed = block_on(lamp.removed_courses()).unwrap();
+    assert_eq!(removed.len(), 1);
+    block_on(lamp.restore_course(removed[0].removed_id.clone())).unwrap();
+    assert_eq!(block_on(lamp.list_courses()).unwrap().len(), 2);
+
+    // The course folder's own file, and a no-op cancel.
+    let week1 = block_on(lamp.week_materials("DEMO101".into(), Some(1))).unwrap();
+    let file = block_on(lamp.material_local_file(
+        week1.materials[0].id.clone(),
+        pagelamp_app::LocalFileUse::Open,
+    ))
+    .unwrap();
+    assert!(file.is_some_and(|path| path.ends_with("lecture-01.md")));
+    block_on(lamp.cancel_sync()).unwrap();
+}
+
+/// A proposal's card crosses as the facade builds it, and Edit…'s dates are previewed and saved
+/// through the bindings as the student's own.
+#[test]
+fn a_proposals_card_crosses_and_its_form_saves_the_students_dates() {
+    use pagelamp_core::calendar::assemble::{AlternativeDate, DateKind};
+
+    let temp = tempfile::tempdir().unwrap();
+    let courses = temp.path().join("Courses");
+    let course = courses.join("DEMO303 Field Methods");
+    std::fs::create_dir_all(course.join("Admin")).unwrap();
+    // A Tuesday two weeks back: the same words whatever day the test runs.
+    let today = Local::now().date_naive();
+    let monday = today - TimeDelta::days(i64::from(today.weekday().num_days_from_monday()));
+    let first = monday - TimeDelta::days(13);
+    let last = first + TimeDelta::days(84);
+    let spoken = |day: NaiveDate| day.format("%B %-d, %Y").to_string();
+    std::fs::write(
+        course.join("Admin").join("outline.md"),
+        format!(
+            "# Field Methods\n\nClasses begin {}. The last class is on {}. {}\n",
+            spoken(first),
+            spoken(last),
+            "Fieldwork, readings and the tests are in the outline. ".repeat(8)
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        course.join("course.toml"),
+        "code = \"DEMO303\"\noutline = \"Admin/outline.md\"\n",
+    )
+    .unwrap();
+    let lamp = block_on(PageLamp::open_with_memory_secrets(path_string(
+        &temp.path().join("data"),
+    )))
+    .unwrap();
+    block_on(lamp.add_folder_source(path_string(&courses), None, None)).unwrap();
+    assert!(
+        block_on(lamp.sync_all(SyncRequest::default(), Arc::new(Collect::default())))
+            .unwrap()
+            .ok
+    );
+    let proposal = block_on(lamp.scan_course_calendar("DEMO303".into()))
+        .unwrap()
+        .expect("the outline's dates");
+    assert_eq!(proposal.calendar.segments[0].first_class, first);
+
+    // The card, as the facade builds it: without answers, then with one.
+    let card = proposal_card(proposal.clone(), None, Vec::new());
+    assert_eq!(card, pagelamp_app::proposal_card(&proposal, None, &[]));
+    assert_eq!(card.edits, None);
+    let mut asked = proposal.clone();
+    let at = asked
+        .dates
+        .iter()
+        .position(|d| d.kind == DateKind::FirstClass)
+        .expect("a first class");
+    let later = first + TimeDelta::days(7);
+    asked.dates[at].alternatives = vec![AlternativeDate {
+        date: later,
+        end: None,
+        label: String::new(),
+        evidence: Vec::new(),
+        numbered: None,
+        first_week_number: None,
+    }];
+    let question = proposal_card(asked.clone(), None, Vec::new()).questions[0].clone();
+    let answer = ProposalAnswer {
+        key: question.key.clone(),
+        answer: question.answers[1].clone(),
+        among: question.answers.clone(),
+    };
+    let chosen = proposal_card(asked.clone(), None, vec![answer.clone()]);
+    assert_eq!(
+        chosen,
+        pagelamp_app::proposal_card(&asked, None, std::slice::from_ref(&answer))
+    );
+    assert!(chosen.chose && !chosen.unanswered);
+    assert_eq!(proposal_no_break(), pagelamp_app::NO_BREAK);
+    let dates = chosen.edits.expect("the choice");
+    assert_eq!(dates.first_class, Some(later));
+
+    // What accepting would put in force, then the form's dates saved.
+    let preview =
+        block_on(lamp.preview_calendar_proposal(proposal.id, Some(dates.clone()))).unwrap();
+    assert_eq!(preview.calendar.segments[0].first_class, later);
+    let view = block_on(lamp.save_proposal_dates(proposal.id, dates.clone())).unwrap();
+    let accepted = view.accepted.expect("in force");
+    assert_eq!(accepted.calendar.segments[0].first_class, later);
+    assert!(!accepted.in_doubt);
+    assert!(view.proposals.is_empty());
+    // Decided: there is nothing to save or preview any more.
+    assert!(matches!(
+        block_on(lamp.save_proposal_dates(proposal.id, dates)),
+        Err(PageLampError::NotFound { .. })
+    ));
+    assert!(matches!(
+        block_on(lamp.preview_calendar_proposal(proposal.id, None)),
         Err(PageLampError::NotFound { .. })
     ));
 }

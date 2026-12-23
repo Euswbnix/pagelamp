@@ -33,7 +33,7 @@ use pagelamp_core::store::Store;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{App, Result};
+use crate::{App, Reminder, Result};
 
 const PREFS_KEY: &str = "updates.prefs";
 const DISCLOSURE_KEY: &str = "updates.disclosure_acknowledged";
@@ -82,8 +82,9 @@ impl Shell {
 /// How often the automatic update check runs.
 const CHECK_INTERVAL: TimeDelta = TimeDelta::hours(24);
 
-/// This build's What's new topics, each with the version that introduced it. A student coming
-/// from an older version sees the topics introduced after that version.
+/// The What's new topics, each with the release that introduces it. A student coming from an
+/// older version sees the topics introduced after that version, up to the running one: a topic
+/// can be listed here before its release, while its screens are still off.
 const WHATS_NEW: &[(WhatsNewTopic, &str)] = &[
     (WhatsNewTopic::UpdateCheck, "0.3.0-alpha.1"),
     (WhatsNewTopic::CourseWeeks, "0.3.0-alpha.1"),
@@ -92,6 +93,8 @@ const WHATS_NEW: &[(WhatsNewTopic, &str)] = &[
     (WhatsNewTopic::CourseRemoval, "0.3.0-alpha.2"),
     (WhatsNewTopic::TermDates, "0.3.0-alpha.2"),
     (WhatsNewTopic::SyllabusReading, "0.3.0-alpha.3"),
+    (WhatsNewTopic::AiWriting, "0.3.0-beta.1"),
+    (WhatsNewTopic::Reminders, "0.3.0-beta.1"),
 ];
 
 /// Where updates come from.
@@ -143,6 +146,10 @@ pub enum WhatsNewTopic {
     /// AI reads a syllabus into cited date proposals; setting up a model (including the
     /// ChatGPT plan) comes with it.
     SyllabusReading,
+    /// Study plans and weekly explanations with the student's own model.
+    AiWriting,
+    /// Deadline and weekly reminders; the tray and starting at login (opt-in).
+    Reminders,
 }
 
 /// What's new since `since` (`None`: an update from 0.1, which didn't record its version).
@@ -163,6 +170,28 @@ pub struct StartupTasks {
     /// The version this launch updated from (`None`: not an update, or an update from 0.1).
     /// Shows the "quit and reopen your AI app" banner.
     pub updated_from: Option<String>,
+    /// Reminders to show now (`due_reminders`); `mark_reminders_shown` once shown.
+    pub due_reminders: Vec<Reminder>,
+    /// Removed courses wait for their purge (it is due, or a Trash move left files): run
+    /// `purge_removed_courses(None)` (the app-start purge, calendar design §8.3).
+    pub purge_due: bool,
+    /// Removed courses whose downloaded files still wait for the Trash.
+    pub removed_files_waiting: u32,
+    /// Courses whose syllabus PageLamp could read with AI (only offered, D47): at most
+    /// `STARTUP_LIST_MAX`, empty while "Not now" covers them (`snooze_calendar_offers`).
+    pub calendar_offers: Vec<crate::SyllabusOffer>,
+    pub calendar_offers_total: u32,
+    /// Ids of the courses that look finished (`lifecycle_summary().suggested`): at most
+    /// `STARTUP_LIST_MAX`, empty while the banner's "Not now" covers them.
+    pub removal_suggestions: Vec<String>,
+    pub removal_suggestions_total: u32,
+    /// Prepare the weekly note now (`write_weekly_note` with `automatic`): the student opted
+    /// in, the note's model is an API key or a model on this computer (never the ChatGPT or
+    /// Claude plan, plan D27), it is Monday in the reminder zone, no automatic note was tried
+    /// yet that Monday (one try, whatever its outcome), no note was written that day, and there
+    /// is something to write about (an active course, a deadline in the next 7 days or a plan
+    /// item).
+    pub prepare_weekly_note: bool,
     // (No doc line: one would give the generated TypeScript a second copy of `SyncDue`.)
     pub sync_due: SyncDue,
 }
@@ -184,6 +213,9 @@ pub struct SyncDue {
     /// course waits for its first one.
     pub attended: bool,
 }
+
+/// The most items of each list in `StartupTasks` (the totals say how many there are).
+pub const STARTUP_LIST_MAX: usize = 20;
 
 /// One update check and how it ended (`record_update_check`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -230,7 +262,7 @@ impl App {
         *self.state.launch.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    fn shell(&self) -> Shell {
+    pub(crate) fn shell(&self) -> Shell {
         *self.state.shell.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -272,11 +304,50 @@ impl App {
         let disclosed: bool = store.setting_or_absent(DISCLOSURE_KEY)?.unwrap_or(false);
         let last_check: Option<UpdateCheckRecord> = store.setting_or_absent(LAST_CHECK_KEY)?;
         let check_is_old = last_check.is_none_or(|check| now - check.at >= CHECK_INTERVAL);
+        let tombstones = store.tombstones()?;
+        let removed_files_waiting = tombstones.iter().filter(|t| t.files_pending).count();
+        let purge_due = removed_files_waiting > 0 || !store.due_purges(now)?.is_empty();
+        let sync_due = self.sync_due(&store, now, whats_new.is_some())?;
+        drop(store);
+        // Reminders, offers and suggestions never keep the rest from the shell.
+        let due_reminders = self.due_reminders(now).unwrap_or_else(|err| {
+            tracing::warn!(target: "pagelamp::reminders", "due reminders failed: {:?}", err.kind);
+            Vec::new()
+        });
+        let mut calendar_offers = self.unsnoozed_calendar_offers().unwrap_or_else(|err| {
+            tracing::warn!(target: "pagelamp::calendar", "offers failed: {:?}", err.kind);
+            Vec::new()
+        });
+        let mut removal_suggestions = match self.lifecycle_summary() {
+            Ok(summary) if summary.show_banner => summary.suggested,
+            Ok(_) => Vec::new(),
+            Err(err) => {
+                tracing::warn!(target: "pagelamp::lifecycle", "suggestions failed: {:?}", err.kind);
+                Vec::new()
+            }
+        };
+        let prepare_weekly_note = self.weekly_note_due(now).unwrap_or_else(|err| {
+            tracing::warn!(target: "pagelamp::ai", "weekly note check failed: {:?}", err.kind);
+            false
+        });
+        let calendar_offers_total = u32::try_from(calendar_offers.len()).unwrap_or(u32::MAX);
+        let removal_suggestions_total =
+            u32::try_from(removal_suggestions.len()).unwrap_or(u32::MAX);
+        calendar_offers.truncate(STARTUP_LIST_MAX);
+        removal_suggestions.truncate(STARTUP_LIST_MAX);
         Ok(StartupTasks {
             update_check_due: prefs.auto_check && disclosed && whats_new.is_none() && check_is_old,
-            sync_due: self.sync_due(&store, now, whats_new.is_some())?,
+            sync_due,
             whats_new,
             updated_from: launch.updated_from,
+            due_reminders,
+            purge_due,
+            removed_files_waiting: u32::try_from(removed_files_waiting).unwrap_or(u32::MAX),
+            calendar_offers,
+            calendar_offers_total,
+            removal_suggestions,
+            removal_suggestions_total,
+            prepare_weekly_note,
         })
     }
 
@@ -386,27 +457,51 @@ fn default_channel(version: &str) -> UpdateChannel {
     }
 }
 
-/// The What's new topics introduced after `since` (`None`: from 0.1, i.e. all of them).
-fn topics_since(since: Option<&str>) -> Vec<WhatsNewTopic> {
+/// The What's new topics that `running` has and `since` hadn't (`None`: from 0.1, i.e. all that
+/// `running` has).
+fn topics_since(since: Option<&str>, running: &str) -> Vec<WhatsNewTopic> {
     let since = since.and_then(|v| semver::Version::parse(v).ok());
+    let running = release_of(&semver::Version::parse(running).expect("valid version"));
     WHATS_NEW
         .iter()
         .filter(|(_, introduced)| {
             let introduced = semver::Version::parse(introduced).expect("valid version");
-            since.as_ref().is_none_or(|since| *since < introduced)
+            introduced <= running && since.as_ref().is_none_or(|since| *since < introduced)
         })
         .map(|(topic, _)| *topic)
         .collect()
 }
 
-/// `topics_since` as `shell` shows them. A row shows only in a shell that does the thing and
-/// has the row: the Mac app never gets the update-check topic (Sparkle updates it), nor the
-/// automatic sync one for as long as it doesn't run the timer, nor the Canvas coverage, course
+/// The release a version stands for. A test build X.n.k is built for the release X.(n+1)
+/// (docs/release-runbook.md, "The test channel"): 0.3.0-alpha.3.1 stands for 0.3.0-alpha.4, and
+/// 0.3.0-beta.0.1 for 0.3.0-beta.1. Any other version stands for itself.
+fn release_of(version: &semver::Version) -> semver::Version {
+    let parts: Vec<&str> = version.pre.split('.').collect();
+    let [name, n, _, ..] = parts[..] else {
+        return version.clone();
+    };
+    let next = n.parse::<u64>().ok().and_then(|n| n.checked_add(1));
+    let pre = next.and_then(|next| semver::Prerelease::new(&format!("{name}.{next}")).ok());
+    match pre {
+        Some(pre) => semver::Version {
+            pre,
+            ..version.clone()
+        },
+        None => version.clone(),
+    }
+}
+
+/// `topics_since` in this build as `shell` shows them. A row shows only in a shell that does the
+/// thing and has the row: the Mac app never gets the update-check topic (Sparkle updates it), nor
+/// the automatic sync one for as long as it doesn't run the timer, nor the Canvas coverage, course
 /// removal, term dates and syllabus reading ones while it has no entry for them (it isn't part
 /// of the releases that introduce them, and doesn't show what a sync didn't read, remove
 /// courses, copy dates to other courses, or read a syllabus, yet).
 fn topics_for(shell: Shell, since: Option<&str>) -> Vec<WhatsNewTopic> {
-    let mut topics = topics_since(since);
+    shown_by(shell, topics_since(since, env!("CARGO_PKG_VERSION")))
+}
+
+fn shown_by(shell: Shell, mut topics: Vec<WhatsNewTopic>) -> Vec<WhatsNewTopic> {
     if shell != Shell::Desktop {
         topics.retain(|topic| {
             !matches!(
@@ -463,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn topics_are_the_ones_introduced_after_the_old_version() {
+    fn topics_are_the_ones_introduced_after_the_old_version_up_to_this_one() {
         use WhatsNewTopic::*;
         let all = [
             UpdateCheck,
@@ -473,22 +568,62 @@ mod tests {
             CourseRemoval,
             TermDates,
             SyllabusReading,
+            AiWriting,
+            Reminders,
         ];
-        assert_eq!(topics_since(None), all);
-        assert_eq!(topics_since(Some("0.1.0")), all);
-        assert_eq!(
-            topics_since(Some("0.3.0-alpha.1")),
-            [CourseRemoval, TermDates, SyllabusReading]
-        );
-        assert_eq!(topics_since(Some("0.3.0-alpha.2")), [SyllabusReading]);
-        assert!(topics_since(Some("0.3.0-alpha.3")).is_empty());
-        assert!(topics_since(Some("0.3.0")).is_empty());
+        let beta_1 = |since| topics_since(since, "0.3.0-beta.1");
+        assert_eq!(beta_1(None), all);
+        assert_eq!(beta_1(Some("0.1.0")), all);
+        // Pre-releases order as semver does: alpha.1 < alpha.2 < alpha.3 < beta.1 < 0.3.0.
+        assert_eq!(beta_1(Some("0.3.0-alpha.1")), all[4..]);
+        assert_eq!(beta_1(Some("0.3.0-alpha.2")), all[6..]);
+        assert_eq!(beta_1(Some("0.3.0-alpha.3")), [AiWriting, Reminders]);
+        assert!(beta_1(Some("0.3.0-beta.1")).is_empty());
+        assert!(topics_since(Some("0.3.0-beta.1"), "0.3.0").is_empty());
         // A test build before alpha.1 (0.3.0-alpha.0.x) sorts before it: its students see
         // the rows too.
-        assert_eq!(topics_since(Some("0.3.0-alpha.0.4")), all);
+        assert_eq!(beta_1(Some("0.3.0-alpha.0.4")), all);
+
+        // alpha.4 has no screens for beta.1's topics, so it doesn't announce them; beta.1 then does.
+        let alpha_4 = |since| topics_since(since, "0.3.0-alpha.4");
+        assert!(alpha_4(Some("0.3.0-alpha.3")).is_empty());
+        assert_eq!(alpha_4(Some("0.3.0-alpha.2")), [SyllabusReading]);
+        assert_eq!(alpha_4(None), all[..7]);
+        assert_eq!(beta_1(Some("0.3.0-alpha.4")), [AiWriting, Reminders]);
+
+        // A test build has the topics of the release it is built for.
+        let from_alpha_3 = |running| topics_since(Some("0.3.0-alpha.3"), running);
+        assert!(from_alpha_3("0.3.0-alpha.3.1").is_empty());
+        assert_eq!(from_alpha_3("0.3.0-beta.0.1"), [AiWriting, Reminders]);
+        assert_eq!(
+            topics_since(Some("0.3.0-alpha.2"), "0.3.0-alpha.2.1"),
+            [SyllabusReading]
+        );
+
         // The Mac app's list leaves out the rows that only the desktop app has.
-        assert_eq!(topics_for(Shell::Desktop, None), all);
-        assert_eq!(topics_for(Shell::Mac, None), [CourseWeeks]);
+        assert_eq!(shown_by(Shell::Desktop, all.to_vec()), all);
+        assert_eq!(
+            shown_by(Shell::Mac, all.to_vec()),
+            [CourseWeeks, AiWriting, Reminders]
+        );
+    }
+
+    #[test]
+    fn a_test_build_stands_for_the_next_release() {
+        for (version, release) in [
+            ("0.3.0-alpha.3.1", "0.3.0-alpha.4"),
+            ("0.3.0-alpha.3.12", "0.3.0-alpha.4"),
+            ("0.3.0-alpha.0.4", "0.3.0-alpha.1"),
+            ("0.3.0-beta.0.1", "0.3.0-beta.1"),
+            ("0.3.0-alpha.1.0.1", "0.3.0-alpha.2"),
+            ("0.3.0-alpha.4", "0.3.0-alpha.4"),
+            ("0.3.0-beta.1", "0.3.0-beta.1"),
+            ("0.3.0", "0.3.0"),
+            ("0.3.0-alpha.x.1", "0.3.0-alpha.x.1"),
+        ] {
+            let parse = |v| semver::Version::parse(v).unwrap();
+            assert_eq!(release_of(&parse(version)), parse(release), "{version}");
+        }
     }
 
     /// Every topic has a row (the version that introduced it) and desktop copy in both

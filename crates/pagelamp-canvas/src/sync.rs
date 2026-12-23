@@ -650,8 +650,14 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             .filter_map(|(_, course)| zone(course))
             .collect();
         let at = self.clock();
+        // What the planner says is done, for every item it returned (also of courses not synced
+        // this time: the answer is Canvas's either way).
+        let mut done_answers = Vec::new();
         let planner_refreshed = match planner {
             Ok(listing) if listing.complete() => {
+                for item in &listing.items {
+                    done_answers.extend(map::planner_done(self.ids(), item));
+                }
                 new_events.extend(listing.items.iter().filter_map(|item| {
                     let (ids, base) = (self.ids(), &self.api.base);
                     map::planner_item(ids, base, item, course_of, zone_of, &zones, at)
@@ -738,7 +744,11 @@ impl<T: CanvasTransport> Syncer<'_, T> {
 
         let source_id = self.source_id.to_string();
         with_store(self.db, move |store| {
-            store.replace_events(&source_id, &events)?;
+            // Together: a done mark never outlives, even for a moment, the answer it followed.
+            store.in_transaction(|store| {
+                store.replace_events(&source_id, &events)?;
+                store.record_source_done(&source_id, &done_answers)
+            })?;
             if mark_enrollment {
                 store.mark_enrollment_active(&source_id, &listed)?;
             }
@@ -1580,6 +1590,18 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                 page_links.extend(links);
             }
             materials.insert(material_id, material);
+        }
+        // S4 without a Pages list: when no Pages list was read, the Home page is the front page,
+        // as far as PageLamp has its text (read now, or kept from an earlier sync). Not a Home
+        // page that couldn't be read, nor one a module asks the student to view that was never
+        // read. A Pages list that was read decides alone, as before: it names the front page or
+        // says there is none.
+        if full
+            && !pages_list_read
+            && cover.record.home.state == CourseHomeState::Read
+            && let Some(home) = &cover.record.home.material_id
+        {
+            front_page = Some(Some(home.clone()));
         }
         for announcement in &announcements {
             let material = map::announcement(ids, &api.base, &course_id, announcement);

@@ -6,6 +6,7 @@
 //! `legacy_calendar`, which the schema-v4 migration calls for PageLamp 0.1 term overrides.
 
 pub mod answered;
+pub mod app_proposal;
 pub mod assemble;
 pub mod candidates;
 #[cfg(test)]
@@ -479,8 +480,8 @@ fn from_dates(
 
 /// Whether two breaks both decide about one week (one may say that it has a number, the other
 /// that it hasn't), or are the same days. A holiday in a reading week (Family Day) isn't: a day
-/// or two take no week out of the count.
-fn take_the_same_week(one: DateSpan, other: DateSpan) -> bool {
+/// or two take no week out of the count. (The dates form asks before sending: `dates_form`.)
+pub fn take_the_same_week(one: DateSpan, other: DateSpan) -> bool {
     let (from, to) = (one.start.max(other.start), one.end.min(other.end));
     let mut shared = (0..)
         .map(|week| add_days(monday_of(from), 7 * week))

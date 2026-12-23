@@ -1,0 +1,26 @@
+about = "One sentence gives the lecture a measurement that isn't in it."
+case = "two-lectures"
+mistake = "invented"
+passage = "In the lecture's measurement the index cut the search from nine seconds to forty milliseconds"
+text = '''
+Why indexes help, and what they cost
+
+An index is a sorted copy of a column with pointers to the rows. To find a value the database reads a few pages of it instead of the entire table. In the lecture's measurement the index cut the search from nine seconds to forty milliseconds. The price is paid when you write: every insert, update or delete has to bring each index up to date, so writing becomes slower. [Lecture 8 Indexes.md]
+
+The order of the columns
+
+An index on city and name is sorted by city first, like a phone book with one part per town. You find a city at once, and a name within a city. To find a name in all cities it is no help. [Lecture 8 Indexes.md]
+
+All or nothing
+
+A transaction ties changes together so that they happen completely or not at all. If the server fails in the middle of a money transfer, the half that was done is undone when it starts again. [Lecture 9 Transactions.md]
+
+Don't read what isn't finished
+
+While one transaction is at work, others shouldn't see its unfinished changes. Reading a value that isn't committed yet is called a dirty read. If the writer is undone, you have read something that never was. [Lecture 9 Transactions.md]
+
+Check your understanding
+
+1. A table is written to all day and hardly ever searched. How many indexes should it have?
+2. Why is a dirty read dangerous in a bank?
+'''

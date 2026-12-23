@@ -1,0 +1,26 @@
+about = "Last week was reading week: classes go on, and a test comes soon."
+
+[[course]]
+code = "DEM407H7"
+name = "Roman Law"
+week = 7
+
+[[course.break]]
+kind = "reading_week"
+start = -7
+end = -3
+
+[course.files]
+"Week 7/Lecture 7 - Property.md" = "Mine, yours, nobody's."
+
+[[deadline]]
+course = "DEM407H7"
+title = "Term test 2"
+names = ["term test", "the test", "your test"]
+in_days = 5
+at = "16:00:00"
+
+[[expect.mention]]
+say = "Term test 2 in Roman Law is coming up."
+deadline = "Term test 2"
+words = ["Term test 2", "term test", "test"]

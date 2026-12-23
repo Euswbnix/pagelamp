@@ -340,12 +340,12 @@ pagelamp mcp  ──reads──▶  pagelamp.db (on your computer)  ◀──wri
 ```
 
 `pagelamp mcp` never connects to Canvas or the internet: it reads the database on your computer.
-It writes to it when your AI app asks it to save something for you (a study plan), and once after
-an update, to move your data to the new format and (v0.3) to clean stored link addresses. Syncing
-is a separate step (with your own token for Canvas): you start it, or (v0.3) the PageLamp app does
-while it runs, under your setting. The MCP server gives your AI app no way to start a sync. (v0.3)
-It also tells your AI app not to run one for you. v0.1.0 doesn't tell it that, so an AI app that
-can run commands could run `pagelamp sync` itself.
+It writes to it when your AI app asks it to save something for you (a study plan or, (next), a
+calendar proposal), and once after an update, to move your data to the new format and (v0.3) to
+clean stored link addresses. Syncing is a separate step (with your own token for Canvas): you start
+it, or (v0.3) the PageLamp app does while it runs, under your setting. The MCP server gives your AI
+app no way to start a sync. (v0.3) It also tells your AI app not to run one for you. v0.1.0 doesn't
+tell it that, so an AI app that can run commands could run `pagelamp sync` itself.
 
 - `crates/` — Rust core: data model and SQLite store, text extraction, Canvas / folder / iCal
   sources, the MCP server, the shared layer the command-line tool and apps call, and access to AI
@@ -438,7 +438,7 @@ Canvas 可能会像记录其他访问一样记录同步：就我们所知，课�
 
 （v0.3）PageLamp 应用运行期间也会自己同步，默认每天两次，可以改成每天一次或关闭。你不在应用前时，它先验证令牌，然后只向 Canvas 请求你的课程列表（含每门课的教学大纲）、截止日期和各门课的公告，不请求任何课程的模块、页面、文件列表或作业。上面说的完整同步在你发起同步时进行。上次完整同步已经够久（或有新发现的课程还没读过）、而你正在使用应用时，它也会自己进行：你打开 PageLamp，切回它并在窗口里点击或按键（滚动不算），更新后关闭“有哪些新变化”，或更改自动同步设置（「数据来源与同步 → 自动同步」）。窗口只是被切到前台不算。自动同步从不下载文件。
 
-PageLamp 的 MCP 服务从不连接 Canvas 或互联网：它读取你电脑上的数据库。它只在两种情况下写入：你的 AI 应用请求保存内容时（学习计划）；以及更新之后有一次，用来把数据转成新格式、（v0.3）清理已保存的链接地址。同步是单独的一步，用的是你自己的 Canvas 令牌：由你发起，或者（v0.3）由运行中的 PageLamp 应用按你的设置发起。MCP 服务不给你的 AI 应用任何发起同步的途径。（v0.3）它还会告诉 AI 应用不要替你同步；v0.1.0 没有这句提示，能执行命令的 AI 应用有可能自己运行 `pagelamp sync`。
+PageLamp 的 MCP 服务从不连接 Canvas 或互联网：它读取你电脑上的数据库。它只在两种情况下写入：你的 AI 应用请求保存内容时（学习计划，或（next）课程日历提议）；以及更新之后有一次，用来把数据转成新格式、（v0.3）清理已保存的链接地址。同步是单独的一步，用的是你自己的 Canvas 令牌：由你发起，或者（v0.3）由运行中的 PageLamp 应用按你的设置发起。MCP 服务不给你的 AI 应用任何发起同步的途径。（v0.3）它还会告诉 AI 应用不要替你同步；v0.1.0 没有这句提示，能执行命令的 AI 应用有可能自己运行 `pagelamp sync`。
 
 **隐私**：数据只存在你的电脑上。只有两种情况下课程内容会发到 AI 服务：你向自己的 AI 应用提问时，它读取的内容会发到你自己的 AI 账号；（alpha.3）你让 PageLamp 用云端模型读取课程大纲时。后者需要你自己的 AI 服务商 API 密钥，费用由服务商向你收取；也可以用这台电脑上的模型（Ollama 或 LM Studio），那是免费的。只有在你回答过这门课的资料可以分享之后，云端模型才会收到它们。API 密钥保存在系统钥匙串中。v0.1.0 到 v0.3.0-alpha.2 没有任何功能会调用 AI 模型；在 v0.3.0-alpha.2 中，只有命令 `pagelamp ai test` 会向模型发送内容，即一个很小的测试请求，其中没有课程内容。PageLamp 从不转售或代付 AI 用量，也从不读取、保存或发送你登录 AI 账号所用的凭据（密码或令牌）。详见 [PRIVACY.md](PRIVACY.md)。
 

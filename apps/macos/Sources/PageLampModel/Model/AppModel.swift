@@ -57,6 +57,30 @@ public enum MainWindowCommand: Equatable, Sendable {
     case diagnosticReport
     /// Debug ▸ Data Source ▸ Live Data… (the confirmation is the main window's).
     case liveData
+    /// File ▸ Add Source… ⇧⌘N (the sheet is Sources & Sync's).
+    case addSource
+}
+
+/// The notification centers the reminders use: the system's for live data (in the app bundle),
+/// one in memory for mock data, so synthetic reminders never reach Notification Center.
+public struct ReminderCenters: Sendable {
+    public var live: @Sendable () -> any NotificationCenterClient
+    public var mock: any NotificationCenterClient
+
+    public init(live: @escaping @Sendable () -> any NotificationCenterClient, mock: any NotificationCenterClient) {
+        self.live = live
+        self.mock = mock
+    }
+
+    public static var standard: ReminderCenters {
+        ReminderCenters(
+            live: {
+                if let system = SystemNotificationCenter.shared() { return system }
+                return RecordingNotificationCenter()
+            },
+            mock: RecordingNotificationCenter()
+        )
+    }
 }
 
 @Observable @MainActor
@@ -116,8 +140,10 @@ public final class AppModel {
     /// "Now" for everything the UI derives from time (injectable for tests and snapshots).
     @ObservationIgnored public let clock: @Sendable () -> Date
     @ObservationIgnored public let calendar: Calendar
-    @ObservationIgnored private let settings: any SettingsStore
-    @ObservationIgnored private let timing: Timing
+    /// The Undo of each copy of course dates to other courses (any course page's).
+    @ObservationIgnored public let datesUndo = DatesUndoRegistry()
+    @ObservationIgnored let settings: any SettingsStore
+    @ObservationIgnored let timing: Timing
     @ObservationIgnored private let notificationCenter: NotificationCenter
     @ObservationIgnored private let preferredLanguages: @Sendable () -> [String]
     /// The preferred languages at launch (menus keep them until the app reopens).
@@ -127,7 +153,15 @@ public final class AppModel {
 
     public private(set) var dataMode: DataMode
     /// The core. Screens load their own data through it (errors are `PageLampFailure`).
-    public private(set) var service: any PageLampService
+    public private(set) var service: any PageLampService {
+        didSet {
+            serviceGeneration += 1
+            weeklyNote?.replace(service: service)
+        }
+    }
+    /// Bumped whenever `service` is replaced (Debug ▸ Data Source, the live facade opening):
+    /// screens holding their own model of the service rebuild on it.
+    public private(set) var serviceGeneration = 0
 
     // MARK: Shell data (spec §2.8)
 
@@ -162,6 +196,9 @@ public final class AppModel {
     /// the model is now, which the command just set, not what an older window stored.
     @ObservationIgnored public var restoredWindowState = false
     @ObservationIgnored private var courseStates: [String: CourseUIState] = [:]
+    /// The course page on screen (its view sets it): a refresh reads the page's parts with the
+    /// course list and lands both in one change, so a sync or a Save draws the page once.
+    @ObservationIgnored public weak var shownCourse: CourseDetailModel?
 
     /// The detail column caught up with `destination`.
     public func showDestinationPage() {
@@ -173,8 +210,8 @@ public final class AppModel {
     public private(set) var isSyncing = false
     public private(set) var syncProgress: SyncProgress?
     /// The last run's results, shown on Sources & Sync until Hide Results.
-    public private(set) var lastRun: SyncRun?
-    public private(set) var capsule: CapsuleState = .hidden
+    public internal(set) var lastRun: SyncRun?
+    public internal(set) var capsule: CapsuleState = .hidden
     @ObservationIgnored private var dismissedAttention: Set<String> = []
     @ObservationIgnored private var capsuleTimer: Task<Void, Never>?
     /// The source row Sources & Sync scrolls to and highlights (spec §3.3; the fix bubble).
@@ -194,6 +231,25 @@ public final class AppModel {
     /// What's new after an update, until the student closes it (the main window's sheet).
     public private(set) var whatsNew: WhatsNewPresentation?
 
+    // MARK: Sources: add, replace, remove (spec §3.3) and the welcome window (§3.6)
+
+    /// The sheet over the main window: Add Source (with a dropped folder), Replace, or what
+    /// removing a source did.
+    public var sourceSheet: SourceSheet?
+    /// Remove…'s question, until the student answers it.
+    public var removalQuestion: RemovalQuestion?
+    /// The source being removed: Remove… and Replace… wait for it, and so does another removal.
+    public internal(set) var removingSourceId: String?
+    /// When the student confirmed the AI disclosure; nil: not yet.
+    public internal(set) var disclosureAcknowledgedAt: Date?
+    /// The welcome window opens at launch: no source was added yet and it wasn't skipped.
+    public internal(set) var needsWelcome: Bool
+    /// The student asked for the welcome window (Window ▸ Set Up PageLamp…, the empty page's
+    /// button): it stays even when sources exist.
+    public internal(set) var welcomeAsked = false
+    /// Callers waiting for the running sync to end (`syncWhenFree`).
+    @ObservationIgnored var syncEndWaiters: [CheckedContinuation<Void, Never>] = []
+
     // MARK: Settings
 
     public var language: AppLanguage {
@@ -206,6 +262,44 @@ public final class AppModel {
     public var appearance: AppAppearance {
         didSet { settings.appearance = appearance }
     }
+
+    // MARK: AI (M3; preview builds until it ships)
+
+    /// Settings ▸ AI: the student's models, keys, budget and usage (shared with the Tauri app).
+    public let aiSettings: Bool
+    /// This Week ▸ Plan with PageLamp…: a study plan written by the student's model.
+    public let aiPlan: Bool
+    /// A course's Explain section: a week explained by the student's model.
+    public let aiExplain: Bool
+    /// This Week's weekly note and Monday's (Settings ▸ AI); nil where it's off.
+    public private(set) var weeklyNote: WeeklyNoteModel?
+
+    /// A plan written by PageLamp was saved: This Week shows it at once, then everything is read
+    /// again (a refresh already under way can't put the old plan back; reminders and the menu
+    /// bar's week follow the new plan).
+    public func studyPlanSaved(_ stored: StoredStudyPlan) async {
+        studyPlan = stored
+        sectionErrors[.studyPlan] = nil
+        await refresh()
+    }
+
+    // MARK: Reminders (M3; preview builds until they ship)
+
+    /// Reminders as notifications and the catch-up card; nil where reminders aren't shown yet.
+    public private(set) var reminderDelivery: ReminderDelivery?
+    /// The menu bar extra's week (`weekly_digest()`), read with each refresh where reminders are
+    /// shown; nil until read.
+    public private(set) var menuBarWeek: MenuBarWeek?
+    /// Why the last `weekly_digest()` failed (the menu says so and offers Try Again).
+    public private(set) var menuBarWeekFailure: PageLampFailure?
+    /// Reads of the menu bar's week started: a late, older one is dropped.
+    @ObservationIgnored private var menuBarLoads = 0
+    @ObservationIgnored private let reminderCenters: ReminderCenters
+    @ObservationIgnored private var reminderTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var reminderResponder: ReminderResponder?
+    /// Opens the main window, which may be closed. A view sets it: `openWindow` lives in
+    /// SwiftUI's environment (a click on a notification uses it).
+    @ObservationIgnored public var openMainWindow: (() -> Void)?
 
     @ObservationIgnored private var activationTask: Task<Void, Never>?
     @ObservationIgnored private var busyPoll: Task<Void, Never>?
@@ -223,9 +317,19 @@ public final class AppModel {
         clock: @escaping @Sendable () -> Date = { Date() },
         notificationCenter: NotificationCenter = .default,
         preferredLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
-        service: (any PageLampService)? = nil
+        service: (any PageLampService)? = nil,
+        reminders: Bool = false,
+        reminderCenters: ReminderCenters = .standard,
+        aiSettings: Bool = false,
+        aiPlan: Bool = false,
+        aiExplain: Bool = false,
+        aiNote: Bool = false
     ) {
         self.strings = strings
+        self.aiSettings = aiSettings
+        self.aiPlan = aiPlan
+        self.aiExplain = aiExplain
+        self.reminderCenters = reminderCenters
         self.settings = settings
         self.timing = timing
         self.calendar = calendar
@@ -235,6 +339,8 @@ public final class AppModel {
         launchLanguages = preferredLanguages()
         language = settings.language
         appearance = settings.appearance
+        disclosureAcknowledgedAt = settings.disclosureAcknowledgedAt
+        needsWelcome = !settings.hasSourcesOrSkipped
         let mode: DataMode = service == nil && dataMode == .live ? .mock(.preview) : dataMode
         self.dataMode = mode
         if let service {
@@ -245,10 +351,41 @@ public final class AppModel {
             self.service = MockService(scenario: .preview, timing: timing.mock, calendar: calendar, now: clock)
         }
         L10n.current = l10n
+        if aiNote {
+            weeklyNote = WeeklyNoteModel(
+                service: self.service, clock: clock, calendar: calendar,
+                timing: WeeklyNoteModel.Timing(sleep: timing.sleep), notificationCenter: notificationCenter,
+                uiLanguage: { [weak self] in self?.localization ?? "en" }
+            )
+        }
+        if reminders {
+            reminderDelivery = ReminderDelivery(
+                service: self.service, center: reminderCenters.mock, record: InMemorySettingsStore(),
+                clock: clock, l10n: { [weak self, strings] in self?.l10n ?? L10n(locale: .current, table: strings) }
+            )
+            // The delegate is set before launch finishes, so a click that launched the app arrives.
+            if SystemNotificationCenter.isAvailable {
+                let responder = ReminderResponder(model: self)
+                reminderResponder = responder
+                SystemNotificationCenter.install(delegate: responder)
+            }
+        }
+    }
+
+    /// The student clicked a reminder's notification: its course (a deadline's), else This Week.
+    public func openFromReminder(courseId: String?) {
+        if let courseId, course(id: courseId) != nil {
+            destination = .course(courseId)
+        } else {
+            destination = .thisWeek
+        }
+        NSApp.activate()
+        openMainWindow?()
     }
 
     isolated deinit {
         activationTask?.cancel()
+        reminderTasks.forEach { $0.cancel() }
         capsuleTimer?.cancel()
         busyPoll?.cancel()
         highlightTimer?.cancel()
@@ -300,6 +437,24 @@ public final class AppModel {
                 }
             }
         }
+        if firstStart { weeklyNote?.start() }
+        if firstStart, reminderDelivery != nil {
+            // A new zone or a wake: the week ahead is scheduled again.
+            let center = notificationCenter
+            let workspace = NSWorkspace.shared.notificationCenter
+            reminderTasks = [
+                Task { [weak self] in
+                    for await _ in center.notifications(named: .NSSystemTimeZoneDidChange) {
+                        self?.reminderDelivery?.requestPass()
+                    }
+                },
+                Task { [weak self] in
+                    for await _ in workspace.notifications(named: NSWorkspace.didWakeNotification) {
+                        self?.reminderDelivery?.requestPass()
+                    }
+                },
+            ]
+        }
         await refresh()
         if firstStart { await loadWhatsNew() }
     }
@@ -336,14 +491,21 @@ public final class AppModel {
         async let plan = Self.load { () async throws(PageLampFailure) in try await service.latestStudyPlan() }
         async let crash = Self.load { () async throws(PageLampFailure) in try await service.lastCrash() }
         async let launch = Self.load { () async throws(PageLampFailure) in try await service.mcpLaunch(pagelampBinary: sidecar) }
+        let page = shownCourse
+        async let pageParts = page?.readParts(using: self)
         let loaded = await (courses, deadlines, plan, crash, launch)
+        let parts = await pageParts
         guard isLatestRefresh(sequence, generation) else { return }
 
         self.status = status
         sources = status.sources
+        if !sources.isEmpty { noteSourcesExist() }
         var errors: [ShellPart: PageLampFailure] = [:]
         switch loaded.0 {
-        case .success(let value): self.courses = value
+        case .success(let value):
+            self.courses = value
+            // An Undo of a copy goes once its courses' dates changed from outside.
+            datesUndo.coursesRead(value)
         case .failure(let error): errors[.courses] = error
         }
         switch loaded.1 {
@@ -356,11 +518,39 @@ public final class AppModel {
         }
         if case .success(let value) = loaded.3 { lastCrash = value }
         if case .success(let value) = loaded.4 { temporaryLocation = value.temporaryLocation }
+        if let page, let parts { page.land(parts, summary: course(id: page.courseId), using: self) }
         sectionErrors = errors
         phase = .ready
         updateAttention()
         scheduleBusyPoll()
         appliedRefresh = sequence
+        // After a sync, a plan saved elsewhere, a new day: the week ahead again.
+        reminderDelivery?.requestPass()
+        if reminderDelivery != nil { await loadMenuBarWeek() }
+    }
+
+    /// Reads the digest for the menu bar extra.
+    public func loadMenuBarWeek() async {
+        let generation = self.generation
+        let service = self.service
+        let now = clock()
+        menuBarLoads += 1
+        let load = menuBarLoads
+        // The plan with the digest: its tasks carry its AI-generated line (a plan PageLamp wrote).
+        // The week and the label are one pair, read together: both are new, or neither.
+        async let plan = Self.load { () async throws(PageLampFailure) in try await service.latestStudyPlan() }
+        do throws(PageLampFailure) {
+            let digest = try await service.weeklyDigest()
+            let stored = try await plan.get()
+            guard generation == self.generation, load == menuBarLoads else { return }
+            menuBarWeek = MenuBarWeek(digest: digest, now: now, aiLabel: stored?.aiLabel)
+            menuBarWeekFailure = nil
+        } catch {
+            guard generation == self.generation, load == menuBarLoads else { return }
+            // Either read failed: the week shown stays with its own label (they were read
+            // together); the failure is kept for the next look.
+            menuBarWeekFailure = error
+        }
     }
 
     /// Whether the refresh numbered `sequence` (of the service generation `generation`) is still
@@ -512,11 +702,13 @@ public final class AppModel {
 
     // MARK: - Sync
 
-    public func syncAll() async {
+    @discardableResult
+    public func syncAll() async -> SyncAttempt {
         await runSync(sourceId: nil)
     }
 
-    public func syncSource(_ sourceId: String) async {
+    @discardableResult
+    public func syncSource(_ sourceId: String) async -> SyncAttempt {
         await runSync(sourceId: sourceId)
     }
 
@@ -524,8 +716,8 @@ public final class AppModel {
         lastRun = nil
     }
 
-    private func runSync(sourceId: String?) async {
-        guard phase == .ready, !isSyncing else { return }
+    func runSync(sourceId: String?) async -> SyncAttempt {
+        guard phase == .ready, !isSyncing else { return .notStarted }
         isSyncing = true
         capsuleTimer?.cancel()
         let observer = SyncEventStream()
@@ -568,6 +760,13 @@ public final class AppModel {
             hideCapsule(after: timing.failedCapsule)
         }
         await refresh()
+        let waiters = syncEndWaiters
+        syncEndWaiters = []
+        for waiter in waiters { waiter.resume() }
+        switch outcome {
+        case .success(let results): return .finished(results)
+        case .failure(let error): return .failed(error)
+        }
     }
 
     private func finishSync(_ results: [SourceSyncResult]) {
@@ -585,7 +784,7 @@ public final class AppModel {
         }
     }
 
-    private func hideCapsule(after delay: Duration) {
+    func hideCapsule(after delay: Duration) {
         capsuleTimer?.cancel()
         let shown = capsule
         let sleep = timing.sleep
@@ -626,11 +825,17 @@ public final class AppModel {
     }
 
     /// Replace Token… / Replace Feed Address… for a source whose secret was rejected: the one
-    /// request every fix button (the capsule's bubble, the course header) makes. M1 has no
-    /// Replace sheet, so it does the visible next best thing: Sources & Sync, scrolled to the
-    /// source, whose problem callout explains the fix. M2 presents the Replace sheet here.
+    /// request every fix button (the capsule's bubble, the course header) makes. Sources & Sync,
+    /// scrolled to the source, with the Replace sheet over it.
     public func fixSource(_ sourceId: String) {
         showSource(sourceId)
+        // Not while a source is being removed, nor over a removal's result.
+        guard removingSourceId == nil else { return }
+        if case .removed = sourceSheet { return }
+        if case .removeFailed = sourceSheet { return }
+        if let source = sources.first(where: { $0.id == sourceId }), source.kind != .folder {
+            sourceSheet = .replace(source)
+        }
     }
 
     /// Opens Sources & Sync scrolled to `sourceId`, which is highlighted for a moment
@@ -674,6 +879,8 @@ public final class AppModel {
             await showDiagnosticReport(in: .main)
         case .liveData:
             if dataMode != .live { confirmingLiveData = true }
+        case .addSource:
+            showAddSource()
         }
     }
 
@@ -699,16 +906,22 @@ public final class AppModel {
     /// launch and shell, until acknowledged) and shows the topics this build can show. With none
     /// left it acknowledges at once: nothing should wait on a sheet that never shows. When the
     /// state can't be read (the settings aren't readable), it shows nothing and writes nothing.
+    ///
+    /// The same answer carries the reminders that came due since the last launch: the catch-up
+    /// card shows them when reminders are off here (`ReminderDelivery.launch`).
     public func loadWhatsNew() async {
         let generation = self.generation
-        let offered: WhatsNew
+        let tasks: StartupTasks
         do throws(PageLampFailure) {
-            guard let whatsNew = try await service.startupTasks(now: clock()).whatsNew else { return }
-            offered = whatsNew
+            tasks = try await service.startupTasks(now: clock())
         } catch {
+            if generation == self.generation { weeklyNote?.launched(nil) }
             return
         }
         guard generation == self.generation else { return }
+        weeklyNote?.launched(tasks)
+        await reminderDelivery?.launch(due: tasks.dueReminders)
+        guard generation == self.generation, let offered = tasks.whatsNew else { return }
         let l10n = self.l10n
         let items = WhatsNewCatalog.items(for: offered.topics) { l10n.has($0) }
         if items.isEmpty {
@@ -736,6 +949,8 @@ public final class AppModel {
             mode: .mock(scenario)
         )
         await refresh()
+        // A scenario's Monday shows without waiting for the hour.
+        await weeklyNote?.check()
     }
 
     /// Opens the real facade (default data folder, keychain). Call only after the student
@@ -748,9 +963,11 @@ public final class AppModel {
             let live = try await LiveService.openDefault()
             guard generation == self.generation else { return }
             service = live
+            rewireReminders()
         } catch {
             guard generation == self.generation else { return }
             service = UnavailableService(failure: error)
+            rewireReminders()
             phase = .unavailable(error)
             return
         }
@@ -764,6 +981,7 @@ public final class AppModel {
         busyPoll?.cancel()
         self.service = service
         dataMode = mode
+        rewireReminders()
         phase = .loading
         status = nil
         courses = []
@@ -782,7 +1000,21 @@ public final class AppModel {
         sourceHighlight = nil
         courseStates = [:]
         whatsNew = nil
+        menuBarWeek = nil
+        menuBarWeekFailure = nil
         if case .course = destination { destination = .thisWeek }
+    }
+
+    /// The reminders follow the data source: live data uses the system's notification center and
+    /// the app's record of what it handed over; mock data a center and a record in memory.
+    private func rewireReminders() {
+        guard let reminderDelivery else { return }
+        switch dataMode {
+        case .live:
+            reminderDelivery.replace(service: service, center: reminderCenters.live(), record: settings)
+        case .mock:
+            reminderDelivery.replace(service: service, center: reminderCenters.mock, record: InMemorySettingsStore())
+        }
     }
 
     /// Debug ▸ a mock sync in which Demo Canvas's token is rejected (attention state).

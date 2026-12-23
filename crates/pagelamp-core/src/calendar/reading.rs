@@ -31,6 +31,7 @@ use super::validate::{
 };
 use super::{lists, proof};
 use crate::ai_gate::{GatedContext, ManifestEntry};
+use crate::calendar_entry::deadline_kind;
 use crate::dates::course_date;
 use crate::dates::parse::normalise;
 use crate::diagnostics::expect_panics;
@@ -130,7 +131,9 @@ pub fn reading_inputs(
     let first_class_event = data
         .events
         .iter()
-        .filter(|event| event.kind == EventKind::ClassEvent)
+        // Work to hand in is no class: with only that in the calendar, the first due date would
+        // pass for the first class.
+        .filter(|event| event.kind == EventKind::ClassEvent && deadline_kind(event).is_none())
         .filter_map(|event| event.starts_at.or(event.due_at))
         .map(|instant| class_day(instant, &resolved, at))
         .min();

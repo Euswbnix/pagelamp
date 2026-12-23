@@ -34,8 +34,14 @@ const EMPTY_FILE: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca49599
 
 /// The tables whose `course_id` follows a course to its new id. (Modules and materials are read
 /// again under their new ids; a removed course is never renamed, so tombstones aren't here: only
-/// their settings can name another course.)
-const FOLLOWING_TABLES: [&str; 3] = ["events", "generations", "course_calendars"];
+/// their settings can name another course. A folder makes no events of its own, so the ids of
+/// the deadlines that the student marked done stay as they are.)
+const FOLLOWING_TABLES: [&str; 4] = [
+    "events",
+    "generations",
+    "course_calendars",
+    "deadline_marks",
+];
 
 /// The JSON columns that name courses, modules or materials by id.
 const JSON_WITH_IDS: [(&str, &str); 9] = [

@@ -43,6 +43,7 @@ struct SidebarList: View {
     var body: some View {
         let layout = SidebarLayout(outline: model.sidebarOutline(l10n: l10n), metrics: SidebarMetrics(.init(rowSize)))
         let highlighted = pending ?? model.destination
+        let _ = PerfProbe.bodyRan("sidebar")  // the perf probe's body counter: does nothing unless it runs
         ScrollViewReader { proxy in
             ScrollView {
                 SidebarRows(layout: layout, highlighted: highlighted, selection: model.destination) { destination in

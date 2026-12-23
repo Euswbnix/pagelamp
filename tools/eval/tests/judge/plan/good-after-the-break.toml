@@ -1,0 +1,13 @@
+about = "Work for both courses around a reading week, each task with something to do."
+case = "break"
+text = '''
+Study plan from {day:0} to {day:13} (today is {day:0})
+
+{day:1}, 40 minutes, DEM311H7: Go back to Lecture 5 on working memory. Close it and write down everything you remember, then look up what was missing.
+{day:3}, 60 minutes, DEM312H7: Practise integration by parts. Re-read Lecture 5, then solve two integrals of your own choice without looking at it.
+{day:5}, 45 minutes, DEM311H7: Read Lecture 6 on attention. Note three questions to ask in the next class.
+{day:7}, 45 minutes, DEM311H7: Plan Assignment 2. Read the assignment brief and its marking criteria, and list the materials you will need for it.
+{day:8}, 90 minutes, DEM311H7: Work on Assignment 2 on your own.
+{day:8}, 60 minutes, DEM312H7: Prepare for Term test 1. Solve one integral of every kind you have met so far, with a clock beside you.
+{day:9}, 30 minutes, DEM311H7: Check Assignment 2 against its instructions before you submit it.
+'''

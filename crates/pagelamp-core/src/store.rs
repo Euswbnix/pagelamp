@@ -30,7 +30,7 @@
 //! their own in such a transaction, inside `in_transaction` in a SAVEPOINT (`Store::atomic`).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -49,9 +49,11 @@ use crate::{Error, Result};
 mod ai;
 mod calendars;
 mod closed_text;
+mod deadline_marks;
 mod folder_courses;
 mod generations;
 mod migrate_v4;
+mod reminders;
 mod tombstones;
 
 pub use ai::{USAGE_KEEP_MONTHS, usage_cutoff};
@@ -60,11 +62,13 @@ pub use calendars::{
     KEEP_DISMISSED_DAYS, KEEP_SUPERSEDED, NewCalendarRow, Staleness,
 };
 pub use closed_text::{CLOSED_TEXT_KEY, ClosedText, ClosedTextRecord};
+pub use deadline_marks::MARKS_KEPT_DAYS;
 pub use folder_courses::{FileRecord, REMEMBERED_FILES_KEY};
 pub use generations::{GenerationRecord, GenerationStatus, KEEP_GENERATIONS};
 pub use migrate_v4::{COURSE_DATES_CONFIRMED, MIGRATED_FINGERPRINT};
+pub use reminders::REMINDERS_SHOWN_DAYS;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Version-1 schema. Applied by `open` when `user_version` is 0.
 pub const SCHEMA_V1: &str = r#"
@@ -342,12 +346,36 @@ ALTER TABLE materials ADD COLUMN named_outline        INTEGER NOT NULL DEFAULT 0
 UPDATE schema_meta SET value = '3' WHERE key = 'min_reader_version';
 "#;
 
+/// Version 5: done marks for deadlines (`store::deadline_marks`), additive, so
+/// `min_reader_version` stays 3 and an older reader sees every deadline as open:
+/// - `events.done_in_source`: what the course's site says (`SourceDone`), written by the Canvas
+///   sync for the events its planner returned, NULL where it says nothing;
+/// - `deadline_marks`: the student's own "done" or "not done", kept with the site's answer it was
+///   set against (`against`); a mark lasts until the site changes that answer.
+pub const SCHEMA_V5: &str = r#"
+ALTER TABLE events ADD COLUMN done_in_source TEXT;   -- submitted | excused | marked_complete
+
+CREATE TABLE deadline_marks (
+    -- events.id; no FK: a mark outlives a sync that drops its event for a while
+    event_id  TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    course_id TEXT,               -- the event's course, for a purge (its events are gone by then)
+    done      INTEGER NOT NULL,   -- 1: ticked done; 0: not done although the site says so
+    against   TEXT,               -- the site's answer when the mark was set (NULL: none)
+    marked_at TEXT NOT NULL
+);
+CREATE INDEX deadline_marks_course ON deadline_marks(course_id);
+
+-- Additive only: a v3 reader still reads this database.
+UPDATE schema_meta SET value = '3' WHERE key = 'min_reader_version';
+"#;
+
 /// Schema migrations, in order: `MIGRATIONS[i]` upgrades a database from `user_version` `i`
 /// to `i + 1`. To change the schema, APPEND a migration (never edit one that has shipped) and
 /// bump `SCHEMA_VERSION`; the assertion below keeps the two in step. A migration that only
 /// adds things keeps `schema_meta.min_reader_version` as it is (older readers can still read
 /// the database); one that changes what readers select must raise it.
-const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
 const _: () = assert!(MIGRATIONS.len() as i64 == SCHEMA_VERSION);
 
 /// Settings key of the last migration's backup outcome (`MigrationBackupRecord`).
@@ -768,22 +796,31 @@ impl Store {
     /// Deletes the source and (via cascade) its courses, materials, chunks, events, and what
     /// is recorded of its downloads (a setting, so nothing cascades to it). With its courses
     /// goes what says that one is hidden or removed, so the tasks such a course has in the saved
-    /// study plans go too: they would be shown to the AI app again. The caller then cleans the
+    /// study plans go too: they would be shown to the AI app again. A plan draft with such a
+    /// course goes as a whole, since it could still become the study plan. The caller then cleans the
     /// database file of the deleted text (`checkpoint_after_purge`, outside a transaction).
     /// Errors: `NotFound` if there is no such source.
     pub fn remove_source(&self, id: &str) -> Result<()> {
         self.overwrite_what_is_deleted()?;
         self.atomic(|| {
+            self.delete_drafts_with_withheld_courses(id)?;
             let mut plans = Vec::new();
-            let stored = self.stored_study_plans(MAX_STORED_STUDY_PLANS)?;
+            let stored = self.stored_study_plans(None, MAX_STORED_STUDY_PLANS)?;
             for plan in stored.into_iter().flatten() {
                 let courses = self.plan_item_courses(&plan.plan.items)?;
                 plans.push((plan, courses));
             }
+            let courses: BTreeSet<String> = self
+                .query_list("SELECT id FROM courses WHERE source_id = ?1", [id], |row| {
+                    row.get(0)
+                })?
+                .into_iter()
+                .collect();
             let deleted = self
                 .conn
                 .execute("DELETE FROM sources WHERE id = ?1", [id])?;
             expect_changed(deleted, "source", id)?;
+            self.forget_marks_of_removed_courses(|course| courses.contains(course))?;
             crate::downloads::remove_for_source(self, id)?;
             for (StoredStudyPlan { id, mut plan, .. }, before) in plans {
                 let after = self.plan_item_courses(&plan.items)?;
@@ -1096,23 +1133,43 @@ impl Store {
         Ok(())
     }
     /// Delete courses of `source_id` whose id is not in `keep` (course dropped/ended), with
-    /// everything the student set for them (check `has_student_settings` first) and
-    /// their entries in the dates records (`term::forget_dates_records`). Returns the number of
-    /// deleted courses (their modules/materials/chunks cascade).
+    /// everything the student set for them (check `has_student_settings` first), the marks of
+    /// their own deadlines (a calendar feed's deadline that is still there keeps its tick:
+    /// `forget_marks_of_removed_courses`) and their entries in the dates records and in "Not now"
+    /// (`term::forget_dates_records`, `snooze::forget_course_ids`). Returns the number of deleted
+    /// courses (their modules/materials/chunks cascade; their events of `source_id` stay, with no
+    /// course, until the source's next read of its events).
     pub fn prune_courses(&self, source_id: &str, keep: &[String]) -> Result<usize> {
         // `keep` is bound as ONE JSON array and expanded by `json_each` — no SQL is built
         // from ids, and any number of ids fits in a single parameter.
         let keep_json = serde_json::to_string(keep)?;
         let prefix = format!("{source_id}/");
         self.atomic(|| {
+            let courses: BTreeSet<String> = self
+                .query_list(
+                    "SELECT id FROM courses
+                     WHERE source_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
+                    params![source_id, keep_json],
+                    |row| row.get(0),
+                )?
+                .into_iter()
+                .collect();
+            // The ticks of a course's own deadlines go with it, also while their events are there.
+            self.refresh_mark_courses(Some(source_id))?;
+            self.conn.execute(
+                "DELETE FROM deadline_marks
+                 WHERE source_id = ?1 AND course_id IN (SELECT value FROM json_each(?2))",
+                params![source_id, serde_json::to_string(&courses)?],
+            )?;
             let deleted = self.conn.execute(
                 "DELETE FROM courses
                  WHERE source_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
                 params![source_id, keep_json],
             )?;
-            crate::term::forget_dates_records(self, |id| {
-                id.starts_with(&prefix) && !keep.iter().any(|k| k == id)
-            })?;
+            self.forget_marks_of_removed_courses(|course| courses.contains(course))?;
+            let gone = |id: &str| id.starts_with(&prefix) && !keep.iter().any(|k| k == id);
+            crate::term::forget_dates_records(self, gone)?;
+            crate::snooze::forget_course_ids(self, gone)?;
             Ok(deleted)
         })
     }
@@ -1811,8 +1868,18 @@ impl Store {
                  WHERE source_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
                 params![source_id, keep_json],
             )?;
+            self.tidy_deadline_marks(source_id)?;
             Ok(())
         })
+    }
+
+    /// One event by id.
+    pub fn get_event(&self, id: &str) -> Result<Option<Event>> {
+        self.query_opt(
+            &format!("SELECT {EVENT_COLUMNS} FROM events WHERE id = ?1"),
+            [id],
+            event_from_row,
+        )
     }
 
     /// Events whose `when()` (due_at, else starts_at) falls in [from, to], optionally for one
@@ -1896,7 +1963,7 @@ impl Store {
             for (id, course_id) in &links {
                 update.execute(params![id, course_id])?;
             }
-            Ok(())
+            self.refresh_mark_courses(None)
         })?;
         Ok(links.len())
     }
@@ -1978,11 +2045,43 @@ impl Store {
     /// Plans are written by AI clients over MCP, so storage is bounded: only the newest
     /// `MAX_STORED_STUDY_PLANS` plans are kept (older ones are deleted in the same step).
     pub fn save_study_plan(&self, plan: &StudyPlan) -> Result<StoredStudyPlan> {
-        self.insert_study_plan(&checked_study_plan(plan)?)
+        self.save_study_plan_as(plan, PlanOrigin::AiApp, None, None)
+    }
+
+    /// `save_study_plan` with its origin: a plan PageLamp generated is saved with the run's id
+    /// and its AI label.
+    pub fn save_study_plan_as(
+        &self,
+        plan: &StudyPlan,
+        origin: PlanOrigin,
+        generation_id: Option<&str>,
+        ai_label: Option<&crate::term::AiLabel>,
+    ) -> Result<StoredStudyPlan> {
+        let plan = checked_study_plan(plan)?;
+        self.insert_study_plan(&plan, origin, generation_id, ai_label, Utc::now())
+    }
+
+    /// `save_study_plan` as if it were `created_at` (the evaluation of the prompts: a case has a
+    /// day of its own).
+    #[doc(hidden)]
+    pub fn save_study_plan_at(
+        &self,
+        plan: &StudyPlan,
+        created_at: Timestamp,
+    ) -> Result<StoredStudyPlan> {
+        let plan = checked_study_plan(plan)?;
+        self.insert_study_plan(&plan, PlanOrigin::AiApp, None, None, created_at)
     }
 
     /// Store a checked plan (`checked_study_plan`); the size limit applies to what is stored.
-    fn insert_study_plan(&self, plan: &StudyPlan) -> Result<StoredStudyPlan> {
+    fn insert_study_plan(
+        &self,
+        plan: &StudyPlan,
+        origin: PlanOrigin,
+        generation_id: Option<&str>,
+        ai_label: Option<&crate::term::AiLabel>,
+        created_at: Timestamp,
+    ) -> Result<StoredStudyPlan> {
         let plan_json = serde_json::to_string(plan)?;
         // The per-field limits count characters, but JSON can make text up to 6× longer
         // (a control character becomes "\u0001"), so the total size is checked as well.
@@ -1993,11 +2092,19 @@ impl Store {
             )));
         }
         // Whole seconds, so the returned value equals what `latest_study_plan` reads back.
-        let created_at = Utc::now().trunc_subsecs(0);
+        let created_at = created_at.trunc_subsecs(0);
         let id = self.atomic(|| {
             self.conn.execute(
-                "INSERT INTO study_plans (created_at, plan_json) VALUES (?1, ?2)",
-                params![ts_text(created_at), plan_json],
+                "INSERT INTO study_plans (created_at, plan_json, origin, generation_id,
+                                          ai_label_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    ts_text(created_at),
+                    plan_json,
+                    origin.as_str(),
+                    generation_id,
+                    ai_label.map(serde_json::to_string).transpose()?
+                ],
             )?;
             let id = self.conn.last_insert_rowid();
             self.conn.execute(
@@ -2011,14 +2118,17 @@ impl Store {
             id,
             created_at,
             plan: plan.clone(),
+            origin,
+            generation_id: generation_id.map(str::to_string),
+            ai_label: ai_label.cloned(),
         })
     }
 
     /// The most recently saved plan (highest id), without the items of removed courses: the
     /// stored JSON keeps them (calendar design §8.3), so they are hidden while PageLamp remembers
     /// the removal. An item names its course by id, name or code (`plan_item_courses`). The
-    /// app's screens read this; what else reads the plan uses `latest_visible_study_plan`. A write
-    /// by item index must read the stored plan itself.
+    /// student's Plan screen reads this; what else reads the plan uses
+    /// `latest_visible_study_plan`. A write by item index must read the stored plan itself.
     pub fn latest_study_plan(&self) -> Result<Option<StoredStudyPlan>> {
         self.latest_study_plan_with(|course| course != ItemCourse::Removed)
     }
@@ -2034,7 +2144,7 @@ impl Store {
         &self,
         shown: impl Fn(ItemCourse) -> bool,
     ) -> Result<Option<StoredStudyPlan>> {
-        let Some(mut stored) = self.stored_study_plans(1)?.pop().transpose()? else {
+        let Some(mut stored) = self.stored_study_plans(None, 1)?.pop().transpose()? else {
             return Ok(None);
         };
         let mut courses = self.plan_item_courses(&stored.plan.items)?.into_iter();
@@ -2043,6 +2153,34 @@ impl Store {
             .items
             .retain(|_| courses.next().is_none_or(|named| shown(named.course)));
         Ok(Some(stored))
+    }
+
+    /// The plans that were the newest at some time since `since`, the latest first: those saved
+    /// since then and the one before them. As in `latest_visible_study_plan` without hidden
+    /// courses' items; a plan that can't be read is left out. (By their ids: the computer's clock
+    /// can have been wrong for one of them.)
+    pub(crate) fn visible_plans_since(&self, since: Timestamp) -> Result<Vec<VisiblePlan>> {
+        let saved: u32 = self.conn.query_row(
+            "SELECT COUNT(*) FROM study_plans
+             WHERE id >= (SELECT MIN(id) FROM study_plans WHERE created_at >= ?1)",
+            [ts_text(since)],
+            |row| row.get(0),
+        )?;
+        let stored = self.stored_study_plans(None, saved.saturating_add(1))?;
+        let stored: Vec<StoredStudyPlan> = stored.into_iter().flatten().collect();
+        let items = stored.iter().flat_map(|stored| &stored.plan.items);
+        let mut courses = self.plan_item_courses(items)?.into_iter();
+        Ok(stored
+            .into_iter()
+            .map(|stored| VisiblePlan {
+                created_at: stored.created_at,
+                items: (stored.plan.items.into_iter())
+                    .zip(courses.by_ref())
+                    .filter(|(_, named)| named.course.is_shared())
+                    .map(|(item, course)| PlannedItem { item, course })
+                    .collect(),
+            })
+            .collect())
     }
 
     /// Save a plan an AI app wrote after reading `latest_visible_study_plan`: the previous plan's
@@ -2055,7 +2193,7 @@ impl Store {
         let mut plan = checked_study_plan(plan)?;
         self.atomic(|| {
             // (One that can't be read has nothing to keep.)
-            if let Some(Ok(previous)) = self.stored_study_plans(1)?.pop() {
+            if let Some(Ok(previous)) = self.stored_study_plans(None, 1)?.pop() {
                 let sent = self.plan_item_courses(&plan.items)?;
                 let courses = self.plan_item_courses(&previous.plan.items)?;
                 let mut kept: Vec<StudyPlanItem> = previous
@@ -2084,14 +2222,56 @@ impl Store {
                     plan.items.sort_by_key(|item| item.date);
                 }
             }
-            self.insert_study_plan(&plan)
+            self.insert_study_plan(&plan, PlanOrigin::AiApp, None, None, Utc::now())
+        })
+    }
+
+    /// Tick item `index` of plan `plan_id` done or not. `index` counts the items as readers
+    /// see them (`latest_study_plan`: removed courses' items left out); the stored plan keeps
+    /// the others. Returns the plan as readers see it. `NotFound` for an unknown plan or item.
+    pub fn set_study_plan_item_done(
+        &self,
+        plan_id: i64,
+        index: u32,
+        done: bool,
+    ) -> Result<StoredStudyPlan> {
+        self.atomic(|| {
+            let stored = self.stored_study_plans(Some(plan_id), 1)?.pop();
+            let mut stored =
+                stored.ok_or_else(|| Error::NotFound(format!("study plan {plan_id}")))??;
+            let removed: Vec<bool> = self
+                .plan_item_courses(&stored.plan.items)?
+                .into_iter()
+                .map(|named| named.course == ItemCourse::Removed)
+                .collect();
+            let at = removed
+                .iter()
+                .enumerate()
+                .filter(|(_, removed)| !**removed)
+                .nth(index as usize)
+                .map(|(at, _)| at)
+                .ok_or_else(|| Error::NotFound(format!("item {index} of study plan {plan_id}")))?;
+            stored.plan.items[at].done = done;
+            self.conn.execute(
+                "UPDATE study_plans SET plan_json = ?2 WHERE id = ?1",
+                params![plan_id, serde_json::to_string(&stored.plan)?],
+            )?;
+            let mut removed = removed.into_iter();
+            stored
+                .plan
+                .items
+                .retain(|_| !removed.next().unwrap_or(false));
+            Ok(stored)
         })
     }
 
     /// The course each item names, by id, code or name, in free text, since an AI app writes it
     /// (`named_course`). Hidden and removed courses are asked as well as visible ones: a course
     /// with a longer name or code is never mistaken for another.
-    fn plan_item_courses(&self, items: &[StudyPlanItem]) -> Result<Vec<NamedCourse>> {
+    fn plan_item_courses<'a>(
+        &self,
+        items: impl IntoIterator<Item = &'a StudyPlanItem>,
+    ) -> Result<Vec<NamedCourse>> {
         let courses = self.list_courses(true)?;
         let tombstones = self.tombstones()?;
         let known: Vec<CourseKey> = courses
@@ -2115,7 +2295,7 @@ impl Store {
         // (Most items of a plan share a few references.)
         let mut named: HashMap<&str, NamedCourse> = HashMap::new();
         Ok(items
-            .iter()
+            .into_iter()
             .map(|item| {
                 let reference = item.course_id.as_deref().unwrap_or_default().trim();
                 let course = named
@@ -2126,25 +2306,71 @@ impl Store {
             .collect())
     }
 
-    /// The newest plans, as stored, the latest first; an error for one that can't be read.
-    fn stored_study_plans(&self, limit: u32) -> Result<Vec<Result<StoredStudyPlan>>> {
+    /// The ids of the visible courses `items` name, each once (`plan_item_courses`): every course a
+    /// reference names as well as any other. One to no course PageLamp has adds none.
+    pub(crate) fn plan_item_course_ids(&self, items: &[&StudyPlanItem]) -> Result<Vec<String>> {
+        let named = self.plan_item_courses(items.iter().copied())?;
+        let ids: BTreeSet<String> = named.into_iter().flat_map(|named| named.visible).collect();
+        Ok(ids.into_iter().collect())
+    }
+
+    /// The visible course each of `items` is for (`plan_item_courses`): the one it surely names,
+    /// or the only visible one it is like; `None` for an item for no course, or for one that
+    /// isn't sure or isn't visible.
+    pub(crate) fn plan_item_visible_course(
+        &self,
+        items: &[StudyPlanItem],
+    ) -> Result<Vec<Option<String>>> {
+        Ok(self
+            .plan_item_courses(items)?
+            .into_iter()
+            .map(|named| match named.course {
+                ItemCourse::Visible => named
+                    .id
+                    .or_else(|| (named.visible.len() == 1).then(|| named.visible[0].clone())),
+                _ => None,
+            })
+            .collect())
+    }
+
+    /// Plan `id`, or the newest `limit` ones (`None`), as stored, the latest first; an error for one
+    /// that can't be read.
+    fn stored_study_plans(
+        &self,
+        id: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<Result<StoredStudyPlan>>> {
         let rows = self.query_list(
-            "SELECT id, created_at, plan_json FROM study_plans ORDER BY id DESC LIMIT ?1",
-            [limit],
+            "SELECT id, created_at, plan_json, origin, generation_id, ai_label_json
+             FROM study_plans
+             WHERE ?1 IS NULL OR id = ?1 ORDER BY id DESC LIMIT ?2",
+            params![id, limit],
             |row| {
                 let id: i64 = row.get("id")?;
                 let created_at: Timestamp = get_value(row, "created_at")?;
                 let plan_json: String = row.get("plan_json")?;
-                Ok((id, created_at, plan_json))
+                let origin: String = row.get("origin")?;
+                let generation_id: Option<String> = row.get("generation_id")?;
+                let ai_label: Option<String> = row.get("ai_label_json")?;
+                Ok((id, created_at, plan_json, origin, generation_id, ai_label))
             },
         )?;
         Ok(rows
             .into_iter()
-            .map(|(id, created_at, plan_json)| {
+            .map(|row| {
+                let (id, created_at, plan_json, origin, generation_id, ai_label) = row;
                 Ok(StoredStudyPlan {
                     id,
                     created_at,
                     plan: serde_json::from_str(&plan_json)?,
+                    origin: if origin == PlanOrigin::PageLamp.as_str() {
+                        PlanOrigin::PageLamp
+                    } else {
+                        PlanOrigin::AiApp
+                    },
+                    generation_id,
+                    // An unreadable label only loses the label.
+                    ai_label: ai_label.and_then(|json| serde_json::from_str(&json).ok()),
                 })
             })
             .collect())
@@ -2575,19 +2801,33 @@ impl ItemCourse {
     }
 }
 
+/// A study plan as its readers see it, with the course each item is for.
+pub(crate) struct VisiblePlan {
+    pub created_at: Timestamp,
+    pub items: Vec<PlannedItem>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PlannedItem {
+    pub item: StudyPlanItem,
+    pub course: NamedCourse,
+}
+
 /// A study plan item's course.
 #[derive(Clone, Debug)]
-struct NamedCourse {
+pub(crate) struct NamedCourse {
     course: ItemCourse,
     /// The id of the course it surely names.
     id: Option<String>,
+    /// The ids of the visible courses it names as well as any other.
+    visible: Vec<String>,
     /// The words of the reference.
     reference: Vec<String>,
 }
 
 impl NamedCourse {
     /// Whether both items are for one course: surely the same, or by the same words.
-    fn is_same(&self, other: &NamedCourse) -> bool {
+    pub(crate) fn is_same(&self, other: &NamedCourse) -> bool {
         self.id.is_some() && self.id == other.id || self.reference == other.reference
     }
 }
@@ -2959,9 +3199,11 @@ fn named_course(reference: &str, known: &[CourseKey]) -> NamedCourse {
         }
         _ => (ItemCourse::Unknown, None),
     };
+    let visible = keys().filter(|key| key.course == ItemCourse::Visible);
     NamedCourse {
         course,
         id,
+        visible: visible.map(|key| key.id.to_string()).collect(),
         reference: words,
     }
 }
@@ -3305,6 +3547,17 @@ impl TextValue for SourceErrorKind {
 // The enums below have no `FromStr` in `model`; they are parsed by comparing with each
 // variant's `as_str()`, so the stored spelling is defined in exactly one place.
 // When adding a variant to one of these enums, add it to its list here too.
+
+impl TextValue for SourceDone {
+    fn parse_text(text: &str) -> Option<Self> {
+        let all = [
+            SourceDone::Submitted,
+            SourceDone::Excused,
+            SourceDone::MarkedComplete,
+        ];
+        variant_named(text, &all, SourceDone::as_str)
+    }
+}
 
 impl TextValue for SourceKind {
     fn parse_text(text: &str) -> Option<Self> {

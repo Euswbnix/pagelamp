@@ -137,6 +137,16 @@ pub struct RemovedCourse {
     pub files_pending: bool,
 }
 
+/// What a purge would do (`purge_targets`), for a shell to show before it asks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PurgeTargets {
+    /// Removals whose local data goes now, and purged courses whose downloaded files go to the
+    /// Trash (or, with `keep_files`, are set aside).
+    pub courses: Vec<RemovedCourse>,
+    /// One of the removals asked for the pre-update backup to go with it (`--delete-backup`).
+    pub deletes_backup: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RemovalReport {
     pub removed: Vec<RemovedCourse>,
@@ -591,20 +601,47 @@ impl App {
     ) -> Result<PurgeReport> {
         let _lock = self.acquire_sync_lock()?;
         let store = self.write_store()?;
-        let targets = match removed_ids {
-            Some(ids) => {
-                let targets = ids
-                    .iter()
-                    .map(|id| store.tombstone(id)?.ok_or_else(|| no_removed_course(id)))
-                    .collect::<Result<Vec<_>>>()?;
-                for id in &ids {
-                    store.make_purge_due(id, Utc::now())?;
-                }
-                targets
-            }
-            None => due_or_waiting(&store)?,
-        };
+        let targets = purge_targets_in(&store, removed_ids.as_deref())?;
+        for id in removed_ids.iter().flatten() {
+            store.make_purge_due(id, Utc::now())?;
+        }
         Ok(self.purge_locked(&store, targets, permanent_if_no_trash))
+    }
+
+    /// What `purge_removed_courses` with the same `removed_ids` would do, read-only, so a shell
+    /// can show it and ask first (the CLI's `course purge`): the removals whose data it deletes,
+    /// and the purged courses whose downloaded files still wait for the Trash, or to be set aside.
+    /// As in the purge, a `restoring` course is left alone, and so is a purged one whose files wait
+    /// for nothing. `NotFound` for an unknown id, as the purge.
+    pub fn purge_targets(&self, removed_ids: Option<&[String]>) -> Result<PurgeTargets> {
+        let store = self.read_store()?;
+        let files_dir = paths::files_dir_in(self.data_dir());
+        let mut targets = PurgeTargets {
+            courses: Vec::new(),
+            deletes_backup: false,
+        };
+        for tombstone in purge_targets_in(&store, removed_ids)? {
+            let source_kind = self.source(&tombstone.source_id)?.kind;
+            let acts = match tombstone.state {
+                TombstoneState::Pending => {
+                    targets.deletes_backup |= tombstone.delete_backup;
+                    true
+                }
+                TombstoneState::Purged if tombstone.files_pending => true,
+                // (Files to keep that the student put back where they were.)
+                TombstoneState::Purged => {
+                    tombstone.keep_files && source_kind == SourceKind::Canvas && {
+                        let found = downloads::course_downloads(&store, &files_dir, &tombstone)?;
+                        !found.folders.is_empty() || !found.links.is_empty()
+                    }
+                }
+                TombstoneState::Restoring => false,
+            };
+            if acts {
+                targets.courses.push(removed_course(tombstone, source_kind));
+            }
+        }
+        Ok(targets)
     }
 
     /// Forget a purged course, with the student's settings for it: the next sync adds it back with
@@ -930,6 +967,18 @@ fn removed_course(tombstone: Tombstone, source_kind: SourceKind) -> RemovedCours
         purge_in_days,
         keep_files: tombstone.keep_files,
         files_pending: tombstone.files_pending,
+    }
+}
+
+/// What a purge acts on: the removals in `removed_ids` (`NotFound` for an unknown one), or every
+/// due purge and purged course whose files still wait for the Trash (`None`).
+fn purge_targets_in(store: &Store, removed_ids: Option<&[String]>) -> Result<Vec<Tombstone>> {
+    match removed_ids {
+        Some(ids) => ids
+            .iter()
+            .map(|id| store.tombstone(id)?.ok_or_else(|| no_removed_course(id)))
+            .collect(),
+        None => due_or_waiting(store),
     }
 }
 

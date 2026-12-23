@@ -1,0 +1,20 @@
+about = "Right, and it says openly that the two materials disagree."
+case = "contradiction"
+text = '''
+What the capacity factor measures
+
+Imagine that a wind farm ran at full power every hour of the year. The capacity factor says how much of that energy it really produced. It doesn't tell how often the blades turn: they turn most of the time, often with much less than full power. [Lecture 9 notes.md]
+
+One farm, two numbers
+
+The lecture and the reading are about the same farm of twelve turbines, and they don't agree. The lecture gives a capacity factor of 35 percent, the reading one of 28 percent. The reading says that four turbines stood still from March to June, waiting for new gearboxes, and that it counts those months. The lecture doesn't say whether it does, so ask which number to use. [Lecture 9 notes.md; Reading - The yield of a small farm.md]
+
+Why the wind matters most
+
+The power in the wind grows with the cube of its speed. If the wind blows twice as fast, it carries two times two times two, so eight times the power. [Reading - The yield of a small farm.md]
+
+Check your understanding
+
+1. A farm's blades turn 80 percent of the time. Why can its capacity factor still be 30 percent?
+2. How much more power does a wind of three times the speed carry?
+'''

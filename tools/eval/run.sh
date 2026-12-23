@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Runs the syllabus-reading evaluation (tools/eval/README.md) with the provider's API key from
+# Runs the evaluation of the AI features (tools/eval/README.md) with the provider's API key from
 # the macOS keychain:
 #
-#   tools/eval/run.sh run --model claude-opus-5-5 --max-usd 2 --out tools/eval/results/first
+#   tools/eval/run.sh run --model claude-opus-5-5 --max-usd 2 --out ~/pagelamp-eval-results/first
 #
 # The key goes from the keychain straight into the evaluation's environment: it is never an
 # argument, never printed, and not in the environment of the build. The evaluation sends it to

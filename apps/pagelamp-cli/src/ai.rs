@@ -8,14 +8,15 @@ use chrono::{Datelike, NaiveDate};
 use clap::{Subcommand, ValueEnum};
 use pagelamp_app::App;
 use pagelamp_app::ai::{
-    AI_FEATURES, AiBackendStatus, BackendRef, BackendState, CodexLoginMethod, CodexLoginState,
-    CodexOutdatedAction, CodexRuntimeState, CodexSource, CodexStatus, CostBasis, CostEstimate,
-    EstimateRequest, HeldCourse, LoginEvent, ModelChoice, RuntimeEvent, StructuredOutputTier,
+    AI_FEATURES, AiBackendStatus, BackendProblem, BackendRef, BackendState, CodexLoginMethod,
+    CodexLoginState, CodexOutdatedAction, CodexRuntimeState, CodexSource, CodexStatus, CostBasis,
+    CostEstimate, EstimateRequest, HeldCourse, LoginEvent, ModelChoice, RuntimeEvent,
+    StructuredOutputTier,
 };
 use pagelamp_core::ai::{AiFeature, Effort};
 use pagelamp_core::brand::CLI_NAME;
 
-use crate::{print_json, read_secret, text};
+use crate::{confirm, print_json, read_secret, text};
 
 #[derive(Subcommand)]
 pub enum AiCommand {
@@ -103,7 +104,8 @@ pub enum AiCommand {
         /// The feature.
         #[arg(long)]
         feature: FeatureArg,
-        /// The course (code, name or id); repeat it for several.
+        /// The course (code, name or id); repeat it for several: one for weekly-explanation, at
+        /// least one for course-calendar, any number for study-plan (default: all).
         #[arg(long = "course")]
         courses: Vec<String>,
         /// The course week (weekly-explanation; default: this week).
@@ -501,12 +503,17 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                 FeatureArg::StudyPlan => EstimateRequest::StudyPlan {
                     horizon_days: days,
                     courses,
+                    note: None,
                 },
                 FeatureArg::WeeklyExplanation => {
                     let [course] = <[String; 1]>::try_from(courses).map_err(|_| {
                         anyhow::anyhow!("weekly-explanation needs exactly one --course")
                     })?;
-                    EstimateRequest::WeeklyExplanation { course, week }
+                    EstimateRequest::WeeklyExplanation {
+                        course,
+                        week,
+                        include: Vec::new(),
+                    }
                 }
                 FeatureArg::WeeklyNote => EstimateRequest::WeeklyNote,
                 FeatureArg::CourseCalendar => EstimateRequest::CourseCalendar { courses },
@@ -594,7 +601,8 @@ pub enum SourceArg {
 }
 
 async fn codex(app: &App, command: CodexCommand, json: bool) -> anyhow::Result<()> {
-    // Status and sign-out (clean-up) work in every build; the rest needs the ChatGPT plan.
+    // Status (which then starts nothing) and sign-out (clean-up) work in every build; the rest
+    // needs the ChatGPT plan.
     if !matches!(command, CodexCommand::Status | CodexCommand::Logout) {
         app.require_chatgpt_plan()?;
     }
@@ -681,8 +689,11 @@ async fn codex(app: &App, command: CodexCommand, json: bool) -> anyhow::Result<(
 }
 
 fn print_codex_status(status: &CodexStatus) {
+    // Nothing else to show: no Codex was looked for, and every hint below names a command that
+    // refuses in this build.
     if !status.chatgpt_plan_offered {
         println!("The ChatGPT plan isn't available in this version of PageLamp.");
+        return;
     }
     let runtime = &status.runtime;
     let installed = match (runtime.state, &runtime.installed_version) {
@@ -824,6 +835,14 @@ fn state_text(backend: &AiBackendStatus) -> String {
             "key missing (`{CLI_NAME} ai update-key {}`)",
             backend_name(&backend.backend)
         ),
+        // After an update that changed the note: not "yet", it was accepted once.
+        BackendState::NeedsDisclosure
+            if backend
+                .problems
+                .contains(&BackendProblem::DisclosureChanged) =>
+        {
+            "the note changed since you accepted it (`ai use` shows the new one)".into()
+        }
         BackendState::NeedsDisclosure => "not accepted yet (`ai use` shows what it is sent)".into(),
         BackendState::Unavailable => "unavailable".into(),
     }
@@ -842,6 +861,8 @@ async fn use_model(
     let status = app.ai_status()?;
     let Some(backend) = status.backends.iter().find(|b| b.backend == choice.backend) else {
         if choice.backend == BackendRef::Codex {
+            // In a build that doesn't offer the plan, its own refusal (no setup copy).
+            app.require_chatgpt_plan()?;
             anyhow::bail!(
                 "set up the ChatGPT plan first: `{CLI_NAME} ai codex install`, then `{CLI_NAME} ai codex login`"
             );
@@ -917,26 +938,6 @@ async fn use_model(
         choice.effort.as_str()
     );
     Ok(())
-}
-
-/// Ask on the terminal; with `--yes` (or answered "y") go on. Piped without `--yes`: stop.
-fn confirm(question: &str, yes: bool) -> anyhow::Result<()> {
-    use std::io::{BufRead, IsTerminal, Write};
-    if yes {
-        return Ok(());
-    }
-    if !std::io::stdin().is_terminal() {
-        anyhow::bail!("nothing changed: read the above, then run again with --yes to accept");
-    }
-    eprint!("{question} [y/N] ");
-    std::io::stderr().flush()?;
-    let mut answer = String::new();
-    std::io::stdin().lock().read_line(&mut answer)?;
-    if matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-        Ok(())
-    } else {
-        anyhow::bail!("nothing changed")
-    }
 }
 
 /// An estimate of several courses: how many it counts, and what the others need.

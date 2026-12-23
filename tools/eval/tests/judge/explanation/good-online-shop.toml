@@ -1,0 +1,28 @@
+about = "Right, with an online shop as an example of its own that it doesn't call the lecture's."
+case = "two-lectures"
+text = '''
+Finding a row without reading them all
+
+Take an online shop with a million orders. To find the orders of one customer, the database would have to read the whole table. An index on the customer is a sorted copy of that column, with pointers to the rows. Because it is sorted, the search can go straight to the right place, as you do in a dictionary, and reads a few pages. [Lecture 8 Indexes.md]
+
+What it costs
+
+When a new order comes in, the shop writes it into the table and into every index as well. So each index makes an insert, an update or a delete a little slower. [Lecture 8 Indexes.md]
+
+Which column comes first
+
+An index on (city, name) is sorted by city, and by name only within a city. It finds all customers of one city, or one name in that city. Customers called Ada are spread over all the cities in it, so it is no help for finding every Ada. [Lecture 8 Indexes.md]
+
+All of it or nothing
+
+A money transfer has two halves: the money leaves one account and arrives in another. If the server crashes in between, the first half is undone at the next start. That is what a transaction is: a group of changes that happens completely or not at all. [Lecture 9 Transactions.md]
+
+Reading too early
+
+Transactions that run at the same time must not see each other's unfinished work. Say an order sets the shop's stock to zero and isn't committed yet. Another transaction that reads the zero has made a dirty read. If the order is then undone, the zero was never true. [Lecture 9 Transactions.md]
+
+Check your understanding
+
+1. Would an index on (name, city) help to find every customer called Ada?
+2. A table is written to all day and hardly ever searched. What speaks against many indexes?
+'''

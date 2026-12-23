@@ -2,6 +2,7 @@
 // §3.7): no real courses, people, schools or tokens. Dates are relative to `now` so the demo
 // always looks "live" (a deadline in 2 days, week 4 of term, …).
 
+import { mockScreensEnabled } from "@/lib/features";
 import type { CourseWithSharing, MaterialSharing } from "../ai";
 import type {
   AiPolicy,
@@ -62,6 +63,7 @@ export type MockScenario =
   | "update-available"
   | "upgrader"
   | "upgrader-from-01"
+  | "upgrader-from-alpha1"
   | "updated"
   | "deb"
   // The file reader (extraction worker) is blocked, e.g. by antivirus (M0.5).
@@ -101,6 +103,11 @@ export type MockScenario =
   // Calendar proposals (F3): an AI proposal with a conflict, a scan proposal, a stale calendar,
   // an AI proposal whose words are gone from the outline.
   | "proposals"
+  // Reminders (M3): a deadline, the weekly digest and today's plan are due / running in the
+  // background is on, but this system has no tray (Linux without an AppIndicator library).
+  | "reminders-due"
+  | "weekly-note-monday"
+  | "reminders-no-tray"
   // The sharing question before a cloud reading (D37).
   | SharingScenario;
 
@@ -135,6 +142,7 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "update-available",
   "upgrader",
   "upgrader-from-01",
+  "upgrader-from-alpha1",
   "updated",
   "deb",
   "worker-blocked",
@@ -159,15 +167,24 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "all-past",
   "removed",
   "proposals",
+  "reminders-due",
+  "weekly-note-monday",
+  "reminders-no-tray",
   ...SHARING_SCENARIOS,
 ];
 
-/** The version mock mode reports (a pre-release, so its default update channel is beta). */
-export const MOCK_APP_VERSION = "0.3.0-alpha.1";
+/**
+ * The version mock mode reports: the release that has the screens it shows (`?shipped`: without
+ * those no release has yet), so that What's new names no screen that isn't there. A pre-release, so
+ * its default update channel is beta.
+ */
+export const MOCK_APP_VERSION = mockScreensEnabled(import.meta.env)
+  ? "0.3.0-beta.1"
+  : "0.3.0-alpha.4";
 /** The earlier version the "upgrader" and "updated" scenarios come from (0.1 recorded none). */
 export const MOCK_PREVIOUS_VERSION = "0.3.0-alpha.0";
 /** The version mock mode offers as an update. */
-export const MOCK_UPDATE_VERSION = "0.3.0-alpha.2";
+export const MOCK_UPDATE_VERSION = "0.3.0-beta.2";
 
 /** One course with everything the views need. */
 export interface MockCourse {
@@ -567,13 +584,15 @@ function demo101(now: Date): MockCourse {
       module: m4,
       chunks: 32,
     }),
+    // Looks like graded work: left out of an explanation unless the student includes it (then
+    // it is the week's second readable material, so the mock's two-material limit reads it).
+    material(c.id, "Assignment 4 — Survey Simulation", "file", 4, -2, now, {
+      module: m4,
+      chunks: 15,
+    }),
     material(c.id, "Reading: Chapter 4, Who Gets Asked", "file", 4, -2, now, {
       module: m4,
       chunks: 18,
-    }),
-    material(c.id, "Lab 4 notebook — Survey Simulation", "file", 4, -2, now, {
-      module: m4,
-      chunks: 15,
     }),
     // A folder's file is always on this computer: an archive is one PageLamp can't read.
     material(c.id, "Survey dataset (large archive)", "file", 4, -2, now, {
@@ -714,7 +733,13 @@ function demo310(now: Date): MockCourse {
     modules: [],
     materials,
     announcements: [],
-    deadlines: [deadline(c, "Seminar presentation", "assignment_due", 9, now, 14, 0)],
+    // Handed in early: Canvas's planner says so (no tick of the student's).
+    deadlines: [
+      {
+        ...deadline(c, "Seminar presentation", "assignment_due", 9, now, 14, 0),
+        done: { by: "submitted" as const },
+      },
+    ],
   });
 }
 
@@ -915,6 +940,7 @@ function studyPlan(now: Date, courses: MockCourse[]): StoredStudyPlan {
   return {
     id: 1,
     created_at: at(now, -2, 20, 15),
+    origin: "ai_app",
     plan: {
       horizon_start: dateOnly(now, -1),
       horizon_end: dateOnly(now, 12),

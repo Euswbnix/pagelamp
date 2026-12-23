@@ -1,11 +1,13 @@
 //! "≈ $x" before Generate, and everything that would stop the run (design §3.5, §4.1): the
-//! gate's own blocks (question (b) on a cloud backend among them), the disclosure, an unpriced
-//! model, and the monthly budget. Local and cheap: DB reads only, no network call.
+//! gate's own blocks (question (b) on a cloud backend among them, and a weekly note with
+//! nothing to write about), the disclosure, an unpriced model, and the monthly budget. Local
+//! and cheap: DB reads only, no network call.
 
+use chrono::Weekday;
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, ModelErrorKind};
 use pagelamp_core::ai_gate::{
-    ContextBudget, GateError, GatedContext, PlanScope, RenderedPrompt, assemble, calendar_context,
-    note_context, plan_context, week_context,
+    AnswerLanguage, ContextBudget, GateError, GatedContext, PlanScope, RenderedPrompt, StudentNote,
+    assemble_in, calendar_context, week_context_including,
 };
 use pagelamp_core::calendar::extraction::CalendarExtraction;
 use pagelamp_core::model::Course;
@@ -20,25 +22,38 @@ use super::{BackendRef, CostEstimate, EstimateRequest, HeldCourse, ModelChoice, 
 use crate::course::calendar::{sources_of, unreadable};
 use crate::{App, AppError, AppErrorKind, Result};
 
-/// Characters of material text an explanation may carry (design §4.2 starting value).
+/// Material text an explanation may carry, in UTF-8 bytes (`ContextBudget::max_chars` says why;
+/// design §4.2 starting value).
 pub(crate) const EXPLANATION_CONTEXT_CHARS: usize = 200_000;
-/// Output budgets per feature (tokens).
-pub(crate) const EXPLANATION_MAX_OUTPUT: u32 = 6_000;
-pub(crate) const PLAN_MAX_OUTPUT: u32 = 4_000;
-pub(crate) const NOTE_MAX_OUTPUT: u32 = 1_000;
+/// The same for a model on this computer (a smaller context window, design §4.2).
+pub(crate) const EXPLANATION_LOCAL_CONTEXT_CHARS: usize = 24_000;
+/// Output budgets per feature (tokens). The longest explanation its prompt allows takes about 4,000,
+/// and a model may think for longer than that before it answers.
+pub(crate) const EXPLANATION_MAX_OUTPUT: u32 = 12_000;
+/// The same for a model that may not be asked for so much (`has_room`).
+pub(crate) const EXPLANATION_LOW_MAX_OUTPUT: u32 = 6_000;
+/// What one task of a study plan takes: the limit has this for each task the model may propose
+/// (`GatedContext::most_tasks`, which its prompt names), so that a long plan isn't cut off and lost.
+pub(crate) const PLAN_OUTPUT_PER_TASK: u32 = 200;
+/// What a model may think before it writes a plan, which counts against the same limit with some
+/// providers. Only where `has_room`.
+pub(crate) const PLAN_OUTPUT_TO_THINK: u32 = 4_000;
+/// Room to think, which counts against this limit with some providers: a note is a few hundred
+/// tokens long. Its prompt says how long it is, and what is longer is cut (`MAX_NOTE_CHARS`).
+pub(crate) const NOTE_MAX_OUTPUT: u32 = 3_000;
 /// A syllabus reading in the cloud, and on this computer (calendar design §7.3): a year of two
 /// lectures a week is about 5,000 tokens, and a model may think as long before it answers. Here
 /// the context PageLamp asks for, and the memory it takes, grows with it.
 pub(crate) const CALENDAR_MAX_OUTPUT: u32 = 8_000;
 pub(crate) const CALENDAR_LOCAL_MAX_OUTPUT: u32 = 4_000;
-/// Characters of material text a syllabus reading may carry, in the cloud and on this computer.
+/// Material text a syllabus reading may carry (UTF-8 bytes), in the cloud and on this computer.
 pub(crate) const CALENDAR_CONTEXT_CHARS: usize = 60_000;
 pub(crate) const CALENDAR_LOCAL_CONTEXT_CHARS: usize = 24_000;
 /// The default study-plan horizon (days).
 pub(crate) const DEFAULT_PLAN_DAYS: u32 = 14;
 
 impl App {
-    pub(crate) fn estimate(&self, request: &EstimateRequest) -> Result<CostEstimate> {
+    pub(crate) fn estimate(&self, at: AsOf, request: &EstimateRequest) -> Result<CostEstimate> {
         let feature = match request {
             EstimateRequest::StudyPlan { .. } => AiFeature::StudyPlan,
             EstimateRequest::WeeklyExplanation { .. } => AiFeature::WeeklyExplanation,
@@ -51,43 +66,64 @@ impl App {
         let Some(choice) = feature_choice(&store, feature)? else {
             return Ok(blocked_estimate(BlockReason::NoModelChosen));
         };
-        if let Some(reason) = self.backend_block(&choice) {
-            return Ok(blocked_estimate(reason));
-        }
         let (profile, destination) = self.estimate_profile(&choice)?;
         let codex = choice.backend == BackendRef::Codex;
-        let at = AsOf::now_local();
+        // The note's day is the reminder zone's, as in its run and `startup_tasks`.
+        let at = if feature == AiFeature::WeeklyNote {
+            self.local_as_of(at.now)
+        } else {
+            at
+        };
 
         // The gate decides what may be sent at all, question (b) included.
         let context = match request {
             EstimateRequest::StudyPlan {
                 horizon_days,
                 courses,
+                ..
             } => {
+                // The request doesn't ask for the hours and the days off: the run never says more
+                // about them than this.
                 let scope = PlanScope {
                     courses: courses.clone(),
                     horizon_days: horizon_days.unwrap_or(DEFAULT_PLAN_DAYS),
+                    hours_per_week: super::plan::MAX_HOURS_PER_WEEK,
+                    days_off: LONGEST_DAYS_OFF.to_vec(),
+                    small_window: small_window(&profile, destination),
                 };
-                plan_context(&store, &scope, at)
+                // No course to plan for blocks before the click, as the run refuses it.
+                super::plan::writable_plan_context(&store, &scope, at)
             }
-            EstimateRequest::WeeklyExplanation { course, week } => {
-                let budget = ContextBudget {
-                    max_chars: EXPLANATION_CONTEXT_CHARS,
-                };
-                week_context(&store, course, *week, at, destination, budget)
-            }
+            // The run's own builder, so an include is priced as the run sends it.
+            EstimateRequest::WeeklyExplanation {
+                course,
+                week,
+                include,
+            } => week_context_including(
+                &store,
+                course,
+                *week,
+                at,
+                destination,
+                explanation_budget(destination),
+                include,
+            ),
+            // Nothing to write about blocks before the click, as the run refuses it.
             EstimateRequest::WeeklyNote | EstimateRequest::CourseCalendar { .. } => {
-                note_context(&store, at)
+                super::note::writable_note_context(&store, at)
             }
         };
         let context = match context {
             Ok(context) => context,
-            Err(GateError::Blocked(reason)) => {
+            Err(GateError::Blocked(gate)) => {
+                let reason = self.gate_block(&choice, gate);
                 let held = match request {
-                    EstimateRequest::WeeklyExplanation { course, .. } => vec![HeldCourse {
-                        course_id: store.resolve_course_with(course, true)?.id,
-                        reason,
-                    }],
+                    EstimateRequest::WeeklyExplanation { course, .. } if reason == gate => {
+                        vec![HeldCourse {
+                            course_id: store.resolve_course_with(course, true)?.id,
+                            reason,
+                        }]
+                    }
                     _ => Vec::new(),
                 };
                 return Ok(CostEstimate {
@@ -99,7 +135,21 @@ impl App {
             Err(GateError::Store(err)) => return Err(err.into()),
         };
         let courses = count(context.summary().courses.len());
-        let (prompt, output, max_output) = request_shape(feature, &context, &profile, destination);
+        let language = estimate_language(&store, feature)?;
+        // What the student asks the plan to focus on is sent along.
+        let note = match request {
+            EstimateRequest::StudyPlan { note, .. } => note.as_deref().and_then(StudentNote::new),
+            _ => None,
+        };
+        let (prompt, output, max_output) = request_shape_in(
+            feature,
+            &context,
+            &profile,
+            &choice.model,
+            destination,
+            note.as_ref(),
+            language,
+        );
         let estimate = pagelamp_llm::estimate::estimate(
             &profile,
             &choice.model,
@@ -200,8 +250,13 @@ impl App {
             let budget = calendar_budget(destination);
             match calendar_context(&store, &course.id, at, destination, budget, &signals) {
                 Ok(context) => {
-                    let (prompt, output, max_output) =
-                        request_shape(AiFeature::CourseCalendar, &context, &profile, destination);
+                    let (prompt, output, max_output) = request_shape(
+                        AiFeature::CourseCalendar,
+                        &context,
+                        &profile,
+                        &choice.model,
+                        destination,
+                    );
                     let one = pagelamp_llm::estimate::estimate(
                         &profile,
                         &choice.model,
@@ -451,6 +506,16 @@ impl App {
             .then_some(BlockReason::BackendDisabledInThisBuild)
     }
 
+    /// The gate's `reason` as a run of `choice` says it: nobody is asked whether a course may be
+    /// shared with a model that can't run here (`backend_block`).
+    pub(crate) fn gate_block(&self, choice: &ModelChoice, reason: BlockReason) -> BlockReason {
+        let about_sharing =
+            reason.awaits_sharing_answer() || reason == BlockReason::MaterialSharingNotAllowed;
+        self.backend_block(choice)
+            .filter(|_| about_sharing)
+            .unwrap_or(reason)
+    }
+
     /// The ChatGPT plan: the disclosure, then the weekly run cap.
     fn codex_blocks(&self, store: &Store) -> Result<Option<BlockReason>> {
         // Asked before a run gets here (`backend_block`); never past it without the plan.
@@ -518,6 +583,17 @@ pub(crate) fn feature_choice(store: &Store, feature: AiFeature) -> Result<Option
     Ok(settings::routing(store)?.0.get(&feature).cloned())
 }
 
+/// How much course text an explanation may carry: ≈ 200k characters in the cloud, ≈ 24k on
+/// this computer.
+pub(crate) fn explanation_budget(destination: Destination) -> ContextBudget {
+    ContextBudget {
+        max_chars: match destination {
+            Destination::Cloud => EXPLANATION_CONTEXT_CHARS,
+            Destination::OnDevice => EXPLANATION_LOCAL_CONTEXT_CHARS,
+        },
+    }
+}
+
 /// Where a model runs, as far as PageLamp can tell without asking anything (estimates, and why
 /// a run can't start): a provider off this computer is the cloud; on this computer LM Studio
 /// runs its models here, Ollama does unless the model is one of its cloud models by its tag
@@ -577,32 +653,47 @@ fn count(courses: usize) -> u32 {
     u32::try_from(courses).unwrap_or(u32::MAX)
 }
 
-/// The prompt, answer format and output budget a feature's run with a model of `profile` at
+/// The prompt, answer format and output budget a feature's run with `model` of `profile` at
 /// `destination` would use.
 pub(crate) fn request_shape(
     feature: AiFeature,
     context: &GatedContext,
     profile: &ProviderProfile,
+    model: &str,
     destination: Destination,
+) -> (RenderedPrompt, OutputSpec, u32) {
+    request_shape_in(feature, context, profile, model, destination, None, None)
+}
+
+/// `request_shape` with the student's own note (a study plan's "focus on the midterm"), sent as
+/// data, and the answer-language line the run adds, in the answer format the run asks for.
+pub(crate) fn request_shape_in(
+    feature: AiFeature,
+    context: &GatedContext,
+    profile: &ProviderProfile,
+    model: &str,
+    destination: Destination,
+    note: Option<&StudentNote>,
+    language: Option<AnswerLanguage>,
 ) -> (RenderedPrompt, OutputSpec, u32) {
     match feature {
         AiFeature::StudyPlan => (
-            assemble(prompts::STUDY_PLAN, context, None),
+            assemble_in(prompts::STUDY_PLAN, context, note, language),
             OutputSpec::for_type::<PlanTasks>("study_plan_tasks").unwrap_or(OutputSpec::Text),
-            PLAN_MAX_OUTPUT,
+            plan_max_output(profile, model, destination, context.most_tasks()),
         ),
         AiFeature::WeeklyExplanation => (
-            assemble(prompts::WEEKLY_EXPLANATION, context, None),
-            OutputSpec::Text,
-            EXPLANATION_MAX_OUTPUT,
+            assemble_in(prompts::WEEKLY_EXPLANATION, context, None, language),
+            super::explain::explanation_output(),
+            explanation_max_output(profile, model, destination),
         ),
         AiFeature::WeeklyNote => (
-            assemble(prompts::WEEKLY_NOTE, context, None),
-            OutputSpec::Text,
+            assemble_in(prompts::WEEKLY_NOTE, context, None, language),
+            super::note::note_output(),
             NOTE_MAX_OUTPUT,
         ),
         AiFeature::CourseCalendar => (
-            assemble(prompts::COURSE_CALENDAR, context, None),
+            assemble_in(prompts::COURSE_CALENDAR, context, None, language),
             OutputSpec::for_type::<CalendarExtraction>("course_calendar")
                 .unwrap_or(OutputSpec::Text),
             calendar_max_output(profile, destination),
@@ -610,16 +701,91 @@ pub(crate) fn request_shape(
     }
 }
 
-/// How much a syllabus reading may write. A server of one's own on this computer can't say where
-/// its models run, so they count as the cloud for what may be sent (`estimate_destination`), but
-/// their window is as small as that of other models here, and unknown.
-fn calendar_max_output(profile: &ProviderProfile, destination: Destination) -> u32 {
-    match destination {
-        Destination::Cloud if profile.id == "custom" && profile.on_device() => {
-            CALENDAR_LOCAL_MAX_OUTPUT
+/// The answer-language line the estimate assumes for a run of `feature`, never shorter than the
+/// run's: an explanation in the course's language gets that line exactly; one in the UI's
+/// language, the note and the plan (whose language is the UI's too) get the longest line the run
+/// could add, since the estimate doesn't know the UI's language. A failed read is an error, as in
+/// the run.
+fn estimate_language(store: &Store, feature: AiFeature) -> Result<Option<AnswerLanguage>> {
+    Ok(match feature {
+        AiFeature::WeeklyExplanation => {
+            let setting: super::OutputLanguage = store
+                .setting_or_absent(settings::OUTPUT_LANGUAGE)?
+                .unwrap_or_default();
+            Some(match setting {
+                super::OutputLanguage::Course => AnswerLanguage::CourseLanguage,
+                super::OutputLanguage::Ui => LONGEST_UI_LANGUAGE,
+            })
         }
-        Destination::Cloud => CALENDAR_MAX_OUTPUT,
-        Destination::OnDevice => CALENDAR_LOCAL_MAX_OUTPUT,
+        AiFeature::WeeklyNote | AiFeature::StudyPlan => Some(LONGEST_UI_LANGUAGE),
+        AiFeature::CourseCalendar => None,
+    })
+}
+
+/// Of the languages a run in the UI's language can use (English, Simplified Chinese), the one
+/// with the longer instruction.
+const LONGEST_UI_LANGUAGE: AnswerLanguage = AnswerLanguage::SimplifiedChinese;
+
+/// The days off that take the most words: all but one (a plan needs a study day).
+const LONGEST_DAYS_OFF: [Weekday; 6] = [
+    Weekday::Mon,
+    Weekday::Tue,
+    Weekday::Wed,
+    Weekday::Thu,
+    Weekday::Sat,
+    Weekday::Sun,
+];
+
+/// Whether a model may have a small window, so that it is sent less and asked for less. A server
+/// of one's own on this computer can't say where its models run, so they count as the cloud for
+/// what may be sent (`estimate_destination`), but their window is as small as that of other
+/// models here, and unknown.
+pub(crate) fn small_window(profile: &ProviderProfile, destination: Destination) -> bool {
+    destination == Destination::OnDevice || (profile.id == "custom" && profile.on_device())
+}
+
+/// Whether `model` may be asked for a long answer: it runs in the cloud, and the price list knows
+/// how much it writes at most, so that the request and the estimate keep to that
+/// (`ProviderProfile::output_limit`). A limit above a model's own can be refused, and on this
+/// computer the context PageLamp asks for, and the memory it takes, grows with it.
+fn has_room(profile: &ProviderProfile, model: &str, destination: Destination) -> bool {
+    !small_window(profile, destination) && profile.knows_output_limit(model)
+}
+
+/// How much a weekly explanation may write.
+pub(crate) fn explanation_max_output(
+    profile: &ProviderProfile,
+    model: &str,
+    destination: Destination,
+) -> u32 {
+    if has_room(profile, model, destination) {
+        EXPLANATION_MAX_OUTPUT
+    } else {
+        EXPLANATION_LOW_MAX_OUTPUT
+    }
+}
+
+/// How much a study plan of so many tasks may write.
+fn plan_max_output(
+    profile: &ProviderProfile,
+    model: &str,
+    destination: Destination,
+    most_tasks: u32,
+) -> u32 {
+    let to_think = if has_room(profile, model, destination) {
+        PLAN_OUTPUT_TO_THINK
+    } else {
+        0
+    };
+    PLAN_OUTPUT_PER_TASK * most_tasks + to_think
+}
+
+/// How much a syllabus reading may write.
+fn calendar_max_output(profile: &ProviderProfile, destination: Destination) -> u32 {
+    if small_window(profile, destination) {
+        CALENDAR_LOCAL_MAX_OUTPUT
+    } else {
+        CALENDAR_MAX_OUTPUT
     }
 }
 
@@ -641,6 +807,14 @@ fn blocked_estimate(reason: BlockReason) -> CostEstimate {
 
 #[cfg(test)]
 mod tests {
+    use pagelamp_core::ai::Effort;
+    use pagelamp_llm::catalog::{cost_micro_usd, lookup};
+    use pagelamp_llm::suggest::models_for;
+    use pagelamp_llm::{Usage, estimate::input_tokens};
+
+    use super::super::explain::{answer_language, explanation_output};
+    use super::super::note::{note_output, ui_answer_language};
+    use super::super::{DEFAULT_MONTHLY_BUDGET_MICRO_USD, OutputLanguage};
     use super::*;
 
     fn here(preset: &str) -> ProviderProfile {
@@ -689,5 +863,185 @@ mod tests {
         );
         let openai = pagelamp_llm::profile::preset("openai").unwrap();
         assert_eq!(estimate_destination(openai, "gpt-5"), Destination::Cloud);
+    }
+
+    /// A server of one's own on this computer may have a window as small as that of Ollama here,
+    /// though it counts as the cloud for what may be sent.
+    #[test]
+    fn a_window_here_may_be_small_wherever_the_models_run() {
+        assert!(small_window(&here("custom"), Destination::Cloud));
+        assert!(small_window(&here("ollama"), Destination::OnDevice));
+        // Ollama's cloud models, and a server elsewhere.
+        assert!(!small_window(&here("ollama"), Destination::Cloud));
+        let elsewhere = pagelamp_llm::profile::preset("custom").unwrap();
+        let elsewhere = elsewhere.with_base_url("https://llm.example.edu/v1".parse().unwrap());
+        assert!(!small_window(&elsewhere, Destination::Cloud));
+        let openai = pagelamp_llm::profile::preset("openai").unwrap();
+        assert!(!small_window(openai, Destination::Cloud));
+    }
+
+    /// What a month costs at list prices without caching, in micro-dollars (design §3.5): five
+    /// courses, which have 22 weeks a month between them. Course text counts as 4 characters a
+    /// token.
+    fn month(profile: &ProviderProfile, model_for: impl Fn(AiFeature) -> &'static str) -> u64 {
+        // The longest explanation that its prompt allows, with the JSON around it. Thinking, which
+        // some models can't leave out, comes on top.
+        assert!(prompts::WEEKLY_EXPLANATION.contains("under about 1,500 words"));
+        const LONGEST_EXPLANATION: u32 = 4_000;
+        const LONGEST_PLAN: u32 = 40 * PLAN_OUTPUT_PER_TASK + PLAN_OUTPUT_TO_THINK;
+        let text = explanation_budget(Destination::Cloud).max_chars;
+        let syllabus = calendar_budget(Destination::Cloud).max_chars;
+        // How often, with how much course text, and the tokens of the answer (else its limit).
+        let runs = [
+            (
+                AiFeature::WeeklyExplanation,
+                22,
+                text,
+                Some(LONGEST_EXPLANATION),
+            ),
+            // A note sends titles and deadlines, which have no limit of their own. Five courses
+            // have far fewer than this.
+            (AiFeature::WeeklyNote, 5, syllabus, None),
+            (AiFeature::CourseCalendar, 5, syllabus, None),
+            // A plan sends titles and deadlines too. For five courses it may have 40 tasks.
+            (AiFeature::StudyPlan, 5, syllabus, Some(LONGEST_PLAN)),
+        ];
+        let cost = runs.map(|(feature, times, text, answer)| {
+            let empty = GatedContext::empty();
+            let model = model_for(feature);
+            let (prompt, format, limit) =
+                request_shape(feature, &empty, profile, model, Destination::Cloud);
+            let input = input_tokens(profile.wire, &prompt, &format) + text.div_ceil(4) as u64;
+            let price = lookup(&profile.id, model).unwrap_or_else(|| panic!("no price: {model}"));
+            let usage = Usage {
+                input_uncached: input,
+                output: u64::from(answer.unwrap_or(limit)),
+                ..Usage::default()
+            };
+            times * cost_micro_usd(price.prices(input), &usage)
+        });
+        cost.iter().sum()
+    }
+
+    /// A month with the models this release suggests stays inside the default budget at every
+    /// provider that has prices. What has no mark there is done by the one for course calendars.
+    #[test]
+    fn a_month_with_the_suggested_models_stays_inside_the_default_budget() {
+        for preset in ["openai", "anthropic", "gemini", "openrouter"] {
+            let marked = |feature| models_for(preset, feature).first().copied();
+            let small = marked(AiFeature::CourseCalendar).expect("a model for calendars");
+            let profile = pagelamp_llm::profile::preset(preset).unwrap();
+            let cost = month(profile, |feature| marked(feature).unwrap_or(small));
+            assert!(
+                cost <= DEFAULT_MONTHLY_BUDGET_MICRO_USD,
+                "{preset}: {cost} micro-USD a month"
+            );
+        }
+    }
+
+    /// For every output-language setting and UI language, the estimate's prompt costs at least
+    /// what the run's does, on a model whose structured answers may need a second, repaired
+    /// call (`structured_output: false` in the catalog): the estimate and the run's own check
+    /// (`run_blocks`) agree on the answer format, and the estimate's language line is never the
+    /// shorter one.
+    #[test]
+    fn the_estimate_is_never_below_the_run() {
+        let profile = pagelamp_llm::profile::preset("openai").unwrap();
+        let model = "gpt-5.2-pro";
+        let price = |prompt: &RenderedPrompt, output: &OutputSpec, max_output: u32| {
+            pagelamp_llm::estimate::estimate(
+                profile,
+                model,
+                prompt,
+                output,
+                Effort::Lowest,
+                max_output,
+            )
+        };
+        let context = GatedContext::empty();
+        let store = Store::open_in_memory().unwrap();
+        for setting in [OutputLanguage::Ui, OutputLanguage::Course] {
+            store
+                .set_setting(settings::OUTPUT_LANGUAGE, &setting)
+                .unwrap();
+            let language = estimate_language(&store, AiFeature::WeeklyExplanation).unwrap();
+            let (prompt, output, max_output) = request_shape_in(
+                AiFeature::WeeklyExplanation,
+                &context,
+                profile,
+                model,
+                Destination::Cloud,
+                None,
+                language,
+            );
+            let estimated = price(&prompt, &output, max_output);
+            assert!(estimated.repair_possible, "{setting:?}: the run's format");
+            for ui in [None, Some("en"), Some("zh-CN")] {
+                let run = assemble_in(
+                    prompts::WEEKLY_EXPLANATION,
+                    &context,
+                    None,
+                    Some(answer_language(setting, ui)),
+                );
+                let most = explanation_max_output(profile, model, Destination::Cloud);
+                let run = price(&run, &explanation_output(), most);
+                assert!(
+                    estimated.micro_usd_upper >= run.micro_usd_upper,
+                    "{setting:?} {ui:?}: {estimated:?} < {run:?}"
+                );
+            }
+        }
+        let language = estimate_language(&store, AiFeature::StudyPlan).unwrap();
+        let (prompt, output, max_output) = request_shape_in(
+            AiFeature::StudyPlan,
+            &context,
+            profile,
+            model,
+            Destination::Cloud,
+            None,
+            language,
+        );
+        let estimated = price(&prompt, &output, max_output);
+        for ui in [None, Some("en"), Some("zh-CN")] {
+            let language = Some(ui_answer_language(ui));
+            let (prompt, output, max_output) = request_shape_in(
+                AiFeature::StudyPlan,
+                &context,
+                profile,
+                model,
+                Destination::Cloud,
+                None,
+                language,
+            );
+            let run = price(&prompt, &output, max_output);
+            assert!(
+                estimated.micro_usd_upper >= run.micro_usd_upper,
+                "plan {ui:?}: {estimated:?} < {run:?}"
+            );
+        }
+        let language = estimate_language(&store, AiFeature::WeeklyNote).unwrap();
+        let (prompt, output, max_output) = request_shape_in(
+            AiFeature::WeeklyNote,
+            &context,
+            profile,
+            model,
+            Destination::Cloud,
+            None,
+            language,
+        );
+        let estimated = price(&prompt, &output, max_output);
+        for ui in [None, Some("en"), Some("zh-CN")] {
+            let run = assemble_in(
+                prompts::WEEKLY_NOTE,
+                &context,
+                None,
+                Some(ui_answer_language(ui)),
+            );
+            let run = price(&run, &note_output(), NOTE_MAX_OUTPUT);
+            assert!(
+                estimated.micro_usd_upper >= run.micro_usd_upper,
+                "note {ui:?}: {estimated:?} < {run:?}"
+            );
+        }
     }
 }

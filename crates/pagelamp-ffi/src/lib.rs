@@ -27,7 +27,10 @@
 
 uniffi::setup_scaffolding!();
 
+mod ai;
 mod error;
+mod lane;
+mod observers;
 mod types;
 
 use std::path::{Path, PathBuf};
@@ -35,20 +38,29 @@ use std::sync::{Arc, LazyLock};
 
 use pagelamp_app::diagnostics::{CrashReport, DoctorReport, ProcessKind};
 use pagelamp_app::{
-    Activity, App, AppError, AppStatus, ApplyDatesReport, LifecycleSummary, McpClientConfig,
-    McpLaunch, ReplacedDates, SessionCourses, Shell, SourceRemoval, SourceRemovalPreview,
-    SourceSyncResult, StartupTasks, SyncEvent, SyncPrefs, SyncRequest, SyncSummary, UpdateChannel,
-    UpdateCheckRecord, UpdatePrefs,
+    Activity, App, AppError, AppStatus, ApplyDatesReport, CalendarExport, CalendarExportOptions,
+    DatesFormBreak, DatesFormFields, DatesFormOthers, DatesFormPlan, DatesFormProblem,
+    DatesFormProposal, DatesFormStatus, LifecycleSummary, McpClientConfig, McpLaunch,
+    ProposalAnswer, ProposalCard, ReplacedDates, SessionCourse, SessionCourses, Shell,
+    SourceRemoval, SourceRemovalPreview, SourceSyncResult, StartupTasks, SyncEvent, SyncPrefs,
+    SyncRequest, SyncSummary, UpdateChannel, UpdateCheckRecord, UpdatePrefs,
 };
+use pagelamp_core::calendar::CourseCalendar;
+use pagelamp_core::calendar::proposal::CalendarProposal;
+use pagelamp_core::calendar_entry::deadline_kind;
 use pagelamp_core::lifecycle::SnoozeKind;
 use pagelamp_core::model::{
-    AiPolicy, Course, CourseTimeline, SearchHit, SourceRecord, StoredStudyPlan,
+    AiPolicy, Course, CourseTimeline, Event, SearchHit, SourceRecord, StoredStudyPlan,
+    TermResolution,
 };
 use pagelamp_core::secrets::MemorySecrets;
-use pagelamp_core::views::{CourseOverview, CourseSummary, Deadline, WeekMaterials};
+use pagelamp_core::views::{CourseOverview, CourseSummary, Deadline, ExamAhead, WeekMaterials};
 
 pub use crate::error::PageLampError;
 use crate::error::join_error;
+pub use crate::observers::{
+    CalendarBatchObserver, CodexInstallObserver, CodexLoginObserver, GenObserver,
+};
 pub use crate::types::{EnvMap, IsoDate, JsonString, Timestamp};
 
 type Result<T, E = PageLampError> = std::result::Result<T, E>;
@@ -313,6 +325,39 @@ impl PageLamp {
     ) -> Result<Vec<Deadline>> {
         let app = self.app.clone();
         blocking(move || app.list_deadlines(course.as_deref(), days_ahead, days_back)).await
+    }
+
+    /// The student says a deadline is done, or not done after all (`App::set_deadline_done`):
+    /// the row as `list_deadlines` gives it. Ask for the reminders again afterwards.
+    pub async fn set_deadline_done(&self, event_id: String, done: bool) -> Result<Deadline> {
+        let app = self.app.clone();
+        blocking(move || app.set_deadline_done(&event_id, done)).await
+    }
+
+    /// The visible courses' final exam days and exam periods starting within `within_days` days,
+    /// and every exam period that runs today, soonest first (`App::exams_ahead`; ask for about
+    /// 30).
+    pub async fn exams_ahead(&self, within_days: u32) -> Result<Vec<ExamAhead>> {
+        let app = self.app.clone();
+        blocking(move || app.exams_ahead(within_days)).await
+    }
+
+    /// A calendar file (iCalendar) of the deadlines, exams and study plan tasks from today on
+    /// (`App::calendar_ics`), for a preview; nothing is written.
+    pub async fn calendar_ics(&self, options: CalendarExportOptions) -> Result<CalendarExport> {
+        let app = self.app.clone();
+        blocking(move || app.calendar_ics(&options)).await
+    }
+
+    /// `calendar_ics` written to `path` (from the app's save panel), whole or not at all
+    /// (`App::save_calendar_ics`).
+    pub async fn save_calendar_ics(
+        &self,
+        path: String,
+        options: CalendarExportOptions,
+    ) -> Result<CalendarExport> {
+        let app = self.app.clone();
+        blocking(move || app.save_calendar_ics(Path::new(&path), &options)).await
     }
 
     /// The student's own search over every non-hidden course.
@@ -599,10 +644,112 @@ pub fn keep_current_days() -> i64 {
     pagelamp_app::KEEP_CURRENT_DAYS
 }
 
+/// What a study plan request may ask for (horizon, weekly hours, note length): the limits
+/// `generate_study_plan` enforces.
+#[uniffi::export]
+pub fn plan_limits() -> pagelamp_app::ai::PlanLimits {
+    pagelamp_app::ai::plan_limits()
+}
+
+/// Whether a study plan and a weekly note list `event` among the deadlines: what is due, and what
+/// may be (the facade's own rule, so that the app never counts otherwise).
+#[uniffi::export]
+pub fn is_listed_deadline(event: Event) -> bool {
+    deadline_kind(&event).is_some()
+}
+
 /// The date "Keep" stores as `removal_snoozed_until` (9999-12-31): never suggested again.
 #[uniffi::export]
 pub fn keep_forever() -> IsoDate {
     pagelamp_app::keep_forever()
+}
+
+// The course dates form's rules (`pagelamp_app::course::dates_form`): what its fields start from,
+// what Save does, and what it asks for first. Pure: no store, no clock.
+
+/// The form's fields as it opens over `term` (the timeline's), or over a proposal it edits.
+#[uniffi::export(default(proposal = None))]
+pub fn dates_form_fields(
+    term: TermResolution,
+    proposal: Option<DatesFormProposal>,
+) -> DatesFormFields {
+    pagelamp_app::dates_form_fields(&term, proposal.as_ref())
+}
+
+/// What the form says and offers for `fields`, which started as `initial`.
+#[uniffi::export]
+pub fn dates_form_status(
+    timeline: CourseTimeline,
+    proposal: Option<DatesFormProposal>,
+    fields: DatesFormFields,
+    initial: DatesFormFields,
+    others: DatesFormOthers,
+) -> DatesFormStatus {
+    pagelamp_app::dates_form_status(&timeline, proposal.as_ref(), &fields, &initial, &others)
+}
+
+/// What Save does: what it asks for first, or the dates to save, a confirmation, and whether
+/// the dates then go to the courses ticked.
+#[uniffi::export]
+pub fn dates_form_submit(
+    timeline: CourseTimeline,
+    proposal: Option<DatesFormProposal>,
+    fields: DatesFormFields,
+    initial: DatesFormFields,
+    others: DatesFormOthers,
+) -> DatesFormPlan {
+    pagelamp_app::dates_form_submit(&timeline, proposal.as_ref(), &fields, &initial, &others)
+}
+
+/// The first week's number with "Week 0" ticked or unticked.
+#[uniffi::export]
+pub fn dates_form_week_zero(initial: DatesFormFields, week_zero: bool) -> u32 {
+    pagelamp_app::dates_form_week_zero(&initial, week_zero)
+}
+
+/// A new break row ("Add a break").
+#[uniffi::export]
+pub fn dates_form_new_break() -> DatesFormBreak {
+    DatesFormBreak::new_row()
+}
+
+/// The name of `problem` in the form's texts: `calendar.form2.<name>`.
+#[uniffi::export]
+pub fn dates_form_problem_name(problem: DatesFormProblem) -> String {
+    problem.as_str().to_string()
+}
+
+/// "Also use these dates in": whether a course listed for the first time comes ticked.
+#[uniffi::export]
+pub fn dates_form_ticked_at_first(course: SessionCourse) -> bool {
+    pagelamp_app::dates_form_ticked_at_first(&course)
+}
+
+/// Whether a listed course can be ticked at all.
+#[uniffi::export]
+pub fn dates_form_can_tick(course: SessionCourse) -> bool {
+    pagelamp_app::dates_form_can_tick(&course)
+}
+
+// A calendar proposal's card (`pagelamp_app::course::proposal_card`): the questions it asks,
+// what it only shows, and, with the student's answers, what Accept sends and where Edit… starts.
+// Pure: no store, no clock.
+
+/// The card of `proposal`, with `in_force` the course's calendar now (`accepted.calendar` of its
+/// `course_calendar`) and the student's `answers` so far (the last one for a question counts).
+#[uniffi::export(default(in_force = None, answers = []))]
+pub fn proposal_card(
+    proposal: CalendarProposal,
+    in_force: Option<CourseCalendar>,
+    answers: Vec<ProposalAnswer>,
+) -> ProposalCard {
+    pagelamp_app::proposal_card(&proposal, in_force.as_ref(), &answers)
+}
+
+/// The answer that there is no break then ("No break then").
+#[uniffi::export]
+pub fn proposal_no_break() -> String {
+    pagelamp_app::NO_BREAK.to_string()
 }
 
 /// Sets up log files (`<data dir>/logs`), redacted stderr logging and the crash hook for this

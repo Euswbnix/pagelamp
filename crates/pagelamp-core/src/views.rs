@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{DateTime, FixedOffset, Local, NaiveDate, TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, Local, NaiveDate, NaiveTime, TimeDelta, Utc};
 use pagelamp_extract::FailureKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -33,8 +33,12 @@ use crate::timeline;
 use crate::{Error, Result};
 
 mod digest;
+mod exams;
+mod progress;
 
 pub use digest::{DigestCourse, DigestPlan, WeeklyDigest, weekly_digest};
+pub use exams::{ExamAhead, ExamAheadKind, ExamAheadState, exams_ahead};
+pub(crate) use progress::{PlanProgress, plan_progress};
 
 /// Window for "recent" materials/announcements in overviews.
 pub const RECENT_DAYS: u32 = 14;
@@ -101,6 +105,12 @@ impl AsOf {
         self.local(instant).date_naive()
     }
 
+    /// The student's time of day; `None` when `now` isn't on `today`, as for a day somebody chose.
+    pub fn time_of_day(&self) -> Option<NaiveTime> {
+        let clock = self.local(self.now);
+        (clock.date_naive() == self.today).then(|| clock.time())
+    }
+
     /// The last second of `day` on the student's clock: how something with a date and no time
     /// is stored (`dates::end_of_day`).
     pub fn end_of_day(&self, day: NaiveDate) -> Timestamp {
@@ -146,6 +156,17 @@ pub struct Deadline {
     pub event: Event,
     pub course_code: Option<String>,
     pub course_name: Option<String>,
+    /// Set when the deadline is done, by the student's tick or its course's site
+    /// (`Store::done_marks`); absent when it is open, and for what is no deadline (a class).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<DoneMark>,
+}
+
+impl Deadline {
+    /// Not done: what lists of work still to do keep.
+    pub fn is_open(&self) -> bool {
+        self.done.is_none()
+    }
 }
 
 /// Per-course counts shown in course lists.
@@ -156,7 +177,7 @@ pub struct CourseCounts {
     /// Materials whose text the student's AI app can read: indexed materials, but 0 unless
     /// the course's `ai_materials` state is `readable`.
     pub indexed_materials: u32,
-    /// Deadlines due in the next `UPCOMING_DAYS` days.
+    /// Deadlines due in the next `UPCOMING_DAYS` days that aren't done.
     pub upcoming_deadlines: u32,
 }
 
@@ -175,6 +196,7 @@ pub struct CourseSummary {
     /// Upcoming / current / finishing / ended, the Past group and removal suggestions.
     pub lifecycle: CourseLifecycle,
     pub counts: CourseCounts,
+    /// The soonest deadline that isn't done.
     pub next_deadline: Option<Deadline>,
     /// Label of the source this course came from (e.g. "Quercus", "~/Courses").
     pub source_label: String,
@@ -302,7 +324,7 @@ pub struct CourseOverview {
     pub current_modules: Vec<Module>,
     /// Materials published in the last `RECENT_DAYS` days, newest first (announcements excluded).
     pub recent_materials: Vec<MaterialView>,
-    /// Deadlines due in the next `UPCOMING_DAYS` days, soonest first.
+    /// Deadlines due in the next `UPCOMING_DAYS` days, soonest first, done ones too (`done`).
     pub upcoming_deadlines: Vec<Deadline>,
     /// Announcements posted in the last `RECENT_DAYS` days, newest first (titles + ids only).
     pub recent_announcements: Vec<MaterialView>,
@@ -459,7 +481,12 @@ pub const MAX_READ_CHARS: usize = 50_000;
 /// toggle, the MCP server never does), ordered like `Store::list_courses`.
 pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec<CourseSummary>> {
     let sources = SourceIndex::load(store)?;
-    let upcoming = store.list_events(at.now, at.days_ahead(UPCOMING_DAYS), None)?;
+    let marks = store.done_marks()?;
+    let upcoming: Vec<Event> = store
+        .list_events(at.now, at.days_ahead(UPCOMING_DAYS), None)?
+        .into_iter()
+        .filter(|event| !marks.contains_key(&event.id))
+        .collect();
     let mut term_data = store.all_course_term_data()?;
     let confirmed = confirmed_courses(store)?;
     let copied = copied_courses(store)?;
@@ -507,7 +534,7 @@ pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec
         };
         let next_deadline = course_deadlines
             .first()
-            .map(|event| deadline(event, Some(&course)));
+            .map(|event| deadline(event, Some(&course), &marks));
         let synced = sources.info(&course);
         summaries.push(CourseSummary {
             ai_materials,
@@ -620,6 +647,21 @@ pub fn starts_late(store: &Store, course: &Course, at: AsOf) -> Result<bool> {
     Ok(data.timeline(course, at, lend.as_ref(), true).0.joined_late)
 }
 
+/// `course_timeline`, with what the course's session lends read once by the caller
+/// (`SessionLends::of_session`, hidden lenders shown), for a reader that also lists some of the
+/// course's weeks (`week_materials_with`).
+pub fn course_timeline_with(
+    store: &Store,
+    course: &Course,
+    at: AsOf,
+    lends: &SessionLends,
+) -> Result<CourseTimeline> {
+    let data = CourseData::load(store, course)?;
+    Ok(data
+        .state(course, at, lends.for_course(course).as_ref(), true)
+        .1)
+}
+
 /// "What's going on in this course right now". `course` is resolved with
 /// `Store::resolve_course_with(course, include_hidden)`: the desktop app passes `true` (a
 /// hidden course's page still works), the MCP server `false`.
@@ -654,10 +696,11 @@ pub fn course_overview(
         });
         recent.into_iter().map(|m| data.view(m)).collect()
     };
+    let marks = store.done_marks()?;
     let upcoming_deadlines = store
         .list_events(at.now, at.days_ahead(UPCOMING_DAYS), Some(&course.id))?
         .iter()
-        .map(|event| deadline(event, Some(&course)))
+        .map(|event| deadline(event, Some(&course), &marks))
         .collect();
     let synced = SourceIndex::load(store)?.info(&course);
     let record = coverage::read(store, &course.id)?;
@@ -717,8 +760,9 @@ pub fn week_materials(
 }
 
 /// `week_materials`, with what the sessions lend worked out once by the caller (a loop over
-/// many courses), or `None` to work it out for this course's session alone.
-pub(crate) fn week_materials_with(
+/// many courses or many weeks of one, `SessionLends::of_session`), or `None` to work it out for
+/// this course's session alone.
+pub fn week_materials_with(
     store: &Store,
     course: &str,
     week: Option<u32>,
@@ -843,8 +887,36 @@ pub fn deadlines(
     if let Some(course) = course {
         let course = store.resolve_course_with(course, include_hidden)?;
         let events = store.list_events(from, to, Some(&course.id))?;
-        return Ok(events.iter().map(|e| deadline(e, Some(&course))).collect());
+        let marks = store.done_marks()?;
+        return Ok(events
+            .iter()
+            .map(|e| deadline(e, Some(&course), &marks))
+            .collect());
     }
+    deadlines_between(store, from, to)
+}
+
+/// One event as the deadline lists give it, with its course (hidden or not). `NotFound` for an
+/// unknown event and for one of a course that waits for removal.
+pub fn one_deadline(store: &Store, event_id: &str) -> Result<Deadline> {
+    let not_found = || Error::NotFound(format!("deadline '{event_id}'"));
+    let event = store.get_event(event_id)?.ok_or_else(not_found)?;
+    let course = match &event.course_id {
+        Some(id) => Some(store.get_course(id)?.ok_or_else(not_found)?),
+        None => None,
+    };
+    if let Some(course) = &course
+        && store.tombstone(&course.id)?.is_some()
+    {
+        return Err(not_found());
+    }
+    Ok(deadline(&event, course.as_ref(), &store.done_marks()?))
+}
+
+/// Events with `when()` in [`from`, `to`], soonest first, of every visible course that isn't
+/// removed, whatever its lifecycle (deadline reminders, calendar design §8.1), plus events not
+/// linked to any course except a feed's events naming a removed course's code (§8.3).
+pub fn deadlines_between(store: &Store, from: Timestamp, to: Timestamp) -> Result<Vec<Deadline>> {
     let courses: HashMap<String, Course> = store
         .list_courses(true)?
         .into_iter()
@@ -855,6 +927,7 @@ pub fn deadlines(
         .into_iter()
         .filter_map(|t| t.code)
         .collect();
+    let marks = store.done_marks()?;
     let mut result = Vec::new();
     for event in store.list_events(from, to, None)? {
         let course = match &event.course_id {
@@ -873,7 +946,7 @@ pub fn deadlines(
                 None
             }
         };
-        result.push(deadline(&event, course));
+        result.push(deadline(&event, course, &marks));
     }
     Ok(result)
 }
@@ -1337,7 +1410,7 @@ fn donor_of(
 
 /// What the courses of each session lend, worked out once per call: every course whose session
 /// key it shares with another course, and what it can lend from its own evidence.
-pub(crate) struct SessionLends {
+pub struct SessionLends {
     /// Course id → its key and what it can lend.
     courses: HashMap<String, (SessionKey, Option<Donor>)>,
     /// Key → its course ids, in the store's order.
@@ -1436,6 +1509,22 @@ impl SessionLends {
             lends.add(&course.id, key, donor);
         }
         Ok(lends)
+    }
+
+    /// What the courses of `course`'s session lend, read from the store once for a reader of
+    /// that course alone (empty when its code names no session). `show_hidden`: whether the
+    /// reader may see a hidden lender's name.
+    pub fn of_session(
+        store: &Store,
+        course: &Course,
+        at: AsOf,
+        show_hidden: bool,
+    ) -> Result<SessionLends> {
+        let term_data = store.course_term_data(&course.id)?.unwrap_or_default();
+        match session_key(course, &term_data) {
+            Some(key) => SessionLends::load(store, at, show_hidden, Some(&key)),
+            None => Ok(SessionLends::new(show_hidden)),
+        }
     }
 
     /// What the other courses of `course`'s session lend it.
@@ -1634,7 +1723,7 @@ impl CourseData {
     /// Teaching week of a material per the `week_materials` membership rule: its own week
     /// number, its module's, else the teaching week it was published in by the resolved dates (in
     /// a break, the week before it).
-    fn week_of(&self, resolved: &ResolvedTerm, material: &Material) -> Option<u32> {
+    pub(crate) fn week_of(&self, resolved: &ResolvedTerm, material: &Material) -> Option<u32> {
         material
             .week_hint
             .or_else(|| self.module_weeks.get(material.module_id.as_ref()?).copied())
@@ -1644,7 +1733,7 @@ impl CourseData {
             })
     }
 
-    fn view(&self, material: &Material) -> MaterialView {
+    pub(crate) fn view(&self, material: &Material) -> MaterialView {
         let chunk_count = self.chunks_of(&material.id);
         MaterialView {
             id: material.id.clone(),
@@ -1713,11 +1802,12 @@ impl SourceIndex {
     }
 }
 
-fn deadline(event: &Event, course: Option<&Course>) -> Deadline {
+fn deadline(event: &Event, course: Option<&Course>, marks: &HashMap<String, DoneMark>) -> Deadline {
     Deadline {
         event: event.clone(),
         course_code: course.and_then(|c| c.code.clone()),
         course_name: course.map(|c| c.name.clone()),
+        done: marks.get(&event.id).copied(),
     }
 }
 

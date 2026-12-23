@@ -27,11 +27,13 @@
 mod activity;
 pub mod ai;
 mod auto_sync;
+mod calendar_file;
 mod course;
 pub mod diagnostics;
 mod lock;
 mod material_file;
 mod mcp_config;
+mod reminders;
 mod source_removal;
 mod sync;
 pub mod trash;
@@ -43,9 +45,20 @@ pub use course::calendar::{
     ReadCalendarOptions, SyllabusOffer,
 };
 pub use course::dates::{BreakInput, CourseDatesInput, SegmentInput};
+pub use course::dates_form::{
+    DatesFormBreak, DatesFormDoubt, DatesFormFields, DatesFormHalfBreak, DatesFormOthers,
+    DatesFormPlan, DatesFormProblem, DatesFormProposal, DatesFormStatus, dates_form_can_tick,
+    dates_form_fields, dates_form_status, dates_form_submit, dates_form_ticked_at_first,
+    dates_form_week_zero,
+};
+pub use course::proposal_card::{
+    NO_BREAK, ProposalAnswer, ProposalCard, ProposalNotice, ProposalOption, ProposalQuestion,
+    is_exam_question, option_key, proposal_card, proposal_notices, proposal_questions,
+};
 pub use course::removal::{
-    BackupInfo, LostAfterPurge, PurgeReport, RemovalPreview, RemovalPreviewItem, RemovalReason,
-    RemovalReport, RemoveOptions, RemovedCourse, RestoreFailure, RestoreOutcome, TombstoneState,
+    BackupInfo, LostAfterPurge, PurgeReport, PurgeTargets, RemovalPreview, RemovalPreviewItem,
+    RemovalReason, RemovalReport, RemoveOptions, RemovedCourse, RestoreFailure, RestoreOutcome,
+    TombstoneState,
 };
 pub use course::session::{
     ApplyDatesReport, ApplySkipReason, GivenDates, ReplacedDates, SessionCourse, SessionCourses,
@@ -55,6 +68,7 @@ pub use course::{
     CourseLifecycleEntry, KEEP_CURRENT_DAYS, LifecycleSummary, NOT_NOW_DAYS, keep_forever,
 };
 pub use material_file::LocalFileUse;
+pub use reminders::{DayOfWeek, Reminder, ReminderKind, ReminderSettings};
 pub use source_removal::{FolderOutcome, SourceFolder, SourceRemoval, SourceRemovalPreview};
 pub use updates::{
     Shell, StartupTasks, SyncDue, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord,
@@ -68,6 +82,7 @@ use std::sync::Arc;
 use chrono::{NaiveDate, Utc};
 use pagelamp_canvas::CanvasConfig;
 pub use pagelamp_core::auto_sync::{AutoSync, AutoSyncTrigger, SyncPrefs};
+pub use pagelamp_core::calendar_export::{CalendarExport, CalendarExportOptions};
 use pagelamp_core::model::{
     AiMaterialsState, AiPolicy, SearchHit, SourceErrorKind, SourceKind, SourceRecord, StoreCounts,
     StoredStudyPlan, TermSource, Timestamp,
@@ -77,7 +92,9 @@ use pagelamp_core::secrets::{KeychainSecrets, SecretBackend};
 pub use pagelamp_core::source::SyncStage;
 use pagelamp_core::source::{CourseSyncSummary, SourceError};
 use pagelamp_core::store::Store;
-use pagelamp_core::views::{self, AsOf, CourseOverview, CourseSummary, Deadline, WeekMaterials};
+use pagelamp_core::views::{
+    self, AsOf, CourseOverview, CourseSummary, Deadline, ExamAhead, WeekMaterials,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -505,8 +522,12 @@ pub(crate) struct AppState {
     used_before_at_open: bool,
     /// Model runs in progress, by generation id (`cancel_generation`).
     pub(crate) runs: ai::run::Runs,
+    /// The last run's model text, when the evaluation asks for it (`App::keep_raw_answers`).
+    pub(crate) raw_answer: std::sync::Mutex<Option<ai::RawAnswer>>,
     /// Where removed courses' downloaded files go (`trash`).
     pub(crate) trash: trash::TrashSlot,
+    /// The time zone reminders and the digest use instead of the computer's (`set_time_zone`).
+    pub(crate) zone: std::sync::RwLock<Option<pagelamp_core::dates::Tz>>,
 }
 
 impl std::fmt::Debug for App {
@@ -825,15 +846,16 @@ impl App {
     /// `remove_source`: everything the database has of it.
     fn remove_source_data(&self, store: &Store, source_id: &str) -> Result<()> {
         self.forget_light_sync(store, source_id)?;
-        // What its courses' syncs noted as not read names those courses, and the dates records
-        // hold their ids (course ids start with the source's): they go with the source row, in
-        // one transaction.
+        // What its courses' syncs noted as not read names those courses, and the dates records,
+        // "Not now" and the count of proposals hold their ids (course ids start with the
+        // source's): they go with the source row, in one transaction.
         let prefix = format!("{source_id}/");
         let courses = store.in_transaction(|store| {
             let mut courses = store.list_courses(true)?;
             courses.retain(|course| course.source_id == source_id);
             pagelamp_core::coverage::remove_for_source(store, source_id)?;
             pagelamp_core::term::forget_dates_records(store, |id| id.starts_with(&prefix))?;
+            pagelamp_core::snooze::forget_course_ids(store, |id| id.starts_with(&prefix))?;
             store.forget_file_records(|id| id.starts_with(&prefix))?;
             store.forget_set_aside(source_id)?;
             let wants_backup_gone = store.tombstones()?.iter().any(|t| {
@@ -1007,6 +1029,55 @@ impl App {
             true,
             AsOf::now_local(),
         )?)
+    }
+
+    /// The student says a deadline is done (`done`), or not done after all. Returns the row as
+    /// `list_deadlines` gives it. Saying what the course's site says only follows the site again
+    /// (the mark goes); a mark lasts until the site changes its answer. `NotFound` for an unknown
+    /// event and for one of a course waiting for removal, `Invalid` for one that is no deadline
+    /// (a class). The shells ask for the reminders again afterwards: one handed to the system
+    /// for a deadline now done is to be withdrawn.
+    pub fn set_deadline_done(&self, event_id: &str, done: bool) -> Result<Deadline> {
+        let store = self.write_store()?;
+        store.set_deadline_done(event_id, done, Utc::now())?;
+        Ok(views::one_deadline(&store, event_id)?)
+    }
+
+    /// The final exam days and exam periods of the visible courses, from their own calendars in
+    /// force: those starting within `within_days` days from today, and every exam period that
+    /// runs today, soonest first (`views::exams_ahead`). The apps ask for about 30 days.
+    pub fn exams_ahead(&self, within_days: u32) -> Result<Vec<ExamAhead>> {
+        let store = self.read_store()?;
+        Ok(views::exams_ahead(&store, AsOf::now_local(), within_days)?)
+    }
+
+    /// A calendar file (iCalendar) of the deadlines, exams and study plan tasks from today on,
+    /// for a calendar app to import (`calendar_export`); nothing is written.
+    pub fn calendar_ics(&self, options: &CalendarExportOptions) -> Result<CalendarExport> {
+        let store = self.read_store()?;
+        Ok(pagelamp_core::calendar_export::calendar_export(
+            &store,
+            AsOf::now_local(),
+            options,
+            Utc::now(),
+        )?)
+    }
+
+    /// `calendar_ics` written to `path`, the file the student chose: whole or not at all, and
+    /// readable by the student alone on macOS and Linux. It is a copy outside the data folder.
+    pub fn save_calendar_ics(
+        &self,
+        path: &Path,
+        options: &CalendarExportOptions,
+    ) -> Result<CalendarExport> {
+        let export = self.calendar_ics(options)?;
+        calendar_file::write_private(path, export.ics.as_bytes()).map_err(|err| {
+            AppError::new(
+                AppErrorKind::Internal,
+                format!("The calendar file couldn't be saved ({err})."),
+            )
+        })?;
+        Ok(export)
     }
 
     /// The student's own search over every non-hidden course (whatever its AI access).
@@ -1286,6 +1357,9 @@ struct AppTypes {
     course_overview: CourseOverview,
     week_materials: WeekMaterials,
     deadline: Deadline,
+    exam_ahead: ExamAhead,
+    calendar_export_options: CalendarExportOptions,
+    calendar_export: CalendarExport,
     search_hit: SearchHit,
     stored_study_plan: StoredStudyPlan,
     ai_policy: AiPolicy,
@@ -1398,6 +1472,35 @@ struct AppTypes {
     calendar_batch_event: CalendarBatchEvent,
     calendar_proposal: pagelamp_core::calendar::proposal::CalendarProposal,
     proposal_preview: ProposalPreview,
+    // M3: reminders and the weekly digest
+    weekly_digest: pagelamp_core::views::WeeklyDigest,
+    reminder: Reminder,
+    reminder_kind: ReminderKind,
+    reminder_settings: ReminderSettings,
+    day_of_week: DayOfWeek,
+    // M3: study plans
+    study_plan_request: ai::StudyPlanRequest,
+    plan_limits: ai::PlanLimits,
+    generated_study_plan: ai::GeneratedStudyPlan,
+    plan_warning: ai::PlanWarning,
+    plan_warning_code: ai::PlanWarningCode,
+    plan_origin: pagelamp_core::model::PlanOrigin,
+    unscheduled_task: pagelamp_core::planner::UnscheduledTask,
+    unscheduled_reason: pagelamp_core::planner::UnscheduledReason,
+    plan_deadline: pagelamp_core::planner::PlanDeadline,
+    // M3: weekly explanations
+    weekly_explanation: ai::WeeklyExplanation,
+    explanation_material: ai::ExplanationMaterial,
+    explanation_section: ai::ExplanationSection,
+    explanation_paragraph: ai::ExplanationParagraph,
+    citation: ai::Citation,
+    explain_options: ai::ExplainOptions,
+    output_language: ai::OutputLanguage,
+    // beta.2: the AI weekly note
+    weekly_note: ai::WeeklyNote,
+    note_focus: ai::NoteFocus,
+    weekly_note_options: ai::WeeklyNoteOptions,
+    weekly_note_settings: ai::WeeklyNoteSettings,
 }
 
 /// JSON Schema (draft 2020-12) of every type crossing the facade, as one document.

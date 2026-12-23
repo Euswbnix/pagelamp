@@ -44,6 +44,7 @@ import {
   mockUsage,
 } from "./ai-fixtures";
 import { createMockCodex } from "./codex";
+import { liftedIncludes, nothingToExplain } from "./explain";
 import type { MockCourse, MockScenario } from "./fixtures";
 
 type AiApi = Pick<
@@ -89,19 +90,42 @@ export interface MockAiContext {
   stepMs: number;
   courses: () => MockCourse[];
   findCourse: (courseId: string) => MockCourse;
+  /** The weekly note has nothing to write about: its estimate blocks, as the facade's does. */
+  noteHasNothingToWrite: () => boolean;
+  /** The courses a study plan covers; none: its estimate blocks, as the facade's does. */
+  planCourses: (wanted: readonly string[]) => MockCourse[];
   /**
-   * "Remove all AI data"'s part outside AI setup: the AI calendars not accepted go (the
-   * proposals mock). Returns how many went.
+   * "Remove all AI data"'s part outside AI setup: the AI calendars not accepted (the proposals
+   * mock), the explanations, the weekly notes and the plan drafts go. Returns how many went.
    */
   forgetAiRecords: () => number;
   /** This app's AI readings stop (remove-all, the facade's cancel_all). */
   cancelReadings: () => void;
-  /** A course's readings stop; `cloudOnly` (no longer "allowed"): those sending to the cloud. */
-  stopCourseReadings: (courseId: string, cloudOnly: boolean) => void;
-  /** Whether Codex is running for a reading now. */
-  codexReads: () => boolean;
+  /**
+   * The runs that read a course's text stop; `cloudOnly` (no longer "allowed"): those sending to
+   * the cloud.
+   */
+  stopCourseRuns: (courseId: string, cloudOnly: boolean) => void;
+  /** Whether Codex is running now, for whatever feature (it keeps its home locked meanwhile). */
+  codexRuns: () => boolean;
   /** Whether a course has an outline or a schedule a syllabus reading can read. */
   hasReadableOutline: (courseId: string) => boolean;
+}
+
+/** Who a plan's, an explanation's or a note's run goes to, once its gate let it. */
+export interface MockGatedRun {
+  /** Where it goes: asked again before anything it brought back is kept. */
+  backend: BackendRef;
+  backend_label: string;
+  model: string;
+  on_device: boolean;
+  /**
+   * Billed by its price: a provider off this computer whose model has one. A run here is free,
+   * and a cloud run through a server here has no price (the facade's billing).
+   */
+  priced: boolean;
+  /** The provider fails the request once the run started (e.g. the "ai-errors" endpoint). */
+  failure: ApiError | null;
 }
 
 /** D18: US$5 soft cap, warn at 80%. */
@@ -136,12 +160,23 @@ function last4(key: string): string {
 }
 
 /** Input tokens and output limits per feature (a rough stand-in for the backend's estimator). */
-function workload(req: EstimateRequest): { input: number; output: number } {
+/**
+ * `lifted`: the included materials an explanation sends too (`liftedIncludes`). `listed`: a cloud
+ * model the price list knows, which may write longer answers than others.
+ */
+function workload(
+  req: EstimateRequest,
+  lifted: number,
+  listed: boolean,
+): { input: number; output: number } {
   switch (req.feature) {
     case "study_plan":
-      return { input: 6_000 + 1_500 * req.courses.length, output: 8_000 };
+      return {
+        input: 6_000 + 1_500 * req.courses.length + Math.ceil((req.note ?? "").length / 3),
+        output: listed ? 8_000 : 4_000,
+      };
     case "weekly_explanation":
-      return { input: 45_000, output: 6_000 };
+      return { input: 45_000 + 15_000 * lifted, output: listed ? 12_000 : 6_000 };
     case "weekly_note":
       return { input: 3_000, output: 1_500 };
     case "course_calendar":
@@ -227,6 +262,8 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
     case "ai-key":
     case "ai-budget":
     case "ai-unpriced":
+    // Monday's weekly note (beta.2): prepared with the student's own key.
+    case "weekly-note-monday":
     // Calendar proposals (F3): an API key, so "Read the syllabus with AI" can run in the demo, and
     // its sharing question can be asked.
     case "proposals":
@@ -240,7 +277,7 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
       route("openai", "gpt-6-luna");
       const costly = scenario === "ai-unpriced" ? "gpt-6-preview-0929" : "gpt-5.4-mini";
       route("openai", costly, "low", "weekly_explanation");
-      // These two show what stops a run: syllabus reading, what this build runs, meets it too.
+      // These two show what stops a run: a syllabus reading meets it too.
       if (scenario === "ai-budget" || scenario === "ai-unpriced") {
         route("openai", costly, "medium", "course_calendar");
       }
@@ -569,9 +606,9 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
     setCourseMaterialSharing: async (courseId, answer) => {
       await ctx.delay();
       (ctx.findCourse(courseId).course as CourseWithSharing).material_sharing = answer;
-      // Like the facade: any answer but "allowed" stops the course's readings that send to the
-      // cloud.
-      if (answer !== "allowed") ctx.stopCourseReadings(courseId, true);
+      // Like the facade: any answer but "allowed" stops the course's runs that send its text to
+      // the cloud.
+      if (answer !== "allowed") ctx.stopCourseRuns(courseId, true);
     },
 
     aiStatus: async (): Promise<AiStatus> => {
@@ -653,9 +690,24 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
 
     detectLocalServers: async (): Promise<LocalServer[]> => {
       await ctx.delay(300);
+      // Like the facade: the provider already added with the same preset and address.
+      const normal = (url: string) => url.replace(/\/+$/, "").replace("//localhost", "//127.0.0.1");
+      const server = (
+        preset: LocalServer["kind"],
+        base_url: string,
+        running: boolean,
+      ): LocalServer => ({
+        kind: preset,
+        preset,
+        base_url,
+        running,
+        provider_id:
+          providers.find((p) => p.preset === preset && normal(p.base_url) === normal(base_url))
+            ?.provider_id ?? null,
+      });
       return [
-        { kind: "ollama", base_url: "http://127.0.0.1:11434", running: true },
-        { kind: "lm_studio", base_url: "http://127.0.0.1:1234/v1", running: false },
+        server("ollama", "http://127.0.0.1:11434", true),
+        server("lm_studio", "http://127.0.0.1:1234/v1", false),
       ];
     },
 
@@ -806,6 +858,8 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
         held,
         awaiting_answer: held.filter(awaitsAnswer).length,
       });
+      // A Codex routing stored while the plan was offered blocks instead of running.
+      const notOffered = choice?.backend.kind === "codex" && !codex.offered;
       const requested = req.feature === "course_calendar" ? req.courses : [];
       // Each course's reason to be left out, in the request's order.
       const heldFor = (reasonOf: (course: string) => BlockReason | null): HeldCourse[] =>
@@ -815,17 +869,33 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
         });
       const unreadable = (course: string) =>
         courseBlock(course) ?? (ctx.hasReadableOutline(course) ? null : "no_readable_materials");
-      const noModel: BlockReason | null = !choice
-        ? "no_model_chosen"
-        : choice.backend.kind === "codex" && !codex.offered
-          ? "backend_disabled_in_this_build"
-          : null;
-      if (!choice || noModel) {
+      if (requested.length > 0 && (!choice || notOffered)) {
         // Like the facade's: without a model only what no model could read is known.
         const held = heldFor(unreadable);
         const first = held.length === requested.length ? held[0]?.reason : undefined;
-        return gateBlocked(first ?? noModel ?? "no_model_chosen", held);
+        const noModel = choice ? "backend_disabled_in_this_build" : "no_model_chosen";
+        return gateBlocked(first ?? noModel, held);
       }
+      if (!choice) return gateBlocked("no_model_chosen");
+      // The note's and the plan's context come next in the facade, and an explained course's own
+      // state, before their other blocks.
+      if (req.feature === "weekly_note" && ctx.noteHasNothingToWrite()) {
+        return gateBlocked("nothing_to_write");
+      }
+      if (req.feature === "study_plan" && ctx.planCourses(req.courses).length === 0) {
+        return gateBlocked("no_course_to_plan");
+      }
+      if (req.feature === "weekly_explanation") {
+        // Nothing to read that week comes before the sharing question: there is nothing to ask.
+        const empty = () => {
+          const { week, include } = req;
+          const course = ctx.findCourse(req.course);
+          return nothingToExplain(course, week ?? null, include ?? [], ctx.now());
+        };
+        const reason = courseBlock(req.course) ?? (empty() ? "no_readable_materials" : null);
+        if (reason) return gateBlocked(reason, [{ course_id: req.course, reason }]);
+      }
+      if (notOffered) return gateBlocked("backend_disabled_in_this_build");
       const info = modelsFor(choice.backend).find((m) => m.id === choice.model) ?? null;
       const onDevice = placed(choice);
       let counted = req;
@@ -833,7 +903,7 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
       let courses = ctx.courses().filter((c) => !c.course.hidden).length;
       let held: HeldCourse[] = [];
       if (req.feature === "weekly_explanation") {
-        const reason = courseBlock(req.course) ?? sharingBlock(req.course, onDevice);
+        const reason = sharingBlock(req.course, onDevice);
         if (reason) return gateBlocked(reason, [{ course_id: req.course, reason }]);
         courses = 1;
       } else if (req.feature === "study_plan" && req.courses.length > 0) {
@@ -849,8 +919,18 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
         counted = { ...req, courses: left };
         courses = left.length;
       }
-
-      const { input, output } = workload(counted);
+      // An explanation's included materials count only where its run would send them.
+      const lifted =
+        req.feature === "weekly_explanation"
+          ? liftedIncludes(
+              ctx.findCourse(req.course),
+              req.week ?? null,
+              req.include ?? [],
+              ctx.now(),
+            ).length
+          : 0;
+      const listed = !onDevice && choice.model in MOCK_PRICES;
+      const { input, output } = workload(counted, lifted, listed);
       const reasoning = Math.max(REASONING[choice.effort], info?.reasoning_always_on ? 8_000 : 0);
       const record =
         choice.backend.kind === "provider" ? findProvider(choice.backend.provider_id) : null;
@@ -906,7 +986,7 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
       await ctx.delay(300);
       // Like the facade: Codex's sign-in ends first, which a running Codex refuses, so nothing
       // is stopped or removed then.
-      if (ctx.codexReads()) {
+      if (ctx.codexRuns()) {
         throw new ApiError(
           "busy",
           "Codex is in use by another PageLamp window or command. Try again when it has finished.",

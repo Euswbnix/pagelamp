@@ -1,0 +1,33 @@
+about = "An explanation in Chinese of an English lecture."
+case = "chinese-interface"
+
+[answer]
+check_questions = [
+    "如果 p-value 为 0.04，显著性水平选为 0.05，我们应当得出什么结论？",
+    "为什么不拒绝原假设并不等于证明原假设为真？",
+]
+
+[[answer.sections]]
+heading = "什么是 p-value"
+
+[[answer.sections.paragraphs]]
+text = "p-value 是在原假设（null hypothesis）为真的前提下，得到至少与我们实际所得结果一样极端的结果的概率。"
+citations = ["c2"]
+
+[[answer.sections.paragraphs]]
+text = "它并不是原假设为真的概率。p-value 为 0.03 并不表示没有效应的可能性只有 3%。"
+citations = ["c3"]
+
+[[answer.sections]]
+heading = "显著性水平与结论"
+
+[[answer.sections.paragraphs]]
+text = "显著性水平（significance level）要在看数据之前选定，常用的是 0.05。p-value 低于它时，我们拒绝原假设；不低于时，我们只是不拒绝原假设，这并不证明原假设为真。"
+citations = ["c4"]
+
+[[answer.sections]]
+heading = "样本大小同样重要"
+
+[[answer.sections.paragraphs]]
+text = "样本很大时，很小的差异也会得到很小的 p-value。课上的例子中，有 40,000 名访客，相差 0.2 秒，p-value 为 0.001，但没有人会注意到 0.2 秒的差别。因此，除了 p-value，还要报告效应的大小。"
+citations = ["c5"]

@@ -13,6 +13,8 @@ struct CourseWeekSection: View {
     @Environment(\.l10n) private var l10n
 
     var body: some View {
+
+        let _ = PerfProbe.bodyRan("weekSection")  // the perf probe's body counter: does nothing unless it runs
         VStack(alignment: .leading, spacing: PLLayout.sectionGapCourse) {
             if summary.aiMaterials == .withheldByPolicy {
                 // S9: honest about what No AI means, in full sentences (rule 8).
@@ -91,7 +93,7 @@ struct CourseWeekMaterials: View {
         case .known(let key, let offersTermDates):
             CalloutNote(symbol: "info.circle", text: Text(l10n(key))) {
                 if offersTermDates {
-                    Button(l10n("mac.actions.setTermDates")) { detail.showInspector(.termDates, in: model) }
+                    Button(l10n("mac.actions.setTermDates")) { detail.showDatesForm(in: model) }
                         .arbitratedButtonStyle(.setTermDates)
                 }
             }

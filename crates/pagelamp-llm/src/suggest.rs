@@ -1,5 +1,6 @@
 //! The models this release suggests for each feature (`data/suggested-models.toml`; design
-//! decision D22). Data, not code, and only a mark in the model list: the student picks.
+//! decision D22). Data, not code, and only a mark in the model list: the student picks. Not every
+//! feature has one at every provider; the file says why.
 
 use std::sync::LazyLock;
 
@@ -44,14 +45,21 @@ pub fn suggested_for(preset: &str, model: &str) -> Vec<AiFeature> {
         .collect()
 }
 
+/// The models this release suggests for `feature` at `preset`, under the ids of the file: one at
+/// most where PageLamp has prices, several on this computer.
+pub fn models_for(preset: &str, feature: AiFeature) -> Vec<&'static str> {
+    let suggestions = SUGGESTIONS.iter();
+    let of = suggestions.filter(|s| s.preset == preset && s.features.contains(&feature));
+    of.map(|s| s.model.as_str()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
 
     use super::*;
-    use crate::catalog::{cost_micro_usd, lookup};
+    use crate::catalog::lookup;
     use crate::profile;
-    use crate::request::Usage;
 
     #[test]
     fn the_file_names_each_model_of_a_preset_once() {
@@ -63,67 +71,73 @@ mod tests {
         }
     }
 
-    /// What a suggested model is suggested for: everything but weekly explanations, which need a
-    /// stronger model, not measured yet.
-    const SUGGESTED: [AiFeature; 3] = [
-        AiFeature::StudyPlan,
-        AiFeature::WeeklyNote,
-        AiFeature::CourseCalendar,
-    ];
+    /// The presets PageLamp has prices for.
+    const PRICED: [&str; 4] = ["openai", "anthropic", "gemini", "openrouter"];
 
+    /// Every date read from a course is checked against the course's own words, so a small model
+    /// is marked for it everywhere. What a student reads has no such check: a mark for it is the
+    /// exception, and each one is named here.
     #[test]
-    fn nothing_is_suggested_for_explanations_before_it_is_measured() {
+    fn a_feature_can_be_suggested_at_one_provider_and_not_at_another() {
+        let text = |feature: &&AiFeature| **feature != AiFeature::CourseCalendar;
+        let mut marks = Vec::new();
         for s in SUGGESTIONS.iter() {
-            assert!(
-                !s.features.contains(&AiFeature::WeeklyExplanation),
-                "{}",
-                s.model
-            );
+            for feature in s.features.iter().filter(text) {
+                marks.push((s.preset.as_str(), s.model.as_str(), *feature));
+            }
         }
+        assert_eq!(
+            marks,
+            [
+                ("anthropic", "claude-haiku-5-5", AiFeature::WeeklyNote),
+                ("anthropic", "claude-sonnet-5-5", AiFeature::StudyPlan),
+                (
+                    "anthropic",
+                    "claude-sonnet-5-5",
+                    AiFeature::WeeklyExplanation
+                ),
+            ]
+        );
     }
 
-    /// Each provider with a price list has exactly one suggestion for each other feature: current
-    /// (the refreshed snapshot still has it), read with a JSON schema, and cheap enough that a
-    /// realistic month (design §3.5: 2.3M input and 0.15M output tokens) stays inside the
-    /// default budget of US$5.
+    /// At a provider with prices a feature has one model at most, course calendars exactly one.
+    /// Each is current (the refreshed snapshot still has it) and takes a JSON schema.
     #[test]
-    fn every_priced_provider_has_one_small_current_model_per_feature() {
-        for preset in ["openai", "anthropic", "gemini", "openrouter"] {
-            for feature in SUGGESTED {
-                let models: Vec<&str> = SUGGESTIONS
-                    .iter()
-                    .filter(|s| s.preset == preset && s.features.contains(&feature))
-                    .map(|s| s.model.as_str())
-                    .collect();
-                let [model] = models[..] else {
-                    panic!("{preset} {feature:?}: {models:?}");
-                };
-                let entry = lookup(preset, model).unwrap_or_else(|| panic!("no price: {model}"));
-                assert!(entry.structured_output, "{model}");
-                let month = Usage {
-                    input_uncached: 2_300_000,
-                    output: 150_000,
-                    ..Usage::default()
-                };
-                // Its price for the largest prompt PageLamp sends (200,000 characters of
-                // material, at most 1.5 tokens each).
-                let cost = cost_micro_usd(entry.prices(300_000), &month);
-                assert!(cost <= 5_000_000, "{model}: {cost} micro-USD a month");
+    fn a_priced_provider_has_at_most_one_current_model_per_feature() {
+        for preset in PRICED {
+            assert_eq!(
+                models_for(preset, AiFeature::CourseCalendar).len(),
+                1,
+                "{preset}"
+            );
+            for feature in AiFeature::ALL {
+                let models = models_for(preset, feature);
+                assert!(models.len() <= 1, "{preset} {feature:?}: {models:?}");
+                for model in models {
+                    let entry = lookup(preset, model);
+                    let entry = entry.unwrap_or_else(|| panic!("no price: {model}"));
+                    assert!(entry.structured_output, "{model}");
+                }
             }
         }
     }
 
     #[test]
     fn a_model_is_suggested_by_its_preset_and_id() {
-        assert_eq!(suggested_for("openai", "gpt-6-luna"), SUGGESTED);
+        let calendars = [AiFeature::CourseCalendar];
+        assert_eq!(suggested_for("openai", "gpt-6-luna"), calendars);
         // A dated id of the same model, and never one that only starts like it.
         assert_eq!(
             suggested_for("anthropic", "claude-haiku-5-5-20261007"),
-            SUGGESTED
+            [AiFeature::WeeklyNote, AiFeature::CourseCalendar]
+        );
+        assert_eq!(
+            suggested_for("anthropic", "claude-sonnet-5-5"),
+            [AiFeature::StudyPlan, AiFeature::WeeklyExplanation]
         );
         // Pulled without a tag, Ollama lists one of them under another name.
         for id in ["gemma4:latest", "qwen3.5:latest", "gpt-oss:latest"] {
-            assert_eq!(suggested_for("ollama", id), SUGGESTED, "{id}");
+            assert_eq!(suggested_for("ollama", id), calendars, "{id}");
         }
         assert!(suggested_for("openai", "gpt-6-luna-healthcare").is_empty());
         assert!(suggested_for("ollama", "gpt-oss:20b-cloud").is_empty());

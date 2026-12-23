@@ -11,6 +11,9 @@
 
 mod ai;
 mod course;
+mod deadlines;
+mod export;
+mod features;
 mod text;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -103,6 +106,106 @@ enum Command {
         #[command(subcommand)]
         command: Option<ai::AiCommand>,
     },
+    /// A study plan PageLamp writes with your chosen model (a draft to keep, or --save).
+    Plan {
+        /// Days the plan covers (1-56; default 14).
+        #[arg(long)]
+        days: Option<u32>,
+        /// Study hours per week (default 10; at most 4 a day).
+        #[arg(long)]
+        hours: Option<u32>,
+        /// A day without study; repeatable.
+        #[arg(long = "off", value_enum)]
+        days_off: Vec<features::DayArg>,
+        /// Only this course (code, name or id); repeatable. Default: every active course.
+        #[arg(long = "course")]
+        courses: Vec<String>,
+        /// A note for the plan ("focus on the midterm"), at most 500 characters.
+        #[arg(long)]
+        note: Option<String>,
+        /// Go over the monthly budget for this run.
+        #[arg(long)]
+        over_budget: bool,
+        /// Keep the plan at once instead of showing a draft.
+        #[arg(long, conflicts_with = "accept")]
+        save: bool,
+        /// Keep a draft shown earlier (its id).
+        #[arg(long)]
+        accept: Option<String>,
+    },
+    /// Explain a week of a course from its materials, with your chosen model.
+    Explain {
+        /// The course (code, name or id).
+        course: String,
+        /// The week (default: this week).
+        #[arg(long)]
+        week: Option<u32>,
+        /// Send a material the explanation left out (its id); repeatable.
+        #[arg(long)]
+        include: Vec<String>,
+        /// Go over the monthly budget for this run.
+        #[arg(long)]
+        over_budget: bool,
+        /// List the saved explanations instead, numbered.
+        #[arg(long)]
+        saved: bool,
+        /// Delete a saved explanation: its number in the --saved listing (with the same --week),
+        /// or its id from --saved --json. Shows which one it is and asks first.
+        #[arg(long, value_name = "N", conflicts_with_all = ["include", "over_budget"])]
+        delete: Option<String>,
+        /// With --delete: delete without showing or asking.
+        #[arg(long, requires = "delete")]
+        yes: bool,
+    },
+    /// Write your weekly note (a few sentences on today and the next 7 days, and up to three
+    /// things to focus on) from your courses' structure and your plan's progress, with your
+    /// chosen model. No material text is sent.
+    Note {
+        /// Go over the monthly budget for this run.
+        #[arg(long)]
+        over_budget: bool,
+        /// List the saved notes instead, numbered.
+        #[arg(long)]
+        saved: bool,
+        /// Delete a saved note: its number in the --saved listing, or its id from --saved --json.
+        /// Shows which one it is and asks first.
+        #[arg(long, value_name = "N", conflicts_with = "over_budget")]
+        delete: Option<String>,
+        /// With --delete: delete without showing or asking.
+        #[arg(long, requires = "delete")]
+        yes: bool,
+    },
+    /// Reminders due now and the weekly digest (quiet when nothing is due; for cron).
+    Remind {
+        /// Print the weekly digest now.
+        #[arg(long)]
+        digest: bool,
+    },
+    /// The deadlines ahead, numbered: open ones, or with --all the done ones too, below the final
+    /// exams and exam periods of the same days from the courses' own dates. --done N ticks one
+    /// done, --reopen N makes one open again (N from the listing with the same options, or an
+    /// event id from --json, which lists the deadlines only). Done ones are left out of
+    /// reminders, the weekly note and plans.
+    Deadlines {
+        /// Days ahead (0: today).
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+        /// Only this course (code, name or id).
+        #[arg(long)]
+        course: Option<String>,
+        /// List the done ones too, with who says they are done.
+        #[arg(long)]
+        all: bool,
+        /// Tick this deadline done (its number, or its event id).
+        #[arg(long, value_name = "N", conflicts_with = "reopen")]
+        done: Option<String>,
+        /// Make this deadline open again (its number in the --all listing, or its event id).
+        #[arg(long, value_name = "N")]
+        reopen: Option<String>,
+    },
+    /// Export to a calendar app.
+    #[command(subcommand)]
+    Export(ExportCommand),
     /// Search your course materials.
     Search {
         /// Words to look for (any of them; best matches first).
@@ -225,7 +328,8 @@ enum CourseCommand {
         /// Scan the syllabus for dates (no model).
         #[arg(long)]
         scan: bool,
-        /// Read the syllabus with the model chosen for syllabus reading.
+        /// Read the syllabus with the model chosen for syllabus reading. On the ChatGPT or
+        /// Claude plan only from a terminal (scheduled runs: an API key or a local model).
         #[arg(long)]
         read: bool,
         /// With --read: go over the monthly budget for this run.
@@ -252,7 +356,7 @@ enum CourseCommand {
     /// Remove courses from PageLamp: hidden at once, their local data deleted after 7 days
     /// (or now with --now). Downloaded files go to the Trash with it, with any files of your own
     /// in those folders (--keep-files keeps them). Your own course folders are never changed.
-    /// --dry-run shows what goes.
+    /// Shows what goes, then asks; --dry-run only shows it.
     Remove {
         /// The courses' codes, names or ids.
         #[arg(required = true)]
@@ -272,6 +376,9 @@ enum CourseCommand {
         /// keeps it).
         #[arg(long)]
         delete_backup: bool,
+        /// Don't show what goes or ask first (needed without a terminal, e.g. in a script).
+        #[arg(long)]
+        yes: bool,
     },
     /// Removed courses: undo within 7 days; after that, restoring means syncing again, if the
     /// source still lists the course.
@@ -283,7 +390,7 @@ enum CourseCommand {
         removed_id: String,
     },
     /// Delete removed courses' data now (or every due removal without ids), and move their
-    /// downloaded files to the Trash if they weren't to be kept.
+    /// downloaded files to the Trash if they weren't to be kept. Shows what goes, then asks.
     Purge {
         /// The removed courses' ids (see `course removed`).
         removed_ids: Vec<String>,
@@ -291,6 +398,9 @@ enum CourseCommand {
         /// files of your own in it.
         #[arg(long)]
         permanent: bool,
+        /// Don't show what goes or ask first (needed without a terminal, e.g. in a script).
+        #[arg(long)]
+        yes: bool,
     },
     /// Forget a purged course, with your settings for it (AI policy, AI access, dates, hidden): if
     /// its source still lists it, the next sync adds it back with default settings. If there are
@@ -422,6 +532,36 @@ enum OnOff {
     Off,
 }
 
+#[derive(Subcommand)]
+enum ExportCommand {
+    /// A calendar file (.ics) of the deadlines, final exams and exam periods, and study plan
+    /// tasks from today on, to import into a calendar app: on stdout, or written to --out.
+    /// Titles, dates and links only, never material text. What is in it goes to stderr.
+    Ics {
+        /// Write the file here (replaced whole, readable by you alone) instead of stdout.
+        #[arg(short, long, value_name = "FILE")]
+        out: Option<PathBuf>,
+        /// Leave the deadlines out.
+        #[arg(long)]
+        no_deadlines: bool,
+        /// Leave the final exams and exam periods out.
+        #[arg(long)]
+        no_exams: bool,
+        /// Leave the study plan's tasks out.
+        #[arg(long)]
+        no_plan: bool,
+        /// Done deadlines and plan tasks too.
+        #[arg(long)]
+        done: bool,
+        /// A calendar feed's deadlines too (your calendar app has them already).
+        #[arg(long)]
+        feeds: bool,
+        /// The language of the words PageLamp adds ("Final exam", "check the dates"); any case.
+        #[arg(long, value_enum, ignore_case = true, default_value = "en")]
+        lang: export::LangArg,
+    },
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum ClientArg {
     ClaudeDesktop,
@@ -480,13 +620,17 @@ fn main() -> ExitCode {
     // EOF, so after a stop signal (stdin still open) dropping the runtime would hang.
     runtime.shutdown_background();
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            course::end_if_interrupted();
+            ExitCode::SUCCESS
+        }
         Err(err) => {
             // Redacted like the log: stderr of `pagelamp mcp` ends up in the AI app's logs.
             eprintln!(
                 "error: {}",
                 pagelamp_core::diagnostics::redact(&err.to_string())
             );
+            course::end_if_interrupted();
             ExitCode::FAILURE
         }
     }
@@ -790,6 +934,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     now,
                     keep_files,
                     delete_backup,
+                    yes,
                 } => {
                     let options = pagelamp_app::RemoveOptions {
                         reason: None,
@@ -797,7 +942,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                         purge_now: now,
                         delete_pre_update_backup: delete_backup,
                     };
-                    return course::remove(&app, courses, dry_run, options, json).await;
+                    return course::remove(&app, courses, dry_run, options, yes, json).await;
                 }
                 CourseCommand::Removed => return course::removed(&app, json),
                 CourseCommand::Restore { removed_id } => {
@@ -806,7 +951,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 CourseCommand::Purge {
                     removed_ids,
                     permanent,
-                } => return course::purge(&app, removed_ids, permanent, json).await,
+                    yes,
+                } => return course::purge(&app, removed_ids, permanent, yes, json).await,
                 CourseCommand::Forget { removed_id } => app.forget_removed_course(&removed_id)?,
                 CourseCommand::Policy {
                     course,
@@ -886,6 +1032,115 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             println!("Saved.");
             Ok(())
         }
+        Command::Plan {
+            days,
+            hours,
+            days_off,
+            courses,
+            note,
+            over_budget,
+            save,
+            accept,
+        } => {
+            let app = open_app()?;
+            features::plan(
+                &app,
+                features::PlanArgs {
+                    days,
+                    hours,
+                    days_off,
+                    courses,
+                    note,
+                    over_budget,
+                    save,
+                    accept,
+                },
+                json,
+            )
+            .await
+        }
+        Command::Explain {
+            course,
+            week,
+            include,
+            over_budget,
+            saved,
+            delete,
+            yes,
+        } => {
+            let app = open_app()?;
+            features::explain(
+                &app,
+                features::ExplainArgs {
+                    course,
+                    week,
+                    include,
+                    over_budget,
+                    saved,
+                    delete,
+                    yes,
+                },
+                json,
+            )
+            .await
+        }
+        Command::Note {
+            over_budget,
+            saved,
+            delete,
+            yes,
+        } => {
+            let app = open_app()?;
+            let args = features::NoteArgs {
+                over_budget,
+                saved,
+                delete,
+                yes,
+            };
+            features::note(&app, args, json).await
+        }
+        Command::Remind { digest } => {
+            let app = open_app()?;
+            features::remind(&app, digest, json)
+        }
+        Command::Deadlines {
+            days,
+            course,
+            all,
+            done,
+            reopen,
+        } => {
+            let app = open_app()?;
+            let args = deadlines::DeadlineArgs {
+                days,
+                course,
+                all,
+                done,
+                reopen,
+            };
+            deadlines::deadlines(&app, args, json)
+        }
+        Command::Export(ExportCommand::Ics {
+            out,
+            no_deadlines,
+            no_exams,
+            no_plan,
+            done,
+            feeds,
+            lang,
+        }) => {
+            let app = open_app()?;
+            let args = export::IcsArgs {
+                out,
+                no_deadlines,
+                no_exams,
+                no_plan,
+                done,
+                feeds,
+                lang,
+            };
+            export::export_ics(&app, args, json)
+        }
         Command::Search {
             query,
             course,
@@ -917,6 +1172,26 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 // ----- helpers --------------------------------------------------------------------------------
+
+/// Ask on the terminal; with `--yes` (or answered "y") go on. Piped without `--yes`: stop, with
+/// nothing changed (what the question is about is printed before it).
+fn confirm(question: &str, yes: bool) -> anyhow::Result<()> {
+    if yes {
+        return Ok(());
+    }
+    if !std::io::stdin().is_terminal() {
+        anyhow::bail!("nothing changed: read the above, then run again with --yes to accept");
+    }
+    eprint!("{question} [y/N] ");
+    std::io::stderr().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer)?;
+    if matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+        Ok(())
+    } else {
+        anyhow::bail!("nothing changed")
+    }
+}
 
 /// Read a secret: from the terminal without echo, or one line from stdin when piped.
 fn read_secret(prompt: &str) -> anyhow::Result<String> {
@@ -1175,7 +1450,7 @@ impl From<AutoSyncArg> for AutoSync {
 }
 
 /// "2026-09-29 18:04" on the student's clock.
-fn minute(instant: Timestamp) -> String {
+pub(crate) fn minute(instant: Timestamp) -> String {
     let shown = AsOf::now_local().local(instant);
     shown.format("%Y-%m-%d %H:%M").to_string()
 }

@@ -62,7 +62,7 @@ use unicode_normalization::UnicodeNormalization;
 use super::answered::quoted_materials;
 use super::scan::{self, FoundDate};
 use super::text::{TextPart, calendar_parts, without_addresses};
-use crate::ai_gate::looks_like_assessment;
+use crate::ai_gate::has_an_assessment_word;
 use crate::dates::parse::{PartialDate, find_dates, numeric_order};
 use crate::dates::{Tz, course_date, days_between};
 use crate::lifecycle::{CourseGroup, CourseLifecycle};
@@ -967,7 +967,7 @@ fn is_graded(title: &str, own: &OwnName) -> bool {
     let outline = names.iter().filter_map(|names| names.find(&plain));
     let before = outline.map(|name| name.start()).min();
     let begins = || matches!(own.title(title), Some((CourseTitle::Begins, _)));
-    looks_like_assessment(&plain)
+    has_an_assessment_word(&plain)
         || before.is_some_and(|end| GRADED_BEFORE.is_match(&plain[..end]))
         || before.is_some() && GRADED_AT_END.is_match(&plain)
         || name.is_none() && begins() && GRADED_PLURAL.is_match(&plain)
@@ -1789,7 +1789,7 @@ fn best_dated_parts(
             && material.kind != MaterialKind::ExternalLink
             && material.text_status == TextStatus::Ok
             && data.chunks_of(&material.id) > 0
-            && !looks_like_assessment(&material.title)
+            && !has_an_assessment_word(&material.title)
             && !is_graded(&material.title, &own);
         if !usable {
             continue;

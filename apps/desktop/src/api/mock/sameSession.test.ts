@@ -373,7 +373,13 @@ describe("mock: the other courses of a session", () => {
     // In the middle of the term: a course whose dates are over isn't offered either.
     const now = () => new Date(2026, 9, 7, 12);
     const api = createMockApi({ latencyMs: 0, scenario: "proposals", now });
-    const offered = async () => (await api.syllabusReadingOffers()).map((o) => o.course_id);
+    const offered = async () => {
+      const offers = (await api.syllabusReadingOffers()).map((o) => o.course_id);
+      // The app's start asks for them too.
+      const atStart = (await api.startupTasks()).calendar_offers.map((o) => o.course_id);
+      expect(atStart).toEqual(offers);
+      return offers;
+    };
     const [course] = await offered();
     if (!course) throw new Error("the scenario offers a course");
     await ownCalendar(api, course);

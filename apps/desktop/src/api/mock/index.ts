@@ -6,19 +6,22 @@
 //   http://localhost:1420/?scenario=expired#/sources
 // Scenarios: demo (default) · empty · expired · error · busy · crashed · auto-sync-due ·
 // light-synced · canvas-old · canvas-hidden-lists; updates (M0.4):
-// update-available · upgrader · upgrader-from-01 · updated · deb; worker-blocked (M0.5); AI setup
-// (M1): ai-key · ai-local · ai-unpriced · ai-budget · ai-disclosure-changed · ai-errors ·
-// ai-keychain-locked; the ChatGPT plan (M2), offered only in these: codex-not-installed · codex-signed-out · codex-plus ·
+// update-available · upgrader · upgrader-from-01 · upgrader-from-alpha1 · updated · deb;
+// worker-blocked (M0.5); AI setup (M1): ai-key · ai-local · ai-unpriced · ai-budget ·
+// ai-disclosure-changed · ai-errors · ai-keychain-locked; the ChatGPT plan (M2), offered only in
+// these: codex-not-installed · codex-signed-out · codex-plus ·
 // codex-edu · codex-api-key · codex-outdated-pin · codex-outdated-app · codex-free · codex-cap
 // (elsewhere the plan isn't offered, as in every build until OpenAI confirms in writing);
-// course weeks and lifecycle (M0.10): uoft-fall · phases · all-past (see courseScenarios.ts).
+// course weeks and lifecycle (M0.10): uoft-fall · phases · all-past (see courseScenarios.ts);
+// reminders (M3): reminders-due · reminders-no-tray (see reminders.ts).
+// weekly note (beta.2): weekly-note-monday (opted in, an API key, Monday; see weeklyNote.ts).
 //
 // Secrets passed to this mock (tokens, feed URLs) are validated and then dropped — never stored,
 // never logged.
 
 import { calendarToInput } from "@/lib/calendarInput";
 import { listenForStudentInput } from "@/lib/studentInput";
-import { sameBackend } from "../ai";
+import { type BackendRef, type EstimateRequest, sameBackend } from "../ai";
 import type { AvailableUpdate, PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import {
@@ -32,6 +35,9 @@ import {
   type CourseTimeline,
   type CoverageView,
   type Deadline,
+  type DoneMark,
+  type EventKind,
+  type ExamAhead,
   type MaterialView,
   type NotReadable,
   type ReplacedDates,
@@ -47,8 +53,9 @@ import {
   type UpdateCheckRecord,
 } from "../types";
 import { createMockActivity } from "./activity";
-import { createMockAi } from "./ai";
+import { createMockAi, type MockGatedRun } from "./ai";
 import {
+  addDays,
   datesProblem,
   defaultKeepUntil,
   ev,
@@ -58,7 +65,10 @@ import {
   withoutStudentDates,
   withStudentDates,
 } from "./calendar";
+import { calendarExportOf } from "./calendarExport";
 import { buildCalendarScenarioDb } from "./courseScenarios";
+import { byExamOrder, examOf } from "./exams";
+import { createExplainMock } from "./explain";
 import {
   buildMockDb,
   diagnosticReport,
@@ -72,12 +82,18 @@ import {
   mcpClientConfigs,
   plainCoverage,
 } from "./fixtures";
+import { createPlanMock } from "./plan";
 import { createProposalsMock } from "./proposals";
+import { createRemindersMock } from "./reminders";
 import { createLifecycleMock, DOWNLOAD_BYTES, downloadedFiles } from "./removal";
 import { sessionKey } from "./sessions";
+import { createWeeklyNoteMock, dayOf, isDeadline, noteDays } from "./weeklyNote";
 import { whatsNewSince } from "./whatsNew";
 
 export { MOCK_SCENARIOS, type MockScenario } from "./fixtures";
+
+/** A page event that stands in for the shell's "startup:check" (tests dispatch it). */
+export const MOCK_STARTUP_CHECK_EVENT = "pagelamp:startup-check";
 
 export interface MockOptions {
   scenario?: MockScenario;
@@ -94,6 +110,10 @@ export interface MockOptions {
 }
 
 const DAY = 24 * 60 * 60 * 1000;
+/** The kinds a student can tick done (the facade's `EventKind::is_deadline`). */
+const DONE_KINDS: EventKind[] = ["assignment_due", "quiz_due", "exam", "planner_item"];
+/** startup_tasks lists at most this many offers and suggestions (the facade's STARTUP_LIST_MAX). */
+const STARTUP_LIST_MAX = 20;
 
 /** What a course's dates are made of in the mock (`datesRecord`). */
 interface CourseDatesRecord {
@@ -195,6 +215,7 @@ function onWindowBlur(onBlur: () => void): () => void {
 export function createMockApi(options: MockOptions = {}): PageLampApi {
   // The mock stands for one page load: it "loaded" when it was made.
   const loadedAt = Date.now();
+  const loadedSteady = Math.floor(performance.now());
   const scenario = options.scenario ?? "demo";
   const latency = options.latencyMs ?? 250;
   const syncStep = options.syncStepMs ?? 350;
@@ -207,12 +228,22 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
   let nextId = 1;
 
   // Updates (M0.4). A fresh install ("empty") hasn't seen the update-check disclosure yet; an
-  // upgrader from 0.1 hasn't seen "What's new"; some scenarios have never checked.
+  // upgrader hasn't seen "What's new"; some scenarios have never checked. 0.1 never recorded its
+  // version, so upgraders from it have none.
+  const upgradedFrom =
+    scenario === "upgrader"
+      ? MOCK_PREVIOUS_VERSION
+      : scenario === "upgrader-from-alpha1"
+        ? "0.3.0-alpha.1"
+        : null;
   const offersUpdate = scenario === "update-available" || scenario === "deb";
   const updates = {
     prefs: { auto_check: true, channel: null as UpdateChannel | null },
     disclosureSeen: scenario !== "empty",
-    whatsNewSeen: scenario !== "upgrader" && scenario !== "upgrader-from-01",
+    whatsNewSeen:
+      scenario !== "upgrader" &&
+      scenario !== "upgrader-from-01" &&
+      scenario !== "upgrader-from-alpha1",
     lastCheck: (offersUpdate || scenario === "upgrader" || scenario === "upgrader-from-01"
       ? null
       : {
@@ -444,6 +475,9 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     return db.deadlinesSyncedAt[sourceId] ?? sourceSyncedAt(sourceId);
   }
 
+  /** What the course's site said of a deadline before the student's first tick (`done_in_source`). */
+  const doneInSource = new Map<string, DoneMark | null>();
+
   function deadlinesWithin(courses: MockCourse[], daysAhead: number, daysBack: number) {
     const t = now().getTime();
     return courses
@@ -453,6 +487,29 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         return w !== null && w >= t - daysBack * DAY && w <= t + daysAhead * DAY;
       })
       .sort((a, b) => (whenOf(a) ?? 0) - (whenOf(b) ?? 0));
+  }
+
+  /**
+   * The deadlines a weekly note is about: from now to the end of the 7th day after today (the
+   * facade's note_context).
+   */
+  function noteDeadlines(courses: MockCourse[]) {
+    const { to } = noteDays(now());
+    return deadlinesWithin(courses, 9, 0).filter((d) => isDeadline(d) && !d.done && dayOf(d) <= to);
+  }
+
+  /** The exams ahead within `withinDays` days, as the facade's exams_ahead gives them. */
+  function examsWithin(withinDays: number): ExamAhead[] {
+    const today = isoOf(now());
+    return db.courses
+      .filter((c) => !c.course.hidden)
+      .filter((c) => !["ended", "inactive"].includes(lifecycleOf(c).state))
+      .map((c) => {
+        const accepted = courseProposals.acceptedOf(c.course.id);
+        return examOf(c.course, accepted, copiedCalendars.has(c.course.id), today);
+      })
+      .filter((row): row is ExamAhead => row !== null && row.days_left <= withinDays)
+      .sort(byExamOrder);
   }
 
   /** Every week with a module or material, plus the current week, ascending (like Rust). */
@@ -510,6 +567,149 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
   const ownCalendars = new Set<string>();
 
   /**
+   * The courses a study plan covers (the facade's plan scope): without a list, every visible,
+   * active course; with one, the named courses that aren't hidden (a course that has ended is
+   * still planned; an unknown one isn't found). None: blocked with no_course_to_plan.
+   */
+  function planCourses(wanted: readonly string[]): MockCourse[] {
+    if (wanted.length === 0) {
+      return db.courses.filter((c) => !c.course.hidden && lifecycleOf(c).is_active);
+    }
+    const named = wanted.map(findCourse).filter((c) => !c.course.hidden);
+    return named.filter((c, i) => named.findIndex((o) => o.course.id === c.course.id) === i);
+  }
+
+  /**
+   * The weekly note has nothing to write about (the facade's writable_note_context): no visible
+   * active course, no deadline on the days it covers, and no plan item of the last 7 days or today
+   * (a hidden or removed course's left out; one of a course the mock doesn't know counts).
+   */
+  function noteHasNothingToWrite(): boolean {
+    const visible = db.courses.filter((c) => !c.course.hidden);
+    const today = isoOf(now());
+    const weekAgo = addDays(today, -7);
+    const leftOut = new Set([
+      ...db.courses.filter((c) => c.course.hidden).map((c) => c.course.id),
+      ...courseLifecycle.removedIds(),
+    ]);
+    const planItems = (db.studyPlan?.plan.items ?? []).filter(
+      (item) =>
+        item.date >= weekAgo &&
+        item.date <= today &&
+        !(item.course_id != null && leftOut.has(item.course_id)),
+    );
+    return (
+      !visible.some((c) => lifecycleOf(c).is_active) &&
+      noteDeadlines(visible).length === 0 &&
+      planItems.length === 0
+    );
+  }
+  /**
+   * The AI gate of one run, as in the facade: the AI mock's estimate (its blocks; the student may
+   * override a reached budget), then who the feature's model runs on. `ai` is created below;
+   * this is only called later.
+   */
+  async function aiGate(request: EstimateRequest, overrideBudget: boolean): Promise<MockGatedRun> {
+    const status = await ai.aiStatus();
+    const choice = status.features.find((f) => f.feature === request.feature)?.choice;
+    const backend = choice
+      ? status.backends.find((b) => sameBackend(b.backend, choice.backend))
+      : undefined;
+    if (!choice || !backend) {
+      throw new ApiError("blocked", "No model chosen.", { blocked: "no_model_chosen" });
+    }
+    // Where the run goes, decided first by the model (a server here that can't be asked fails
+    // the run here), as the facade's runs do; then its blocks.
+    const onDevice = await ai.modelRunsHere(choice, true);
+    const estimate = await ai.estimateGeneration(request);
+    const block = estimate.would_block ?? null;
+    if (block && !(block === "budget_reached" && overrideBudget)) {
+      throw new ApiError("blocked", "The AI gate stopped this run.", { blocked: block });
+    }
+    // The "ai-errors" endpoint fails every request it gets.
+    const failure =
+      scenario === "ai-errors"
+        ? new ApiError("model", "The provider is limiting requests.", {
+            model_error: "rate_limited",
+          })
+        : null;
+    const priced = backend.kind === "api_key" && estimate.price_known;
+    return {
+      backend: choice.backend,
+      backend_label: backend.label,
+      model: choice.model,
+      on_device: onDevice,
+      priced,
+      failure,
+    };
+  }
+
+  /** Whether the backend is still set up (a provider can be removed while a run goes on). */
+  const backendExists = async (backend: BackendRef) =>
+    (await ai.aiStatus()).backends.some((b) => sameBackend(b.backend, backend));
+
+  // Reminders, their settings, the tray and the login item (reminders.ts).
+  const { dueNow: dueReminders, ...remindersApi } = createRemindersMock({
+    scenario,
+    now,
+    respond,
+    courses: () => db.courses,
+  });
+
+  // Study plans written by PageLamp (plan.ts).
+  const studyPlans = createPlanMock({
+    db,
+    now,
+    respond,
+    step: () => sleep(syncStep),
+    activity,
+    gate: (courses, horizonDays, note, overrideBudget) =>
+      aiGate({ feature: "study_plan", courses, horizon_days: horizonDays, note }, overrideBudget),
+    backendExists,
+    planCourses,
+  });
+
+  // Weekly explanations (explain.ts).
+  const explanations = createExplainMock({
+    now,
+    respond,
+    step: () => sleep(syncStep),
+    activity,
+    gate: (courseId, week, include, overrideBudget) =>
+      aiGate({ feature: "weekly_explanation", course: courseId, week, include }, overrideBudget),
+    backendExists,
+    courses: () => db.courses,
+    findCourse,
+  });
+
+  // The AI weekly note and "Prepare it on Monday" (weeklyNote.ts).
+  const weeklyNotes = createWeeklyNoteMock({
+    scenario,
+    now,
+    respond,
+    step: () => sleep(syncStep),
+    activity,
+    courses: () => db.courses,
+    lifecycleOf: (c) => lifecycleOf(c),
+    deadlines: noteDeadlines,
+    plannedToday: () => {
+      const today = (db.studyPlan?.plan.items ?? []).filter((i) => i.date === isoOf(now()));
+      return db.courses.filter(
+        (c) => !c.course.hidden && today.some((i) => i.course_id === c.course.id),
+      );
+    },
+    nothingToWrite: noteHasNothingToWrite,
+    gate: (overrideBudget) => aiGate({ feature: "weekly_note" }, overrideBudget),
+    backendExists,
+    noteBackend: async () => {
+      const status = await ai.aiStatus();
+      const choice = status.features.find((f) => f.feature === "weekly_note")?.choice;
+      if (!choice) return null;
+      return status.backends.find((b) => sameBackend(b.backend, choice.backend))?.kind ?? null;
+    },
+  });
+
+  /**
    * The calendars in force that were copied from another course, by course id, as the id the
    * copy's Undo names one with (`calendar_id`). Not the course's own until it is saved there:
    * another copy, or plain dates, take its place.
@@ -527,6 +727,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     activity,
     respond,
     findCourse,
+    hasCalendar,
     step: () => sleep(syncStep),
     // The AI mock's routing (created below; called later).
     readingBlock: (courseId) => readingBlock(courseId),
@@ -569,8 +770,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         throw new ApiError("blocked", "The AI gate stopped this run.", { blocked: block });
       }
     },
-    backendExists: async (backend) =>
-      (await ai.aiStatus()).backends.some((b) => sameBackend(b.backend, backend)),
+    backendExists,
     applyCalendar: (c, input, origin, aiLabel, doubted) => {
       // Accepted: the course's own calendar, and its dates no longer the copied ones.
       ownCalendars.add(c.course.id);
@@ -592,7 +792,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
   });
 
   function summary(c: MockCourse): CourseSummary {
-    const upcoming = deadlinesWithin([c], 21, 0).filter((d) => d.kind !== "class_event");
+    // Like the facade: what is done isn't counted, nor is it the next one.
+    const upcoming = deadlinesWithin([c], 21, 0).filter((d) => d.kind !== "class_event" && !d.done);
     const aiMaterials = aiMaterialsState(c.course);
     return {
       course: c.course,
@@ -838,12 +1039,28 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     stepMs: syncStep,
     courses: () => db.courses,
     findCourse,
-    forgetAiRecords: () => courseProposals.forgetAi(),
+    noteHasNothingToWrite,
+    planCourses,
+    forgetAiRecords: () =>
+      courseProposals.forgetAi() +
+      explanations.forget() +
+      weeklyNotes.forget() +
+      studyPlans.forget(),
     cancelReadings: () => courseProposals.cancelAll(),
-    stopCourseReadings: (courseId, cloudOnly) => courseProposals.stopCourse(courseId, cloudOnly),
-    codexReads: () => courseProposals.codexReads(),
+    stopCourseRuns,
+    codexRuns: () =>
+      courseProposals.codexReads() ||
+      explanations.codexRuns() ||
+      weeklyNotes.codexRuns() ||
+      studyPlans.codexRuns(),
     hasReadableOutline: (courseId) => courseProposals.hasReadableOutline(courseId),
   });
+
+  /** A course's AI settings changed: its readings and explanations stop (see each mock). */
+  function stopCourseRuns(courseId: string, cloudOnly: boolean) {
+    courseProposals.stopCourse(courseId, cloudOnly);
+    explanations.stopCourse(courseId, cloudOnly);
+  }
 
   /** A material with a local file on this computer (and, to open it, a document type). */
   function localDocument(materialId: string, open: boolean): boolean {
@@ -1028,13 +1245,29 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     ...ai,
     ...courseLifecycle.api,
     ...courseProposals.api,
-
-    // Like the facade: a course with a calendar in force isn't offered, a saved or copied one's
-    // too (the proposals mock knows only the accepted ones).
-    syllabusReadingOffers: async () =>
-      (await courseProposals.api.syllabusReadingOffers()).filter(
-        (offer) => !hasCalendar(findCourse(offer.course_id)),
-      ),
+    // One Stop for every run: a syllabus reading, a study plan, an explanation or a note.
+    cancelGeneration: async (generationId) => {
+      studyPlans.cancel(generationId);
+      explanations.cancel(generationId);
+      weeklyNotes.cancel(generationId);
+      await courseProposals.api.cancelGeneration(generationId);
+    },
+    writeWeeklyNote: weeklyNotes.writeWeeklyNote,
+    weeklyNotes: weeklyNotes.weeklyNotes,
+    deleteWeeklyNote: weeklyNotes.deleteWeeklyNote,
+    weeklyNoteSettings: weeklyNotes.weeklyNoteSettings,
+    setPrepareWeeklyNoteOnMonday: weeklyNotes.setPrepareWeeklyNoteOnMonday,
+    explainWeek: explanations.explainWeek,
+    explanationMaterials: explanations.explanationMaterials,
+    savedExplanations: explanations.savedExplanations,
+    deleteExplanation: explanations.deleteExplanation,
+    aiOutputLanguage: explanations.aiOutputLanguage,
+    setAiOutputLanguage: explanations.setAiOutputLanguage,
+    generateStudyPlan: studyPlans.generateStudyPlan,
+    planLimits: studyPlans.planLimits,
+    acceptStudyPlan: studyPlans.acceptStudyPlan,
+    setStudyPlanItemDone: studyPlans.setStudyPlanItemDone,
+    ...remindersApi,
 
     downloadMaterialFiles: async (courseId, materialIds, onEvent) => {
       const c = findCourse(courseId);
@@ -1333,6 +1566,70 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         return deadlinesWithin(courses, daysAhead, daysBack);
       }),
 
+    // Like the facade: a tick that says what the course's site says only follows the site again.
+    // (A removed course is out of `db.courses`, so its deadlines are not found.)
+    setDeadlineDone: (eventId, done) =>
+      respond(() => {
+        const deadline = db.courses.flatMap((c) => c.deadlines).find((d) => d.id === eventId);
+        if (!deadline) throw new ApiError("not_found", `No deadline with id ${eventId}`);
+        if (!DONE_KINDS.includes(deadline.kind)) {
+          throw new ApiError(
+            "invalid",
+            `'${deadline.title}' is no deadline: only work that is due, an exam or a to-do can be marked done`,
+          );
+        }
+        if (!doneInSource.has(eventId)) {
+          const site = deadline.done && deadline.done.by !== "student" ? deadline.done : null;
+          doneInSource.set(eventId, site);
+        }
+        const site = doneInSource.get(eventId) ?? null;
+        deadline.done =
+          done === (site !== null)
+            ? site
+            : done
+              ? { by: "student", at: now().toISOString() }
+              : null;
+        return deadline;
+      }),
+
+    examsAhead: (withinDays) => respond(() => examsWithin(withinDays)),
+
+    // As if the student chose a file in the save dialog. (The facade starts at the start of
+    // today, the mock now.)
+    exportCalendarIcs: (options) =>
+      respond(() => {
+        const visible = db.courses.filter((c) => !c.course.hidden);
+        const today = isoOf(now());
+        const leftOut = new Set([
+          ...db.courses.filter((c) => c.course.hidden).map((c) => c.course.id),
+          ...courseLifecycle.removedIds(),
+        ]);
+        const courseOf = (ref: string) =>
+          db.courses.find((c) => c.course.id === ref || c.course.code === ref)?.course;
+        const tasks = (db.studyPlan?.plan.items ?? [])
+          .filter((item) => item.date >= today)
+          .filter((item) => {
+            const id = item.course_id == null ? null : (courseOf(item.course_id)?.id ?? null);
+            return id === null || !leftOut.has(id);
+          })
+          .map((item) => ({
+            item,
+            code:
+              item.course_id == null
+                ? null
+                : (courseOf(item.course_id)?.code ?? item.course_id.trim()) || null,
+          }));
+        return calendarExportOf(
+          {
+            deadlines: deadlinesWithin(visible, 3650, 0).filter((d) => DONE_KINDS.includes(d.kind)),
+            feedSources: new Set(db.sources.filter((s) => s.kind === "ical").map((s) => s.id)),
+            exams: examsWithin(Number.MAX_SAFE_INTEGER),
+            tasks,
+          },
+          options,
+        );
+      }),
+
     search: (query, courseId, limit) =>
       respond(() => {
         const q = query.trim().toLowerCase();
@@ -1366,7 +1663,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       c.course.ai_policy = policy;
       c.course.ai_policy_note = note?.trim() ? note.trim() : null;
       // Like the facade: "No AI" stops the course's readings, wherever they go.
-      if (policy === "prohibited") courseProposals.stopCourse(courseId, false);
+      if (policy === "prohibited") stopCourseRuns(courseId, false);
     },
 
     setCourseTerm: async (courseId, start, end) => {
@@ -1523,7 +1820,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     setCourseHidden: async (courseId, hidden) => {
       await sleep(latency);
       findCourse(courseId).course.hidden = hidden;
-      if (hidden) courseProposals.stopCourse(courseId, false);
+      if (hidden) stopCourseRuns(courseId, false);
     },
 
     keepCourseCurrent: async (courseId, until) => {
@@ -1581,7 +1878,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     setCourseAiAccess: async (courseId, allowed) => {
       await sleep(latency);
       findCourse(courseId).course.ai_access = allowed;
-      if (!allowed) courseProposals.stopCourse(courseId, false);
+      if (!allowed) stopCourseRuns(courseId, false);
     },
 
     mcpClientConfigs: () => respond(() => mcpClientConfigs(MOCK_BINARY_PATH)),
@@ -1597,24 +1894,34 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       respond(() => {
         autoSync.mode = prefs.auto_sync ?? "twice_daily";
       }),
-    startupTasks: () =>
-      respond(() => {
+    startupTasks: async () => {
+      // Monday's note (weeklyNote.ts): asks who runs the note's model, so it's read first.
+      const prepareWeeklyNote = await weeklyNotes.prepareNow();
+      return respond(() => {
         const last = updates.lastCheck ? Date.parse(updates.lastCheck.at) : null;
         return {
-          // 0.1 never recorded its version, so upgraders from it have none.
-          whats_new: updates.whatsNewSeen
-            ? null
-            : whatsNewSince(scenario === "upgrader" ? MOCK_PREVIOUS_VERSION : null),
+          prepare_weekly_note: prepareWeeklyNote,
+          whats_new: updates.whatsNewSeen ? null : whatsNewSince(upgradedFrom, MOCK_APP_VERSION),
           update_check_due:
             updates.prefs.auto_check &&
             updates.disclosureSeen &&
             updates.whatsNewSeen &&
             (last === null || last <= now().getTime() - DAY),
-          updated_from:
-            scenario === "updated" || scenario === "upgrader" ? MOCK_PREVIOUS_VERSION : null,
+          // The facade's launch.updated_from, which also gives What's new its `since`.
+          updated_from: upgradedFrom ?? (scenario === "updated" ? MOCK_PREVIOUS_VERSION : null),
+          // What came due since the last launch (reminders-due); the purge: none in the mock yet.
+          due_reminders: dueReminders(),
+          purge_due: false,
+          removed_files_waiting: 0,
+          // The same offers as the Courses page's card, "Not now" applied (proposals.ts).
+          calendar_offers: courseProposals.offersNow().slice(0, STARTUP_LIST_MAX),
+          calendar_offers_total: courseProposals.offersNow().length,
+          removal_suggestions: [],
+          removal_suggestions_total: 0,
           sync_due: syncDue(),
         };
-      }),
+      });
+    },
     acknowledgeWhatsNew: () =>
       respond(() => {
         updates.whatsNewSeen = true;
@@ -1686,6 +1993,11 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       await sleep(latency);
       return localDocument(materialId, false);
     },
+    onStartupCheck: (onCheck) => {
+      const handler = () => onCheck();
+      window.addEventListener(MOCK_STARTUP_CHECK_EVENT, handler);
+      return () => window.removeEventListener(MOCK_STARTUP_CHECK_EVENT, handler);
+    },
     onWindowFocus: (onFocus) => {
       // The browser tab's focus stands in for the desktop window's.
       const handler = () => onFocus();
@@ -1699,6 +2011,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     startedHidden: () => options.startedHidden ?? false,
     firstPageLoad: async () => !(options.reloaded ?? false),
     pageLoadedAt: () => loadedAt,
+    pageLoadedSteady: () => loadedSteady,
     revealLogsDir: async () => {},
     updaterStatus: () =>
       respond(() => ({

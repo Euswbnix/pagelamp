@@ -33,18 +33,36 @@ public actor MockService: PageLampService {
 
     public nonisolated let scenario: MockScenario
     private let timing: Timing
-    private let now: @Sendable () -> Date
-    private let calendar: Calendar
-    private var db: MockDb
+    let now: @Sendable () -> Date
+    let calendar: Calendar
+    var db: MockDb
     private var syncing = false
+    /// A sync runs here or in another process (`removeSource` answers `.busy` then).
+    var syncRunning: Bool { syncing || db.externalSyncRunning }
+    /// The next mock source id's number (`folder:mock-1`, `ical:mock-2`, …).
+    var nextSourceNumber = 1
+    /// The source whose first sync found the demo courses ("empty" scenario).
+    var seededBy: String?
+    /// Courses whose files count as downloaded (`simulateDownloadedFiles`).
+    var downloadedCourses: Set<String> = []
+    /// The next `removeSource` fails after moving its download folders (`failNextRemoval`).
+    var removalFails = false
+
+    /// The courses that came from `sourceId`.
+    func courses(of sourceId: String) -> [MockCourse] {
+        db.courses.filter { $0.course.sourceId == sourceId || seededBy == sourceId }
+    }
     /// When the running sync started (`activity()`).
     private var syncStartedAt: Date?
     /// How often each call ran (tests).
     public private(set) var calls: [String: Int] = [:]
 
+    /// - Parameter sharing: the student's answers about sharing a course's materials given before
+    ///   the start, by course code (tests, snapshots); the other courses aren't answered.
     public init(
         scenario: MockScenario = .preview,
         timing: Timing = .interactive,
+        sharing: [String: MaterialSharing] = [:],
         calendar: Calendar = .current,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -53,6 +71,17 @@ public actor MockService: PageLampService {
         self.now = now
         self.calendar = calendar
         db = MockFixtures.database(scenario, now: now(), calendar: calendar)
+        db.features.ai = MockAi.start(scenario, now: now(), calendar: calendar)
+        // As in the Tauri mock: DEMO205's materials may not be shared with a cloud AI service.
+        if let demo205 = db.courses.first(where: { $0.course.code == "DEMO205" }) {
+            db.features.sharing[demo205.course.id] = .notAllowed
+        }
+        for course in db.courses {
+            if let code = course.course.code, let answer = sharing[code] {
+                db.features.sharing[course.course.id] = answer
+            }
+        }
+        db.features.prepareNoteOnMonday = scenario == .weeklyNoteMonday
     }
 
     // MARK: - Debug controls (preview Debug menu, tests)
@@ -62,6 +91,18 @@ public actor MockService: PageLampService {
         guard let index = db.sources.firstIndex(where: { $0.kind == .canvas }) else { return }
         db.sources[index].lastError = "Canvas rejected the access token (401). It may have expired or been revoked."
         db.sources[index].lastErrorKind = .authExpiredOrRevoked
+    }
+
+    /// Simulates a course's files downloaded (until the Swift app downloads them itself): Remove…
+    /// then counts them, and removing the source moves their folder to the Trash.
+    public func simulateDownloadedFiles(course: String) {
+        downloadedCourses.insert(course)
+    }
+
+    /// The next removal fails after its download folders went to the Trash (the rows couldn't be
+    /// deleted, and the folders couldn't be put back): the failure lists where they are.
+    public func failNextRemoval() {
+        removalFails = true
     }
 
     /// Simulates the CLI holding the sync lock (every sync fails with `busy`).
@@ -83,7 +124,7 @@ public actor MockService: PageLampService {
 
     // MARK: - Helpers
 
-    private func respond(_ name: String) async {
+    func respond(_ name: String) async {
         calls[name, default: 0] += 1
         await pause(timing.latency)
     }
@@ -93,7 +134,16 @@ public actor MockService: PageLampService {
         try? await Task.sleep(for: duration)
     }
 
-    private func courseIndex(_ reference: String) throws(PageLampFailure) -> Int {
+    /// A model run's step: held at the tests' gate (at the run's id), else a sync step's wait.
+    func generationStep(_ generationId: String, _ step: UInt32) async {
+        if let gate = timing.gate {
+            await gate.pass(SyncStepPosition(sourceId: generationId, step: step))
+        } else {
+            await pause(timing.syncStep)
+        }
+    }
+
+    func courseIndex(_ reference: String) throws(PageLampFailure) -> Int {
         if let index = db.courses.firstIndex(where: { $0.course.id == reference || $0.course.code == reference }) {
             return index
         }
@@ -119,8 +169,8 @@ public actor MockService: PageLampService {
         deadline.event.dueAt ?? deadline.event.startsAt
     }
 
-    private func deadlines(in courses: [MockCourse], daysAhead: Int, daysBack: Int) -> [Deadline] {
-        let t = now()
+    func deadlines(in courses: [MockCourse], daysAhead: Int, daysBack: Int, at date: Date? = nil) -> [Deadline] {
+        let t = date ?? now()
         let from = t.addingTimeInterval(-Double(daysBack) * 86_400)
         let to = t.addingTimeInterval(Double(daysAhead) * 86_400)
         return courses
@@ -133,15 +183,30 @@ public actor MockService: PageLampService {
     }
 
     /// "YYYY-MM-DD" of the day `days` after today, in the mock's calendar.
-    private func isoDay(daysFromToday days: Int) -> String {
+    func isoDay(daysFromToday days: Int) -> String {
         let day = calendar.date(byAdding: .day, value: days, to: calendar.startOfDay(for: now())) ?? now()
         return IsoDate.string(from: day, calendar: calendar)
     }
 
-    private static func aiMaterials(_ course: Course) -> AiMaterialsState {
+    static func aiMaterials(_ course: Course) -> AiMaterialsState {
         if course.aiPolicy == .prohibited { return .withheldByPolicy }
         if !course.aiAccess { return .turnedOff }
         return .readable
+    }
+
+    /// The course as the facade returns it: with the student's answer about sharing its materials
+    /// (`setCourseMaterialSharing`, and DEMO205's from `init`), which the mock keeps apart from
+    /// the fixture. Records are immutable, so a changed answer makes a new one.
+    func courseRecord(_ course: MockCourse) -> Course {
+        let record = course.course
+        guard let answer = db.features.sharing[record.id], answer != record.materialSharing else { return record }
+        return Course(
+            id: record.id, sourceId: record.sourceId, externalId: record.externalId, code: record.code,
+            name: record.name, termStart: record.termStart, termEnd: record.termEnd, termSource: record.termSource,
+            url: record.url, aiPolicy: record.aiPolicy, aiPolicyNote: record.aiPolicyNote, aiAccess: record.aiAccess,
+            materialSharing: answer, hidden: record.hidden, enrollmentActive: record.enrollmentActive,
+            updatedAt: record.updatedAt
+        )
     }
 
     /// Every week with a module or material, plus the current week, ascending (like Rust).
@@ -151,13 +216,13 @@ public actor MockService: PageLampService {
         return weeks.sorted()
     }
 
-    private func summary(_ course: MockCourse) -> CourseSummary {
+    func summary(_ course: MockCourse) -> CourseSummary {
         let upcoming = deadlines(in: [course], daysAhead: 21, daysBack: 0).filter { $0.event.kind != .classEvent }
         let aiMaterials = Self.aiMaterials(course.course)
         // Like the facade: "readable by your AI app" is 0 unless the AI may read materials.
         let readable = aiMaterials == .readable ? course.materials.filter { $0.textStatus == .ok }.count : 0
         return CourseSummary(
-            course: course.course,
+            course: courseRecord(course),
             aiMaterials: aiMaterials,
             timeline: course.timeline,
             lifecycle: MockCalendar.lifecycle(course.timeline, keptCurrentUntil: course.keptCurrentUntil),
@@ -242,7 +307,7 @@ public actor MockService: PageLampService {
         let cutoff = now().addingTimeInterval(-14 * 86_400)
         let isRecent = { (material: MaterialView) in (material.publishedAt ?? .distantPast) >= cutoff }
         return CourseOverview(
-            course: course.course,
+            course: courseRecord(course),
             aiMaterials: Self.aiMaterials(course.course),
             timeline: course.timeline,
             lifecycle: MockCalendar.lifecycle(course.timeline, keptCurrentUntil: course.keptCurrentUntil),
@@ -269,7 +334,7 @@ public actor MockService: PageLampService {
         guard let shown = week ?? course.timeline.currentWeek else {
             let cutoff = now().addingTimeInterval(-14 * 86_400)
             return WeekMaterials(
-                course: course.course,
+                course: courseRecord(course),
                 aiMaterials: aiMaterials,
                 week: nil,
                 requestedWeek: week,
@@ -283,7 +348,7 @@ public actor MockService: PageLampService {
         }
         let materials = course.materials.filter { $0.weekHint == shown }
         return WeekMaterials(
-            course: course.course,
+            course: courseRecord(course),
             aiMaterials: aiMaterials,
             week: shown,
             requestedWeek: week,
@@ -325,14 +390,14 @@ public actor MockService: PageLampService {
         let index = try courseIndex(reference)
         // The mock has no term dates: today + keepCurrentDays().
         db.courses[index].keptCurrentUntil = until ?? isoDay(daysFromToday: Int(keepCurrentDays()))
-        return db.courses[index].course
+        return courseRecord(db.courses[index])
     }
 
     public func clearKeepCourseCurrent(course reference: String) async throws(PageLampFailure) -> Course {
         await respond("clearKeepCourseCurrent")
         let index = try courseIndex(reference)
         db.courses[index].keptCurrentUntil = nil
-        return db.courses[index].course
+        return courseRecord(db.courses[index])
     }
 
     public func snoozeRemovalSuggestions(courses: [String], kind: SnoozeKind) async throws(PageLampFailure) {
@@ -357,7 +422,9 @@ public actor MockService: PageLampService {
 
     public func confirmCourseDates(course reference: String) async throws(PageLampFailure) -> CourseTimeline {
         await respond("confirmCourseDates")
-        return db.courses[try courseIndex(reference)].timeline
+        let index = try courseIndex(reference)
+        confirmedDates(index)
+        return db.courses[index].timeline
     }
 
     // MARK: Updates and launch (like the facade: a fresh install, unless `simulateUpgrade`)
@@ -376,7 +443,9 @@ public actor MockService: PageLampService {
             updateCheckDue: updates.prefs.autoCheck && updates.disclosureSeen && whatsNew == nil && checkIsOld,
             updatedFrom: updates.upgraded ? updates.upgradedFrom : nil,
             // The Mac app doesn't sync by itself yet: the mock never asks for it.
-            syncDue: SyncDue(unattended: false, attended: false)
+            syncDue: SyncDue(unattended: false, attended: false),
+            // Monday's note, at the caller's moment (MockService+Note).
+            prepareWeeklyNote: noteDue(at: date)
         )
     }
 
@@ -465,7 +534,7 @@ public actor MockService: PageLampService {
             let startedAt = now()
             observer.onEvent(event: .sourceStarted(sourceId: source.id, label: source.label))
             seedCoursesOnFirstSync(source)
-            let courses = db.courses.filter { $0.course.sourceId == source.id }
+            let courses = courses(of: source.id)
             let total = UInt32(max(courses.count, 1) * 3)
             var warnings: [String] = []
             for step in 1 ... total {
@@ -542,6 +611,8 @@ public actor MockService: PageLampService {
     private func seedCoursesOnFirstSync(_ source: MockSource) {
         guard scenario == .empty, source.kind != .ical, db.courses.isEmpty else { return }
         db.courses = MockFixtures.database(.demo, now: now(), calendar: calendar).courses
+        // They count as that source's (the welcome window shows how many it found).
+        seededBy = source.id
     }
 
     // MARK: Connect

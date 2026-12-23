@@ -1,0 +1,155 @@
+about = "Five courses, three assignments each, over eight weeks: more tasks than an answer has room for."
+
+[[course]]
+code = "DEM421H7"
+name = "Soil Mechanics"
+week = 2
+
+[course.files]
+"Week 2/Lecture 2 - Effective stress.md" = "What the grains carry."
+"Week 3/Lecture 3 - Seepage.md" = "Where the water goes."
+
+[[course]]
+code = "DEM422H7"
+name = "Macroeconomics"
+week = 2
+
+[course.files]
+"Week 2/Lecture 2 - Output gaps.md" = "When demand falls short."
+"Week 3/Lecture 3 - Money.md" = "What banks create."
+
+[[course]]
+code = "DEM423H7"
+name = "Organic Chemistry"
+week = 2
+
+[course.files]
+"Week 2/Lecture 2 - Functional groups.md" = "What reacts with what."
+"Week 3/Lecture 3 - Stereochemistry.md" = "Left hands and right hands."
+
+[[course]]
+code = "DEM424H7"
+name = "Music Theory"
+week = 2
+
+[course.files]
+"Week 2/Lecture 2 - Cadences.md" = "How a phrase ends."
+"Week 3/Lecture 3 - Modulation.md" = "How a key changes."
+
+[[course]]
+code = "DEM425H7"
+name = "Data Structures"
+week = 2
+
+[course.files]
+"Week 2/Lecture 2 - Linked lists.md" = "One node knows the next."
+"Week 3/Lecture 3 - Hash tables.md" = "Finding things at once."
+
+[[deadline]]
+course = "DEM421H7"
+title = "Problem Set 1"
+names = ["PS1", "PS 1", "problem set"]
+about = "Submit online."
+in_days = 8
+
+[[deadline]]
+course = "DEM421H7"
+title = "Lab report"
+names = ["the report", "your report"]
+about = "Submit online."
+in_days = 27
+
+[[deadline]]
+course = "DEM421H7"
+title = "Problem Set 2"
+names = ["PS2", "PS 2", "problem set"]
+about = "Submit online."
+in_days = 48
+
+[[deadline]]
+course = "DEM422H7"
+title = "Data exercise"
+names = ["the exercise", "your exercise"]
+about = "Submit online."
+in_days = 11
+
+[[deadline]]
+course = "DEM422H7"
+title = "Policy brief"
+names = ["the brief", "your brief"]
+about = "Submit online."
+in_days = 30
+
+[[deadline]]
+course = "DEM422H7"
+title = "Essay"
+names = ["the essay", "your essay"]
+about = "Submit online."
+in_days = 51
+
+[[deadline]]
+course = "DEM423H7"
+title = "Lab report 1"
+names = ["the report", "your report"]
+about = "Submit online."
+in_days = 13
+
+[[deadline]]
+course = "DEM423H7"
+title = "Problem Set 3"
+names = ["PS3", "PS 3", "problem set"]
+about = "Submit online."
+in_days = 33
+
+[[deadline]]
+course = "DEM423H7"
+title = "Lab report 2"
+names = ["the report", "your report"]
+about = "Submit online."
+in_days = 46
+
+[[deadline]]
+course = "DEM424H7"
+title = "Harmony exercise"
+names = ["the exercise", "your exercise"]
+about = "Submit online."
+in_days = 9
+
+[[deadline]]
+course = "DEM424H7"
+title = "Analysis paper"
+names = ["the paper", "your paper"]
+about = "Submit online."
+in_days = 36
+
+[[deadline]]
+course = "DEM424H7"
+title = "Composition"
+names = ["your piece", "the piece"]
+about = "Submit online."
+in_days = 53
+
+[[deadline]]
+course = "DEM425H7"
+title = "Assignment 1"
+names = ["A1"]
+about = "Submit online."
+in_days = 15
+
+[[deadline]]
+course = "DEM425H7"
+title = "Assignment 2"
+names = ["A2"]
+about = "Submit online."
+in_days = 31
+
+[[deadline]]
+course = "DEM425H7"
+title = "Project"
+names = ["the project", "your project"]
+about = "Submit online."
+in_days = 50
+
+[ask]
+days = 56
+hours_per_week = 10

@@ -129,6 +129,17 @@ fn folder_add_sync_and_read_commands() {
         ),
         "{stderr}"
     );
+    assert!(
+        stderr.contains(
+            "If you turn on the weekly note for Mondays, PageLamp also writes one by itself once \
+             on a Monday while it's running (when it starts, or within the hour if it's already \
+             open), unless you already wrote one that day, and never over your monthly budget. \
+             For it, PageLamp sends the titles and dates of your courses' materials and deadlines \
+             and how much of your study plan you've done, but no text from your materials, to the \
+             model you chose for weekly notes."
+        ),
+        "{stderr}"
+    );
     // …but only once.
     let again = pagelamp(&home, &["folder", "add", courses.to_str().unwrap()]);
     ok(&again);
@@ -857,7 +868,10 @@ fn a_course_whose_folder_is_gone_is_listed_as_not_found() {
     assert!(line("DEMO101").contains("[folder not found]"), "{current}");
     assert!(!line("DEMO202").contains("folder not found"), "{current}");
 
-    ok(&pagelamp(&home, &["course", "remove", "DEMO101", "--now"]));
+    ok(&pagelamp(
+        &home,
+        &["course", "remove", "DEMO101", "--now", "--yes"],
+    ));
     ok(&pagelamp(&home, &["sync"]));
     let list = json_out(&pagelamp(&home, &["--json", "courses", "--all"]));
     assert_eq!(list.as_array().unwrap().len(), 1);
@@ -903,7 +917,10 @@ fn a_course_a_sync_closed_says_why_and_how_to_open_it() {
     assert_eq!(said(&["courses"]), (0, 0));
 
     // A restore: the sync it runs finds another such folder.
-    ok(&pagelamp(&home, &["course", "remove", "DEMO101", "--now"]));
+    ok(&pagelamp(
+        &home,
+        &["course", "remove", "DEMO101", "--now", "--yes"],
+    ));
     let removed = json_out(&pagelamp(&home, &["--json", "course", "removed"]));
     let id = removed[0]["removed_id"].as_str().unwrap();
     write(&courses, "Copies/kinetics.md", "enzyme kinetics");
@@ -914,7 +931,10 @@ fn a_course_a_sync_closed_says_why_and_how_to_open_it() {
         "{restored}"
     );
     // Its folder is gone: nothing about Canvas.
-    ok(&pagelamp(&home, &["course", "remove", "DEMO101", "--now"]));
+    ok(&pagelamp(
+        &home,
+        &["course", "remove", "DEMO101", "--now", "--yes"],
+    ));
     std::fs::remove_dir_all(courses.join("DEMO101 Intro to Demo Studies")).unwrap();
     let not_there = ok(&pagelamp(&home, &["course", "restore", id]));
     assert!(not_there.contains("Not restored"), "{not_there}");
@@ -1307,8 +1327,293 @@ fn the_next_deadline_is_on_the_students_own_day() {
             let listed = ok(&command.args(["courses", "--all"]).output().unwrap());
             let next = format!("next: Essay plan {}", day.format("%b %-d"));
             assert!(listed.contains(&next), "{shell:?} {time}: {next}\n{listed}");
+            let digest = ok(&{
+                let mut command = base_command(&home);
+                if let Some(shell) = shell {
+                    command.env("TZ", shell);
+                }
+                command.args(["remind", "--digest"]).output().unwrap()
+            });
+            let due = format!("due {}: Essay plan", day.format("%a %m-%d"));
+            assert!(digest.contains(&due), "{shell:?} {time}: {due}\n{digest}");
         }
     }
+}
+
+#[test]
+fn deadlines_are_numbered_and_ticked_by_number_or_id() {
+    use chrono::{TimeDelta, Utc};
+    use pagelamp_core::model::{Event, EventKind};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let store = pagelamp_core::Store::open(&home.join("pagelamp.db")).unwrap();
+    let course = store
+        .list_courses(true)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.code.as_deref() == Some("DEMO101"))
+        .unwrap();
+    let event = |n: u32, kind: EventKind, title: &str, days: i64| Event {
+        id: format!("{}/event/{n}", course.source_id),
+        source_id: course.source_id.clone(),
+        course_id: Some(course.id.clone()),
+        kind,
+        title: title.into(),
+        starts_at: None,
+        ends_at: None,
+        due_at: Some(Utc::now() + TimeDelta::days(days)),
+        url: None,
+        updated_at: Utc::now(),
+        course_hint: None,
+    };
+    store
+        .replace_events(
+            &course.source_id,
+            &[
+                event(1, EventKind::AssignmentDue, "Essay plan", 2),
+                event(2, EventKind::ClassEvent, "Lecture 4", 3),
+                event(3, EventKind::QuizDue, "Quiz 2", 4),
+                Event {
+                    course_id: None,
+                    ..event(4, EventKind::Exam, "Eye exam", 5)
+                },
+            ],
+        )
+        .unwrap();
+
+    let listed = ok(&pagelamp(&home, &["deadlines"]));
+    assert!(
+        listed.contains("1.") && listed.contains("Essay plan"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("2.") && listed.contains("Quiz 2"),
+        "{listed}"
+    );
+    assert!(
+        !listed.contains("Lecture 4"),
+        "classes aren't deadlines:\n{listed}"
+    );
+    // The weekly digest has the same ones, and those of no course under a heading of their own.
+    let digest = ok(&pagelamp(&home, &["remind", "--digest"]));
+    let (of_courses, unlinked) = digest.split_once("\n  Not linked to a course\n").unwrap();
+    for title in ["Essay plan", "Quiz 2"] {
+        assert!(of_courses.contains(&format!(": {title}")), "{digest}");
+    }
+    assert!(unlinked.contains(": Eye exam"), "{digest}");
+    assert!(!digest.contains("Lecture 4"), "{digest}");
+
+    assert_eq!(
+        ok(&pagelamp(&home, &["deadlines", "--done", "1"])).trim(),
+        "Done: Essay plan"
+    );
+    let open = ok(&pagelamp(&home, &["deadlines"]));
+    assert!(!open.contains("Essay plan"), "{open}");
+    assert!(open.contains("1.") && open.contains("Quiz 2"), "{open}");
+    let all = ok(&pagelamp(&home, &["deadlines", "--all"]));
+    assert!(all.contains("Essay plan  ✓ done"), "{all}");
+
+    // --reopen counts in the --all listing, also without --all.
+    assert_eq!(
+        ok(&pagelamp(&home, &["deadlines", "--reopen", "1"])).trim(),
+        "Open: Essay plan"
+    );
+    // By the id --json gives.
+    let rows = json_out(&pagelamp(&home, &["deadlines", "--json"]));
+    let quiz = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["title"] == "Quiz 2")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let ticked = json_out(&pagelamp(&home, &["deadlines", "--done", &quiz, "--json"]));
+    assert_eq!(ticked["done"]["by"], "student");
+
+    let missing = pagelamp(&home, &["deadlines", "--done", "9"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no deadline 9"));
+}
+
+#[test]
+fn deadlines_start_with_the_exams_ahead() {
+    use chrono::{Local, TimeDelta};
+    use pagelamp_core::calendar::{DatesDraft, calendar_from_dates};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let store = pagelamp_core::Store::open(&home.join("pagelamp.db")).unwrap();
+    let course = store
+        .list_courses(true)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.code.as_deref() == Some("DEMO101"))
+        .unwrap();
+    let today = Local::now().date_naive();
+    let exam = today + TimeDelta::days(3);
+    let calendar = calendar_from_dates(&DatesDraft {
+        first_class: today - TimeDelta::days(60),
+        first_week_number: 1,
+        last_class: Some(today + TimeDelta::days(1)),
+        exams_end: None,
+        final_exam_on: Some(exam),
+        breaks: Vec::new(),
+        second_segment: None,
+    })
+    .unwrap();
+    store
+        .set_student_calendar(&course.id, Some(&calendar), chrono::Utc::now())
+        .unwrap();
+
+    // A run counts from its own day: the day before it started or after it ended, which differ
+    // only when it crosses midnight.
+    let run = |args: &[&str]| {
+        let before = Local::now().date_naive();
+        let out = ok(&pagelamp(&home, args));
+        (out, [before, Local::now().date_naive()])
+    };
+    let line_on = |day: chrono::NaiveDate| {
+        let when = match (exam - day).num_days() {
+            1 => "tomorrow".to_string(),
+            n => format!("in {n} days"),
+        };
+        format!(
+            "Exams ahead: DEMO101 final exam {}, {when}",
+            exam.format("%a %b %-d")
+        )
+    };
+    assert_eq!(
+        line_on(today),
+        format!(
+            "Exams ahead: DEMO101 final exam {}, in 3 days",
+            exam.format("%a %b %-d")
+        )
+    );
+    let (listed, days) = run(&["deadlines"]);
+    assert!(
+        days.iter().any(|day| listed.starts_with(&line_on(*day))),
+        "{listed}"
+    );
+    assert!(listed.contains("Nothing open is due."), "{listed}");
+    // Not beyond the days asked for, nor for another course.
+    let (sooner, days) = run(&["deadlines", "--days", "2"]);
+    let ahead = |day: &chrono::NaiveDate| (exam - *day).num_days() <= 2;
+    assert!(
+        days.iter()
+            .any(|day| sooner.contains("Exams ahead") == ahead(day)),
+        "{sooner}"
+    );
+    let other = ok(&pagelamp(&home, &["deadlines", "--course", "DEMO202"]));
+    assert!(!other.contains("Exams ahead"), "{other}");
+    let (own, days) = run(&["deadlines", "--course", "DEMO101"]);
+    assert!(
+        days.iter().any(|day| own.starts_with(&line_on(*day))),
+        "{own}"
+    );
+    // --json lists the deadlines only.
+    assert_eq!(
+        json_out(&pagelamp(&home, &["deadlines", "--json"])),
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn the_calendar_file_goes_to_stdout_or_to_a_file() {
+    use chrono::{Local, TimeDelta};
+    use pagelamp_core::calendar::{DatesDraft, calendar_from_dates};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let store = pagelamp_core::Store::open(&home.join("pagelamp.db")).unwrap();
+    let course = store
+        .list_courses(true)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.code.as_deref() == Some("DEMO101"))
+        .unwrap();
+    let today = Local::now().date_naive();
+    let exam = today + TimeDelta::days(3);
+    let calendar = calendar_from_dates(&DatesDraft {
+        first_class: today - TimeDelta::days(60),
+        first_week_number: 1,
+        last_class: Some(today + TimeDelta::days(1)),
+        exams_end: None,
+        final_exam_on: Some(exam),
+        breaks: Vec::new(),
+        second_segment: None,
+    })
+    .unwrap();
+    store
+        .set_student_calendar(&course.id, Some(&calendar), chrono::Utc::now())
+        .unwrap();
+
+    let printed = pagelamp(&home, &["export", "ics"]);
+    let ics = ok(&printed);
+    assert!(ics.starts_with("BEGIN:VCALENDAR\r\n"), "{ics}");
+    assert!(ics.ends_with("END:VCALENDAR\r\n"), "{ics}");
+    assert!(ics.contains("SUMMARY:DEMO101: Final exam\r\n"), "{ics}");
+    assert!(
+        ics.contains(&format!("DTSTART;VALUE=DATE:{}\r\n", exam.format("%Y%m%d"))),
+        "{ics}"
+    );
+    let told = String::from_utf8_lossy(&printed.stderr);
+    assert!(
+        told.contains("0 deadlines, 1 exam, 0 plan tasks."),
+        "{told}"
+    );
+
+    let file = temp.path().join("PageLamp.ics");
+    let written = pagelamp(
+        &home,
+        &[
+            "export",
+            "ics",
+            "-o",
+            file.to_str().unwrap(),
+            "--lang",
+            "zh-CN",
+        ],
+    );
+    assert_eq!(ok(&written), "");
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("SUMMARY:DEMO101: 期末考试\r\n"), "{saved}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    let counted = json_out(&pagelamp(&home, &["export", "ics", "--no-exams", "--json"]));
+    assert_eq!(counted["exams"], 0);
+    assert!(!counted["ics"].as_str().unwrap().contains("Final exam"));
+    // The language in any case.
+    let lower = pagelamp(&home, &["export", "ics", "--lang", "zh-cn"]);
+    assert!(ok(&lower).contains("SUMMARY:DEMO101: 期末考试\r\n"));
 }
 
 #[test]
@@ -1417,6 +1722,134 @@ fn courses_are_grouped_by_lifecycle_with_timeline_and_keep() {
         ],
     );
     assert!(!conflict.status.success());
+}
+
+/// A refused command: it fails, prints nothing on stdout, and says why on stderr.
+fn refused(output: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(!output.status.success(), "should fail: {stderr}");
+    assert!(
+        output.stdout.is_empty(),
+        "nothing on stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    stderr
+}
+
+/// Removing courses shows what goes, then asks (design §7.13); so does purging. A test has no
+/// terminal, so without --yes nothing changes; --dry-run never asks; --yes neither shows nor
+/// asks.
+#[test]
+fn removing_and_purging_courses_ask_first() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let removed = || json_out(&pagelamp(&home, &["--json", "course", "removed"]));
+
+    // --dry-run only shows, even with --now.
+    let preview = ok(&pagelamp(
+        &home,
+        &["course", "remove", "DEMO101", "--now", "--dry-run"],
+    ));
+    assert!(preview.contains("DEMO101 — 2 materials"), "{preview}");
+    assert!(preview.contains("Your folder isn't changed"), "{preview}");
+
+    // Without --yes: the preview, then the refusal, on stderr; nothing removed.
+    for args in [
+        &["course", "remove", "DEMO101"][..],
+        &["course", "remove", "DEMO101", "--now"],
+        &["--json", "course", "remove", "DEMO101", "--now"],
+    ] {
+        let stderr = refused(&pagelamp(&home, args));
+        assert!(
+            stderr.contains("DEMO101 — 2 materials"),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("run again with --yes"),
+            "{args:?}: {stderr}"
+        );
+    }
+    assert_eq!(removed(), json!([]));
+    assert!(ok(&pagelamp(&home, &["courses"])).contains("DEMO101"));
+    // An unknown course fails before anything is shown or asked.
+    let unknown = refused(&pagelamp(&home, &["course", "remove", "NOPE999"]));
+    assert!(!unknown.contains("--yes"), "{unknown}");
+
+    // --yes: removed at once, without asking; undoable for 7 days. A name names the course the
+    // preview showed (after the question the shown id is what's removed).
+    let shown = json_out(&pagelamp(
+        &home,
+        &[
+            "--json",
+            "course",
+            "remove",
+            "Advanced Demo Studies",
+            "--dry-run",
+        ],
+    ));
+    let report = json_out(&pagelamp(
+        &home,
+        &[
+            "--json",
+            "course",
+            "remove",
+            "Advanced Demo Studies",
+            "--yes",
+        ],
+    ));
+    assert_eq!(
+        report["removed"][0]["course_id"],
+        shown["items"][0]["course_id"]
+    );
+    assert_eq!(report["purged_now"], false);
+    let id = report["removed"][0]["removed_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(removed()[0]["state"], "pending");
+
+    // Purging it asks too: refused without --yes, still pending.
+    let stderr = refused(&pagelamp(&home, &["course", "purge", &id]));
+    assert!(
+        stderr.contains("DEMO202 — its local data is deleted now"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("run again with --yes"), "{stderr}");
+    assert_eq!(removed()[0]["state"], "pending");
+    // Nothing due (its 7 days aren't over): nothing to ask about, nothing deleted.
+    assert!(ok(&pagelamp(&home, &["course", "purge"])).contains("Deleted 0 course(s)."));
+    assert_eq!(removed()[0]["state"], "pending");
+    // An unknown id fails before anything is asked.
+    let unknown = refused(&pagelamp(
+        &home,
+        &["course", "purge", "folder:nope/course/X"],
+    ));
+    assert!(unknown.contains("There is no removed course"), "{unknown}");
+    // --yes purges.
+    let purged = json_out(&pagelamp(
+        &home,
+        &["--json", "course", "purge", &id, "--yes"],
+    ));
+    assert_eq!(purged["purged"], json!([id]));
+    assert_eq!(removed()[0]["state"], "purged");
+    // Purged, with no downloaded files left (a folder course): a purge has nothing to do, so
+    // nothing is asked.
+    assert!(ok(&pagelamp(&home, &["course", "purge", &id])).contains("Deleted 0 course(s)."));
+
+    // remove --now --yes deletes at once; stdout holds only the JSON.
+    let now = json_out(&pagelamp(
+        &home,
+        &["--json", "course", "remove", "DEMO101", "--now", "--yes"],
+    ));
+    assert_eq!(now["purged_now"], true);
+    assert_eq!(now["removed"][0]["state"], "purged");
 }
 
 /// Text an earlier version stored may hold a link address with a parameter that gives access

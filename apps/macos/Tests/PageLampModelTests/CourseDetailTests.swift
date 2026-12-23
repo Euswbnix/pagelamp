@@ -60,9 +60,9 @@ struct CourseWeekLineTests {
         #expect(line.tagText(l10n(.simplifiedChinese)) == chinese)
     }
 
-    @Test("Deadlines and Timeline always show the current week, and VoiceOver can't step it there")
+    @Test("Deadlines, Timeline and Explain always show the current week, and VoiceOver can't step it there")
     func otherSections() {
-        for section in [CourseSection.deadlines, .timeline] {
+        for section in [CourseSection.deadlines, .timeline, .explain] {
             let line = CourseWeekLine(section: section, selectedWeek: 7, currentWeek: 4, outsideTerm: false)
             #expect(line.week == 4)
             #expect(line.lit)
@@ -228,12 +228,9 @@ struct CourseDeadlinesTests {
         #expect(SourceProblem(source: source(nil)) == nil)
 
         // The fix outranks Set Term Dates…
-        let both = CourseDetailModel.primaryActionCandidates(source: expired, timeline: timeline(week: nil), canReplaceSecrets: true)
+        let both = CourseDetailModel.primaryActionCandidates(source: expired, timeline: timeline(week: nil))
+        #expect(both == [.fixSource("canvas:x"), .setTermDates])
         #expect(PrimaryActionArbiter.winner(both) == .fixSource("canvas:x"))
-        // Without the Replace sheet (M1) the fix is no candidate: Set Term Dates… wins instead.
-        let preview = CourseDetailModel.primaryActionCandidates(source: expired, timeline: timeline(week: nil), canReplaceSecrets: false)
-        #expect(!preview.contains(.fixSource("canvas:x")))
-        #expect(PrimaryActionArbiter.winner(preview) == .setTermDates)
         // A failure without a fix (can't connect) is no candidate.
         #expect(CourseDetailModel.primaryActionCandidates(source: source(.network), timeline: timeline(week: 4)).isEmpty)
         // Only an unknown phase tints Set Term Dates… (M0.10), with or without a week.

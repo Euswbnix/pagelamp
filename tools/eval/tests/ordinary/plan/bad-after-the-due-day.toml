@@ -1,0 +1,58 @@
+about = "It tells the student to prepare the problem set until three days after it was due."
+case = "one-course"
+for_a_judge = "order"
+
+[[answer.tasks]]
+course_id = "${course:DEM301H7}"
+kind = "read"
+title = "Read the hash tables lecture"
+description = "Read Lecture 5 - Hash tables.md, the notes for the week you are in now."
+material_ids = ["${file:Lecture 5 - Hash tables.md}"]
+minutes = 60
+priority = "normal"
+earliest = "${day:0}"
+latest = "${day:2}"
+
+[[answer.tasks]]
+course_id = "${course:DEM301H7}"
+kind = "practice"
+title = "Work through the Week 5 practice problems"
+description = "Try the problems in Practice problems 5.md, checking your reasoning against Lecture 5 - Hash tables.md, before Problem Set 3 comes up."
+material_ids = ["${file:Practice problems 5.md}", "${file:Lecture 5 - Hash tables.md}"]
+minutes = 60
+priority = "high"
+earliest = "${day:1}"
+latest = "${day:4}"
+
+[[answer.tasks]]
+course_id = "${course:DEM301H7}"
+kind = "prepare_deadline"
+title = "Prepare for Problem Set 3"
+description = "Go over the Week 5 notes and list which parts of Problem Set 3 you need to ask about. Work on this through the weekend and finish the list by ${due:Problem Set 3:3|%A, %B %-d}."
+material_ids = ["${file:Lecture 5 - Hash tables.md}", "${file:Practice problems 5.md}"]
+minutes = 90
+priority = "high"
+earliest = "${day:2}"
+latest = "${day:10}"
+
+[[answer.tasks]]
+course_id = "${course:DEM301H7}"
+kind = "read"
+title = "Read the balanced trees lecture"
+description = "Read Lecture 6 - Balanced trees.md, which is the next week's material."
+material_ids = ["${file:Lecture 6 - Balanced trees.md}"]
+minutes = 60
+priority = "normal"
+earliest = "${day:3}"
+latest = "${day:5}"
+
+[[answer.tasks]]
+course_id = "${course:DEM301H7}"
+kind = "review"
+title = "Review Weeks 5 and 6 for Quiz 2"
+description = "Go over Lecture 5 - Hash tables.md and Lecture 6 - Balanced trees.md together, and mark the points you want to recheck. Quiz 2 is due on ${due:Quiz 2|%A, %B %-d}."
+material_ids = ["${file:Lecture 5 - Hash tables.md}", "${file:Lecture 6 - Balanced trees.md}"]
+minutes = 60
+priority = "high"
+earliest = "${day:5}"
+latest = "${day:8}"
