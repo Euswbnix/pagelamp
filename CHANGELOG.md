@@ -56,6 +56,12 @@ On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
   that the Claude plan isn't in this build, and counts PageLamp's AI runs of the last 13 months by
   outcome and the failed runs it keeps by kind (counts only, never model names, prompts or
   answers).
+- In a Canvas course that hides its *Pages* list, the course's Home page can now be one of the
+  *Materials to read dates from* (as *Course home page*), once PageLamp has read it. Before, only
+  the *Pages* list could say which page that is. A Home page PageLamp couldn't read, or one that a
+  module asks you to view and that it never read, can't.
+- `pagelamp ai status` says "the note changed since you accepted it" for a provider whose note
+  changed after you accepted it, instead of "not accepted yet".
 
 ### Fixed
 - *Download files…* on a course: when a sync starts while its dialog is open, the dialog stays and
