@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { afterAll, expect, it, vi } from "vitest";
 import { DEMO101 } from "@/features/course/testing";
 import { AI_WRITING_ENABLED } from "@/lib/features";
@@ -42,4 +42,18 @@ it.each([
   expect(AI_WRITING_ENABLED).toBe(false);
   renderRoute(path, { scenario });
   expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
+});
+
+it("What's new names only what the release has", async () => {
+  renderRoute(paths.courses, { scenario: "upgrader-from-alpha1" });
+  const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
+  expect(
+    within(sheet)
+      .getAllByRole("heading", { level: 3 })
+      .map((heading) => heading.textContent),
+  ).toEqual([
+    "Remove finished courses",
+    "Weeks can follow your school's term dates",
+    "Course dates from the syllabus",
+  ]);
 });

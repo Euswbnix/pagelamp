@@ -1901,7 +1901,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         const last = updates.lastCheck ? Date.parse(updates.lastCheck.at) : null;
         return {
           prepare_weekly_note: prepareWeeklyNote,
-          whats_new: updates.whatsNewSeen ? null : whatsNewSince(upgradedFrom),
+          whats_new: updates.whatsNewSeen ? null : whatsNewSince(upgradedFrom, MOCK_APP_VERSION),
           update_check_due:
             updates.prefs.auto_check &&
             updates.disclosureSeen &&
