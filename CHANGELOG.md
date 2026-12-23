@@ -7,11 +7,11 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ### Changed
 - On a Mac, a token, feed link or API key that you add or replace is stored so that both the app and
-  the `pagelamp` command may read it. Until now each was a program of its own to the keychain, and
-  macOS could ask for its password when one read what the other had stored. What an earlier version
-  stored stays as it is, and macOS can still ask for that. The entries have a new service name,
-  `dev.pagelamp.shared`: v0.3.0-alpha.4 and earlier don't find them and need the token, link or key
-  again.
+  the `pagelamp` command inside it may read it. Until now each was a program of its own to the
+  keychain, and macOS could ask for its password when one read what the other had stored. What an
+  earlier version stored stays as it is, and macOS can still ask for that, as for what a `pagelamp`
+  that you installed on its own stores. The new entries have the service name `dev.pagelamp.shared`:
+  v0.3.0-alpha.4 and earlier don't find them and need the token, link or key again.
 
 ## [0.3.0-alpha.4] — 2026-12-23
 
