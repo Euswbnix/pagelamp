@@ -314,7 +314,7 @@ struct SetupConnectTests {
 
     @Test("coming back to Connect shows what was read at once, and the same answer changes nothing")
     func comingBack() async throws {
-        let (model, _) = makeModel(scenario: .demo)
+        let (model, mock) = makeModel(scenario: .demo)
         await model.refresh()
         // The app keeps the page's data (one per app, not one per visit).
         let connect = model.connect
@@ -335,6 +335,53 @@ struct SetupConnectTests {
         await connect.load(service: model.service, binary: MockService.binaryPath, dataMode: model.dataMode)
         #expect(changes.count == 0)
         #expect(connect.data == read)
+        // It did ask again.
+        #expect(await mock.callCount("mcpClientConfigs") == 2)
+    }
+
+    @Test("a switch of the data source takes Connect's steps, marks and chosen client with it")
+    func switchStartsOver() async throws {
+        let hold = CallHold()
+        let (model, _) = makeModel(scenario: .demo) { HeldService(base: $0, configsHold: hold) }
+        await model.refresh()
+        let connect = model.connect
+        await connect.load(service: model.service, binary: MockService.binaryPath, dataMode: model.dataMode)
+        #expect(connect.data != nil)
+        let other = try #require(connect.data?.configs.map(\.client).first { $0 != connect.selectedClient })
+        connect.selectedClient = other
+        // The page shows again and its read is still on its way when the data source changes.
+        await hold.arm()
+        let before = (service: model.service, mode: model.dataMode)
+        let stale = Task { await connect.load(service: before.service, binary: MockService.binaryPath, dataMode: before.mode) }
+        await hold.waitUntilHeld()
+        await model.useMock(.empty)
+        #expect(connect.phase == .loading)
+        #expect(connect.selectedClient == nil)
+        // The other source's answer comes late: nothing of it shows.
+        await hold.release()
+        await stale.value
+        #expect(connect.phase == .loading)
+        #expect(connect.selectedClient == nil)
+    }
+
+    @Test("a reload's failure from an earlier visit goes as soon as the page reads again")
+    func oldFailureGoes() async {
+        let mock = MockService(scenario: .demo, timing: .instant, calendar: TestClock.calendar, now: { TestClock.now })
+        let connect = ConnectModel()
+        await connect.load(service: mock, binary: MockService.binaryPath)
+        let read = connect.data
+        await connect.load(service: FixtureService(base: mock, failing: [.clientConfigs]), binary: MockService.binaryPath)
+        #expect(connect.reloadFailure != nil)
+        let hold = CallHold()
+        await hold.arm()
+        let held = HeldService(base: mock, configsHold: hold)
+        let again = Task { await connect.load(service: held, binary: MockService.binaryPath) }
+        await hold.waitUntilHeld()
+        #expect(connect.reloadFailure == nil)
+        #expect(connect.data == read)
+        await hold.release()
+        await again.value
+        #expect(connect.reloadFailure == nil)
     }
 
     @Test("a failing core shows the error state; a failed reload keeps the page and says so")

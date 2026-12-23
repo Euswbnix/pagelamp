@@ -25,7 +25,7 @@ struct ConnectView: View {
         // mock ↔ live; where PageLamp runs from) or on an explicit Try Again. Not on every app
         // refresh: nothing else changes them, and doctor() reads the keychain.
         .task(id: ConnectLoadKey(
-            dataMode: model.dataMode,
+            service: model.serviceGeneration,
             temporaryLocation: model.temporaryLocation,
             attempt: connect.attempt
         )) {
@@ -40,7 +40,7 @@ struct ConnectView: View {
 }
 
 private struct ConnectLoadKey: Equatable {
-    var dataMode: DataMode
+    var service: Int
     var temporaryLocation: TemporaryLocation?
     var attempt: Int
 }
