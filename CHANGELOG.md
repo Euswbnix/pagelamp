@@ -5,13 +5,15 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
-On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
+Changes since v0.3.0-alpha.3, in no release yet.
 
 ### Added
 - Study plans (`pagelamp plan`), weekly explanations (`pagelamp explain <course>`) and the weekly
   note (`pagelamp note`) use the model you set up for them, like syllabus reading. Plans and notes
   send no material text. The app's screens for them are still turned off (see
-  [PRIVACY.md](PRIVACY.md)).
+  [PRIVACY.md](PRIVACY.md)). `--saved` lists the explanations of a course and the notes PageLamp
+  keeps, numbered, and `--delete N` deletes one: it shows which one and asks first (`--yes` for
+  scripts).
 - Deadlines can be marked done. `pagelamp deadlines` lists the deadlines of the coming days,
   numbered: `--done N` marks one done, `--reopen N` undoes it, and `--all` lists the done ones too.
   What Canvas's planner says counts too: a deadline you handed in, were excused from or marked done
@@ -56,6 +58,12 @@ On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
   that the Claude plan isn't in this build, and counts PageLamp's AI runs of the last 13 months by
   outcome and the failed runs it keeps by kind (counts only, never model names, prompts or
   answers).
+- In a Canvas course that hides its *Pages* list, the course's Home page can now be one of the
+  *Materials to read dates from* (as *Course home page*), once PageLamp has read it. Before, only
+  the *Pages* list could say which page that is. A Home page PageLamp couldn't read, or one that a
+  module asks you to view and that it never read, can't.
+- `pagelamp ai status` says "the note changed since you accepted it" for a provider whose note
+  changed after you accepted it, instead of "not accepted yet".
 
 ### Fixed
 - *Download files…* on a course: when a sync starts while its dialog is open, the dialog stays and

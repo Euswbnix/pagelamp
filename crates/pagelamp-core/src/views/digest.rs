@@ -5,7 +5,8 @@
 //! Per visible, not removed course: for an active one (lifecycle `is_active`, calendar design
 //! §8.1) the default week and its materials (count and titles); for every one, whatever its
 //! lifecycle, the deadlines of the next 7 days that aren't done (an inactive course without any is
-//! left out).
+//! left out). Then those no course is linked to. Together they are what the digest's reminder
+//! counts (`reminders::schedule`): deadlines only, no lecture or other calendar entry.
 //! Plus the study plans' progress (`progress`): last week's items done and planned, and today's
 //! items of the latest one.
 
@@ -28,6 +29,9 @@ pub const DIGEST_MAX_TITLES: usize = 5;
 pub struct WeeklyDigest {
     pub generated_at: Timestamp,
     pub courses: Vec<DigestCourse>,
+    /// Those of the same days that no course is linked to (a calendar's "Eye exam"), soonest
+    /// first.
+    pub unlinked_deadlines: Vec<Deadline>,
     /// `None` when there is no saved study plan.
     pub plan: Option<DigestPlan>,
 }
@@ -69,10 +73,14 @@ pub fn weekly_digest(store: &Store, at: AsOf) -> Result<WeeklyDigest> {
     let mut courses = Vec::new();
     // What the sessions lend, worked out once for every course.
     let lends = SessionLends::load(store, at, false, None)?;
+    let mut open = deadlines(store, None, DIGEST_DEADLINE_DAYS, 0, false, at)?;
+    open.retain(|d| d.event.kind.is_deadline() && d.is_open());
+    let (linked, unlinked_deadlines): (Vec<Deadline>, Vec<Deadline>) =
+        open.into_iter().partition(|d| d.event.course_id.is_some());
     for summary in list_courses(store, false, at)? {
         let course = &summary.course;
-        let mut upcoming = deadlines(store, Some(&course.id), DIGEST_DEADLINE_DAYS, 0, false, at)?;
-        upcoming.retain(Deadline::is_open);
+        let of_course = |d: &&Deadline| d.event.course_id.as_ref() == Some(&course.id);
+        let upcoming: Vec<Deadline> = linked.iter().filter(of_course).cloned().collect();
         let active = is_active(&summary.lifecycle, at.today);
         if !active && upcoming.is_empty() {
             continue;
@@ -122,6 +130,7 @@ pub fn weekly_digest(store: &Store, at: AsOf) -> Result<WeeklyDigest> {
     Ok(WeeklyDigest {
         generated_at: at.now,
         courses,
+        unlinked_deadlines,
         plan,
     })
 }

@@ -208,20 +208,17 @@ fn an_upgrade_from_0_1_shows_whats_new_before_the_first_check() {
     let tasks = app.startup_tasks(now).unwrap();
     let whats_new = tasks.whats_new.expect("an upgrader sees What's new");
     assert_eq!(whats_new.since, None, "0.1 didn't record its version");
-    assert_eq!(
-        whats_new.topics,
-        [
-            WhatsNewTopic::UpdateCheck,
-            WhatsNewTopic::CourseWeeks,
-            WhatsNewTopic::AutoSync,
-            WhatsNewTopic::CanvasCoverage,
-            WhatsNewTopic::CourseRemoval,
-            WhatsNewTopic::TermDates,
-            WhatsNewTopic::SyllabusReading,
-            WhatsNewTopic::AiWriting,
-            WhatsNewTopic::Reminders,
-        ]
-    );
+    let mut topics = vec![
+        WhatsNewTopic::UpdateCheck,
+        WhatsNewTopic::CourseWeeks,
+        WhatsNewTopic::AutoSync,
+        WhatsNewTopic::CanvasCoverage,
+        WhatsNewTopic::CourseRemoval,
+        WhatsNewTopic::TermDates,
+        WhatsNewTopic::SyllabusReading,
+    ];
+    topics.extend(from_beta_1());
+    assert_eq!(whats_new.topics, topics);
     assert_eq!(tasks.updated_from, None);
     assert!(!tasks.update_check_due, "not while What's new waits");
 
@@ -293,6 +290,40 @@ fn whats_new_comes_back_until_it_is_closed() {
     assert!(next.update_check_due, "what it said is known from now on");
 }
 
+/// The topics of v0.3.0-beta.1, once this build is that release (or a test build of it): their
+/// screens are off before.
+fn from_beta_1() -> Vec<WhatsNewTopic> {
+    if env!("CARGO_PKG_VERSION").starts_with("0.3.0-alpha.") {
+        return Vec::new();
+    }
+    vec![WhatsNewTopic::AiWriting, WhatsNewTopic::Reminders]
+}
+
+/// An update to a release whose topics are all still to come (v0.3.0-alpha.3 to alpha.4) shows no
+/// sheet, holds nothing back and counts as read, so that the next update starts from it.
+#[test]
+fn an_update_without_topics_of_its_own_shows_no_sheet() {
+    // A stand-in for v0.3.0-alpha.3 that is no build's own version.
+    const ALPHA_3: &str = "0.3.0-alpha.3.0.1";
+    let temp = tempfile::tempdir().unwrap();
+    let data = data_dir(&temp);
+    used_before(&data, &temp.path().join("Courses"));
+    set_last_run(&data, ALPHA_3);
+    let tasks = open(&data)
+        .startup_tasks(at("2026-10-01T09:00:00Z"))
+        .unwrap();
+    assert_eq!(tasks.updated_from.as_deref(), Some(ALPHA_3));
+    let shown = tasks.whats_new.map(|w| w.topics).unwrap_or_default();
+    assert_eq!(shown, from_beta_1());
+    let closed: Option<String> = Store::open(&data.join("pagelamp.db"))
+        .unwrap()
+        .setting("app.whats_new_acknowledged")
+        .unwrap();
+    if shown.is_empty() {
+        assert_eq!(closed.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    }
+}
+
 #[test]
 fn an_update_shows_what_an_earlier_one_left_unread() {
     // Stand-ins for v0.3.0-alpha.1 and a version after it: no build has these versions itself,
@@ -312,25 +343,24 @@ fn an_update_shows_what_an_earlier_one_left_unread() {
         let due = app.startup_tasks(now).unwrap().update_check_due;
         (whats_new, due)
     };
-    let new = [
+    let mut new = vec![
         WhatsNewTopic::CourseRemoval,
         WhatsNewTopic::TermDates,
         WhatsNewTopic::SyllabusReading,
-        WhatsNewTopic::AiWriting,
-        WhatsNewTopic::Reminders,
     ];
+    new.extend(from_beta_1());
     let alpha_1 = || Some(ALPHA_1.to_string());
 
     // Closed in v0.3.0-alpha.1: only what came after it.
     let (closed, _) = shown(&|data| set_last_run(data, ALPHA_1));
     let closed = closed.unwrap();
-    assert_eq!((closed.since, closed.topics), (alpha_1(), new.to_vec()));
+    assert_eq!((closed.since, closed.topics), (alpha_1(), new.clone()));
 
     // v0.3.0-alpha.1 was quit while it was open, and never said so: everything, and with it
     // the update check that has never run.
     let (unread, due) = shown(&|data| set_last_run_unread(data, ALPHA_1));
     let unread = unread.unwrap();
-    assert_eq!((unread.since, unread.topics.len()), (None, 9));
+    assert_eq!((unread.since, unread.topics.len()), (None, 4 + new.len()));
     assert!(unread.topics.contains(&WhatsNewTopic::UpdateCheck) && due);
 
     // Later versions say since when it waits.

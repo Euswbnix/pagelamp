@@ -215,10 +215,13 @@ mod tests {
     /// storage alone, which comes on top.)
     #[test]
     fn writing_to_a_cache_never_costs_less_than_the_input() {
-        let gemini = lookup("openrouter", "google/gemini-4-hydrogen").unwrap();
-        assert!(gemini.cache_write.unwrap() < gemini.input);
-        let prices = gemini.prices(1_000);
-        assert_eq!(prices.cache_write, prices.input);
+        let model = CatalogModel {
+            input: 1_500_000,
+            cache_write: Some(83_333),
+            tiers: Vec::new(),
+            ..lookup("openrouter", "openai/gpt-6-luna").unwrap().clone()
+        };
+        assert_eq!(model.prices(1_000).cache_write, 1_500_000);
         let openai = lookup("openai", "gpt-5.6-luna").unwrap().prices(1_000);
         assert_eq!(openai.cache_write, openai.input * 5 / 4);
     }

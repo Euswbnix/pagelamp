@@ -18,10 +18,11 @@ export function mockScreensEnabled(
  * language, weekly note), and onboarding's offer to set up a model for them. Setting up models, AI
  * usage, the sharing question and reading a syllabus with AI ship without a switch
  * (app/releaseScreens.test.tsx). Where they name what is hidden here, that part needs this switch
- * too: in Settings → AI models, the row of each such feature (AI_FEATURES in api/ai.ts) and the
- * description. Off in every release build until the release that ships them;
- * VITE_PAGELAMP_AI_WRITING=1 turns them on in a real build for testing. Delete this switch in the
- * commit that ships them.
+ * too: in Settings → AI models, the row of each such feature (AI_FEATURES in api/ai.ts), the
+ * description and the hint; and in the AI disclosure, the weekly note for Mondays (AiDisclosure).
+ * Off in every release build until the release that ships them; VITE_PAGELAMP_AI_WRITING=1 turns
+ * them on in a real build for testing. Delete this switch in the commit that ships them, and the
+ * wording for without it (common.json disclosure.*OnAsk, ai.json features.hintReading).
  */
 export function aiWritingEnabled(env: Record<string, unknown>, search?: string): boolean {
   return mockScreensEnabled(env, search) || env.VITE_PAGELAMP_AI_WRITING === "1";

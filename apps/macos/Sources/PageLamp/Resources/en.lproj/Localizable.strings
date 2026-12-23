@@ -228,6 +228,7 @@
 "ai.features.effortName.lowest" = "Lowest";
 "ai.features.effortName.medium" = "Medium";
 "ai.features.hint" = "A small, cheap model is enough to read a syllabus: every date it finds is checked against the course's own words. Explanations read your materials and do better with a stronger one.";
+"ai.features.hintReading" = "A small, cheap model is enough to read a syllabus: every date it finds is checked against the course's own words.";
 "ai.features.model" = "Model for %1$@";
 "ai.features.modelsAfterNote" = "%1$@'s models appear here once you accept its note above.";
 "ai.features.modelsFailed" = "Couldn't load the models from %1$@.";
@@ -725,7 +726,9 @@
 "common.disclosure.acknowledge" = "I understand";
 "common.disclosure.acknowledgedOn" = "You confirmed this on %1$@.";
 "common.disclosure.full" = "When you ask your AI app about a course, it reads that course's materials from PageLamp and sends them to your AI provider under your own account. PageLamp itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. If you turn on the weekly note for Mondays, PageLamp also writes one by itself once on a Monday while it's running (when it starts, or within the hour if it's already open), unless you already wrote one that day, and never over your monthly budget. For it, PageLamp sends the titles and dates of your courses' materials and deadlines and how much of your study plan you've done, but no text from your materials, to the model you chose for weekly notes. You're responsible for following each course's AI policy — and you can turn sharing off for any course.";
+"common.disclosure.fullOnAsk" = "When you ask your AI app about a course, it reads that course's materials from PageLamp and sends them to your AI provider under your own account. PageLamp itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. You're responsible for following each course's AI policy — and you can turn sharing off for any course.";
 "common.disclosure.short" = "PageLamp keeps your courses on this computer. AI reads them only when you ask, or once on a Monday for the weekly note if you turn that on.";
+"common.disclosure.shortOnAsk" = "PageLamp keeps your courses on this computer. AI reads them only when you ask.";
 "common.disclosure.title" = "Privacy";
 "common.downloadBlock.locked" = "Locked in Canvas";
 "common.downloadBlock.too_large" = "Too large to download";

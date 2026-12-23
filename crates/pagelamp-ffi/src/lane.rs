@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use pagelamp_app::{
-    CalendarRunOutcome, CourseCalendarView, CourseDatesInput, LocalFileUse, PurgeReport,
-    ReadCalendarOptions, Reminder, ReminderSettings, RemovalPreview, RemovalReport, RemoveOptions,
-    RemovedCourse, RestoreOutcome, SourceSyncResult, SyllabusOffer,
+    CalendarRunOutcome, CourseCalendarView, CourseDatesInput, LocalFileUse, ProposalPreview,
+    PurgeReport, ReadCalendarOptions, Reminder, ReminderSettings, RemovalPreview, RemovalReport,
+    RemoveOptions, RemovedCourse, RestoreOutcome, SourceSyncResult, SyllabusOffer,
 };
 use pagelamp_core::calendar::candidates::CalendarCandidate;
 use pagelamp_core::calendar::proposal::CalendarProposal;
@@ -83,6 +83,28 @@ impl PageLamp {
     ) -> Result<CourseCalendarView> {
         let app = self.app.clone();
         blocking(move || app.accept_calendar_proposal(proposal_id, edits)).await
+    }
+
+    /// Accepts a proposal with the dates the student saved in the form it fills in ("Edit…"),
+    /// changed or not: they are the student's own, so nothing about them is in doubt.
+    pub async fn save_proposal_dates(
+        &self,
+        proposal_id: i64,
+        dates: CourseDatesInput,
+    ) -> Result<CourseCalendarView> {
+        let app = self.app.clone();
+        blocking(move || app.save_proposal_dates(proposal_id, dates)).await
+    }
+
+    /// What accepting a proposal with these answers would put in force: the calendar, today's
+    /// week and what changes. Nothing is stored; `Invalid` as accepting them would be.
+    pub async fn preview_calendar_proposal(
+        &self,
+        proposal_id: i64,
+        edits: Option<CourseDatesInput>,
+    ) -> Result<ProposalPreview> {
+        let app = self.app.clone();
+        blocking(move || app.preview_calendar_proposal(proposal_id, edits)).await
     }
 
     /// Accepts proposals whose materials show every date and leave nothing to choose ("Accept all

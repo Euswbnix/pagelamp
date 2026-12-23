@@ -118,6 +118,7 @@ package struct WelcomePage: View {
                             .frame(maxWidth: .infinity)
                     }
                     .scrollBounceBehavior(.basedOnSize)
+                    .revealsProblems(of: welcome.form)
                     .id(welcome.step)
                     .transition(reduceMotion ? .opacity : .push(from: .trailing))
                 }

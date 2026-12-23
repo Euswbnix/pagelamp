@@ -8,9 +8,10 @@ use chrono::{Datelike, NaiveDate};
 use clap::{Subcommand, ValueEnum};
 use pagelamp_app::App;
 use pagelamp_app::ai::{
-    AI_FEATURES, AiBackendStatus, BackendRef, BackendState, CodexLoginMethod, CodexLoginState,
-    CodexOutdatedAction, CodexRuntimeState, CodexSource, CodexStatus, CostBasis, CostEstimate,
-    EstimateRequest, HeldCourse, LoginEvent, ModelChoice, RuntimeEvent, StructuredOutputTier,
+    AI_FEATURES, AiBackendStatus, BackendProblem, BackendRef, BackendState, CodexLoginMethod,
+    CodexLoginState, CodexOutdatedAction, CodexRuntimeState, CodexSource, CodexStatus, CostBasis,
+    CostEstimate, EstimateRequest, HeldCourse, LoginEvent, ModelChoice, RuntimeEvent,
+    StructuredOutputTier,
 };
 use pagelamp_core::ai::{AiFeature, Effort};
 use pagelamp_core::brand::CLI_NAME;
@@ -834,6 +835,14 @@ fn state_text(backend: &AiBackendStatus) -> String {
             "key missing (`{CLI_NAME} ai update-key {}`)",
             backend_name(&backend.backend)
         ),
+        // After an update that changed the note: not "yet", it was accepted once.
+        BackendState::NeedsDisclosure
+            if backend
+                .problems
+                .contains(&BackendProblem::DisclosureChanged) =>
+        {
+            "the note changed since you accepted it (`ai use` shows the new one)".into()
+        }
         BackendState::NeedsDisclosure => "not accepted yet (`ai use` shows what it is sent)".into(),
         BackendState::Unavailable => "unavailable".into(),
     }

@@ -4588,6 +4588,11 @@ export interface WeeklyDigest {
    * `None` when there is no saved study plan.
    */
   plan?: DigestPlan | null;
+  /**
+   * Those of the same days that no course is linked to (a calendar's "Eye exam"), soonest
+   * first.
+   */
+  unlinked_deadlines: Deadline[];
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema

@@ -2,6 +2,7 @@
 // §3.7): no real courses, people, schools or tokens. Dates are relative to `now` so the demo
 // always looks "live" (a deadline in 2 days, week 4 of term, …).
 
+import { mockScreensEnabled } from "@/lib/features";
 import type { CourseWithSharing, MaterialSharing } from "../ai";
 import type {
   AiPolicy,
@@ -172,12 +173,18 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
   ...SHARING_SCENARIOS,
 ];
 
-/** The version mock mode reports (a pre-release, so its default update channel is beta). */
-export const MOCK_APP_VERSION = "0.3.0-alpha.1";
+/**
+ * The version mock mode reports: the release that has the screens it shows (`?shipped`: without
+ * those no release has yet), so that What's new names no screen that isn't there. A pre-release, so
+ * its default update channel is beta.
+ */
+export const MOCK_APP_VERSION = mockScreensEnabled(import.meta.env)
+  ? "0.3.0-beta.1"
+  : "0.3.0-alpha.4";
 /** The earlier version the "upgrader" and "updated" scenarios come from (0.1 recorded none). */
 export const MOCK_PREVIOUS_VERSION = "0.3.0-alpha.0";
 /** The version mock mode offers as an update. */
-export const MOCK_UPDATE_VERSION = "0.3.0-alpha.2";
+export const MOCK_UPDATE_VERSION = "0.3.0-beta.2";
 
 /** One course with everything the views need. */
 export interface MockCourse {
