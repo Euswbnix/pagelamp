@@ -15,7 +15,7 @@ use pagelamp_core::ai::{AiFeature, BlockReason};
 use pagelamp_core::ai_gate::LeftOutReason;
 use pagelamp_core::model::{PlanOrigin, StoredStudyPlan, StudyPlan, Timestamp};
 use pagelamp_core::planner::UnscheduledReason;
-use pagelamp_core::views::{AsOf, WeeklyDigest};
+use pagelamp_core::views::{AsOf, Deadline, WeeklyDigest};
 use serde::Serialize;
 
 use crate::course::stop_on_ctrl_c;
@@ -574,14 +574,11 @@ fn print_digest(digest: &WeeklyDigest) {
             ),
             _ => println!("  {name}"),
         }
-        for deadline in &course.deadlines {
-            let when = deadline
-                .event
-                .when()
-                .map(|t| local_day(t).format("%a %m-%d").to_string())
-                .unwrap_or_default();
-            println!("    due {when}: {}", deadline.event.title);
-        }
+        print_due(&course.deadlines);
+    }
+    if !digest.unlinked_deadlines.is_empty() {
+        println!("  Not linked to a course");
+        print_due(&digest.unlinked_deadlines);
     }
     if let Some(plan) = &digest.plan {
         println!(
@@ -590,5 +587,16 @@ fn print_digest(digest: &WeeklyDigest) {
             plan.last_week_planned,
             plan.today.len()
         );
+    }
+}
+
+fn print_due(deadlines: &[Deadline]) {
+    for deadline in deadlines {
+        let when = deadline
+            .event
+            .when()
+            .map(|t| local_day(t).format("%a %m-%d").to_string())
+            .unwrap_or_default();
+        println!("    due {when}: {}", deadline.event.title);
     }
 }
