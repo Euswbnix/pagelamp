@@ -53,6 +53,8 @@ final class PerfProbe: NSObject {
     /// latest wins: a cross-link builds a new one).
     private static weak var segmentedControl: GlassSegmentedControl?
     private static let requestedMode = ProcessInfo.processInfo.environment["PAGELAMP_PERF_PROBE"]
+    /// The app was launched with PAGELAMP_PERF_PROBE: Debug ▸ Data Source is off.
+    static var isRequested: Bool { requestedMode != nil }
     static var longFrames: [[Double]] = []
     private var stamps: [CFTimeInterval] = []
     private var interval: CFTimeInterval = 1.0 / 60.0
@@ -92,9 +94,9 @@ final class PerfProbe: NSObject {
     /// The model whose data the probe checks before every interaction (mock data only).
     private weak var gateModel: AppModel?
 
-    /// Whether the probe may go on: the model is still on mock data. Once it isn't (the data
-    /// switched to live while it ran), every interaction is skipped and the probe ends without
-    /// quitting the app.
+    /// Whether the probe may go on: the model is still on mock data. Debug ▸ Data Source is off
+    /// in a launch with the probe, so this is the second guard: on live data `measure` runs no
+    /// change, and the probe ends without a report and without quitting the app.
     private func onMockData() -> Bool {
         guard let gateModel else { return false }
         return PerfProbeGate.allows(gateModel.dataMode)

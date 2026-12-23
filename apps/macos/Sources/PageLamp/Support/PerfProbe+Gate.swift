@@ -1,7 +1,8 @@
 // The performance probe runs on mock data only. PAGELAMP_PERF_PROBE drives the app as a student
 // would (it replaces a source's token, saves a course's dates, syncs), so it must never do that
-// to a student's real data: it refuses to start unless the model is on mock data, and stops
-// (without quitting the app) if the data switches to live while it runs.
+// to a student's real data: it refuses to start unless the model is on mock data, and Debug ▸ Data
+// Source is off in a launch with it. Should the data be live all the same, it measures nothing more
+// and reports nothing.
 
 import PageLampModel
 
