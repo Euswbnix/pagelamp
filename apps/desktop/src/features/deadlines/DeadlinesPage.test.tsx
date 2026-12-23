@@ -362,6 +362,6 @@ describe("The calendar file", () => {
     const nothing = { ...file, deadlines: 0, exams: 0, plan_tasks: 0, feed_deadlines_left_out: 0 };
     save.mockResolvedValueOnce(nothing);
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(/nothing to put in the file/)).toBeInTheDocument();
+    expect(await screen.findByText("Saved, but the file is empty.")).toBeInTheDocument();
   });
 });

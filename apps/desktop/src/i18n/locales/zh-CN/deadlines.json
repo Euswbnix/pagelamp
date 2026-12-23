@@ -43,7 +43,7 @@
     "button": "保存为日历文件…",
     "saving": "正在保存…",
     "saved": "已保存：{{what}}。",
-    "savedNothing": "已保存，但没有可以放进文件的内容。",
+    "savedNothing": "已保存，但文件是空的。",
     "deadlines_one": "{{count}} 个截止日期",
     "deadlines_other": "{{count}} 个截止日期",
     "exams_one": "{{count}} 场考试",

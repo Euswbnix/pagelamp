@@ -68,10 +68,17 @@ export function DeadlineRow({
     Date.parse(when) >= (now ?? new Date()).getTime();
   const past = when !== null && Date.parse(when) < (now ?? new Date()).getTime();
   // What is still to do isn't dimmed on the day it was due: being a little late is when it counts.
-  const dim = done || (past && calendarDayDiff(when, now) < 0);
+  const dim = !done && past && calendarDayDiff(when, now) < 0;
   const title = cn("font-medium", done && "line-through decoration-1");
   return (
-    <li className={cn("flex items-start gap-3 py-2.5", dim && "opacity-60")}>
+    <li
+      className={cn(
+        "flex items-start gap-3 py-2.5",
+        dim && "opacity-60",
+        // Quieter, but still easy to read.
+        done && "text-muted-foreground",
+      )}
+    >
       {tick && canBeDone(deadline) ? (
         <Checkbox
           checked={done}

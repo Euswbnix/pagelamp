@@ -43,7 +43,7 @@
     "button": "Save as calendar file…",
     "saving": "Saving…",
     "saved": "Saved: {{what}}.",
-    "savedNothing": "Saved, but there was nothing to put in the file.",
+    "savedNothing": "Saved, but the file is empty.",
     "deadlines_one": "{{count}} deadline",
     "deadlines_other": "{{count}} deadlines",
     "exams_one": "{{count}} exam",
