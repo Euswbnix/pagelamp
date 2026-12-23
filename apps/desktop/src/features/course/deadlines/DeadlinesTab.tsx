@@ -17,24 +17,20 @@ import {
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTick } from "@/features/deadlines/useTick";
-import { deadlineTime } from "@/lib/deadlines";
+import { isOver } from "@/lib/deadlines";
 import { paths } from "@/lib/routes";
+import { useToday } from "@/lib/useToday";
 
 const DAYS_AHEAD = 21;
 const DAYS_BACK = 7;
 
-function isPast(deadline: Deadline, now: number) {
-  const when = deadlineTime(deadline);
-  return when ? Date.parse(when) < now : false;
-}
-
 /**
- * Upcoming deadlines (next 21 days) and, de-emphasised, the ones from the last 7 days. Done ones stay
- * in their place, ticked.
+ * Upcoming deadlines (today and the next 21 days) and, de-emphasised, the ones from the last 7 days.
+ * Done ones stay in their place, ticked.
  */
 export function DeadlinesTab({ courseId }: { courseId: string }) {
   const { t } = useTranslation("course");
-  const query = useDeadlines(courseId, DAYS_AHEAD, DAYS_BACK);
+  const query = useDeadlines(courseId, DAYS_AHEAD, DAYS_BACK, useToday());
   const tick = useTick();
 
   let body: ReactNode;
@@ -47,11 +43,11 @@ export function DeadlinesTab({ courseId }: { courseId: string }) {
       />
     );
   } else if (query.data) {
-    const now = Date.now();
+    const now = new Date();
     // Class meetings are calendar events, not deadlines.
     const deadlines = query.data.filter((d) => d.kind !== "class_event");
-    const upcoming = deadlines.filter((d) => !isPast(d, now));
-    const past = deadlines.filter((d) => isPast(d, now)).reverse(); // most recent first
+    const upcoming = deadlines.filter((d) => !isOver(d, now));
+    const past = deadlines.filter((d) => isOver(d, now)).reverse(); // most recent first
     body = (
       <>
         <DeadlineSection

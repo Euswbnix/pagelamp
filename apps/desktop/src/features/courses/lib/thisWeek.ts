@@ -1,7 +1,7 @@
 // Pure helpers for the "This week" strip.
 
 import type { Deadline } from "@/api/types";
-import { canBeDone, deadlineTime, isDone } from "@/lib/deadlines";
+import { canBeDone, countOpen, deadlineTime, isOver } from "@/lib/deadlines";
 import { calendarDayDiff } from "@/lib/format";
 
 export interface DayGroup {
@@ -11,7 +11,7 @@ export interface DayGroup {
   iso: string;
   /** Things that are due (assignments, quizzes, exams, to-dos). */
   deadlines: Deadline[];
-  /** Class meetings: shown, but quieter than deadlines. */
+  /** Class meetings and other events: shown, but quieter than deadlines. */
   classes: Deadline[];
 }
 
@@ -35,33 +35,24 @@ export function groupByDay(items: Deadline[], now: Date = new Date(), days?: num
       group = { dayDiff, iso, deadlines: [], classes: [] };
       groups.set(dayDiff, group);
     }
-    (deadline.kind === "class_event" ? group.classes : group.deadlines).push(deadline);
+    (canBeDone(deadline) ? group.deadlines : group.classes).push(deadline);
   }
   return [...groups.values()].sort((a, b) => a.dayDiff - b.dayDiff);
 }
 
 /**
- * What This Week shows of the backend's rows: from today on, without what is over (a class this
- * morning), but with an open deadline from earlier today: being a little late is when it counts.
- * `shownDone`: the row counts as done here, and isn't shown (one ticked just now still is).
+ * What This Week shows of the backend's rows: what isn't over (`isOver`) nor done. `shownDone`: the
+ * row counts as done here (one ticked just now doesn't, and stays).
  */
 export function forThisWeek(
   rows: readonly Deadline[],
   shownDone: (row: Deadline) => boolean,
   now: Date = new Date(),
 ): Deadline[] {
-  return rows.filter((row) => {
-    const at = deadlineTime(row);
-    if (at === null || shownDone(row)) return false;
-    return Date.parse(at) >= now.getTime() || canBeDone(row);
-  });
+  return rows.filter((row) => deadlineTime(row) !== null && !shownDone(row) && !isOver(row, now));
 }
 
-/** Deadlines still to come in the groups: no classes, nothing done, nothing past. */
+/** What is still to do in the groups: no classes, nothing done; what was due earlier today counts. */
 export function countDue(groups: DayGroup[], now: Date = new Date()): number {
-  const ahead = (row: Deadline) => Date.parse(deadlineTime(row) ?? "") >= now.getTime();
-  return groups.reduce(
-    (sum, group) => sum + group.deadlines.filter((row) => !isDone(row) && ahead(row)).length,
-    0,
-  );
+  return groups.reduce((sum, group) => sum + countOpen(group.deadlines, now), 0);
 }

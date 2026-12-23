@@ -1,5 +1,5 @@
 import { CalendarArrowDown } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useExportCalendar } from "@/api/queries";
 import type { CalendarExport } from "@/api/types";
@@ -18,8 +18,13 @@ export function CalendarFile({
 }) {
   const { t, i18n } = useTranslation("deadlines");
   const save = useExportCalendar();
+  /** The last file that was saved: closing the dialog of another save doesn't undo it. */
+  const [saved, setSaved] = useState<CalendarExport | null>(null);
   const run = (withFeed: boolean) =>
-    save.mutate({ locale: i18n.language, include_feed_entries: withFeed });
+    save.mutate(
+      { locale: i18n.language, include_feed_entries: withFeed },
+      { onSuccess: (file) => file && setSaved(file) },
+    );
 
   const button = (
     <Button variant="outline" size="sm" disabled={save.isPending} onClick={() => run(false)}>
@@ -33,13 +38,21 @@ export function CalendarFile({
       title={t("export.errorTitle")}
       onRetry={() => run(save.variables?.include_feed_entries ?? false)}
     />
-  ) : save.data ? (
-    <Saved file={save.data} onWithFeed={() => run(true)} />
+  ) : saved ? (
+    <Saved file={saved} busy={save.isPending} onWithFeed={() => run(true)} />
   ) : null;
   return children({ button, result });
 }
 
-function Saved({ file, onWithFeed }: { file: CalendarExport; onWithFeed: () => void }) {
+function Saved({
+  file,
+  busy,
+  onWithFeed,
+}: {
+  file: CalendarExport;
+  busy: boolean;
+  onWithFeed: () => void;
+}) {
   const { t, i18n } = useTranslation("deadlines");
   const what = [
     file.deadlines > 0 ? t("export.deadlines", { count: file.deadlines }) : null,
@@ -56,7 +69,7 @@ function Saved({ file, onWithFeed }: { file: CalendarExport; onWithFeed: () => v
       {file.feed_deadlines_left_out > 0 ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <p>{t("export.leftOut", { count: file.feed_deadlines_left_out })}</p>
-          <Button type="button" variant="outline" size="sm" onClick={onWithFeed}>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onWithFeed}>
             {t("export.withFeed")}
           </Button>
         </div>

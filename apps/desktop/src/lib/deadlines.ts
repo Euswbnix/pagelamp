@@ -19,6 +19,24 @@ export function isDone(deadline: Deadline): boolean {
   return deadline.done != null;
 }
 
+/**
+ * Whether a row is over, in every list alike. What can be done is over from the next day on: due
+ * earlier today it is still to do, and being a little late is when it counts. A class or another
+ * event is over once it has begun.
+ */
+export function isOver(deadline: Deadline, now: Date = new Date()): boolean {
+  const at = deadlineTime(deadline);
+  if (at === null) return false;
+  return canBeDone(deadline) ? calendarDayDiff(at, now) < 0 : Date.parse(at) < now.getTime();
+}
+
+/** How many are still to do, from the start of today on, wherever a list has them. */
+export function countOpen(rows: readonly Deadline[], now: Date = new Date()): number {
+  return rows.filter(
+    (row) => canBeDone(row) && deadlineTime(row) !== null && !isDone(row) && !isOver(row, now),
+  ).length;
+}
+
 export interface DeadlineGroups {
   /** Open, from the start of today on: what was due earlier today is still there. */
   open: Deadline[];
@@ -38,14 +56,13 @@ export function placeDeadlines(
   now: Date = new Date(),
 ): DeadlineGroups {
   const groups: DeadlineGroups = { open: [], past: [], done: [] };
+  const time = (row: Deadline) => Date.parse(deadlineTime(row) ?? "");
   const timed = rows
-    .filter(canBeDone)
-    .map((row) => ({ row, at: deadlineTime(row) }))
-    .filter((x): x is { row: Deadline; at: string } => x.at !== null)
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  for (const { row, at } of timed) {
+    .filter((row) => canBeDone(row) && deadlineTime(row) !== null)
+    .sort((a, b) => time(a) - time(b));
+  for (const row of timed) {
     if (shownDone(row)) groups.done.push(row);
-    else if (calendarDayDiff(at, now) < 0) groups.past.push(row);
+    else if (isOver(row, now)) groups.past.push(row);
     else groups.open.push(row);
   }
   groups.past.reverse();
