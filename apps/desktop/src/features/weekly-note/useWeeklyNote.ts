@@ -14,7 +14,6 @@ import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import { queryKeys, useStartupTasks } from "@/api/queries";
 import { useAfterAutoSync } from "@/features/sources/useAutoSync";
-import { AI_WRITING_ENABLED } from "@/lib/features";
 import {
   type NoteProblem,
   type NoteRunState,
@@ -177,7 +176,7 @@ async function noteServerHere(api: PageLampApi, client: QueryClient): Promise<st
  * answer brings the weekend's deadlines and announcements, and the note is written once a
  * Monday, so it is written from what that sync leaves.
  */
-export function useWeeklyNotePreparation(enabled: boolean = AI_WRITING_ENABLED) {
+export function useWeeklyNotePreparation() {
   const tasks = useStartupTasks();
   const { start } = useWeeklyNoteRun();
   const { i18n } = useTranslation();
@@ -187,11 +186,11 @@ export function useWeeklyNotePreparation(enabled: boolean = AI_WRITING_ENABLED) 
   const handled = useRef(0);
   const data = tasks.data;
   useEffect(() => {
-    if (!enabled || !data || turn === null || handled.current === turn) return;
+    if (!data || turn === null || handled.current === turn) return;
     handled.current = turn;
     if (!data.prepare_weekly_note || noteRunInFlight()) return;
     void start({ automatic: true, uiLanguage: i18n.language });
-  }, [enabled, data, turn, start, i18n.language]);
+  }, [data, turn, start, i18n.language]);
 }
 
 /** The last 5 notes, newest first. */

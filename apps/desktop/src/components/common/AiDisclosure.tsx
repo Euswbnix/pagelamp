@@ -1,15 +1,6 @@
 import { ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { AI_WRITING_ENABLED } from "@/lib/features";
 import { cn } from "@/lib/utils";
-
-/**
- * Without the writing screens nobody can turn on the weekly note for Mondays, so the words about
- * it are left out: AI reads only when the student asks.
- */
-const TEXT = AI_WRITING_ENABLED
-  ? ({ full: "disclosure.full", short: "disclosure.short" } as const)
-  : ({ full: "disclosure.fullOnAsk", short: "disclosure.shortOnAsk" } as const);
 
 /**
  * The required AI disclosure (docs/ARCHITECTURE.md §3.6). `full` is the exact policy wording;
@@ -31,7 +22,7 @@ export function AiDisclosure({
       )}
     >
       <ShieldCheck className="mt-0.5 size-4 shrink-0 text-foreground" aria-hidden />
-      <p>{t(TEXT[variant])}</p>
+      <p>{t(`disclosure.${variant}`)}</p>
     </div>
   );
 }

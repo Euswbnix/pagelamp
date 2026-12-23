@@ -22,7 +22,6 @@ import { Button } from "@/components/ui/button";
 import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { Section } from "@/features/courses/parts/Section";
-import { AI_WRITING_ENABLED } from "@/lib/features";
 import { formatDateTime, formatIsoDate, todayIso } from "@/lib/format";
 import { paths } from "@/lib/routes";
 import { useFocusOnMount } from "@/lib/useFocusOnMount";
@@ -44,14 +43,9 @@ function daysOf(note: WeeklyNote, language: string): { from: string; to: string 
  * Courses → Weekly note (design §5.3): between the week's facts and the study plan, the AI's few
  * sentences on the next days and what to focus on, from structure only. "≈ $x" before Write; the run's
  * stages and Stop (the app's one note run, a click's or Monday's); the note with its focus list,
- * the AI-generated line, Copy and Delete; the earlier notes. Only where the AI screens are built.
+ * the AI-generated line, Copy and Delete; the earlier notes.
  */
 export function WeeklyNoteCard() {
-  if (!AI_WRITING_ENABLED) return null;
-  return <NoteCard />;
-}
-
-function NoteCard() {
   const { t, i18n } = useTranslation("weeklyNote");
   const notes = useWeeklyNotes();
   const { run, start, stop } = useWeeklyNoteRun();
