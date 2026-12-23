@@ -1,6 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import { afterAll, expect, it, vi } from "vitest";
 import { DEMO101 } from "@/features/course/testing";
+import i18n from "@/i18n";
 import { AI_WRITING_ENABLED } from "@/lib/features";
 import { paths } from "@/lib/routes";
 import { renderRoute } from "@/test/render";
@@ -42,6 +43,23 @@ it.each([
   expect(AI_WRITING_ENABLED).toBe(false);
   renderRoute(path, { scenario });
   expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
+});
+
+// The weekly note for Mondays has no switch in a release yet, so no page offers it.
+it.each([
+  ["Settings: Privacy", paths.settings, "disclosure.fullOnAsk"],
+  ["Sources & sync", paths.sources, "disclosure.shortOnAsk"],
+  ["Connect your AI app", paths.connect, "disclosure.fullOnAsk"],
+] as const)("%s doesn't speak of a weekly note on Mondays", async (_, path, words) => {
+  renderRoute(path, { scenario: "demo" });
+  expect(await screen.findByText(i18n.t(words))).toBeInTheDocument();
+  expect(screen.queryByText(/Monday/)).toBeNull();
+});
+
+it("Settings: AI models gives advice only for what it lists", async () => {
+  renderRoute(paths.settings, { scenario: "ai-key" });
+  expect(await screen.findByText(i18n.t("ai:features.hintReading"))).toBeInTheDocument();
+  expect(screen.queryByText(/[Ee]xplanations? read/)).toBeNull();
 });
 
 it("What's new names only what the release has", async () => {
