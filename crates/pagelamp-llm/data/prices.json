@@ -1239,7 +1239,7 @@
    },
    "gemini-3.5-flash": {
     "input": 1500000,
-    "output": 7500000,
+    "output": 9000000,
     "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
@@ -2997,9 +2997,9 @@
     "thinking_always_on": false
    },
    "google/gemma-3-4b-it": {
-    "input": 40000,
-    "output": 50000,
-    "cache_read": 20000,
+    "input": 50000,
+    "output": 100000,
+    "cache_read": 50000,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
