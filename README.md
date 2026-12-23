@@ -311,6 +311,10 @@ The app has no screens for these yet:
   ai use study-plan <provider> <model>`. `pagelamp ai estimate --feature study-plan` shows what a run
   can cost at most. AI can be wrong. [PRIVACY.md](PRIVACY.md) says what is sent, and to whom.
 
+On a Mac, the app and the `pagelamp` command are two programs to the keychain. When a command uses a
+model or a source you set up in the app, or the other way round, macOS can ask for the password of
+your login keychain.
+
 ## Troubleshooting and reporting problems
 
 **Desktop app:** *Settings → Help & feedback → Copy diagnostic report* shows you the report first;
@@ -450,6 +454,8 @@ Linux 请用 `.deb`/`.rpm`（会同时安装 `/usr/bin/pagelamp`）；`.AppImage
 - `pagelamp export ics --out pagelamp.ics`：把未完成的截止日期、接下来的考试和学习计划的任务写成一个文件，可以导入你的日历应用。
 - `pagelamp remind`：显示到时间的提醒，没有就什么都不显示。`--digest` 显示你这一周的概况。
 - `pagelamp plan`、`pagelamp note`、`pagelamp explain <课程>`：写学习计划、每周笔记，讲解一周的资料。先为每项功能选一个模型，例如 `pagelamp ai use study-plan <服务商> <模型>`；`pagelamp ai estimate --feature study-plan` 会显示运行一次最多花多少钱。AI 可能出错。会发送什么、发给谁，见 [PRIVACY.md](PRIVACY.md)。
+
+在 Mac 上，应用和 `pagelamp` 命令对钥匙串来说是两个程序。命令用到你在应用里设置的模型或数据来源时（反过来也一样），macOS 可能会要求输入登录钥匙串的密码。
 
 **遇到问题**：在「设置 → 帮助与反馈 → 复制诊断报告…」先查看再复制报告（课程名已替换为 Course 1、Course 2，令牌和日历链接已去除；运行过 `pagelamp sync -v` 之后，报告里还可能有文件名、页面名和 Canvas 课程编号，不想公开的请先删掉），贴到 [GitHub issue](https://github.com/Euswbnix/pagelamp/issues/new/choose)。不要贴令牌、日历订阅链接或课件。
 
