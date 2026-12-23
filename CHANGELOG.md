@@ -3,9 +3,9 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
-## [Unreleased]
+## [0.3.0-alpha.4] — ⟦date⟧
 
-On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
+The fourth pre-release of v0.3.
 
 ### Added
 - Study plans (`pagelamp plan`), weekly explanations (`pagelamp explain <course>`) and the weekly
