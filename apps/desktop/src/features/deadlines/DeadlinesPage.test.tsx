@@ -156,7 +156,9 @@ describe("Deadlines page", () => {
 
     expect(await screen.findByText("Couldn't save that. Try again.")).toBeInTheDocument();
     expect(box("DEMO101 · Essay")).not.toBeChecked();
-    expect(box("DEMO101 · Essay")).toHaveAccessibleDescription("Couldn't save that. Try again.");
+    expect(box("DEMO101 · Essay")).toHaveAccessibleDescription(
+      /^Assignment · .+ Couldn't save that\. Try again\.$/,
+    );
     await user.click(box("DEMO101 · Essay"));
     await waitFor(() => expect(screen.queryByText("Couldn't save that. Try again.")).toBeNull());
     expect(box("DEMO101 · Essay")).toBeChecked();
@@ -199,28 +201,131 @@ describe("Deadlines page", () => {
     ]);
   });
 
-  it("shows more days with the button, and moves the focus to the list", async () => {
+  it("shows more days with the button, and moves the focus to the list once they are in", async () => {
     const api = withDeadlines([due("Soon", 50), due("In two months", 60 * 24)]);
+    const list = vi
+      .mocked(api.listDeadlines)
+      .getMockImplementation() as PageLampApi["listDeadlines"];
+    let arrive: () => void = () => {};
+    vi.mocked(api.listDeadlines).mockImplementation(async (course, ahead, back) => {
+      if (ahead === 120) await new Promise<void>((resolve) => (arrive = resolve));
+      return list(course, ahead, back);
+    });
     const { user } = renderRoute(paths.deadlines, { api });
     await screen.findByText("1 open in the next 30 days");
     expect(screen.queryByText("In two months")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Show the next 120 days" }));
+    const more = () => screen.queryByRole("button", { name: "Show the next 120 days" });
+    await user.click(more() as HTMLElement);
+    await waitFor(() => expect(api.listDeadlines).toHaveBeenCalledWith(null, 120, 14));
+    // On their way: what is shown is still the 30 days', and says so; the focus isn't lost.
+    expect(screen.getByText("1 open in the next 30 days")).toBeInTheDocument();
+    expect(screen.queryByText(/120 days$/, { selector: "p" })).toBeNull();
+    expect(more()).toHaveFocus();
+    expect(more()).toHaveAttribute("aria-disabled", "true");
+
+    await act(async () => arrive());
     expect(await screen.findByText("2 open in the next 120 days")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Open" })).toHaveFocus();
-    expect(screen.queryByRole("button", { name: "Show the next 120 days" })).toBeNull();
+    expect(more()).toBeNull();
   });
 
-  it("says when nothing is due, and where deadlines come from when there are none", async () => {
+  it("says 30 days, not 120, while a month without deadlines waits for the longer list", async () => {
+    const api = withDeadlines([due("In two months", 60 * 24)]);
+    const list = vi
+      .mocked(api.listDeadlines)
+      .getMockImplementation() as PageLampApi["listDeadlines"];
+    let arrive: () => void = () => {};
+    vi.mocked(api.listDeadlines).mockImplementation(async (course, ahead, back) => {
+      if (ahead === 120) await new Promise<void>((resolve) => (arrive = resolve));
+      return list(course, ahead, back);
+    });
+    const { user } = renderRoute(paths.deadlines, { api });
+    // The holidays: nothing for a month, though there are deadlines later.
+    expect(await screen.findByText("Nothing due in the next 30 days")).toBeInTheDocument();
+    expect(screen.queryByText("No deadlines yet")).toBeNull();
+    expect(screen.queryByText("What is done or past is below.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show the next 120 days" }));
+    await waitFor(() => expect(api.listDeadlines).toHaveBeenCalledWith(null, 120, 14));
+    expect(screen.getByText("Nothing due in the next 30 days")).toBeInTheDocument();
+    await act(async () => arrive());
+    expect(await screen.findByText("In two months")).toBeInTheDocument();
+    expect(screen.queryByText(/^Nothing due/)).toBeNull();
+  });
+
+  it("says when nothing is due, and only after 120 empty days that there are no deadlines", async () => {
     const done = withDeadlines([due("Essay", 50, { done: { by: "submitted" } })]);
     const first = renderRoute(paths.deadlines, { api: done });
     expect(await screen.findByText("Nothing due in the next 30 days")).toBeInTheDocument();
+    expect(screen.getByText("What is done or past is below.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Done (1)" })).toBeInTheDocument();
     first.unmount();
 
-    renderRoute(paths.deadlines, { api: withDeadlines([]) });
+    const { user } = renderRoute(paths.deadlines, { api: withDeadlines([]) });
+    expect(await screen.findByText("Nothing due in the next 30 days")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show the next 120 days" }));
     expect(await screen.findByText("No deadlines yet")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Sources & sync" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Show the next 120 days" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show the next 120 days" })).toBeNull();
+  });
+
+  it("guesses nothing while it isn't known whether there is a source", async () => {
+    const api = withDeadlines([]);
+    const real = await api.status();
+    let answer: () => void = () => {};
+    vi.spyOn(api, "status").mockImplementation(async () => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return { ...real, sources: [] };
+    });
+    renderRoute(paths.deadlines, { api });
+    const region = await open();
+    expect(region).not.toHaveTextContent(/Nothing due|No deadlines|No sources/);
+    await act(async () => answer());
+    expect(await screen.findByText("No sources yet")).toBeInTheDocument();
+  });
+
+  it("counts a row that is opened again under Done", async () => {
+    const api = withDeadlines([
+      due("Essay", 50, { done: { by: "student" } }),
+      due("Lab", 80),
+      due("Old", -72, { done: { by: "student" } }),
+    ]);
+    const { user } = renderRoute(paths.deadlines, { api });
+    await screen.findByText("1 open in the next 30 days");
+    await unfold(user, "Done (2)");
+    await user.click(box("DEMO101 · Essay"));
+    expect(await screen.findByText("2 open in the next 30 days")).toBeInTheDocument();
+    // One of before today isn't due in the next days, opened again or not.
+    await user.click(box("DEMO101 · Old"));
+    await waitFor(() => expect(box("DEMO101 · Old")).not.toBeChecked());
+    expect(screen.getByText("2 open in the next 30 days")).toBeInTheDocument();
+  });
+
+  it("tells two rows of one name apart, and names a course that has no code", async () => {
+    const api = withDeadlines([
+      due("Weekly quiz", 50, { kind: "quiz_due" }),
+      due("Weekly quiz", 50 + 7 * 24, { id: "second", kind: "quiz_due" }),
+      due("Glaze test", 60, { course_code: null, course_name: "Ceramics" }),
+    ]);
+    renderRoute(paths.deadlines, { api });
+    const [first, second] = await screen.findAllByRole("checkbox", {
+      name: "DEMO101 · Weekly quiz",
+    });
+    const said = (row?: HTMLElement) =>
+      document.getElementById(row?.getAttribute("aria-describedby") ?? "")?.textContent;
+    expect(said(first)).toMatch(/^Quiz · /);
+    expect(said(first)).not.toBe(said(second));
+    expect(first).toHaveAccessibleDescription(said(first) ?? "none");
+    expect(box("Ceramics · Glaze test")).toBeInTheDocument();
+  });
+
+  it("asks again which reminders wait, after a tick", async () => {
+    const api = withDeadlines([due("Essay", 50)]);
+    const tasks = vi.spyOn(api, "startupTasks");
+    const { user } = renderRoute(paths.deadlines, { api });
+    const row = await screen.findByRole("checkbox", { name: "DEMO101 · Essay" });
+    const before = tasks.mock.calls.length;
+    await user.click(row);
+    await waitFor(() => expect(tasks.mock.calls.length).toBeGreaterThan(before));
   });
 
   it("without a source, offers to add one", async () => {
@@ -283,6 +388,44 @@ describe("one deadline in This Week, on its course's tab and on the Deadlines pa
     expect(await screen.findByRole("checkbox", { name: NAME })).not.toBeChecked();
     const rows = await api.listDeadlines(DEMO101, 21, 7);
     expect(rows.find((d) => d.title === "Problem Set 2")?.done ?? null).toBeNull();
+  });
+});
+
+describe("a deadline from earlier today", () => {
+  const NAME = "DEMO101 · Reading response";
+
+  it("is still to do in all three places until midnight, and counts", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 8, 25, 14, 0) });
+    try {
+      const api = withDeadlines([
+        due("Reading response", -2),
+        due("Last night", -16),
+        // Over since this morning, and nothing to tick.
+        due("Lecture 5", -3, { kind: "class_event" }),
+      ]);
+      const page = renderRoute(paths.courses, { api });
+      const week = await screen.findByRole("region", { name: "This week" });
+      expect(await within(week).findByText("1 deadline in the next 7 days")).toBeInTheDocument();
+      expect(within(week).getByRole("heading", { name: /^Today/ })).toBeInTheDocument();
+      expect(within(week).getByRole("checkbox", { name: NAME })).toBeInTheDocument();
+      expect(within(week).queryByText("Last night")).toBeNull();
+      expect(within(week).queryByText("Lecture 5")).toBeNull();
+
+      await visit(page, `${paths.course(DEMO101)}?tab=deadlines`);
+      const coming = await screen.findByRole("region", { name: "Coming up" });
+      expect(within(coming).getByRole("checkbox", { name: "Reading response" })).toBeVisible();
+      const over = screen.getByRole("region", { name: "Recently past" });
+      expect(within(over).getByRole("checkbox", { name: "Last night" })).toBeInTheDocument();
+      expect(within(over).queryByText("Reading response")).toBeNull();
+
+      await visit(page, paths.deadlines);
+      expect(await screen.findByText("1 open in the next 30 days")).toBeInTheDocument();
+      const region = await open();
+      expect(within(region).getByRole("checkbox", { name: NAME })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Past and not ticked (1)" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -365,6 +508,26 @@ describe("The calendar file", () => {
     expect(await screen.findByText(/^Saved: 19 deadlines/)).toBeInTheDocument();
     expect(save).toHaveBeenLastCalledWith({ locale: "en", include_feed_entries: true });
     expect(screen.queryByText(/left out/)).toBeNull();
+  });
+
+  it("keeps the last saved file's line when the next dialog is closed", async () => {
+    const api = withDeadlines([]);
+    const save = vi.spyOn(api, "exportCalendarIcs").mockResolvedValueOnce(file);
+    const { user } = renderRoute(paths.deadlines, { api });
+    await user.click(await screen.findByRole("button", { name: "Save as calendar file…" }));
+    const again = await screen.findByRole("button", { name: "Save with them…" });
+
+    let close: () => void = () => {};
+    save.mockImplementationOnce(() => new Promise((resolve) => (close = () => resolve(null))));
+    await user.click(again);
+    // One dialog at a time.
+    await waitFor(() => expect(again).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    await act(async () => close());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save with them…" })).toBeEnabled(),
+    );
+    expect(screen.getByText(/^Saved: 12 deadlines/)).toBeInTheDocument();
   });
 
   it("says nothing after a cancel, and tries again after an error", async () => {

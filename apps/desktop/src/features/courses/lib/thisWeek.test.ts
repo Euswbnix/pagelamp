@@ -59,10 +59,20 @@ describe("countDue", () => {
     expect(countDue(groups, NOW)).toBe(2);
   });
 
-  it("counts neither what is done nor what was due earlier today", () => {
+  it("counts what was due earlier today, not what is done, nor an event that isn't due", () => {
     const done = { ...event("Essay", "assignment_due", 1, 23), done: { by: "submitted" as const } };
-    const rows = [done, event("This morning", "quiz_due", 0, 8), event("Lab", "quiz_due", 2, 9)];
-    expect(countDue(groupByDay(rows, NOW), NOW)).toBe(1);
+    const rows = [
+      done,
+      event("This morning", "quiz_due", 0, 8),
+      event("Lab", "quiz_due", 2, 9),
+      event("Career fair", "other", 2, 10),
+    ];
+    const groups = groupByDay(rows, NOW);
+    expect(countDue(groups, NOW)).toBe(2);
+    // Such an event stands with the classes.
+    const day = groups.find((g) => g.dayDiff === 2);
+    expect(day?.deadlines.map((d) => d.title)).toEqual(["Lab"]);
+    expect(day?.classes.map((d) => d.title)).toEqual(["Career fair"]);
   });
 });
 

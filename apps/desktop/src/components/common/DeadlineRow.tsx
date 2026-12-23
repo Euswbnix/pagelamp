@@ -10,7 +10,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { Deadline, EventKind } from "@/api/types";
 import { Checkbox } from "@/components/ui/checkbox";
-import { canBeDone, deadlineTime, isDone } from "@/lib/deadlines";
+import { canBeDone, deadlineTime, isDone, isOver } from "@/lib/deadlines";
 import { calendarDayDiff, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ExternalLink } from "./ExternalLink";
@@ -34,7 +34,7 @@ export interface Tick {
 
 interface DeadlineRowProps {
   deadline: Deadline;
-  /** Prefix the course code (for cross-course lists). */
+  /** Prefix the course: its code, else its name (for cross-course lists). */
   showCourse?: boolean;
   /** With it, what can be done has a tick box. */
   tick?: Tick;
@@ -56,34 +56,34 @@ export function DeadlineRow({
 }: DeadlineRowProps) {
   const { t, i18n } = useTranslation();
   const failedId = useId();
+  const whenId = useId();
   const when = deadlineTime(deadline);
   const Icon = ICON[deadline.kind];
   const done = isDone(deadline);
   const failed = tick?.failed(deadline) ?? false;
-  const code = showCourse ? deadline.course_code : null;
+  const course = showCourse ? deadline.course_code || deadline.course_name : null;
   const soon =
     !done &&
     when !== null &&
     calendarDayDiff(when, now) <= 1 &&
     Date.parse(when) >= (now ?? new Date()).getTime();
-  const past = when !== null && Date.parse(when) < (now ?? new Date()).getTime();
-  // What is still to do isn't dimmed on the day it was due: being a little late is when it counts.
-  const dim = !done && past && calendarDayDiff(when, now) < 0;
-  const title = cn("font-medium", done && "line-through decoration-1");
+  const title = cn(
+    "min-w-0 font-medium [overflow-wrap:anywhere]",
+    done && "line-through decoration-1",
+  );
   return (
     <li
       className={cn(
         "flex items-start gap-3 py-2.5",
-        dim && "opacity-60",
-        // Quieter, but still easy to read.
-        done && "text-muted-foreground",
+        // Quieter, but still easy to read: both can be ticked.
+        (done || isOver(deadline, now)) && "text-muted-foreground",
       )}
     >
       {tick && canBeDone(deadline) ? (
         <Checkbox
           checked={done}
-          aria-label={code ? `${code} · ${deadline.title}` : deadline.title}
-          aria-describedby={failed ? failedId : undefined}
+          aria-label={course ? `${course} · ${deadline.title}` : deadline.title}
+          aria-describedby={failed ? `${whenId} ${failedId}` : whenId}
           className="mt-0.5"
           onCheckedChange={(value) => tick.toggle(deadline, value === true)}
         />
@@ -91,7 +91,9 @@ export function DeadlineRow({
       <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          {code ? <span className="text-xs font-medium text-muted-foreground">{code}</span> : null}
+          {course ? (
+            <span className="text-xs font-medium text-muted-foreground">{course}</span>
+          ) : null}
           {deadline.url ? (
             <ExternalLink
               href={deadline.url}
@@ -107,7 +109,7 @@ export function DeadlineRow({
             <span className={title}>{deadline.title}</span>
           )}
         </div>
-        <div className="text-xs text-muted-foreground">
+        <div id={whenId} className="text-xs text-muted-foreground">
           {deadline.done ? `${t(showWho ? `doneBy.${deadline.done.by}` : "doneBy.done")} · ` : null}
           {t(`eventKind.${deadline.kind}`)}
           {when ? ` · ${formatDateTime(when, i18n.language)}` : null}

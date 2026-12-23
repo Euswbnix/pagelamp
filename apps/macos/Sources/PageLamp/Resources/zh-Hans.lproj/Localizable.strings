@@ -1151,7 +1151,7 @@
 "deadlines.open.nothing" = "接下来 %1$@ 天没有要交的";
 "deadlines.open.nothingHint" = "已完成和已过期的在下面。";
 "deadlines.open.title" = "未完成";
-"deadlines.past.hint" = "最近 %1$@ 天内到期。日历订阅和课程文件夹不会说明作业是否已提交，做完的请自己打勾。";
+"deadlines.past.hint" = "最近 %1$@ 天内到期。日历订阅不会说明作业是否已提交，做完的请自己打勾。";
 "deadlines.title" = "截止日期";
 "explain.blocked.course_hidden" = "这门课已隐藏。重新显示后即可讲解。";
 "explain.blocked.no_readable_materials" = "这一周没有可读取文字的资料可供讲解。";
