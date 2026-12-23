@@ -10,6 +10,11 @@
 
 use crate::{Error, Result};
 
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(any(target_os = "macos", test))]
+mod shared;
+
 pub const KEYCHAIN_SERVICE: &str = "dev.pagelamp";
 
 const ENV_OVERRIDE_PREFIX: &str = "PAGELAMP_SECRET_";
@@ -39,9 +44,7 @@ pub fn set_secret(source_id: &str, secret: &str) -> Result<()> {
     if secret.is_empty() {
         return Err(Error::Invalid("secret must not be empty".to_string()));
     }
-    keychain_entry(source_id)?
-        .set_password(secret)
-        .map_err(|err| store_error(source_id, secret, &err))
+    keychain::store(source_id, secret).map_err(|err| store_error(source_id, secret, &err))
 }
 
 /// Error for a failed `set_secret`. Platform messages should never echo the value being
@@ -67,12 +70,12 @@ fn get_secret_with(
     if let Some(secret) = env_override(source_id, env_lookup) {
         return Ok(Some(secret));
     }
-    read_result(source_id, keychain_entry(source_id)?.get_password())
+    read_result(source_id, keychain::read(source_id))
 }
 
 /// Remove from keychain; absent is not an error.
 pub fn delete_secret(source_id: &str) -> Result<()> {
-    delete_result(source_id, keychain_entry(source_id)?.delete_credential())
+    delete_result(source_id, keychain::delete(source_id))
 }
 
 /// Outcome of a keychain read: a missing entry is `Ok(None)`, not an error.
@@ -105,6 +108,39 @@ fn env_override(
     env_lookup: impl FnOnce(&str) -> Option<String>,
 ) -> Option<String> {
     env_lookup(&env_override_name(source_id)).filter(|value| !value.is_empty())
+}
+
+/// Where secrets are: on macOS items that both of PageLamp's programs may read (`shared`).
+#[cfg(target_os = "macos")]
+mod keychain {
+    use super::mac::LoginKeychain;
+    use super::shared;
+
+    pub(super) fn store(source_id: &str, secret: &str) -> keyring::Result<()> {
+        shared::store(&LoginKeychain, source_id, secret)
+    }
+    pub(super) fn read(source_id: &str) -> keyring::Result<String> {
+        shared::read(&LoginKeychain, source_id)
+    }
+    pub(super) fn delete(source_id: &str) -> keyring::Result<()> {
+        shared::delete(&LoginKeychain, source_id)
+    }
+}
+
+/// Elsewhere every program of the user may read them anyway.
+#[cfg(not(target_os = "macos"))]
+mod keychain {
+    use super::KEYCHAIN_SERVICE;
+
+    pub(super) fn store(source_id: &str, secret: &str) -> keyring::Result<()> {
+        keyring::Entry::new(KEYCHAIN_SERVICE, source_id)?.set_password(secret)
+    }
+    pub(super) fn read(source_id: &str) -> keyring::Result<String> {
+        keyring::Entry::new(KEYCHAIN_SERVICE, source_id)?.get_password()
+    }
+    pub(super) fn delete(source_id: &str) -> keyring::Result<()> {
+        keyring::Entry::new(KEYCHAIN_SERVICE, source_id)?.delete_credential()
+    }
 }
 
 fn keychain_entry(source_id: &str) -> Result<keyring::Entry> {
