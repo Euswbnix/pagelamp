@@ -308,6 +308,25 @@ describe("CoursesPage — study plan", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    ["pagelamp", 1],
+    ["ai_app", 0],
+  ] as const)(
+    "without a label, still says when PageLamp wrote the plan with AI (%s)",
+    async (origin, count) => {
+      const api = mockApi();
+      const real = await api.latestStudyPlan();
+      if (!real) throw new Error("demo has a plan");
+      api.latestStudyPlan = vi.fn().mockResolvedValue({ ...real, origin, ai_label: null });
+      renderRoute("/courses", { api });
+      const plan = await screen.findByRole("region", { name: "Your study plan" });
+      await within(plan).findByText(
+        origin === "pagelamp" ? /^Made by PageLamp/ : /^Made by your AI app/,
+      );
+      expect(within(plan).queryAllByText("AI-generated")).toHaveLength(count);
+    },
+  );
+
   it("shows a task's description", async () => {
     const api = mockApi();
     const real = await api.latestStudyPlan();
