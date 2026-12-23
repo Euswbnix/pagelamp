@@ -3,6 +3,18 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Added
+- A Deadlines page in the app: the open deadlines of all your courses by day, for the next 30 or 120
+  days, and folded below them those that are past without a tick and those that are done, with who
+  says so (you, or Canvas). The next 30 days' exams are above them. *Save as calendar file…* writes
+  what `pagelamp export ics` writes.
+- Deadlines can be ticked off there, under *This week* and on a course's *Deadlines* tab.
+
+### Changed
+- *This week* lists only what is still open, and what was due earlier today stays until midnight.
+
 ## [0.3.0-alpha.4] — 2026-12-23
 
 The fourth pre-release of v0.3.

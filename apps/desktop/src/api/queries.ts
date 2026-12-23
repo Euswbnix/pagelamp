@@ -167,6 +167,12 @@ export function useSetDeadlineDone() {
     client.setQueriesData<Deadline[]>(lists, (rows) =>
       rows?.map((row) => (row.id === eventId ? { ...row, done } : row)),
     );
+  /** The row was clicked again since: then the lists show that click, not this one's answer. */
+  const clickedAgain = (eventId: string) =>
+    client.isMutating({
+      mutationKey,
+      predicate: ({ state }) => (state.variables as { eventId: string }).eventId === eventId,
+    }) > 1;
   return useMutation({
     mutationKey,
     scope: { id: "set-deadline-done" },
@@ -180,8 +186,12 @@ export function useSetDeadlineDone() {
       return { before };
     },
     // Unticking what Canvas says, and ticking it again, follows Canvas: the answer says who.
-    onSuccess: (row) => show(row.id, row.done ?? null),
-    onError: (_error, { eventId }, context) => show(eventId, context?.before ?? null),
+    onSuccess: (row) => {
+      if (!clickedAgain(row.id)) show(row.id, row.done ?? null);
+    },
+    onError: (_error, { eventId }, context) => {
+      if (!clickedAgain(eventId)) show(eventId, context?.before ?? null);
+    },
     onSettled: () => {
       // The last of several clicks reads everything again: the counts and next deadlines too.
       if (client.isMutating({ mutationKey }) > 1) return;

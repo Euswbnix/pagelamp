@@ -371,6 +371,118 @@
 			<string>%1$ld deadlines in the next 7 days</string>
 		</dict>
 	</dict>
+	<key>deadlines.done.title</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Done (%1$ld)</string>
+			<key>other</key>
+			<string>Done (%1$ld)</string>
+		</dict>
+	</dict>
+	<key>deadlines.export.deadlines</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld deadline</string>
+			<key>other</key>
+			<string>%1$ld deadlines</string>
+		</dict>
+	</dict>
+	<key>deadlines.export.exams</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld exam</string>
+			<key>other</key>
+			<string>%1$ld exams</string>
+		</dict>
+	</dict>
+	<key>deadlines.export.leftOut</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld deadline was left out, because your calendar feed has it already.</string>
+			<key>other</key>
+			<string>%1$ld deadlines were left out, because your calendar feed has them already.</string>
+		</dict>
+	</dict>
+	<key>deadlines.export.tasks</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld plan task</string>
+			<key>other</key>
+			<string>%1$ld plan tasks</string>
+		</dict>
+	</dict>
+	<key>deadlines.past.title</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Past and not ticked (%1$ld)</string>
+			<key>other</key>
+			<string>Past and not ticked (%1$ld)</string>
+		</dict>
+	</dict>
+	<key>deadlines.summary</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld open in the next %2$@ days</string>
+			<key>other</key>
+			<string>%1$ld open in the next %2$@ days</string>
+		</dict>
+	</dict>
 	<key>explain.result.droppedCitations</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

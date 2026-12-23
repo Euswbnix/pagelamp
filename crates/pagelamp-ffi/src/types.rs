@@ -1287,6 +1287,7 @@ pub enum WhatsNewTopic {
     CourseRemoval,
     TermDates,
     SyllabusReading,
+    Deadlines,
     AiWriting,
     Reminders,
 }

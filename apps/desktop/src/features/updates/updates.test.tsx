@@ -85,7 +85,7 @@ describe("What's new (upgraders)", () => {
     expect(within(sheet).getByText("PageLamp now looks for new versions")).toBeInTheDocument();
     expect(within(sheet).getByText("Weeks and phases for every course")).toBeInTheDocument();
     // From before alpha.1: every topic.
-    expect(within(sheet).getAllByRole("heading", { level: 3 })).toHaveLength(9);
+    expect(within(sheet).getAllByRole("heading", { level: 3 })).toHaveLength(10);
     expect(within(sheet).getByText("PageLamp now syncs by itself")).toBeInTheDocument();
     expect(
       within(sheet).getByText("PageLamp reads more of each Canvas course"),
@@ -136,7 +136,7 @@ describe("What's new (upgraders)", () => {
     renderRoute("/courses", { scenario: "upgrader" });
     const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
     const rows = within(sheet).getAllByRole("listitem");
-    expect(rows).toHaveLength(9);
+    expect(rows).toHaveLength(10);
     // After the rows that each ask for a decision; the rows of the later versions come last.
     const row = rows[3] as HTMLElement;
     expect(row).toHaveTextContent("PageLamp reads more of each Canvas course");
@@ -183,6 +183,19 @@ describe("What's new (upgraders)", () => {
     await waitFor(() => expect(acknowledge).toHaveBeenCalledTimes(1));
   });
 
+  it("opens the Deadlines page from its topic, with the focus on its heading", async () => {
+    const api = mockApi({ scenario: "upgrader" });
+    const acknowledge = vi.spyOn(api, "acknowledgeWhatsNew");
+    const { user } = renderRoute("/settings", { api });
+    const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
+    const row = within(sheet).getByText("Tick off your deadlines").closest("li") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Open Deadlines" }));
+    const heading = await screen.findByRole("heading", { level: 1, name: "Deadlines" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(heading).toHaveFocus());
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledTimes(1));
+  });
+
   it.each([
     ["from another page", "/settings", false],
     ["from Courses itself", "/courses", false],
@@ -221,6 +234,9 @@ describe("What's new (upgraders)", () => {
       expect(body).toContain(course.tabs.timeline);
       expect(body).toContain(calendar.form.title);
       expect(updates.whatsNew.openCourses).toContain(common.nav.courses);
+      expect(updates.whatsNew.openDeadlines).toContain(common.nav.deadlines);
+      expect(updates.whatsNew.topics.deadlines.body).toContain(common.nav.deadlines);
+      expect(updates.whatsNew.topics.deadlines.body).toMatch(/This week|本周/);
     },
   );
 
@@ -322,6 +338,7 @@ describe("What's new (upgraders)", () => {
       "Remove finished courses",
       "Weeks can follow your school's term dates",
       "Course dates from the syllabus",
+      "Tick off your deadlines",
       "Study plans and weekly explanations",
       "Reminders",
     ]);

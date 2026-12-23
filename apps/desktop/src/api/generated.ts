@@ -1056,6 +1056,7 @@ export type WhatsNewTopic =
   | "course_removal"
   | "term_dates"
   | "syllabus_reading"
+  | "deadlines"
   | "ai_writing"
   | "reminders";
 /**

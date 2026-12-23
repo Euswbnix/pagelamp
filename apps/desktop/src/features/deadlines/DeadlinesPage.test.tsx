@@ -162,22 +162,41 @@ describe("Deadlines page", () => {
     expect(box("DEMO101 · Essay")).toBeChecked();
   });
 
-  it("saves quick clicks one after another, in their order", async () => {
+  it.each([
+    ["saved", "both"],
+    ["not saved", "only the second"],
+  ])("quick clicks go one by one, and the box shows the last (first one %s)", async (_, which) => {
     const api = withDeadlines([due("Essay", 50)]);
-    const saved: boolean[] = [];
-    const real = vi.mocked(api.setDeadlineDone).getMockImplementation();
-    let hold = 20;
+    const save = vi.mocked(api.setDeadlineDone).getMockImplementation() as (
+      id: string,
+      done: boolean,
+    ) => Promise<Deadline>;
+    const answer: (() => void)[] = [];
     vi.mocked(api.setDeadlineDone).mockImplementation(async (id, done) => {
-      await new Promise((resolve) => setTimeout(resolve, hold));
-      hold = 0;
-      saved.push(done);
-      return (real as PageLampApi["setDeadlineDone"])(id, done);
+      await new Promise<void>((resolve) => answer.push(resolve));
+      if (which !== "both" && done) throw new ApiError("internal", "Boom.");
+      return save(id, done);
     });
     const { user } = renderRoute(paths.deadlines, { api });
     await user.click(await screen.findByRole("checkbox", { name: "DEMO101 · Essay" }));
+    await waitFor(() => expect(box("DEMO101 · Essay")).toBeChecked());
     await user.click(box("DEMO101 · Essay"));
-    await waitFor(() => expect(saved).toEqual([true, false]));
     await waitFor(() => expect(box("DEMO101 · Essay")).not.toBeChecked());
+    // The second waits for the first.
+    expect(api.setDeadlineDone).toHaveBeenCalledTimes(1);
+
+    await act(async () => answer[0]?.());
+    await waitFor(() => expect(api.setDeadlineDone).toHaveBeenCalledTimes(2));
+    // The first one's answer doesn't bring the tick back while the second is on its way.
+    expect(box("DEMO101 · Essay")).not.toBeChecked();
+    await act(async () => answer[1]?.());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(box("DEMO101 · Essay")).not.toBeChecked();
+    expect(screen.queryByText("Couldn't save that. Try again.")).toBeNull();
+    expect(vi.mocked(api.setDeadlineDone).mock.calls.map(([, done]) => done)).toEqual([
+      true,
+      false,
+    ]);
   });
 
   it("shows more days with the button, and moves the focus to the list", async () => {

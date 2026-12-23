@@ -179,7 +179,7 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
  * its default update channel is beta.
  */
 export const MOCK_APP_VERSION = mockScreensEnabled(import.meta.env)
-  ? "0.3.0-beta.1"
+  ? "0.3.0-beta.2"
   : "0.3.0-alpha.4";
 /** The earlier version the "upgrader" and "updated" scenarios come from (0.1 recorded none). */
 export const MOCK_PREVIOUS_VERSION = "0.3.0-alpha.0";

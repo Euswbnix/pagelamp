@@ -37,6 +37,7 @@ describe("mock updates", () => {
       "course_removal",
       "term_dates",
       "syllabus_reading",
+      "deadlines",
       "ai_writing",
       "reminders",
     ]);

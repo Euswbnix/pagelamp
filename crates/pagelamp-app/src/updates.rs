@@ -93,8 +93,9 @@ const WHATS_NEW: &[(WhatsNewTopic, &str)] = &[
     (WhatsNewTopic::CourseRemoval, "0.3.0-alpha.2"),
     (WhatsNewTopic::TermDates, "0.3.0-alpha.2"),
     (WhatsNewTopic::SyllabusReading, "0.3.0-alpha.3"),
+    (WhatsNewTopic::Deadlines, "0.3.0-beta.1"),
     (WhatsNewTopic::AiWriting, "0.3.0-beta.1"),
-    (WhatsNewTopic::Reminders, "0.3.0-beta.1"),
+    (WhatsNewTopic::Reminders, "0.3.0-beta.2"),
 ];
 
 /// Where updates come from.
@@ -146,6 +147,9 @@ pub enum WhatsNewTopic {
     /// AI reads a syllabus into cited date proposals; setting up a model (including the
     /// ChatGPT plan) comes with it.
     SyllabusReading,
+    /// The Deadlines page: ticking deadlines off (or Canvas says so), the exams ahead, a file for
+    /// the student's calendar app. The row opens the page.
+    Deadlines,
     /// Study plans and weekly explanations with the student's own model.
     AiWriting,
     /// Deadline and weekly reminders; the tray and starting at login (opt-in).
@@ -512,6 +516,7 @@ fn shown_by(shell: Shell, mut topics: Vec<WhatsNewTopic>) -> Vec<WhatsNewTopic> 
                     | WhatsNewTopic::CourseRemoval
                     | WhatsNewTopic::TermDates
                     | WhatsNewTopic::SyllabusReading
+                    | WhatsNewTopic::Deadlines
             )
         });
     }
@@ -568,33 +573,40 @@ mod tests {
             CourseRemoval,
             TermDates,
             SyllabusReading,
+            Deadlines,
             AiWriting,
             Reminders,
         ];
+        let beta_2 = |since| topics_since(since, "0.3.0-beta.2");
+        assert_eq!(beta_2(None), all);
+        assert_eq!(beta_2(Some("0.1.0")), all);
+        // The reminders' screens come with beta.2, and so does their topic.
+        assert_eq!(beta_2(Some("0.3.0-beta.1")), [Reminders]);
+        assert_eq!(topics_since(Some("0.3.0-beta.1"), "0.3.0"), [Reminders]);
+        let to_beta_1 = &all[..9];
         let beta_1 = |since| topics_since(since, "0.3.0-beta.1");
-        assert_eq!(beta_1(None), all);
-        assert_eq!(beta_1(Some("0.1.0")), all);
+        assert_eq!(beta_1(None), to_beta_1);
         // Pre-releases order as semver does: alpha.1 < alpha.2 < alpha.3 < beta.1 < 0.3.0.
-        assert_eq!(beta_1(Some("0.3.0-alpha.1")), all[4..]);
-        assert_eq!(beta_1(Some("0.3.0-alpha.2")), all[6..]);
-        assert_eq!(beta_1(Some("0.3.0-alpha.3")), [AiWriting, Reminders]);
+        assert_eq!(beta_1(Some("0.3.0-alpha.1")), to_beta_1[4..]);
+        assert_eq!(beta_1(Some("0.3.0-alpha.2")), to_beta_1[6..]);
+        assert_eq!(beta_1(Some("0.3.0-alpha.3")), [Deadlines, AiWriting]);
         assert!(beta_1(Some("0.3.0-beta.1")).is_empty());
-        assert!(topics_since(Some("0.3.0-beta.1"), "0.3.0").is_empty());
+        assert!(topics_since(Some("0.3.0-beta.2"), "0.3.0").is_empty());
         // A test build before alpha.1 (0.3.0-alpha.0.x) sorts before it: its students see
         // the rows too.
-        assert_eq!(beta_1(Some("0.3.0-alpha.0.4")), all);
+        assert_eq!(beta_1(Some("0.3.0-alpha.0.4")), to_beta_1);
 
         // alpha.4 has no screens for beta.1's topics, so it doesn't announce them; beta.1 then does.
         let alpha_4 = |since| topics_since(since, "0.3.0-alpha.4");
         assert!(alpha_4(Some("0.3.0-alpha.3")).is_empty());
         assert_eq!(alpha_4(Some("0.3.0-alpha.2")), [SyllabusReading]);
         assert_eq!(alpha_4(None), all[..7]);
-        assert_eq!(beta_1(Some("0.3.0-alpha.4")), [AiWriting, Reminders]);
+        assert_eq!(beta_1(Some("0.3.0-alpha.4")), [Deadlines, AiWriting]);
 
         // A test build has the topics of the release it is built for.
         let from_alpha_3 = |running| topics_since(Some("0.3.0-alpha.3"), running);
         assert!(from_alpha_3("0.3.0-alpha.3.1").is_empty());
-        assert_eq!(from_alpha_3("0.3.0-beta.0.1"), [AiWriting, Reminders]);
+        assert_eq!(from_alpha_3("0.3.0-beta.0.1"), [Deadlines, AiWriting]);
         assert_eq!(
             topics_since(Some("0.3.0-alpha.2"), "0.3.0-alpha.2.1"),
             [SyllabusReading]
