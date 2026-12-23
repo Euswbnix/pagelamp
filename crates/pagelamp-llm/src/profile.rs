@@ -490,6 +490,17 @@ mod tests {
         }
     }
 
+    /// At their lowest level, `minimal`, these may still think: an estimate leaves room for it.
+    #[test]
+    fn gemini_models_with_a_minimal_level_still_think() {
+        let gemini = preset("gemini").unwrap();
+        for model in ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-helium"] {
+            let entry = crate::catalog::lookup("gemini", model).unwrap();
+            assert_eq!(entry.lowest_effort.as_deref(), Some("minimal"), "{model}");
+            assert!(gemini.model_quirks(model).thinking_always_on, "{model}");
+        }
+    }
+
     /// An id the vendor answers with another model behaves as that one: the note, and the room
     /// for thinking in an estimate. (The effort stays unsent: the id takes none.)
     #[test]
