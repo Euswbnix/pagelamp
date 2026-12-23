@@ -120,14 +120,14 @@ struct AppModelTests {
         let (model, _) = makeModel(scenario: .demo, gate: gate)
         await model.refresh()
         let source = try #require(model.sources.first { $0.id == "ical:demo-calendar" })
-        var tintChanges = 0
-        func watchTint() {
-            withObservationTracking {
-                _ = model.capsuleNeedsAttention
-                _ = model.sourcesPrimaryCandidates
-            } onChange: { tintChanges += 1 }
+        final class Changes: @unchecked Sendable { var count = 0 }  // main actor only
+        let tintChanges = Changes()
+        withObservationTracking {
+            _ = model.capsuleNeedsAttention
+            _ = model.sourcesPrimaryCandidates
+        } onChange: {
+            tintChanges.count += 1
         }
-        watchTint()
 
         let sync = Task { await model.syncSource(source.id) }
         #expect(await until { model.isSyncing })
@@ -139,7 +139,7 @@ struct AppModelTests {
         #expect(await until { model.syncProgress?.current == 2 })
         // The capsule moved with the step; the tint's inputs did not.
         #expect(model.capsule != first)
-        #expect(tintChanges == 0)
+        #expect(tintChanges.count == 0)
         await gate.open()
         _ = await sync.value
         #expect(!model.capsuleNeedsAttention)
