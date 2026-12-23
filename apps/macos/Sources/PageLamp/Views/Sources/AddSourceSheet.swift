@@ -55,8 +55,9 @@ package struct AddSourceSheet: View {
                 ScrollView {
                     content.padding(.trailing, PLSpace.s3)
                 }
-                .frame(maxHeight: Self.contentMaxHeight)
                 .scrollBounceBehavior(.basedOnSize)
+                .revealsProblems(of: form)
+                .frame(maxHeight: Self.contentMaxHeight)
             }
             footer
         }
