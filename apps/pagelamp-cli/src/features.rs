@@ -282,10 +282,16 @@ pub struct ExplainArgs {
     pub include: Vec<String>,
     pub over_budget: bool,
     pub saved: bool,
+    /// Delete this saved one (a number of the `saved` listing, or an id).
+    pub delete: Option<String>,
+    pub yes: bool,
 }
 
 /// `pagelamp explain`
 pub async fn explain(app: &App, args: ExplainArgs, json: bool) -> anyhow::Result<()> {
+    if let Some(which) = &args.delete {
+        return delete_explanation(app, &args, which, json);
+    }
     if args.saved {
         let saved = app.saved_explanations(&args.course, args.week)?;
         if json {
@@ -294,14 +300,11 @@ pub async fn explain(app: &App, args: ExplainArgs, json: bool) -> anyhow::Result
         if saved.is_empty() {
             println!("No saved explanations.");
         }
-        for explanation in &saved {
+        for (n, explanation) in saved.iter().enumerate() {
             println!(
-                "{} · week {} · {} section(s){}",
-                crate::minute(explanation.meta.created_at),
-                explanation
-                    .week
-                    .map_or_else(|| "unknown".to_string(), |w| w.to_string()),
-                explanation.sections.len(),
+                "{:>3}. {}{}",
+                n + 1,
+                explanation_line(explanation),
                 if explanation.stale {
                     " · materials changed since: run it again?"
                 } else {
@@ -334,6 +337,86 @@ pub async fn explain(app: &App, args: ExplainArgs, json: bool) -> anyhow::Result
     }
     print_explanation(&explanation);
     Ok(())
+}
+
+/// "2026-12-23 14:05 · week 6 · 3 section(s)"
+fn explanation_line(explanation: &WeeklyExplanation) -> String {
+    format!(
+        "{} · {} · {} section(s)",
+        crate::minute(explanation.meta.created_at),
+        explained_week(explanation),
+        explanation.sections.len()
+    )
+}
+
+fn explained_week(explanation: &WeeklyExplanation) -> String {
+    explanation
+        .week
+        .map_or_else(|| "week unknown".to_string(), |w| format!("week {w}"))
+}
+
+/// `pagelamp explain <course> --delete N`: shows which one, then asks (`--yes`: neither).
+fn delete_explanation(
+    app: &App,
+    args: &ExplainArgs,
+    which: &str,
+    json: bool,
+) -> anyhow::Result<()> {
+    let saved = app.saved_explanations(&args.course, args.week)?;
+    let listing = match args.week {
+        Some(week) => format!("explain <course> --week {week} --saved"),
+        None => "explain <course> --saved".to_string(),
+    };
+    let explanation = saved_one(
+        &saved,
+        which,
+        |explanation| &explanation.meta.generation_id,
+        "explanation",
+        &crate::text::for_course(&listing, &args.course),
+    )?;
+    if !args.yes {
+        eprintln!("{}", explanation_line(explanation));
+        for section in &explanation.sections {
+            eprintln!("  - {}", section.heading);
+        }
+    }
+    crate::confirm("Delete this explanation? This can't be undone.", args.yes)?;
+    app.delete_explanation(&explanation.meta.generation_id)?;
+    if json {
+        return print_deleted(&explanation.meta.generation_id);
+    }
+    println!(
+        "Deleted the explanation of {} from {}.",
+        explained_week(explanation),
+        crate::minute(explanation.meta.created_at)
+    );
+    Ok(())
+}
+
+/// The saved one that `which` names: its number in the listing `<command> <listing>` prints, or
+/// its id.
+fn saved_one<'a, T>(
+    saved: &'a [T],
+    which: &str,
+    id: impl Fn(&T) -> &str,
+    what: &str,
+    listing: &str,
+) -> anyhow::Result<&'a T> {
+    let found = match which.parse::<usize>() {
+        Ok(n) => n.checked_sub(1).and_then(|i| saved.get(i)),
+        Err(_) => saved.iter().find(|one| id(one) == which),
+    };
+    found.ok_or_else(|| {
+        anyhow::anyhow!(
+            "there is no saved {what} {which} (there are {}): run `{} {listing}` to see the numbers",
+            saved.len(),
+            pagelamp_core::brand::CLI_NAME
+        )
+    })
+}
+
+fn print_deleted(id: &str) -> anyhow::Result<()> {
+    print_json(&serde_json::json!({ "deleted": id }))
 }
 
 /// What the student is asked about when an explanation waits for question (b): the materials
@@ -431,9 +514,21 @@ fn print_explanation(explanation: &WeeklyExplanation) {
     }
 }
 
-/// `pagelamp note`: write a weekly note, or (`saved`) list the kept ones.
-pub async fn note(app: &App, over_budget: bool, saved: bool, json: bool) -> anyhow::Result<()> {
-    if saved {
+/// What `pagelamp note` does.
+pub struct NoteArgs {
+    pub over_budget: bool,
+    pub saved: bool,
+    /// Delete this saved one (a number of the `saved` listing, or an id).
+    pub delete: Option<String>,
+    pub yes: bool,
+}
+
+/// `pagelamp note`: write a weekly note, or (`saved`) list the kept ones, or delete one.
+pub async fn note(app: &App, args: NoteArgs, json: bool) -> anyhow::Result<()> {
+    if let Some(which) = &args.delete {
+        return delete_note(app, which, args.yes, json);
+    }
+    if args.saved {
         let notes = app.weekly_notes()?;
         if json {
             return print_json(&notes);
@@ -441,7 +536,8 @@ pub async fn note(app: &App, over_budget: bool, saved: bool, json: bool) -> anyh
         if notes.is_empty() {
             println!("No saved weekly notes.");
         }
-        for note in &notes {
+        for (n, note) in notes.iter().enumerate() {
+            println!("{}. Written {}", n + 1, crate::minute(note.meta.created_at));
             print_note(note, &codes(app));
             println!();
         }
@@ -452,7 +548,7 @@ pub async fn note(app: &App, over_budget: bool, saved: bool, json: bool) -> anyh
     let options = WeeklyNoteOptions {
         // The command line speaks English.
         ui_language: Some("en".to_string()),
-        override_budget: over_budget,
+        override_budget: args.over_budget,
         automatic: false,
     };
     stop_on_ctrl_c(app, &id);
@@ -464,6 +560,37 @@ pub async fn note(app: &App, over_budget: bool, saved: bool, json: bool) -> anyh
         return print_json(&note);
     }
     print_note(&note, &codes(app));
+    Ok(())
+}
+
+/// `pagelamp note --delete N`: shows which one, then asks (`yes`: neither).
+fn delete_note(app: &App, which: &str, yes: bool, json: bool) -> anyhow::Result<()> {
+    let notes = app.weekly_notes()?;
+    let note = saved_one(
+        &notes,
+        which,
+        |note| &note.meta.generation_id,
+        "weekly note",
+        "note --saved",
+    )?;
+    if !yes {
+        let written = crate::minute(note.meta.created_at);
+        eprintln!(
+            "{} to {}, written {written}\n{}",
+            note.from, note.to, note.text
+        );
+    }
+    crate::confirm("Delete this weekly note? This can't be undone.", yes)?;
+    app.delete_weekly_note(&note.meta.generation_id)?;
+    if json {
+        return print_deleted(&note.meta.generation_id);
+    }
+    println!(
+        "Deleted the weekly note for {} to {} from {}.",
+        note.from,
+        note.to,
+        crate::minute(note.meta.created_at)
+    );
     Ok(())
 }
 

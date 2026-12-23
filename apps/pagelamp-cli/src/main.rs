@@ -152,9 +152,16 @@ enum Command {
         /// Go over the monthly budget for this run.
         #[arg(long)]
         over_budget: bool,
-        /// List the saved explanations instead.
+        /// List the saved explanations instead, numbered.
         #[arg(long)]
         saved: bool,
+        /// Delete a saved explanation: its number in the --saved listing (with the same --week),
+        /// or its id from --saved --json. Shows which one it is and asks first.
+        #[arg(long, value_name = "N", conflicts_with_all = ["include", "over_budget"])]
+        delete: Option<String>,
+        /// With --delete: delete without showing or asking.
+        #[arg(long, requires = "delete")]
+        yes: bool,
     },
     /// Write your weekly note (a few sentences on today and the next 7 days, and up to three
     /// things to focus on) from your courses' structure and your plan's progress, with your
@@ -166,9 +173,16 @@ enum Command {
         /// Go over the monthly budget for this run.
         #[arg(long)]
         over_budget: bool,
-        /// List the saved notes instead.
+        /// List the saved notes instead, numbered.
         #[arg(long)]
         saved: bool,
+        /// Delete a saved note: its number in the --saved listing, or its id from --saved --json.
+        /// Shows which one it is and asks first.
+        #[arg(long, value_name = "N", conflicts_with = "over_budget")]
+        delete: Option<String>,
+        /// With --delete: delete without showing or asking.
+        #[arg(long, requires = "delete")]
+        yes: bool,
     },
     /// Reminders due now and the weekly digest (quiet when nothing is due; for cron).
     Remind {
@@ -1060,6 +1074,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             include,
             over_budget,
             saved,
+            delete,
+            yes,
         } => {
             let app = open_app()?;
             features::explain(
@@ -1070,14 +1086,27 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     include,
                     over_budget,
                     saved,
+                    delete,
+                    yes,
                 },
                 json,
             )
             .await
         }
-        Command::Note { over_budget, saved } => {
+        Command::Note {
+            over_budget,
+            saved,
+            delete,
+            yes,
+        } => {
             let app = open_app()?;
-            features::note(&app, over_budget, saved, json).await
+            let args = features::NoteArgs {
+                over_budget,
+                saved,
+                delete,
+                yes,
+            };
+            features::note(&app, args, json).await
         }
         Command::Remind { digest } => {
             let app = open_app()?;
