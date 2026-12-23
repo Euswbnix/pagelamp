@@ -71,6 +71,13 @@ final class PerfProbe: NSObject {
         capsuleHost = host
     }
 
+    /// The toolbar's items are about to change (`PageSwitch`); when they are complete is measured from it.
+    static func toolbarChanges() {
+        guard isRequested else { return }
+        toolbarChangedAt = CACurrentMediaTime()
+    }
+    private static var toolbarChangedAt: CFTimeInterval?
+
     /// The section picker registers itself when it enters a window; kept only for the segment mode.
     static func register(segmentedControl control: GlassSegmentedControl) {
         guard requestedMode == "segment" else { return }
@@ -385,6 +392,7 @@ final class PerfProbe: NSObject {
         cpuStamps.removeAll()
         let watch = watchWindows ? WindowServerWatch() : nil
         if watch != nil { await sleep(0.05) }  // its first samples: the windows before the change
+        Self.toolbarChangedAt = nil
         let workBefore = Self.processWork()
         let cpuStart = Self.threadCPUms()
         let start = CACurrentMediaTime()
@@ -429,6 +437,12 @@ final class PerfProbe: NSObject {
         let pieces = times.indices.dropFirst().map { (begins: times[$0 - 1], length: (times[$0] - times[$0 - 1]) * 1000) }
         let longestPiece = pieces.filter { $0.begins >= firstFrame }.map(\.length).max() ?? 0
         let longestAfterWork = pieces.filter { $0.begins >= max(firstFrame, start + workUntil / 1000) }.map(\.length).max() ?? 0
+        // When the toolbar's items were complete: the end of the piece that changed them, or of the
+        // change's own work where they came with it.
+        let toolbarPiece = Self.toolbarChangedAt.flatMap { changed in
+            pieces.filter { $0.begins + $0.length / 1000 > changed && $0.begins <= changed + interval }.max { $0.length < $1.length }
+        }
+        let toolbarDone = toolbarPiece.map { ($0.begins - start) * 1000 + $0.length } ?? workUntil
         let window = stamps.filter { $0 >= start - 0.001 }
         var gaps: [Double] = []
         if window.count > 1 { for j in 1..<window.count { gaps.append(window[j] - window[j - 1]) } }
@@ -445,6 +459,7 @@ final class PerfProbe: NSObject {
         let cpuTotal = (cpuStamps.last?.1 ?? cpuStart) - cpuStart
         var result: [String: Double] = [
             "workUntilMs": workUntil,
+            "toolbarDoneMs": toolbarDone,
             "longestPieceMs": longestPiece,
             "longestAfterWorkMs": longestAfterWork,
             "instructionsM": Double(work.instructions &- workBefore.instructions) / 1e6,
@@ -496,6 +511,7 @@ final class PerfProbe: NSObject {
                 "worstStallAfterFirstMs": worst("longestStallAfterFirstMs"), "worstFirstFrameMs": worst("firstFrameMs"),
                 "medHitchAfterFirstMsPerS": median("hitchAfterFirstMsPerS"), "worstHitchAfterFirstMsPerS": worst("hitchAfterFirstMsPerS"),
                 "medInstructionsM": median("instructionsM"), "medCyclesM": median("cyclesM"), "clock": Self.clock(of: Array(r)),
+                "medToolbarDoneMs": median("toolbarDoneMs"), "worstToolbarDoneMs": worst("toolbarDoneMs"),
                 "medLongestPieceMs": median("longestPieceMs"), "worstLongestPieceMs": worst("longestPieceMs"),
                 "medLongestAfterWorkMs": median("longestAfterWorkMs"), "worstLongestAfterWorkMs": worst("longestAfterWorkMs"),
                 "medWorkUntilMs": median("workUntilMs"), "worstWorkUntilMs": worst("workUntilMs"),
