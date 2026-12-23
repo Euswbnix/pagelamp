@@ -230,6 +230,7 @@ nonisolated enum L10nKeys {
         "ai.estimate.upTo",
         "ai.estimate.useUnpriced",
         "ai.estimate.useUnpricedHint",
+        "ai.features.alsoOnMondays",
         "ai.features.badge.cloud",
         "ai.features.badge.noPrice",
         "ai.features.badge.onDevice",

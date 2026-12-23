@@ -217,6 +217,7 @@
 "ai.estimate.upTo" = "≈ %1$@ at most";
 "ai.estimate.useUnpriced" = "Use it anyway";
 "ai.estimate.useUnpricedHint" = "Its cost can't be estimated beforehand, so your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged. Its tokens are always counted.";
+"ai.features.alsoOnMondays" = "Also used for the note on Mondays.";
 "ai.features.badge.cloud" = "may run in the cloud";
 "ai.features.badge.noPrice" = "no price";
 "ai.features.badge.onDevice" = "on this computer";

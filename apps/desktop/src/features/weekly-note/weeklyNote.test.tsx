@@ -963,6 +963,29 @@ describe("Settings → Weekly note", () => {
     expect(toggle).not.toHaveAccessibleDescription(/on this computer/);
   });
 
+  it("is said where the note's model is picked, only while it is on", async () => {
+    const api = mockApi();
+    const { user } = renderRoute("/settings", { api });
+    const LINE = "Also used for the note on Mondays.";
+    const model = await screen.findByRole("combobox", { name: "Model for Weekly notes" });
+    const toggle = await prepareSwitch();
+    expect(screen.queryByText(LINE)).toBeNull();
+    await user.click(toggle);
+    // Once: beside the weekly note's model, no other's.
+    expect(await screen.findByText(LINE)).toBeInTheDocument();
+    expect(model).toHaveAccessibleDescription(LINE);
+    expect(
+      screen.getByRole("combobox", { name: "Model for Study plans" }),
+    ).not.toHaveAccessibleDescription(LINE);
+    // Also when it has none: the next one that is picked will write it.
+    await user.click(model);
+    await user.click(await screen.findByRole("option", { name: "Not set" }));
+    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/^Paused: /));
+    expect(screen.getByText(LINE)).toBeInTheDocument();
+    await user.click(toggle);
+    await waitFor(() => expect(screen.queryByText(LINE)).toBeNull());
+  });
+
   it("isn't offered with the ChatGPT plan", async () => {
     const api = mockApi({ scenario: "codex-plus" });
     const settings = vi.spyOn(api, "weeklyNoteSettings");
@@ -982,6 +1005,8 @@ describe("Settings → Weekly note", () => {
     const { user } = renderRoute("/settings", { api });
     const toggle = await prepareSwitch();
     expect(toggle).toHaveAccessibleDescription(/^Paused: /);
+    // The plan's model never writes Monday's note, so nothing says it does.
+    expect(screen.queryByText("Also used for the note on Mondays.")).toBeNull();
     await user.click(toggle);
     expect(set).toHaveBeenCalledWith(false);
   });

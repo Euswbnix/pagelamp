@@ -190,6 +190,7 @@
   "features": {
     "title": "Which model does what",
     "hint": "A small, cheap model is enough to read a syllabus: every date it finds is checked against the course's own words. Explanations read your materials and do better with a stronger one.",
+    "alsoOnMondays": "Also used for the note on Mondays.",
     "name": {
       "study_plan": "Study plans",
       "weekly_explanation": "Weekly explanations",

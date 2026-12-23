@@ -217,6 +217,7 @@
 "ai.estimate.upTo" = "≈ 最多 %1$@";
 "ai.estimate.useUnpriced" = "仍然使用";
 "ai.estimate.useUnpricedHint" = "它的费用无法事先预估，每月预算也不会拦下它的运行。只有 OpenRouter 会告知实际收费，那部分会计入预算。token 始终会计数。";
+"ai.features.alsoOnMondays" = "周一自动写的笔记也用这个模型。";
 "ai.features.badge.cloud" = "可能在云端运行";
 "ai.features.badge.noPrice" = "无价格";
 "ai.features.badge.onDevice" = "在这台电脑上";
