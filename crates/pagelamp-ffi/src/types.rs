@@ -1599,6 +1599,8 @@ pub struct WeeklyNote {
 pub struct WeeklyNoteSettings {
     pub prepare_on_monday: bool,
     pub prepare_on_monday_allowed: bool,
+    #[uniffi(default = None)]
+    pub cut_off_on: Option<IsoDate>,
 }
 
 #[uniffi::remote(Enum)]

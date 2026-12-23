@@ -105,6 +105,13 @@ describe("Monday's note, which no click starts", () => {
     expect(write.mock.calls[0]?.[1]).toMatchObject({ automatic: true, override_budget: false });
   });
 
+  it("says in a release when PageLamp was closed before the note was there", async () => {
+    renderRoute(paths.courses, { scenario: "weekly-note-cut-off" });
+    const line = "Monday's note was cut off when PageLamp closed. You can write it now.";
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Write my weekly note" })).toBeInTheDocument();
+  });
+
   it("isn't written as PageLamp comes: a model for notes, and the setting off", async () => {
     const off = api("ai-key");
     const write = vi.spyOn(off, "writeWeeklyNote");
@@ -112,7 +119,7 @@ describe("Monday's note, which no click starts", () => {
     renderRoute(paths.courses, { api: off });
     expect(await screen.findByRole("button", { name: "Write my weekly note" })).toBeVisible();
     await waitFor(() => expect(tasks).toHaveBeenCalled());
-    expect(await off.weeklyNoteSettings()).toEqual({
+    expect(await off.weeklyNoteSettings()).toMatchObject({
       prepare_on_monday: false,
       prepare_on_monday_allowed: true,
     });

@@ -36,7 +36,7 @@ use pagelamp_llm::{
     Usage,
 };
 
-use super::ledger::{Billing, RunLedger};
+use super::ledger::{Billing, FirstRequest, RunLedger};
 use super::{BackendRef, GenEvent, GenNoticeCode, GenStage, ModelChoice, TokenUsage};
 use crate::activity::ActivityGuard;
 use crate::{App, AppError, AppErrorKind, Result};
@@ -70,6 +70,8 @@ struct Running {
     calendar_sources: bool,
     /// The courses whose syllabus it reads now or will read (`Runs::claim_calendars`).
     calendars: BTreeSet<String>,
+    /// It writes a weekly note.
+    weekly_note: bool,
 }
 
 impl Runs {
@@ -99,6 +101,7 @@ impl Runs {
                 destination: None,
                 calendar_sources: false,
                 calendars: BTreeSet::new(),
+                weekly_note: false,
             },
         );
         Ok((
@@ -145,6 +148,20 @@ impl Runs {
         if let Some(run) = running.get_mut(id) {
             run.calendar_sources = true;
         }
+    }
+
+    /// Run `id` writes a weekly note.
+    pub(crate) fn writes_weekly_note(&self, id: &str) {
+        let mut running = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(run) = running.get_mut(id) {
+            run.weekly_note = true;
+        }
+    }
+
+    /// Whether this process is writing a weekly note now.
+    pub(crate) fn writing_weekly_note(&self) -> bool {
+        let running = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        running.values().any(|run| run.weekly_note)
     }
 
     /// Run `id` reads these courses' syllabi, now or one after another (a batch): until it ends,
@@ -266,6 +283,8 @@ pub(crate) struct RunRequest<'a> {
     /// The feature's gate once more, before the prompt is sent each time: another process may
     /// have changed what it decides since (the token only knows this one).
     pub may_send: MaySend,
+    /// Asked once, as the first request is let go (`FirstRequest`).
+    pub first_request: Option<FirstRequest>,
     pub feature: AiFeature,
     pub choice: &'a ModelChoice,
     /// The choice's backend as the run found it: nothing is sent to a provider removed since, and
@@ -852,6 +871,7 @@ mod tests {
                 generation_id: "gen-1",
                 cancel: &cancel,
                 may_send: Arc::new(|| true),
+                first_request: None,
                 feature: AiFeature::CourseCalendar,
                 choice: &choice,
                 backend: &backend,

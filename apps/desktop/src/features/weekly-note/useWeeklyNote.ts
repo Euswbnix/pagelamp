@@ -42,6 +42,8 @@ export {
  */
 const CHANGED_BY_A_RUN: readonly QueryKey[] = [
   weeklyNoteKeys.notes(),
+  // Whether Monday's note was cut off: not once one is written.
+  weeklyNoteKeys.settings(),
   aiKeys.status(),
   [...aiKeys.all, "estimate"],
   [...aiKeys.all, "usage"],

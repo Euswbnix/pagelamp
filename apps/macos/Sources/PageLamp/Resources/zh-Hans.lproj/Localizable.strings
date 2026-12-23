@@ -2272,6 +2272,7 @@
 "weeklyNote.automaticProblem" = "周一的笔记没能准备好：%1$@";
 "weeklyNote.copy" = "复制";
 "weeklyNote.covers" = "涵盖 %1$@ 至 %2$@";
+"weeklyNote.cutOff" = "周一的笔记还没写完，PageLamp 就关闭了。可以现在写。";
 "weeklyNote.delete" = "删除…";
 "weeklyNote.deleteBody" = "笔记会从这台电脑上删除，无法撤销。";
 "weeklyNote.deleteConfirm" = "删除";

@@ -2377,6 +2377,7 @@ nonisolated enum L10nKeys {
         "weeklyNote.automaticProblem",
         "weeklyNote.copy",
         "weeklyNote.covers",
+        "weeklyNote.cutOff",
         "weeklyNote.delete",
         "weeklyNote.deleteBody",
         "weeklyNote.deleteConfirm",

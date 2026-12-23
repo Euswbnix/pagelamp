@@ -13,6 +13,11 @@ import { useNoteRunStore } from "./useWeeklyNote";
 const MONDAY = new Date(2026, 8, 28, 10, 0); // Monday 2026-09-28
 const TUESDAY = new Date(2026, 8, 29, 10, 0);
 
+const isoDate = (day: Date) =>
+  [day.getFullYear(), day.getMonth() + 1, day.getDate()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join("-");
+
 function mockApi(options: Parameters<typeof createMockApi>[0] = {}) {
   return createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key", ...options });
 }
@@ -534,6 +539,54 @@ describe("Monday's note (the opt-in)", () => {
     await writeButton();
     expect(screen.queryByText(/^Monday's note wasn't prepared/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("Monday's note, cut off as PageLamp was closed", () => {
+  const LINE = "Monday's note was cut off when PageLamp closed. You can write it now.";
+
+  it("says so with the button to write it, asks for none by itself, and goes with the note", async () => {
+    const api = mockApi({ scenario: "weekly-note-cut-off" });
+    const write = vi.spyOn(api, "writeWeeklyNote");
+    const { user } = renderRoute("/courses", { api });
+    expect(await screen.findByText(LINE)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    const button = await writeButton();
+    expect(write).not.toHaveBeenCalled();
+    await user.click(button);
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
+    expect(screen.queryByText(LINE)).toBeNull();
+    expect((await api.weeklyNoteSettings()).cut_off_on).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
+  it("isn't there while a note is being written", async () => {
+    const api = mockApi({ scenario: "weekly-note-cut-off", syncStepMs: 100 });
+    const { user } = renderRoute("/courses", { api });
+    await screen.findByText(LINE);
+    await user.click(await writeButton());
+    await screen.findByRole("button", { name: "Stop" });
+    expect(screen.queryByText(LINE)).toBeNull();
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
+  });
+
+  it("goes with the day, and isn't there on a Monday that ended otherwise", async () => {
+    const api = mockApi();
+    const real = await api.weeklyNoteSettings();
+    const yesterday = isoDate(new Date(Date.now() - 24 * 3_600_000));
+    const settings = vi.spyOn(api, "weeklyNoteSettings");
+    for (const cut_off_on of [yesterday, null]) {
+      settings.mockResolvedValue({ ...real, prepare_on_monday: true, cut_off_on });
+      const page = renderRoute("/courses", { api });
+      await writeButton();
+      await waitFor(() => expect(settings).toHaveBeenCalled());
+      expect(screen.queryByText(LINE)).toBeNull();
+      page.unmount();
+    }
+    settings.mockResolvedValue({ ...real, prepare_on_monday: true, cut_off_on: todayIso() });
+    renderRoute("/courses", { api });
+    expect(await screen.findByText(LINE)).toBeInTheDocument();
   });
 });
 

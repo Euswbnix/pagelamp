@@ -107,6 +107,7 @@ export type MockScenario =
   // background is on, but this system has no tray (Linux without an AppIndicator library).
   | "reminders-due"
   | "weekly-note-monday"
+  | "weekly-note-cut-off"
   | "reminders-no-tray"
   // The sharing question before a cloud reading (D37).
   | SharingScenario;
@@ -169,6 +170,7 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "proposals",
   "reminders-due",
   "weekly-note-monday",
+  "weekly-note-cut-off",
   "reminders-no-tray",
   ...SHARING_SCENARIOS,
 ];

@@ -25,12 +25,14 @@ import { Section } from "@/features/courses/parts/Section";
 import { formatDateTime, formatIsoDate, todayIso } from "@/lib/format";
 import { paths } from "@/lib/routes";
 import { useFocusOnMount } from "@/lib/useFocusOnMount";
+import { useToday } from "@/lib/useToday";
 import {
   type NoteProblem,
   type NoteRunState,
   useDeleteWeeklyNote,
   useNoteRunStore,
   useWeeklyNoteRun,
+  useWeeklyNoteSettings,
   useWeeklyNotes,
 } from "./useWeeklyNote";
 
@@ -67,6 +69,13 @@ export function WeeklyNoteCard() {
   /** After the shown note changes or goes: that note, else the controls. */
   const focusResult = () =>
     requestAnimationFrame(() => (resultRef.current ?? controlsRef.current)?.focus());
+
+  // Monday's note, asked for and never come, as PageLamp was closed meanwhile. Gone once a note is
+  // written, and with the day.
+  const today = useToday();
+  const settings = useWeeklyNoteSettings();
+  const cutOff =
+    settings.data?.cut_off_on === today && run.phase !== "running" && run.phase !== "done";
 
   const list = (notes.data ?? []).filter((n) => !deleted.has(n.meta.generation_id));
   const fresh = run.phase === "done" && !deleted.has(run.note.meta.generation_id) ? run.note : null;
@@ -122,6 +131,8 @@ export function WeeklyNoteCard() {
             {t("automaticProblem", { reason: errorText(automaticProblem) })}
           </p>
         ) : null}
+
+        {cutOff ? <p className="text-sm text-muted-foreground">{t("cutOff")}</p> : null}
 
         <div ref={controlsRef} tabIndex={-1} className="space-y-2 outline-none">
           {/* The steps before Generate outlive a swap of it: Monday's run can start while a

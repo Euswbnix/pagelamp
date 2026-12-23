@@ -4,8 +4,10 @@
 // leaving This Week never stops it, and Monday's run starts with no view open.
 //
 // Monday's note: the facade says when it's due (`startup_tasks().prepare_weekly_note`) and records
-// one try a Monday in the same transaction as the run's start, so this asks as often as it likes
-// and starts a run whenever the answer says so and nothing runs. It asks at launch (60 s later
+// one try a Monday in the same transaction as the run's first request, so this asks as often as it
+// likes and starts a run whenever the answer says so and nothing runs. (Closed after that request,
+// the note is lost for that Monday: `WeeklyNoteSettings.cutOffOn`, which the card doesn't show
+// yet.) It asks at launch (60 s later
 // when PageLamp opens at login, before the network or a local model may be up), every hour while
 // the app runs, 60 s after a wake (the hour stops when the Mac goes to sleep and restarts at the
 // wake, so an hour that passed asleep never fires then), and on activation at most every 15

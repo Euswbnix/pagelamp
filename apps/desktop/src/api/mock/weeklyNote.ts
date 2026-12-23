@@ -127,9 +127,14 @@ export function createWeeklyNoteMock(deps: {
 } {
   const { now, respond } = deps;
   let notes: WeeklyNote[] = [];
-  let prepareOnMonday = deps.scenario === "weekly-note-monday";
-  /** The day of the last automatic try (recorded as it starts, whatever its outcome). */
-  let triedOn: string | null = null;
+  // On this Monday PageLamp was closed while the model wrote the note.
+  const cutOff = deps.scenario === "weekly-note-cut-off";
+  let prepareOnMonday = cutOff || deps.scenario === "weekly-note-monday";
+  /**
+   * The day of the last automatic try. The facade takes the day as the first request goes out, or
+   * at the run's end; a mock can't be closed in between, so here it is taken as the run starts.
+   */
+  let triedOn: string | null = cutOff ? isoOf(now()) : null;
   const cancelled = new Set<string>();
   /** The runs going on, by generation id: whether Codex writes it. */
   const running = new Map<string, boolean>();
@@ -139,10 +144,12 @@ export function createWeeklyNoteMock(deps: {
     return kind === "api_key" || kind === "local";
   }
 
-  /** It's Monday (the "weekly-note-monday" scenario pretends so), in the mock's clock. */
+  /** It's Monday (both scenarios of Monday's note pretend so), in the mock's clock. */
   function isMonday(): boolean {
-    return deps.scenario === "weekly-note-monday" || now().getDay() === 1;
+    return cutOff || deps.scenario === "weekly-note-monday" || now().getDay() === 1;
   }
+
+  const writtenOn = (day: string) => notes.some((n) => isoOf(new Date(n.meta.created_at)) === day);
 
   /** What startup_tasks().prepare_weekly_note says. */
   async function prepareNow(): Promise<boolean> {
@@ -151,7 +158,7 @@ export function createWeeklyNoteMock(deps: {
       prepareOnMonday &&
       isMonday() &&
       triedOn !== today &&
-      !notes.some((n) => isoOf(new Date(n.meta.created_at)) === today) &&
+      !writtenOn(today) &&
       (await allowed()) &&
       // Last, like the facade: nothing to write about isn't due, so no try is recorded.
       !deps.nothingToWrite()
@@ -278,6 +285,7 @@ export function createWeeklyNoteMock(deps: {
   const settings = async (): Promise<WeeklyNoteSettings> => ({
     prepare_on_monday: prepareOnMonday,
     prepare_on_monday_allowed: await allowed(),
+    cut_off_on: cutOff && triedOn === isoOf(now()) && !writtenOn(triedOn) ? triedOn : null,
   });
 
   return {
