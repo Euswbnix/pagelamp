@@ -1392,6 +1392,23 @@ fn one_saved_explanation_or_note_can_be_deleted() {
     }
 }
 
+/// Neither the ChatGPT nor the Claude plan is offered in this build, so the help of the commands
+/// that run a model doesn't speak of them.
+#[test]
+fn the_help_names_no_plan_that_is_not_offered() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("home"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    assert!(!app.chatgpt_plan_offered(), "the help has to say it then");
+    for command in ["plan", "explain", "note"] {
+        let help = ok(&pagelamp(temp.path(), &[command, "--help"]));
+        assert!(
+            !help.contains("ChatGPT") && !help.contains("Claude"),
+            "{help}"
+        );
+    }
+}
+
 /// DEMO101 with a syllabus that states its dates, and DEMO202 with slides only.
 fn synced_syllabus_courses(home: &Path, root: &Path, syllabus: &str) {
     for (file, text) in [
