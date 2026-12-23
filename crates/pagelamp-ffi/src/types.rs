@@ -50,7 +50,8 @@ use pagelamp_app::{
     DatesFormHalfBreak, DatesFormOthers, DatesFormPlan, DatesFormProblem, DatesFormProposal,
     DatesFormStatus, DayOfWeek, FolderOutcome, GivenDates, InstallKind, LifecycleSummary,
     LocalFileUse, LostAfterPurge, McpClient, McpClientConfig, McpLaunch, McpNoteCode,
-    ProposalPreview, PurgeReport, ReadCalendarOptions, Reminder, ReminderKind, ReminderSettings,
+    ProposalAnswer, ProposalCard, ProposalNotice, ProposalOption, ProposalPreview,
+    ProposalQuestion, PurgeReport, ReadCalendarOptions, Reminder, ReminderKind, ReminderSettings,
     RemovalPreview, RemovalPreviewItem, RemovalReason, RemovalReport, RemoveOptions, RemovedCourse,
     ReplacedDates, RestoreFailure, RestoreOutcome, SegmentInput, SessionCourse, SessionCourses,
     SkippedCourse, SourceFolder, SourceRemoval, SourceRemovalPreview, SourceSyncResult,
@@ -2393,6 +2394,89 @@ pub struct DatesFormProposal {
     pub exam_days: Vec<IsoDate>,
     #[uniffi(default = false)]
     pub recount_second: bool,
+}
+
+// ----- a calendar proposal's card (`proposal_card` in lib.rs) -----------------------------------
+
+#[uniffi::remote(Record)]
+pub struct ProposalOption {
+    pub date: IsoDate,
+    #[uniffi(default = None)]
+    pub end: Option<IsoDate>,
+    #[uniffi(default = "")]
+    pub label: String,
+    #[uniffi(default = [])]
+    pub evidence: Vec<DateEvidence>,
+    #[uniffi(default = None)]
+    pub numbered: Option<bool>,
+    #[uniffi(default = None)]
+    pub first_week_number: Option<u32>,
+    #[uniffi(default = [])]
+    pub sources: Vec<ConflictCode>,
+    pub answer: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposalQuestion {
+    pub key: String,
+    pub kind: DateKind,
+    #[uniffi(default = 0)]
+    pub segment: u32,
+    #[uniffi(default = false)]
+    pub materials_differ: bool,
+    #[uniffi(default = [])]
+    pub codes: Vec<ConflictCode>,
+    #[uniffi(default = [])]
+    pub options: Vec<ProposalOption>,
+    #[uniffi(default = false)]
+    pub required: bool,
+    #[uniffi(default = false)]
+    pub or_none: bool,
+    #[uniffi(default = None)]
+    pub now: Option<String>,
+    #[uniffi(default = [])]
+    pub answers: Vec<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposalNotice {
+    pub key: String,
+    pub kind: DateKind,
+    #[uniffi(default = 0)]
+    pub segment: u32,
+    #[uniffi(default = None)]
+    pub code: Option<ConflictCode>,
+    #[uniffi(default = [])]
+    pub options: Vec<AlternativeDate>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposalAnswer {
+    pub key: String,
+    pub answer: String,
+    #[uniffi(default = [])]
+    pub among: Vec<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposalCard {
+    #[uniffi(default = [])]
+    pub questions: Vec<ProposalQuestion>,
+    #[uniffi(default = [])]
+    pub values: Vec<Option<String>>,
+    #[uniffi(default = [])]
+    pub notices: Vec<ProposalNotice>,
+    #[uniffi(default = [])]
+    pub shown: Vec<ProposedDate>,
+    #[uniffi(default = false)]
+    pub unanswered: bool,
+    #[uniffi(default = false)]
+    pub chose: bool,
+    #[uniffi(default = false)]
+    pub open_exam: bool,
+    #[uniffi(default = None)]
+    pub edits: Option<CourseDatesInput>,
+    pub form: DatesFormProposal,
 }
 
 #[uniffi::remote(Record)]
