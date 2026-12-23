@@ -3,7 +3,8 @@
 *Last updated: 2026-12-19 · applies to PageLamp v0.1.0 (the latest stable release) and the
 pre-releases v0.3.0-alpha.1, v0.3.0-alpha.2 and v0.3.0-alpha.3. Items marked **(v0.3)** are true
 from v0.3.0-alpha.1 on, items marked **(alpha.2)** from v0.3.0-alpha.2 on, and items marked
-**(alpha.3)** from v0.3.0-alpha.3 on; the versions before don't have them.*
+**(alpha.3)** from v0.3.0-alpha.3 on; the versions before don't have them. Items marked **(next)**
+are planned and in no release yet.*
 
 PageLamp is a local app. There is no PageLamp server, account, analytics or telemetry. The people
 who build PageLamp never receive your data.

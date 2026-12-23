@@ -5,7 +5,7 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
-On feat/m3-features, for the release after v0.3.0-alpha.3; in no release yet.
+Changes since v0.3.0-alpha.3, in no release yet.
 
 ### Added
 - Study plans (`pagelamp plan`), weekly explanations (`pagelamp explain <course>`) and the weekly
