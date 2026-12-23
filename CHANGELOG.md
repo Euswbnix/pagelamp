@@ -3,7 +3,7 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
-## [0.3.0-alpha.4] — ⟦date⟧
+## [0.3.0-alpha.4] — 2026-12-23
 
 The fourth pre-release of v0.3.
 

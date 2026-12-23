@@ -1,6 +1,6 @@
 # Privacy
 
-*Last updated: ⟦date⟧ · applies to PageLamp v0.1.0 (the latest stable release) and the
+*Last updated: 2026-12-23 · applies to PageLamp v0.1.0 (the latest stable release) and the
 pre-releases v0.3.0-alpha.1 to v0.3.0-alpha.4. Items marked **(v0.3)** are true from v0.3.0-alpha.1
 on, and items marked **(alpha.2)**, **(alpha.3)** or **(alpha.4)** from that pre-release on; the
 versions before don't have them. Items marked **(next)** are planned, in no release yet: nothing in
