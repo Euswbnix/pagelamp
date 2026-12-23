@@ -3,6 +3,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { ConnectPage } from "@/features/connect/ConnectPage";
 import { CourseDetailPage } from "@/features/course/CourseDetailPage";
 import { CoursesPage } from "@/features/courses/CoursesPage";
+import { DeadlinesPage } from "@/features/deadlines/DeadlinesPage";
 import { OnboardingPage } from "@/features/onboarding/OnboardingPage";
 import { PlanPage } from "@/features/plan/PlanPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -24,6 +25,7 @@ export const routes: RouteObject[] = [
     children: [
       { path: paths.courses, element: <CoursesPage /> },
       { path: "/courses/:courseId", element: <CourseDetailPage /> },
+      { path: paths.deadlines, element: <DeadlinesPage /> },
       { path: paths.sources, element: <SourcesPage /> },
       { path: paths.connect, element: <ConnectPage /> },
       { path: paths.settings, element: <SettingsPage /> },

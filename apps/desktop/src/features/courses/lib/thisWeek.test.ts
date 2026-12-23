@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Deadline, EventKind } from "@/api/types";
-import { countDue, groupByDay } from "./thisWeek";
+import { isDone } from "@/lib/deadlines";
+import { countDue, forThisWeek, groupByDay } from "./thisWeek";
 
 // Fixed local clock: Friday 2026-09-25, 10:00.
 const NOW = new Date(2026, 8, 25, 10, 0);
@@ -55,7 +56,13 @@ describe("countDue", () => {
       ],
       NOW,
     );
-    expect(countDue(groups)).toBe(2);
+    expect(countDue(groups, NOW)).toBe(2);
+  });
+
+  it("counts neither what is done nor what was due earlier today", () => {
+    const done = { ...event("Essay", "assignment_due", 1, 23), done: { by: "submitted" as const } };
+    const rows = [done, event("This morning", "quiz_due", 0, 8), event("Lab", "quiz_due", 2, 9)];
+    expect(countDue(groupByDay(rows, NOW), NOW)).toBe(1);
   });
 });
 
@@ -72,5 +79,26 @@ describe("groupByDay with a day window", () => {
       7,
     );
     expect(groups.map((g) => g.dayDiff)).toEqual([0, 6]);
+  });
+});
+
+describe("forThisWeek", () => {
+  const titles = (rows: Deadline[], shownDone = isDone) =>
+    forThisWeek(rows, shownDone, NOW).map((row) => row.title);
+
+  it("keeps an open deadline from earlier today, but no class that is over", () => {
+    const rows = [
+      event("Due this morning", "assignment_due", 0, 8),
+      event("Lecture this morning", "class_event", 0, 9),
+      event("Lecture tonight", "class_event", 0, 18),
+      event("Due tonight", "assignment_due", 0, 23),
+    ];
+    expect(titles(rows)).toEqual(["Due this morning", "Lecture tonight", "Due tonight"]);
+  });
+
+  it("leaves out what is done, unless it was ticked in this list just now", () => {
+    const done = { ...event("Essay", "assignment_due", 1, 23), done: { by: "student" as const } };
+    expect(titles([done])).toEqual([]);
+    expect(titles([done], () => false)).toEqual(["Essay"]);
   });
 });

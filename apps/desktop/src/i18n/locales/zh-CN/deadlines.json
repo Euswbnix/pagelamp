@@ -1,0 +1,59 @@
+{
+  "title": "截止日期",
+  "summary_one": "接下来 {{days}} 天有 {{count}} 项未完成",
+  "summary_other": "接下来 {{days}} 天有 {{count}} 项未完成",
+  "errorTitle": "无法加载截止日期",
+  "exams": {
+    "title": "接下来的考试",
+    "errorTitle": "无法加载考试日期",
+    "kind": {
+      "final_exam": "期末考试",
+      "exam_period": "考试周",
+      "exams_end": "考试结束"
+    },
+    "running": "正在进行",
+    "range": "{{start}} – {{end}}",
+    "check": "请核对日期",
+    "checkFor": "核对 {{course}} 的日期"
+  },
+  "open": {
+    "title": "未完成",
+    "nothing": "接下来 {{days}} 天没有要交的",
+    "nothingHint": "已完成和已过期的在下面。",
+    "more": "显示接下来 {{days}} 天"
+  },
+  "past": {
+    "title_one": "已过期、没有标记（{{count}}）",
+    "title_other": "已过期、没有标记（{{count}}）",
+    "hint": "最近 {{days}} 天内到期。日历订阅和课程文件夹不会说明作业是否已提交，做完的请自己打勾。"
+  },
+  "done": {
+    "title_one": "已完成（{{count}}）",
+    "title_other": "已完成（{{count}}）",
+    "hint": "取消勾选就会变回未完成。如果是 Canvas 显示已完成的，在 Canvas 的状态改变之前，这里会一直显示为未完成。"
+  },
+  "empty": {
+    "title": "还没有截止日期",
+    "description": "它们来自 Canvas 或你的日历订阅。课程文件夹里没有截止日期。",
+    "action": "打开“数据来源与同步”",
+    "noSources": "还没有数据来源",
+    "noSourcesDescription": "添加 Canvas 或日历订阅后，截止日期会显示在这里。"
+  },
+  "export": {
+    "button": "保存为日历文件…",
+    "saving": "正在保存…",
+    "saved": "已保存：{{what}}。",
+    "savedNothing": "已保存，但没有可以放进文件的内容。",
+    "deadlines_one": "{{count}} 个截止日期",
+    "deadlines_other": "{{count}} 个截止日期",
+    "exams_one": "{{count}} 场考试",
+    "exams_other": "{{count}} 场考试",
+    "tasks_one": "{{count}} 项计划任务",
+    "tasks_other": "{{count}} 项计划任务",
+    "leftOut_one": "有 {{count}} 个截止日期没有放进去，因为你订阅的日历里已经有了。",
+    "leftOut_other": "有 {{count}} 个截止日期没有放进去，因为你订阅的日历里已经有了。",
+    "withFeed": "连同它们一起保存…",
+    "copy": "这个文件是一份副本，之后截止日期有变化时不会跟着更新。",
+    "errorTitle": "无法保存日历文件"
+  }
+}

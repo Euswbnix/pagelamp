@@ -1,0 +1,59 @@
+{
+  "title": "Deadlines",
+  "summary_one": "{{count}} open in the next {{days}} days",
+  "summary_other": "{{count}} open in the next {{days}} days",
+  "errorTitle": "Couldn't load your deadlines",
+  "exams": {
+    "title": "Exams ahead",
+    "errorTitle": "Couldn't load the exams",
+    "kind": {
+      "final_exam": "Final exam",
+      "exam_period": "Exam period",
+      "exams_end": "Exams end"
+    },
+    "running": "runs now",
+    "range": "{{start}} – {{end}}",
+    "check": "Check the dates",
+    "checkFor": "Check the dates of {{course}}"
+  },
+  "open": {
+    "title": "Open",
+    "nothing": "Nothing due in the next {{days}} days",
+    "nothingHint": "What is done or past is below.",
+    "more": "Show the next {{days}} days"
+  },
+  "past": {
+    "title_one": "Past and not ticked ({{count}})",
+    "title_other": "Past and not ticked ({{count}})",
+    "hint": "Due in the last {{days}} days. A calendar feed or a course folder never says that something was handed in: tick off what is done."
+  },
+  "done": {
+    "title_one": "Done ({{count}})",
+    "title_other": "Done ({{count}})",
+    "hint": "Untick one to open it again. What Canvas said stays open here until Canvas changes its answer."
+  },
+  "empty": {
+    "title": "No deadlines yet",
+    "description": "They come from Canvas or from your calendar feed. A course folder has none.",
+    "action": "Open Sources & sync",
+    "noSources": "No sources yet",
+    "noSourcesDescription": "Add Canvas or your calendar feed, and your deadlines show up here."
+  },
+  "export": {
+    "button": "Save as calendar file…",
+    "saving": "Saving…",
+    "saved": "Saved: {{what}}.",
+    "savedNothing": "Saved, but there was nothing to put in the file.",
+    "deadlines_one": "{{count}} deadline",
+    "deadlines_other": "{{count}} deadlines",
+    "exams_one": "{{count}} exam",
+    "exams_other": "{{count}} exams",
+    "tasks_one": "{{count}} plan task",
+    "tasks_other": "{{count}} plan tasks",
+    "leftOut_one": "{{count}} deadline was left out, because your calendar feed has it already.",
+    "leftOut_other": "{{count}} deadlines were left out, because your calendar feed has them already.",
+    "withFeed": "Save with them…",
+    "copy": "The file is a copy: it doesn't change when your deadlines do.",
+    "errorTitle": "Couldn't save the calendar file"
+  }
+}

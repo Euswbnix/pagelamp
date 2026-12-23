@@ -24,7 +24,8 @@
     "summary_other": "未来 7 天有 {{count}} 个截止日期",
     "nothingDue": "未来 7 天没有截止日期",
     "emptyHint": "课程和日历订阅里的截止日期会显示在这里。",
-    "errorTitle": "本周的截止日期加载失败"
+    "errorTitle": "本周的截止日期加载失败",
+    "all": "全部截止日期"
   },
   "plan": {
     "title": "我的学习计划",

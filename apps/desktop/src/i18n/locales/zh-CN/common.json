@@ -2,6 +2,7 @@
   "nav": {
     "label": "主导航",
     "courses": "课程",
+    "deadlines": "截止日期",
     "sources": "数据来源与同步",
     "connect": "连接 AI 应用",
     "settings": "设置"
@@ -136,6 +137,14 @@
     "class_event": "上课",
     "planner_item": "待办",
     "other": "日程"
+  },
+  "doneBy": {
+    "done": "已完成",
+    "student": "已完成：你标记的",
+    "submitted": "已完成：Canvas 显示已提交",
+    "excused": "已完成：Canvas 显示免交",
+    "marked_complete": "已完成：在 Canvas 里标为完成",
+    "failed": "没能保存，请再试一次。"
   },
   "textStatus": {
     "ok": "AI 应用可以读取",
