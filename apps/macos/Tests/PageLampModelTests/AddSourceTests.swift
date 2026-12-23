@@ -602,7 +602,7 @@ struct AddSourceTests {
 
 /// The mock, with a rejected feed address ("401" in it: the core's `auth`, which the Tauri mock
 /// doesn't make), and the removal preview and removal going through a `CallHold` each (if given).
-private struct HeldSources: ForwardingService {
+struct HeldSources: ForwardingService {
     let base: any PageLampService
     var previewHold: CallHold?
     var removeHold: CallHold?

@@ -39,6 +39,12 @@ public final class AddSourceForm {
         case token
     }
 
+    /// A line that says what is wrong with the last submit: what the page scrolls to.
+    public enum Problem: Hashable, Sendable {
+        case missing(Missing)
+        case failure(Part)
+    }
+
     public var kind: Kind = .folderFeed
 
     // Course folder + calendar feed
@@ -55,6 +61,9 @@ public final class AddSourceForm {
     public private(set) var missing: Set<Missing> = []
     /// The last failure per part.
     public private(set) var failures: [Part: PageLampFailure] = [:]
+    /// Counts the submits that added less than was asked for: the page brings `firstProblem` into
+    /// view at each one, also when it is the same again.
+    public private(set) var failedAttempts = 0
     /// Parts already added: a failed submit keeps them, and the next submit doesn't add them again.
     public private(set) var folderAdded: SourceRecord?
     public private(set) var feedAdded: SourceRecord?
@@ -101,6 +110,20 @@ public final class AddSourceForm {
         }
     }
 
+    /// The first line on the page, from the top, that says what is wrong (nil: nothing is).
+    public var firstProblem: Problem? {
+        let lines: [Problem] = switch kind {
+        case .folderFeed: [.failure(.folder), .missing(.feed), .failure(.feed), .missing(.folderOrFeed)]
+        case .canvas: [.missing(.canvasAddress), .missing(.token), .failure(.canvas)]
+        }
+        return lines.first { line in
+            switch line {
+            case .missing(let field): missing.contains(field)
+            case .failure(let part): failures[part] != nil
+            }
+        }
+    }
+
     /// A folder was chosen (the panel or a drop) or typed.
     public func setFolder(_ path: String) {
         folderPath = path
@@ -118,13 +141,13 @@ public final class AddSourceForm {
         let wantsFeed = feedAdded == nil && !feed.isEmpty
         guard wantsFolder || wantsFeed || folderAdded != nil || feedAdded != nil else {
             missing = [.folderOrFeed]
-            return nil
+            return failed()
         }
         let feedMissing = feedAdded == nil && feed.isEmpty && failures[.feed]?.kind == .auth
         missing = []
         if feedMissing, !wantsFolder {
             missing = [.feed]
-            return nil
+            return failed()
         }
         submitting = true
         defer { submitting = false }
@@ -146,10 +169,10 @@ public final class AddSourceForm {
                 failures[.feed] = error
             }
         }
-        if (wantsFolder && folderAdded == nil) || (wantsFeed && feedAdded == nil) { return nil }
+        if (wantsFolder && folderAdded == nil) || (wantsFeed && feedAdded == nil) { return failed() }
         if feedMissing {
             missing = [.feed]
-            return nil
+            return failed()
         }
         return [folderAdded, feedAdded].compactMap(\.self)
     }
@@ -164,7 +187,7 @@ public final class AddSourceForm {
         if address.isEmpty { missing.insert(.canvasAddress) }
         if secret.isEmpty { missing.insert(.token) }
         self.missing = missing
-        guard missing.isEmpty else { return nil }
+        guard missing.isEmpty else { return failed() }
         submitting = true
         defer { submitting = false }
         do {
@@ -173,8 +196,14 @@ public final class AddSourceForm {
             return record
         } catch {
             failures[.canvas] = error
-            return nil
+            return failed()
         }
+    }
+
+    /// A submit's answer when something is wrong, counted (`failedAttempts`).
+    private func failed<Added>() -> Added? {
+        failedAttempts += 1
+        return nil
     }
 
     /// The tiles switched: the other kind's errors go.
