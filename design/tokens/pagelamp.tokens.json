@@ -201,7 +201,7 @@
       },
       "welcome": {
         "width": { "$value": { "value": 680, "unit": "px" } },
-        "height": { "$value": { "value": 620, "unit": "px" } }
+        "height": { "$value": { "value": 700, "unit": "px" } }
       }
     },
     "sidebar": {

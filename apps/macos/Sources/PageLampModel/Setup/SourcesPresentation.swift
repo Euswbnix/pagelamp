@@ -121,9 +121,32 @@ public struct SourceRow: Equatable, Sendable, Identifiable {
 }
 
 extension AppModel {
-    /// One row per source, in the core's order.
+    /// One row per source, in the core's order, with the running one's numbers.
     public var sourceRows: [SourceRow] {
         SourceRow.rows(sources: sources, progress: syncProgress, lastRun: isSyncing ? nil : lastRun)
+    }
+
+    /// The same rows without the running source's numbers, message and warnings: they change when
+    /// a source starts or ends, not at each step. The Sources page is drawn from them; the views
+    /// that show the numbers read `liveProgress(of:)`.
+    public var sourceOutlineRows: [SourceRow] {
+        SourceRow.rows(sources: sources, progress: syncOutline, lastRun: isSyncing ? nil : lastRun)
+    }
+
+    /// The numbers and the message of a source while it is being synced; nil otherwise.
+    public func liveProgress(of source: SourceRecord) -> SourceLiveProgress? {
+        syncProgress.flatMap { SourceRow.live(of: source, progress: $0) }
+    }
+
+    /// The running sync's warnings about a source so far, each once.
+    public func liveWarnings(of source: SourceRecord) -> [String] {
+        SourceRow.unique(syncProgress?.warnings[source.id] ?? [])
+    }
+
+    /// The Sources page's tint candidates (`SourceRow.primaryActionCandidates`) from the sources
+    /// alone: the page and the toolbar read them without following a sync's progress.
+    public var sourcesPrimaryCandidates: [PrimaryActionCandidate] {
+        SourceRow.primaryActionCandidates(sources: sources)
     }
 }
 
@@ -167,7 +190,7 @@ extension SourceRow {
         return source.lastSyncedAt == nil ? .neverSynced : .ok
     }
 
-    private static func live(of source: SourceRecord, progress: SyncProgress) -> SourceLiveProgress? {
+    fileprivate static func live(of source: SourceRecord, progress: SyncProgress) -> SourceLiveProgress? {
         guard progress.sourceId == source.id, progress.outcomes[source.id] == nil else { return nil }
         return SourceLiveProgress(
             message: progress.message,
@@ -177,7 +200,7 @@ extension SourceRow {
         )
     }
 
-    private static func unique(_ items: [String]) -> [String] {
+    fileprivate static func unique(_ items: [String]) -> [String] {
         var seen = Set<String>()
         return items.filter { seen.insert($0).inserted }
     }
@@ -191,6 +214,14 @@ extension SourceRow {
     public static func primaryActionCandidates(_ rows: [SourceRow]) -> [PrimaryActionCandidate] {
         let fixes: [PrimaryActionCandidate] = rows.compactMap { row in
             row.problem?.fix == nil ? nil : .fixSource(row.id)
+        }
+        return fixes + [.pagePrimary]
+    }
+
+    /// The same candidates from the sources (a row's problem comes from its source alone).
+    public static func primaryActionCandidates(sources: [SourceRecord]) -> [PrimaryActionCandidate] {
+        let fixes: [PrimaryActionCandidate] = sources.compactMap { source in
+            SourceProblem(source: source)?.fix == nil ? nil : .fixSource(source.id)
         }
         return fixes + [.pagePrimary]
     }

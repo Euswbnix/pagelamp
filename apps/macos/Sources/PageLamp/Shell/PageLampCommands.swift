@@ -130,7 +130,9 @@ struct DebugCommands: Commands {
                 // Shares data with the installed PageLamp: asks first (RootView's alert).
                 Toggle(l10n("mac.debug.liveData"), isOn: live)
             }
-            .disabled(model.isSyncing)
+            // The performance probe drives the app on mock data: the data stays what it was
+            // launched with.
+            .disabled(model.isSyncing || PerfProbe.isRequested)
             Divider()
             Button(l10n("mac.debug.runMockSync")) {
                 Task { await model.syncAll() }

@@ -10,7 +10,7 @@ struct AccessoryBar: View {
 
     var body: some View {
         GlassEffectContainer(spacing: PLLayout.accessoryContainerSpacing) {
-            StatusCapsule(state: model.capsule, ns: glass)
+            StatusCapsule(state: model.capsuleOutline, ns: glass)
         }
         .padding(.bottom, PLSpace.s3)
     }

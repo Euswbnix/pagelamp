@@ -11,20 +11,21 @@ import PageLampModel
 struct ConnectView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.l10n) private var l10n
-    @State private var connect = ConnectModel()
 
     var body: some View {
+        let connect = model.connect
         ScrollView {
             ConnectPage(connect: connect)
         }
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         .accessoryBar()
         .navigationTitle(l10n("mac.nav.connect"))
-        // Load once, then again only when what the configs depend on changes (the data source,
+        // Read when the page shows (what was read before shows meanwhile, and the same answer
+        // changes nothing), and again when what the configs depend on changes (the data source,
         // mock ↔ live; where PageLamp runs from) or on an explicit Try Again. Not on every app
         // refresh: nothing else changes them, and doctor() reads the keychain.
         .task(id: ConnectLoadKey(
-            dataMode: model.dataMode,
+            service: model.serviceGeneration,
             temporaryLocation: model.temporaryLocation,
             attempt: connect.attempt
         )) {
@@ -39,7 +40,7 @@ struct ConnectView: View {
 }
 
 private struct ConnectLoadKey: Equatable {
-    var dataMode: DataMode
+    var service: Int
     var temporaryLocation: TemporaryLocation?
     var attempt: Int
 }

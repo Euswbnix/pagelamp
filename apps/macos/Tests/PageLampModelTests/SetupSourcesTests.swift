@@ -83,6 +83,8 @@ struct SetupSourcesTests {
         ])
         // Only secrets have a fix, so only the feed is an arbiter candidate.
         #expect(SourceRow.primaryActionCandidates(rows) == [.fixSource("ical:x"), .pagePrimary])
+        // From the sources alone (what the page and the toolbar read): the same.
+        #expect(SourceRow.primaryActionCandidates(sources: [feed, folder, odd, fresh]) == SourceRow.primaryActionCandidates(rows))
     }
 
     @Test("during Sync All each source shows done, syncing with progress, or waiting")

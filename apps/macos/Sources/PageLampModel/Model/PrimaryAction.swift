@@ -49,8 +49,12 @@ public enum PrimaryActionArbiter {
     /// but Sources & Sync, where the failing source's own callout is the fix surface (and the
     /// row the bubble would lead to is already on screen).
     public static func showsCapsuleFix(capsule: CapsuleState, destination: Destination) -> Bool {
-        guard case .attention = capsule else { return false }
-        return destination != .sources
+        showsCapsuleFix(attention: capsule.isAttention, destination: destination)
+    }
+
+    /// `showsCapsuleFix(capsule:destination:)` given only whether the capsule is in attention.
+    public static func showsCapsuleFix(attention: Bool, destination: Destination) -> Bool {
+        attention && destination != .sources
     }
 
     /// The window's one tinted action: the capsule's fix bubble while it shows, else the page's
@@ -61,7 +65,16 @@ public enum PrimaryActionArbiter {
         capsule: CapsuleState,
         destination: Destination
     ) -> PrimaryActionWinner? {
-        if showsCapsuleFix(capsule: capsule, destination: destination) { return .capsuleFix }
+        winner(page: present, attention: capsule.isAttention, destination: destination)
+    }
+
+    /// `winner(page:capsule:destination:)` given only whether the capsule is in attention.
+    public static func winner(
+        page present: [PrimaryActionCandidate],
+        attention: Bool,
+        destination: Destination
+    ) -> PrimaryActionWinner? {
+        if showsCapsuleFix(attention: attention, destination: destination) { return .capsuleFix }
         return winner(present).map(PrimaryActionWinner.page)
     }
 }
@@ -69,11 +82,11 @@ public enum PrimaryActionArbiter {
 extension AppModel {
     /// Whether the status capsule shows its tinted fix bubble now (spec §6.2, §3.0).
     public var showsCapsuleFix: Bool {
-        PrimaryActionArbiter.showsCapsuleFix(capsule: capsule, destination: destination)
+        PrimaryActionArbiter.showsCapsuleFix(attention: capsuleNeedsAttention, destination: destination)
     }
 
     /// The window's tinted action for a page that offers `candidates` (in page order).
     public func primaryActionWinner(for candidates: [PrimaryActionCandidate]) -> PrimaryActionWinner? {
-        PrimaryActionArbiter.winner(page: candidates, capsule: capsule, destination: destination)
+        PrimaryActionArbiter.winner(page: candidates, attention: capsuleNeedsAttention, destination: destination)
     }
 }
