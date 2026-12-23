@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { afterAll, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { createMockApi } from "@/api/mock";
 import { DEMO101 } from "@/features/course/testing";
 import { REMINDERS_UI } from "@/features/reminders/availability";
 import i18n from "@/i18n";
@@ -88,6 +89,35 @@ it("after the first sync, a release offers to set up a model", async () => {
   const offer = { name: "Let PageLamp write plans and explanations" };
   expect(await screen.findByRole("region", offer, { timeout: 5000 })).toBeInTheDocument();
   expect(screen.queryByText(/remind me/i)).toBeNull();
+});
+
+describe("Monday's note, which no click starts", () => {
+  const now = () => new Date(2026, 8, 28, 9, 0); // a Monday
+  const api = (scenario: "weekly-note-monday" | "ai-key") =>
+    createMockApi({ scenario, latencyMs: 0, syncStepMs: 0, now });
+
+  it("is written in a release where the student turned it on", async () => {
+    const on = api("weekly-note-monday");
+    const write = vi.spyOn(on, "writeWeeklyNote");
+    renderRoute(paths.courses, { api: on });
+    expect(await screen.findByText(/Prepared on Monday/)).toBeInTheDocument();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0]?.[1]).toMatchObject({ automatic: true, override_budget: false });
+  });
+
+  it("isn't written as PageLamp comes: a model for notes, and the setting off", async () => {
+    const off = api("ai-key");
+    const write = vi.spyOn(off, "writeWeeklyNote");
+    const tasks = vi.spyOn(off, "startupTasks");
+    renderRoute(paths.courses, { api: off });
+    expect(await screen.findByRole("button", { name: "Write my weekly note" })).toBeVisible();
+    await waitFor(() => expect(tasks).toHaveBeenCalled());
+    expect(await off.weeklyNoteSettings()).toEqual({
+      prepare_on_monday: false,
+      prepare_on_monday_allowed: true,
+    });
+    expect(write).not.toHaveBeenCalled();
+  });
 });
 
 // The one model run that no click starts: every page that says when AI reads says it too.
