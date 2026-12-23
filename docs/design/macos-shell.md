@@ -68,7 +68,7 @@ Students open PageLamp for twenty seconds at a time, often late, one lamp on: wh
       .commands { PageLampCommands() }                                      // + SidebarCommands, InspectorCommands, ToolbarCommands
     Window("Welcome to PageLamp", id: "welcome") { WelcomeFlow().environment(model) }
       .windowStyle(.hiddenTitleBar)
-      .windowResizability(.contentSize)                                     // 680 × 620
+      .windowResizability(.contentSize)                                     // 680 × 700
       .windowBackgroundDragBehavior(.enabled)
       .restorationBehavior(.disabled)
       .defaultLaunchBehavior(firstRun ? .presented : .suppressed)
@@ -772,10 +772,10 @@ W8d · Settings ▸ Help and the Diagnostic Report sheet
 
 - **Help** [M1]: Copy Diagnostic Report… always previews first (same sheet from the Help menu, S6, S2; works without the DB). **About** [M1]: standard panel; version `status().version` (else `doctor().version`); tagline; Apache-2.0; links.
 
-### 3.6 Welcome window [M2] (680 × 620 pt, hidden title bar, 520 pt column)
+### 3.6 Welcome window [M2] (680 × 700 pt, hidden title bar, 520 pt column)
 
 ```text
-W9a · Welcome, step 1 (680 × 620 pt, hidden title bar)
+W9a · Welcome, step 1 (680 × 700 pt, hidden title bar)
 ╭──────────────────────────────────────────────────────────────╮
 │ ● ● ●                                       [ English   ▾ ]  │
 │               ░░░░░░░░░░░    ▪    ░░░░░░░░░░░                │
@@ -1449,7 +1449,7 @@ Contrast (WCAG 2; composites in gamma-encoded sRGB like browsers), light / dark 
 | `radius.mica-card` | — | — | 8 (top-left) | — |
 | `radius.capsule` · `radius.window` | `.capsule` · system | 9999 · system | 9999 · system (8; 0 snapped) | 9999 · system |
 
-`space.1…12` = 4 · 8 · 12 · 16 · 20 · 24 · 32 · 40 · 48 (pt / px). `layout.measure` 760 · `layout.gutter` 40 (24 narrow) · `layout.section-gap` 40 (course 32) · `layout.title-to-rule` 12 · `layout.row-padding` 8 · `layout.day-group-gap` 20 · `layout.deadline-day-column` 120 · `layout.sheet-inset` 24 · `layout.welcome-column` 520 (web 560) · `layout.capsule-max` 520. `size.window.main` 1180 × 760, min 760 × 520 (web 1200 × 800, min 500 × 600) · `size.sidebar` 200 / 232 / 300 (web 232; icons < 760) · `size.inspector` 260 / 300 / 360 (web panel 320 at ≥ 1100) · `size.window.welcome` 680 × 620 · `size.settings.width` 600 · `size.menubar.width` 340 · `size.accessory.height` 36 · `size.week-button.min` 26 (web 28) · `size.toolbar-row` web 48 · `size.glyph.empty` 44 · `size.glyph.lamp` 56 · `size.step-number` 22.
+`space.1…12` = 4 · 8 · 12 · 16 · 20 · 24 · 32 · 40 · 48 (pt / px). `layout.measure` 760 · `layout.gutter` 40 (24 narrow) · `layout.section-gap` 40 (course 32) · `layout.title-to-rule` 12 · `layout.row-padding` 8 · `layout.day-group-gap` 20 · `layout.deadline-day-column` 120 · `layout.sheet-inset` 24 · `layout.welcome-column` 520 (web 560) · `layout.capsule-max` 520. `size.window.main` 1180 × 760, min 760 × 520 (web 1200 × 800, min 500 × 600) · `size.sidebar` 200 / 232 / 300 (web 232; icons < 760) · `size.inspector` 260 / 300 / 360 (web panel 320 at ≥ 1100) · `size.window.welcome` 680 × 700 · `size.settings.width` 600 · `size.menubar.width` 340 · `size.accessory.height` 36 · `size.week-button.min` 26 (web 28) · `size.toolbar-row` web 48 · `size.glyph.empty` 44 · `size.glyph.lamp` 56 · `size.step-number` 22.
 
 ### 10.3 Typography
 

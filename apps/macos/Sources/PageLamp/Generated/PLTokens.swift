@@ -166,7 +166,7 @@ nonisolated enum PLSize {
     static let windowWelcomeWidth: CGFloat = 680
 
     /// `size.window.welcome.height`
-    static let windowWelcomeHeight: CGFloat = 620
+    static let windowWelcomeHeight: CGFloat = 700
 
     /// `size.sidebar.min`
     static let sidebarMin: CGFloat = 200
