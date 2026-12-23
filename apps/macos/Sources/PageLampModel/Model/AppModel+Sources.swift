@@ -159,45 +159,39 @@ extension AppModel {
         phase == .ready && sourceSheet == nil && removalQuestion == nil && removingSourceId == nil
     }
 
-    /// Remove…: asks first (`removalQuestion`). For Canvas the question waits for the download
-    /// folders' count, at most `Timing.removalCount`: the system alert that asks can't change its
-    /// text once shown, so a count that comes later is left out, and the question says the same
-    /// without it (as when the core can't tell). Only the latest Remove… asks, and none over what
-    /// came up while it waited (a sheet, another question, a sync, another data source).
-    public func askToRemove(_ source: SourceRecord) async {
+    /// Remove…: asks first (`removalQuestion`), at once. For Canvas with the count of what goes to
+    /// the Trash, if it was read for the list on screen (`readRemovalCounts`): the system alert
+    /// that asks can't change its text once shown. Without it the question says the same without
+    /// the number.
+    public func askToRemove(_ source: SourceRecord) {
         guard removingSourceId == nil else { return }
-        removalAsks += 1
-        let ask = removalAsks
-        guard source.kind == .canvas else {
-            removalQuestion = RemovalQuestion(source: source, preview: nil)
-            return
-        }
-        let generation = serviceGeneration
-        let preview = await removalCount(source.id)
-        guard ask == removalAsks, generation == serviceGeneration, canShowAddSource,
-              !isSyncing, !externalSyncRunning else { return }
-        removalQuestion = RemovalQuestion(source: source, preview: preview)
+        removalQuestion = RemovalQuestion(source: source, preview: source.kind == .canvas ? removalCounts[source.id] : nil)
     }
 
-    /// The source's download count, or nil when the core can't tell or takes longer than
-    /// `Timing.removalCount`. The first answer wins; a slow read isn't waited for.
-    private func removalCount(_ sourceId: String) async -> SourceRemovalPreview? {
+    /// Reads each Canvas source's download count ahead of Remove…: when Sources & Sync shows, and
+    /// after each refresh while it does. (Waiting for the count at the click took the alert past
+    /// 100 ms.) So whatever changes the downloaded files has to end in a refresh, as a sync and a
+    /// removal do. A count that can't be read isn't there until the next refresh.
+    func readRemovalCounts() {
+        dropRemovalCounts()
+        let read = removalCountReads
         let service = self.service
-        let sleep = timing.sleep
-        let wait = timing.removalCount
-        let (answers, answer) = AsyncStream.makeStream(of: SourceRemovalPreview?.self)
-        Task {
-            answer.yield(try? await service.sourceRemovalPreview(sourceId: sourceId))
-            answer.finish()
+        let canvases = sources.filter { $0.kind == .canvas }.map(\.id)
+        guard !canvases.isEmpty else { return }
+        removalCountTask = Task { [weak self] in
+            for id in canvases {
+                guard let count = try? await service.sourceRemovalPreview(sourceId: id) else { continue }
+                guard let self, read == removalCountReads else { return }
+                removalCounts[id] = count
+            }
         }
-        let timer = Task {
-            await sleep(wait)
-            answer.yield(nil)
-            answer.finish()
-        }
-        defer { timer.cancel() }
-        for await first in answers { return first }
-        return nil
+    }
+
+    /// The counts belong to a list or to files that are no longer: Remove… asks without them, and
+    /// a read still on its way brings nothing.
+    func dropRemovalCounts() {
+        removalCountReads += 1
+        removalCounts = [:]
     }
 
     /// Removes the source, one at a time. When folders were moved, or a secret or backup was
@@ -206,6 +200,7 @@ extension AppModel {
     public func removeSource(_ source: SourceRecord) async {
         guard removingSourceId == nil else { return }
         removalQuestion = nil
+        dropRemovalCounts()
         removingSourceId = source.id
         defer { removingSourceId = nil }
         let removal: SourceRemoval

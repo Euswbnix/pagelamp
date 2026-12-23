@@ -6,8 +6,9 @@
 import Foundation
 import PageLamp
 import PageLampKit
-import PageLampModel
 import Testing
+
+@testable import PageLampModel
 
 @Suite("Add, replace and remove sources") @MainActor
 struct AddSourceTests {
@@ -221,22 +222,23 @@ struct AddSourceTests {
         let canvas = model.sources.first { $0.kind == .canvas }!
         let folder = model.sources.first { $0.kind == .folder }!
 
-        await model.askToRemove(folder)
+        model.showsSourcesPage = true  // the counts are read ahead (`readRemovalCounts`)
+        await model.removalCountTask?.value
+        model.askToRemove(folder)
         #expect(model.removalQuestion?.preview == nil)
         let folderText = SourceRemovalText.question(source: folder, preview: nil, l10n: model.l10n)
         #expect(folderText == [model.l10n("sources.remove.description.folder")])
 
-        model.removalQuestion = nil  // Cancel: the alert is answered before the next Remove…
-
         // Nothing downloaded: nothing goes to the Trash, and the question doesn't say it does.
-        await model.askToRemove(canvas)
+        model.askToRemove(canvas)
         let nothing = try! #require(model.removalQuestion?.preview)
         #expect(nothing.downloadedFiles == 0)
         #expect(SourceRemovalText.question(source: canvas, preview: nothing, l10n: model.l10n).count == 2)
 
-        model.removalQuestion = nil
         await mock.simulateDownloadedFiles(course: "\(canvas.id)/course/205")
-        await model.askToRemove(canvas)
+        await model.refresh()
+        await model.removalCountTask?.value
+        model.askToRemove(canvas)
         let preview = try! #require(model.removalQuestion?.preview)
         #expect(preview.downloadedFiles == 1)
         #expect(preview.downloadedBytes > 0)
@@ -307,123 +309,124 @@ struct AddSourceTests {
         #expect(!model.sources.contains { $0.id == canvas.id })
     }
 
-    @Test("Remove…: a count that comes within 150 ms is in the question")
-    func removalCountInTime() async throws {
-        let hold = CallHold()
-        let timers = ManualTimers()
-        let (model, mock) = makeModel(scenario: .demo, timers: timers, wrap: { HeldSources(base: $0, previewHold: hold) })
+    @Test("Remove…: asks at once, with the count read when Sources & Sync showed; nothing downloaded, no sentence about the Trash")
+    func removalCountReadAhead() async throws {
+        let (model, mock) = makeModel(scenario: .demo)
         await model.refresh()
         let canvas = try #require(model.sources.first { $0.kind == .canvas })
-        await mock.simulateDownloadedFiles(course: "\(canvas.id)/course/205")
+        let folder = try #require(model.sources.first { $0.kind == .folder })
+        // On another page nothing is read, also after a refresh; Remove… would ask without it.
+        await model.removalCountTask?.value
+        #expect(await mock.callCount("sourceRemovalPreview") == 0)
+        model.askToRemove(canvas)
+        #expect(model.removalQuestion == RemovalQuestion(source: canvas, preview: nil))
+        model.removalQuestion = nil
 
-        // The question waits for the count (the system alert can't change its text once shown).
-        await hold.arm()
-        let asking = Task { await model.askToRemove(canvas) }
-        await hold.waitUntilHeld()
-        await timers.waitForTimer(.milliseconds(150))
-        #expect(model.removalQuestion == nil)
-        await hold.release()
-        await asking.value
-        let preview = try #require(model.removalQuestion?.preview)
-        #expect(preview.downloadedFiles == 1)
-        let text = SourceRemovalText.question(source: canvas, preview: preview, l10n: model.l10n)
-        #expect(text.contains(model.l10n.plural("sources.remove.foldersCounted", count: 1, ["size": model.l10n.bytes(preview.downloadedBytes)])))
-    }
-
-    @Test("Remove…: past 150 ms it asks without the count, in the safe wording, and the late count changes nothing")
-    func removalCountLate() async throws {
-        let hold = CallHold()
-        let timers = ManualTimers()
-        let (model, mock) = makeModel(scenario: .demo, timers: timers, wrap: { HeldSources(base: $0, previewHold: hold) })
-        await model.refresh()
-        let canvas = try #require(model.sources.first { $0.kind == .canvas })
-        await mock.simulateDownloadedFiles(course: "\(canvas.id)/course/205")
-
-        await hold.arm()
-        let asking = Task { await model.askToRemove(canvas) }
-        await hold.waitUntilHeld()
-        await timers.waitForTimer(.milliseconds(150))
-        await timers.fire(.milliseconds(150))
-        await asking.value
-        let question = try #require(model.removalQuestion)
-        #expect(question.source.id == canvas.id)
-        #expect(question.preview == nil)
-        // Without the count: the folders go to the Trash, as when the core can't tell.
-        let text = SourceRemovalText.question(source: canvas, preview: nil, l10n: model.l10n)
-        #expect(text == [
-            model.l10n("sources.remove.description.canvas"),
-            model.l10n("sources.remove.folders"),
-            model.l10n("sources.remove.kept"),
-        ])
-
-        await hold.release()
-        // The count comes too late for the question on screen: it stays as it was asked.
-        for _ in 0..<20 { await Task.yield() }
-        #expect(model.removalQuestion == question)
-    }
-
-    @Test("Remove…: nothing downloaded, no sentence about the Trash")
-    func removalNothingDownloaded() async throws {
-        let (model, _) = makeModel(scenario: .demo)
-        await model.refresh()
-        let canvas = try #require(model.sources.first { $0.kind == .canvas })
-        await model.askToRemove(canvas)
-        let preview = try #require(model.removalQuestion?.preview)
-        #expect(preview.downloadedFiles == 0)
-        let text = SourceRemovalText.question(source: canvas, preview: preview, l10n: model.l10n)
+        model.showsSourcesPage = true
+        await model.removalCountTask?.value
+        model.askToRemove(canvas)
+        let nothing = try #require(model.removalQuestion?.preview)
+        #expect(nothing.downloadedFiles == 0)
+        let text = SourceRemovalText.question(source: canvas, preview: nothing, l10n: model.l10n)
         #expect(text == [model.l10n("sources.remove.description.canvas"), model.l10n("sources.remove.kept")])
-        #expect(!text.contains(model.l10n("sources.remove.folders")))
+        // A folder source has no count; it wasn't asked for one.
+        model.askToRemove(folder)
+        #expect(model.removalQuestion == RemovalQuestion(source: folder, preview: nil))
+        #expect(await mock.callCount("sourceRemovalPreview") == 1)
+
+        // Left again: a refresh reads nothing.
+        model.showsSourcesPage = false
+        await model.refresh()
+        await model.removalCountTask?.value
+        #expect(await mock.callCount("sourceRemovalPreview") == 1)
     }
 
-    @Test("Remove…: only the latest click asks; a folder source asks at once")
-    func removalLatestAsks() async throws {
+    @Test("Remove…: a file downloaded by a sync is in the count after it")
+    func removalCountAfterSync() async throws {
+        let (model, mock) = makeModel(scenario: .demo)
+        await model.refresh()
+        model.showsSourcesPage = true
+        await model.removalCountTask?.value
+        let canvas = try #require(model.sources.first { $0.kind == .canvas })
+        await mock.simulateDownloadedFiles(course: "\(canvas.id)/course/205")
+        await model.syncSource(canvas.id)
+        await model.removalCountTask?.value
+        model.askToRemove(canvas)
+        let count = try #require(model.removalQuestion?.preview)
+        #expect(count.downloadedFiles == 1)
+        let text = SourceRemovalText.question(source: canvas, preview: count, l10n: model.l10n)
+        #expect(text.contains(model.l10n.plural("sources.remove.foldersCounted", count: 1, ["size": model.l10n.bytes(count.downloadedBytes)])))
+    }
+
+    @Test("Remove…: a count not there yet leaves the safe wording, and coming late it changes nothing on screen; a new list drops the old count")
+    func removalCountNotThere() async throws {
         let hold = CallHold()
         let (model, _) = makeModel(scenario: .demo, wrap: { HeldSources(base: $0, previewHold: hold) })
         await model.refresh()
         let canvas = try #require(model.sources.first { $0.kind == .canvas })
-        let folder = try #require(model.sources.first { $0.kind == .folder })
-
         await hold.arm()
-        let asking = Task { await model.askToRemove(canvas) }
+        model.showsSourcesPage = true
         await hold.waitUntilHeld()
-        // Meanwhile the student clicks Remove… on the folder: it asks at once.
-        await model.askToRemove(folder)
-        #expect(model.removalQuestion?.source.id == folder.id)
-        #expect(model.removalQuestion?.preview == nil)
+        model.askToRemove(canvas)
+        let question = try #require(model.removalQuestion)
+        #expect(question.preview == nil)
+        // Without the count: the folders go to the Trash, as when the core can't tell.
+        #expect(SourceRemovalText.question(source: canvas, preview: nil, l10n: model.l10n) == [
+            model.l10n("sources.remove.description.canvas"),
+            model.l10n("sources.remove.folders"),
+            model.l10n("sources.remove.kept"),
+        ])
         await hold.release()
-        await asking.value
-        #expect(model.removalQuestion?.source.id == folder.id)
+        await model.removalCountTask?.value
+        #expect(model.removalQuestion == question)
+        model.removalQuestion = nil
+        model.askToRemove(canvas)
+        #expect(model.removalQuestion?.preview != nil)
+        model.removalQuestion = nil
+
+        // A refresh: the old list's count is gone at once, the new one's comes.
+        await hold.arm()
+        await model.refresh()
+        await hold.waitUntilHeld()
+        model.askToRemove(canvas)
+        #expect(model.removalQuestion?.preview == nil)
+        model.removalQuestion = nil
+        await hold.release()
+        await model.removalCountTask?.value
+        model.askToRemove(canvas)
+        #expect(model.removalQuestion?.preview != nil)
     }
 
-    /// What can come up while Remove… waits for the count.
-    enum Meanwhile: CaseIterable { case sheet, sync, dataSource }
-
-    @Test("Remove…: it doesn't ask over a sheet, a sync or another data source that came while it waited", arguments: Meanwhile.allCases)
-    func removalAsksOverNothing(_ meanwhile: Meanwhile) async throws {
+    @Test("Remove…: a count that can't be read isn't tried again before the next refresh; another data source brings none of the old ones")
+    func removalCountFails() async throws {
         let hold = CallHold()
-        let gate = SyncStepGate()
-        let (model, _) = makeModel(scenario: .demo, gate: gate, wrap: { HeldSources(base: $0, previewHold: hold) })
+        let (model, mock) = makeModel(scenario: .demo, wrap: { HeldSources(base: $0, previewHold: hold) })
         await model.refresh()
         let canvas = try #require(model.sources.first { $0.kind == .canvas })
-        await hold.arm()
-        let asking = Task { await model.askToRemove(canvas) }
+        await hold.arm(failing: PageLampFailure(kind: .internal, message: "database locked"))
+        model.showsSourcesPage = true
         await hold.waitUntilHeld()
-        var sync: Task<SyncAttempt, Never>?
-        switch meanwhile {
-        case .sheet:
-            model.sourceSheet = .replace(canvas)
-        case .sync:
-            sync = Task { await model.syncAll() }
-            #expect(await until { model.isSyncing })
-        case .dataSource:
-            await model.useMock(.expired)
-            #expect(model.phase == .ready)
-        }
         await hold.release()
-        await asking.value
-        #expect(model.removalQuestion == nil)
-        await gate.open()
-        _ = await sync?.value
+        await model.removalCountTask?.value
+        for _ in 0 ..< 20 { await Task.yield() }
+        #expect(await mock.callCount("sourceRemovalPreview") == 1)
+        model.askToRemove(canvas)
+        #expect(model.removalQuestion?.preview == nil)
+        model.removalQuestion = nil
+        await model.refresh()
+        await model.removalCountTask?.value
+        #expect(await mock.callCount("sourceRemovalPreview") == 2)
+        #expect(model.removalCounts[canvas.id] != nil)
+
+        // A read still on its way when the data source changes lands nowhere.
+        await hold.arm()
+        await model.refresh()
+        await hold.waitUntilHeld()
+        let old = model.removalCountTask
+        await model.useMock(.empty)
+        await hold.release()
+        await old?.value
+        #expect(model.removalCounts.isEmpty)
     }
 
     @Test("A removal in progress: nothing else removes or replaces, a shown result stays, a failure reads the list again")
@@ -442,7 +445,7 @@ struct AddSourceTests {
         #expect(!model.canShowAddSource)
         // A second removal and a question wait; so do Add Source… and the fix buttons.
         await model.removeSource(folder)
-        await model.askToRemove(folder)
+        model.askToRemove(folder)
         #expect(model.removalQuestion == nil)
         #expect(model.sources.contains { $0.id == folder.id })
         model.showAddSource()
