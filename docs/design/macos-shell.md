@@ -209,7 +209,7 @@ enum CourseSection: String, CaseIterable, Codable { case week, deadlines, timeli
 | Sources & Sync [M1] | — | "Sources & Sync" / "Where PageLamp gets your course data" | **Add Source…** (`plus`) [M2] · `ToolbarSpacer(.fixed)` · **Sync All** (`.glassProminent` + `.sharedBackgroundVisibility(.hidden)` when it wins §3.0, else a default toolbar button) |
 | Connect [M1] | — | "Connect AI App" | — |
 
-All screens: `.searchable(placement: .toolbar)` [M2]. Every item is also a menu command; items hide whole; icon-only items carry a `Label`; text and icon-only items never share a background. Overflow order (narrow, zh-CN): website, then download; week controls never. On 26.0 (no `visibilityPriority`) the website item is dropped below 900 pt (it stays in the Course menu). Download progress never morphs a toolbar item; it runs in the capsule.
+All screens: `.searchable(placement: .toolbar)` [M2]. The items change two display frames after the page (tiling them in the page's first frame made every page come later); what they do follows the page at once. Every item is also a menu command; items hide whole; icon-only items carry a `Label`; text and icon-only items never share a background. Overflow order (narrow, zh-CN): website, then download; week controls never. On 26.0 (no `visibilityPriority`) the website item is dropped below 900 pt (it stays in the Course menu). Download progress never morphs a toolbar item; it runs in the capsule.
 
 ### 2.6 Inspector [M1 read-only · M2 editable]
 

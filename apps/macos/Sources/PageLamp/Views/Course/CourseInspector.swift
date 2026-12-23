@@ -9,6 +9,36 @@ import SwiftUI
 import PageLampKit
 import PageLampModel
 
+/// What the inspector column holds. Open, the page's course, with the page. Closed, nobody sees it:
+/// it is built a few frames after the page (`ClosedInspector`), ready for when the column opens. A
+/// view of its own, so that opening and closing don't run the page's body.
+struct InspectorColumn: View {
+    let page: CourseDetailModel
+
+    @Environment(AppModel.self) private var model
+    @State private var closed = ClosedInspector()
+
+    var body: some View {
+        let open = model.inspectorShown
+        Group {
+            if let detail = closed.content(for: page, open: open), let summary = model.course(id: detail.courseId) {
+                CourseInspector(summary: summary, detail: detail)
+            } else {
+                Color.clear
+            }
+        }
+        .onChange(of: Shown(course: page.courseId, open: open), initial: true) { _, shown in
+            closed.pageShows(page, open: shown.open)
+        }
+        .onDisappear { closed.pageGone() }
+    }
+
+    private struct Shown: Equatable {
+        var course: String
+        var open: Bool
+    }
+}
+
 struct CourseInspector: View {
     let summary: CourseSummary
     let detail: CourseDetailModel
