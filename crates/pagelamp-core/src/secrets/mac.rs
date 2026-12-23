@@ -9,6 +9,7 @@ use std::os::raw::c_char;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
+use std::sync::{PoisonError, RwLock};
 
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::base::{CFType, CFTypeRef, OSStatus, TCFType};
@@ -169,6 +170,15 @@ fn access(name: &str, other: &Path) -> std::result::Result<CFType, MacError> {
     }
 }
 
+/// Whether macOS may ask is one setting for the whole program. `delete_unasked` turns it off and
+/// holds this alone meanwhile; everything else shares it, so that nobody's question is lost.
+static MAY_ASK: RwLock<()> = RwLock::new(());
+
+fn asking<T>(does: impl FnOnce() -> T) -> T {
+    let _shared = MAY_ASK.read().unwrap_or_else(PoisonError::into_inner);
+    does()
+}
+
 /// The user's login keychain.
 pub(super) struct LoginKeychain;
 
@@ -219,16 +229,25 @@ impl LoginKeychain {
 
 impl Items for LoginKeychain {
     fn add(&self, service: &str, account: &str, secret: &str) -> Result<Added> {
-        Self::add_item(service, account, secret)
+        asking(|| Self::add_item(service, account, secret))
             .map_err(|err| Error::PlatformFailure(Box::new(err)))
     }
     fn put(&self, service: &str, account: &str, secret: &str) -> Result<()> {
-        Entry::new(service, account)?.set_password(secret)
+        asking(|| Entry::new(service, account)?.set_password(secret))
     }
     fn read(&self, service: &str, account: &str) -> Result<String> {
-        Entry::new(service, account)?.get_password()
+        asking(|| Entry::new(service, account)?.get_password())
     }
     fn delete(&self, service: &str, account: &str) -> Result<()> {
+        asking(|| Entry::new(service, account)?.delete_credential())
+    }
+    fn delete_unasked(&self, service: &str, account: &str) -> Result<()> {
+        // A question may be open for as long as the student likes: don't wait for it.
+        let Ok(_alone) = MAY_ASK.try_write() else {
+            return Err(Error::PlatformFailure("the keychain is in use".into()));
+        };
+        let _quiet = SecKeychain::disable_user_interaction()
+            .map_err(|err| Error::PlatformFailure(Box::new(err)))?;
         Entry::new(service, account)?.delete_credential()
     }
 }

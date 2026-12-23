@@ -35,25 +35,41 @@ pub(super) trait Items {
     fn put(&self, service: &str, account: &str, secret: &str) -> Result<()>;
     fn read(&self, service: &str, account: &str) -> Result<String>;
     fn delete(&self, service: &str, account: &str) -> Result<()>;
+    /// The same, but fails where macOS would ask the student.
+    fn delete_unasked(&self, service: &str, account: &str) -> Result<()>;
 }
 
-/// Stores a secret for both programs, then removes the earlier item. If no item for both can be
-/// made, the secret goes where it went before, and the other program is asked about as before.
+/// Stores a secret for both programs and reads it back; only then does the earlier item go, so that
+/// no outdated secret stays behind. If no item for both can be made, the secret goes where it went
+/// before, and macOS asks about the other program as before.
 pub(super) fn store(items: &impl Items, account: &str, secret: &str) -> Result<()> {
-    match items.add(SHARED_SERVICE, account, secret) {
-        Ok(Added::New) => {}
-        Ok(Added::Exists) => items.put(SHARED_SERVICE, account, secret)?,
-        Err(err) => {
-            tracing::debug!("no shared keychain item ({err}); storing it for this program alone");
-            return items.put(KEYCHAIN_SERVICE, account, secret);
+    if let Err(err) = store_shared(items, account, secret) {
+        tracing::debug!("no shared keychain item ({err}); storing it for this program alone");
+        // `read` looks there first, so nothing may be left there.
+        match items.delete(SHARED_SERVICE, account) {
+            Ok(()) | Err(Error::NoEntry) => {}
+            Err(_) => return Err(err),
         }
+        return items.put(KEYCHAIN_SERVICE, account, secret);
     }
-    // `read` looks at the new item first: an earlier one that stays is out of use.
-    match items.delete(KEYCHAIN_SERVICE, account) {
+    // One that can't go without a question stays: `read` takes the new one, and `delete` removes
+    // both.
+    match items.delete_unasked(KEYCHAIN_SERVICE, account) {
         Ok(()) | Err(Error::NoEntry) => {}
-        Err(err) => tracing::warn!("an earlier keychain item could not be removed ({err})"),
+        Err(err) => tracing::info!("an earlier keychain item stays, out of use ({err})"),
     }
     Ok(())
+}
+
+fn store_shared(items: &impl Items, account: &str, secret: &str) -> Result<()> {
+    if items.add(SHARED_SERVICE, account, secret)? == Added::Exists {
+        items.put(SHARED_SERVICE, account, secret)?;
+    }
+    if items.read(SHARED_SERVICE, account)? == secret {
+        Ok(())
+    } else {
+        Err(Error::PlatformFailure("read back as something else".into()))
+    }
 }
 
 /// The item for both programs, else the earlier one. Not after another failure of the first: a
@@ -112,6 +128,11 @@ mod tests {
             }
             Ok(())
         }
+        /// What the item then holds: something else where "keep" is refused.
+        fn keeps(&self, service: &str, secret: &str) -> String {
+            let broken = self.refuses.contains(&format!("keep {service}").as_str());
+            if broken { "?".into() } else { secret.into() }
+        }
         fn has(&self) -> Vec<(String, String)> {
             let items = self.items.borrow();
             items
@@ -128,13 +149,17 @@ mod tests {
             if self.items.borrow().contains_key(&key) {
                 return Ok(Added::Exists);
             }
-            self.items.borrow_mut().insert(key, secret.into());
+            self.items
+                .borrow_mut()
+                .insert(key, self.keeps(service, secret));
             Ok(Added::New)
         }
         fn put(&self, service: &str, account: &str, secret: &str) -> Result<()> {
             self.does("put", service)?;
             let key = (service.to_string(), account.to_string());
-            self.items.borrow_mut().insert(key, secret.into());
+            self.items
+                .borrow_mut()
+                .insert(key, self.keeps(service, secret));
             Ok(())
         }
         fn read(&self, service: &str, account: &str) -> Result<String> {
@@ -144,6 +169,12 @@ mod tests {
         }
         fn delete(&self, service: &str, account: &str) -> Result<()> {
             self.does("delete", service)?;
+            let key = (service.to_string(), account.to_string());
+            let gone = self.items.borrow_mut().remove(&key);
+            gone.map(drop).ok_or(Error::NoEntry)
+        }
+        fn delete_unasked(&self, service: &str, account: &str) -> Result<()> {
+            self.does("quietly delete", service)?;
             let key = (service.to_string(), account.to_string());
             let gone = self.items.borrow_mut().remove(&key);
             gone.map(drop).ok_or(Error::NoEntry)
@@ -161,7 +192,11 @@ mod tests {
         assert_eq!(items.has(), is(SHARED_SERVICE, "new"));
         assert_eq!(
             *items.log.borrow(),
-            ["add dev.pagelamp.shared", "delete dev.pagelamp"]
+            [
+                "add dev.pagelamp.shared",
+                "read dev.pagelamp.shared",
+                "quietly delete dev.pagelamp"
+            ]
         );
         assert_eq!(read(&items, ID).unwrap(), "new");
         // Again: the item stays, and with it its list.
@@ -178,23 +213,48 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_item_that_reads_back_wrong_is_not_kept() {
+        for broken in ["keep dev.pagelamp.shared", "read dev.pagelamp.shared"] {
+            // Whether or not there was one already.
+            for before in [&[(KEYCHAIN_SERVICE, "old")][..], &[(SHARED_SERVICE, "old")]] {
+                let items = Fake::with(before, &[broken]);
+                store(&items, ID, "new").unwrap();
+                assert_eq!(items.has(), is(KEYCHAIN_SERVICE, "new"), "{broken}");
+            }
+        }
+    }
+
+    #[test]
     fn a_secret_that_is_stored_nowhere_is_an_error_and_loses_nothing() {
         let refuses = ["add dev.pagelamp.shared", "put dev.pagelamp"];
         let items = Fake::with(&[(KEYCHAIN_SERVICE, "old")], &refuses);
         assert!(store(&items, ID, "new").is_err());
         assert_eq!(items.has(), is(KEYCHAIN_SERVICE, "old"));
-        // The same where the shared item is there and can't be changed.
-        let items = Fake::with(&[(SHARED_SERVICE, "old")], &["put dev.pagelamp.shared"]);
+        // A shared item that can be neither changed nor removed: no second one beside it, which
+        // nobody would read.
+        let refuses = ["put dev.pagelamp.shared", "delete dev.pagelamp.shared"];
+        let items = Fake::with(&[(SHARED_SERVICE, "old")], &refuses);
         assert!(store(&items, ID, "new").is_err());
         assert_eq!(items.has(), is(SHARED_SERVICE, "old"));
     }
 
     #[test]
     fn an_earlier_item_that_stays_is_not_read() {
-        let items = Fake::with(&[(KEYCHAIN_SERVICE, "old")], &["delete dev.pagelamp"]);
+        // It could go only with a question: nobody is asked, and the new secret counts.
+        let refuses = ["quietly delete dev.pagelamp"];
+        let items = Fake::with(&[(KEYCHAIN_SERVICE, "old")], &refuses);
         store(&items, ID, "new").unwrap();
         assert_eq!(items.has().len(), 2);
         assert_eq!(read(&items, ID).unwrap(), "new");
+        assert!(
+            !items
+                .log
+                .borrow()
+                .contains(&"delete dev.pagelamp".to_string())
+        );
+        // It goes with the source.
+        delete(&items, ID).unwrap();
+        assert!(items.has().is_empty());
     }
 
     #[test]

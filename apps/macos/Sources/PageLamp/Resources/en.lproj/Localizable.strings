@@ -2129,8 +2129,8 @@
 "sources.remove.outcome.unreadable" = "couldn't be read (is its disk connected?), so nothing in it was moved. It's still at %1$@";
 "sources.remove.removing" = "Removing…";
 "sources.remove.resultTitle" = "%1$@ was removed";
-"sources.remove.secretLeft.canvas" = "Its access token couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name is %1$@, its account %2$@.";
-"sources.remove.secretLeft.ical" = "Its feed address couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name is %1$@, its account %2$@.";
+"sources.remove.secretLeft.canvas" = "Its access token couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name begins with %1$@, its account is %2$@.";
+"sources.remove.secretLeft.ical" = "Its feed address couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name begins with %1$@, its account is %2$@.";
 "sources.remove.title" = "Remove %1$@?";
 "sources.remove.uncounted" = "Not everything in %1$@ could be read, so there may be more files.";
 "sources.replace.descriptionFeed" = "Copy the calendar feed address again from your LMS and paste it here. %1$@ and its events stay as they are.";
