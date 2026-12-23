@@ -125,6 +125,10 @@ mod keychain {
     pub(super) fn delete(source_id: &str) -> keyring::Result<()> {
         shared::delete(&LoginKeychain, source_id)
     }
+    /// Reads an item that is never there.
+    pub(super) fn probe(account: &str) -> keyring::Result<String> {
+        shared::Items::read(&LoginKeychain, super::KEYCHAIN_SERVICE, account)
+    }
 }
 
 /// Elsewhere every program of the user may read them anyway.
@@ -141,11 +145,9 @@ mod keychain {
     pub(super) fn delete(source_id: &str) -> keyring::Result<()> {
         keyring::Entry::new(KEYCHAIN_SERVICE, source_id)?.delete_credential()
     }
-}
-
-fn keychain_entry(source_id: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(KEYCHAIN_SERVICE, source_id)
-        .map_err(|err| Error::Secret(keychain_error_message("open", source_id, &err)))
+    pub(super) fn probe(account: &str) -> keyring::Result<String> {
+        read(account)
+    }
 }
 
 /// "could not <action> the keychain entry for '<source_id>': <reason>".
@@ -200,8 +202,7 @@ pub struct KeychainSecrets;
 impl SecretBackend for KeychainSecrets {
     /// Probes a fixed, never-used account: "not found" means the keychain works.
     fn check(&self) -> std::result::Result<(), String> {
-        let entry = keychain_entry("__pagelamp_doctor_probe__").map_err(|e| e.to_string())?;
-        match entry.get_password() {
+        match keychain::probe("__pagelamp_doctor_probe__") {
             Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(err) => Err(describe_keyring_error(&err)),
         }
