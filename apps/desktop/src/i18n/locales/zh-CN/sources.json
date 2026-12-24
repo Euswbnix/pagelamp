@@ -60,6 +60,8 @@
     "waitsTitle": "等你确认",
     "waitsCanvas": "你的 Mac 要先问你的密码，才让 {{product}} 读取这个访问令牌，所以 {{product}} 没有自动同步这个来源。请立即同步并确认；也可以更换访问令牌，之后 Mac 就不会再问。",
     "waitsFeed": "你的 Mac 要先问你的密码，才让 {{product}} 读取这个日历订阅地址，所以 {{product}} 没有自动同步这个来源。请立即同步并确认；也可以更换订阅地址，之后 Mac 就不会再问。",
+    "waitsCanvas_linux": "你的密钥环处于锁定状态，{{product}} 读不到这个访问令牌，所以没有自动同步这个来源。请立即同步，并解锁密钥环。",
+    "waitsFeed_linux": "你的密钥环处于锁定状态，{{product}} 读不到这个日历订阅地址，所以没有自动同步这个来源。请立即同步，并解锁密钥环。",
     "waitsSync": "立即同步",
     "waitsSyncFor": "立即同步 {{label}}"
   },

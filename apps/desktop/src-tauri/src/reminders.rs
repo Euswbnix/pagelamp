@@ -1,16 +1,21 @@
 //! Reminders while PageLamp runs (v0.3 M3; design §5.3). A ticker asks the page to deliver due
 //! reminders every 15 minutes and right after the computer wakes. The page fetches them
 //! (`due_reminders`), words them in the student's language (course code and titles only, never
-//! material text) and hands them to `show_reminders`, which shows them and marks them shown.
+//! material text) and hands them to `show_reminders`, which shows them and marks them sent. No
+//! system says whether a notification was seen, so the page lists those again, for which nobody
+//! may have been there (`unseen_reminders`), until the student has read them there.
 //! What is due, the catch-up window and the dedupe are the facade's; the page's own check at
 //! launch is the catch-up.
 
+#[cfg(any(target_os = "linux", test))]
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use pagelamp_app::{App, AppError, Reminder, ReminderSettings};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -162,11 +167,11 @@ pub async fn due_reminders(backend: State<'_, Backend>) -> CmdResult<Vec<Reminde
     backend.blocking(|app| app.due_reminders(Utc::now())).await
 }
 
-/// Shows the notifications, then marks their reminders shown. Nothing unless the student said
+/// Shows the notifications, then marks their reminders sent. Nothing unless the student said
 /// "Remind me", as stored (checked here too: an opt-out can land between the page's check and
 /// this call).
 /// On desktop the plugin hands each notification to the system without waiting and reports no
-/// failure, so every one handed over counts as shown; the Err branch covers only a failure to
+/// failure, so every one handed over counts as sent; the Err branch covers only a failure to
 /// build it (Windows: finding the executable).
 #[tauri::command]
 pub async fn show_reminders<R: Runtime>(
@@ -181,20 +186,57 @@ pub async fn show_reminders<R: Runtime>(
     if !on {
         return Ok(());
     }
-    let mut shown = Vec::new();
+    let in_front = in_front(&app);
+    let mut sent = Vec::new();
     for notification in notifications {
         match notify(&app, &notification.title, &notification.body) {
-            Ok(()) => shown.push(notification.id),
+            Ok(()) => sent.push(notification.id),
             Err(error) => {
                 tracing::warn!(target: "pagelamp::reminders", %error, "notification not shown")
             }
         }
     }
-    if shown.is_empty() {
+    if sent.is_empty() {
         return Ok(());
     }
     backend
-        .blocking(move |facade| facade.mark_reminders_shown(&shown))
+        .blocking(move |facade| facade.mark_reminders_sent(&sent, in_front, Utc::now()))
+        .await
+}
+
+/// Whether the student has PageLamp's window before them, for sure. In doubt they haven't: a
+/// reminder listed once too often costs less than one they never hear of.
+fn in_front<R: Runtime>(app: &AppHandle<R>) -> bool {
+    // Wayland doesn't tell a program all of it (a minimised window, say).
+    let wayland = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
+    !wayland
+        && app.get_webview_window("main").is_some_and(|window| {
+            surely_in_front(
+                window.is_visible().ok(),
+                window.is_focused().ok(),
+                window.is_minimized().ok(),
+            )
+        })
+}
+
+/// `None`: the system couldn't say.
+fn surely_in_front(visible: Option<bool>, focused: Option<bool>, minimized: Option<bool>) -> bool {
+    (visible, focused, minimized) == (Some(true), Some(true), Some(false))
+}
+
+/// What was sent and may not have been seen (the card above every page).
+#[tauri::command]
+pub async fn unseen_reminders(backend: State<'_, Backend>) -> CmdResult<Vec<Reminder>> {
+    backend
+        .blocking(|app| app.unseen_reminders(Utc::now()))
+        .await
+}
+
+/// "Got it" on that card, or a row of it opened: these don't come back.
+#[tauri::command]
+pub async fn mark_reminders_seen(backend: State<'_, Backend>, ids: Vec<String>) -> CmdResult<()> {
+    backend
+        .blocking(move |app| app.mark_reminders_seen(&ids, Utc::now()))
         .await
 }
 
@@ -244,6 +286,7 @@ pub fn open_notification_settings<R: Runtime>(app: AppHandle<R>) -> bool {
 /// Every notification PageLamp shows goes through here. On macOS the plugin delivers through
 /// NSUserNotificationCenter (deprecated): if a signed build shows no banner, the switch to
 /// UNUserNotificationCenter happens in this one place.
+#[cfg(not(target_os = "linux"))]
 fn notify<R: Runtime>(
     app: &AppHandle<R>,
     title: &str,
@@ -252,8 +295,63 @@ fn notify<R: Runtime>(
     app.notification().builder().title(title).body(body).show()
 }
 
+/// The same on Linux, where the plugin gives the program's name ("pagelamp-desktop") as the app's,
+/// and a desktop shows that.
+#[cfg(target_os = "linux")]
+fn notify<R: Runtime>(
+    _app: &AppHandle<R>,
+    title: &str,
+    body: &str,
+) -> tauri_plugin_notification::Result<()> {
+    let notification = linux_notification(title, body);
+    tauri::async_runtime::spawn_blocking(move || match notification.show() {
+        Ok(shown) => keep(&mut SHOWN.lock().unwrap_or_else(|e| e.into_inner()), shown),
+        Err(error) => {
+            tracing::warn!(target: "pagelamp::reminders", %error, "notification not shown");
+        }
+    });
+    Ok(())
+}
+
+/// What was shown last, and with it its connection to the desktop: GNOME takes the notifications
+/// of an app away as soon as the connection they came over ends, before anybody sees them, and
+/// `notify-rust` makes one for each.
+#[cfg(target_os = "linux")]
+static SHOWN: std::sync::Mutex<VecDeque<notify_rust::NotificationHandle>> =
+    std::sync::Mutex::new(VecDeque::new());
+
+/// More than are due at once; the oldest go.
+#[cfg(any(target_os = "linux", test))]
+const KEPT: usize = 8;
+
+#[cfg(any(target_os = "linux", test))]
+fn keep<T>(shown: &mut VecDeque<T>, new: T) {
+    shown.push_back(new);
+    while shown.len() > KEPT {
+        shown.pop_front();
+    }
+}
+
+/// From "PageLamp", with the app's icon; `desktop-entry` names its entry in the menu, by which a
+/// desktop knows the app (its settings for notifications, say).
+#[cfg(target_os = "linux")]
+fn linux_notification(title: &str, body: &str) -> notify_rust::Notification {
+    let name = pagelamp_core::brand::PRODUCT_NAME;
+    notify_rust::Notification::new()
+        .appname(name)
+        .summary(title)
+        .body(body)
+        .auto_icon()
+        .hint(notify_rust::Hint::DesktopEntry(name.into()))
+        .finalize()
+}
+
 /// Starts the ticker for the app's lifetime.
 pub fn start<R: Runtime>(app: AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    if !crate::mac_banner::show_in_front() {
+        tracing::warn!(target: "pagelamp::reminders", "no banners while PageLamp is in front");
+    }
     let spawned = std::thread::Builder::new()
         .name("reminders".into())
         .spawn(move || {
@@ -305,6 +403,45 @@ mod tests {
             ..on.clone()
         };
         assert!(super::save_settings(&facade, &digest).expect("save"));
+    }
+
+    #[test]
+    fn a_window_that_may_not_be_in_front_isnt() {
+        let (yes, no) = (Some(true), Some(false));
+        assert!(super::surely_in_front(yes, yes, no));
+        for (visible, focused, minimized) in [
+            (no, yes, no),
+            (yes, no, no),
+            (yes, yes, yes),
+            (None, yes, no),
+            (yes, None, no),
+            (yes, yes, None),
+        ] {
+            assert!(!super::surely_in_front(visible, focused, minimized));
+        }
+    }
+
+    #[test]
+    fn the_last_notifications_keep_their_connection() {
+        let mut shown = std::collections::VecDeque::new();
+        for n in 0..=super::KEPT {
+            super::keep(&mut shown, n);
+        }
+        assert_eq!(shown, (1..=super::KEPT).collect::<Vec<_>>());
+    }
+
+    /// What the desktop is told; nothing is shown here.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_notification_comes_from_pagelamp_not_from_its_program() {
+        let sent = super::linux_notification("DEMO101: Quiz", "Due Monday 9:05 AM");
+        assert_eq!(sent.appname, "PageLamp");
+        assert_eq!(
+            (&*sent.summary, &*sent.body),
+            ("DEMO101: Quiz", "Due Monday 9:05 AM")
+        );
+        let entry = notify_rust::Hint::DesktopEntry("PageLamp".into());
+        assert!(sent.hints.contains(&entry), "{:?}", sent.hints);
     }
 
     fn at(minutes: i64) -> DateTime<Utc> {

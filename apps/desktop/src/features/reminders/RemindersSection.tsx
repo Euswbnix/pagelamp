@@ -58,9 +58,11 @@ function RemindersForm({
     ? t("settings.trayUnavailable")
     : status?.must_move
       ? t("settings.mustMove")
-      : status && !status.login_item
-        ? t("settings.loginItemOff")
-        : null;
+      : status?.login_item_missing
+        ? t("settings.loginItemMissing")
+        : status && !status.login_item
+          ? t("settings.loginItemOff")
+          : null;
 
   return (
     <div className="space-y-5">

@@ -144,3 +144,60 @@ describe("an API key the keychain asks about", () => {
     expect(screen.queryByText(/^Monday's note wasn't prepared/)).toBeNull();
   });
 });
+
+describe("on Linux, where it is a keyring that is locked", () => {
+  const linux = () => {
+    const api = mock();
+    const updater = api.updaterStatus.bind(api);
+    api.updaterStatus = async () => ({ ...(await updater()), platform: "linux" });
+    return api;
+  };
+
+  it("the words speak of unlocking it, and of no Mac", async () => {
+    const api = linux();
+    const sources = renderRoute("/sources", { api });
+    const feed = await card("Course calendar");
+    await waitFor(() =>
+      expect(feed).toHaveTextContent(
+        "Your keyring is locked, so PageLamp couldn't read this feed address and didn't sync this source by itself. Sync now and unlock the keyring.",
+      ),
+    );
+    expect(document.body).not.toHaveTextContent("Your Mac");
+    sources.unmount();
+
+    const courses = renderRoute("/courses", { api });
+    await screen.findByText("Course calendar is waiting for you");
+    expect(
+      await screen.findByText(/^Your keyring is locked, so PageLamp couldn't read what it/),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        /^Monday's note wasn't prepared: Your keyring is locked, so PageLamp can't read the API key\./,
+      ),
+    ).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("Your Mac");
+    courses.unmount();
+
+    renderRoute("/settings", { api });
+    const row = (await screen.findByRole("heading", { name: "OpenAI" })).closest("li");
+    await waitFor(() =>
+      expect(row).toHaveTextContent("Your keyring is locked, so PageLamp can't read this key now."),
+    );
+    expect(
+      screen.getAllByText(
+        /Your keyring is locked\. PageLamp can list the models of OpenAI once you/,
+      ),
+    ).toHaveLength(2);
+    expect(document.body).not.toHaveTextContent("Your Mac");
+  });
+
+  it("speaks of the token for Canvas", async () => {
+    const api = linux();
+    const status = api.status.bind(api);
+    const canvas = (await api.listSources()).find((s) => s.kind === "canvas");
+    api.status = async () => ({ ...(await status()), waits_for_keychain: [canvas?.id ?? ""] });
+    renderRoute("/sources", { api });
+    const item = await card("Demo Canvas");
+    await waitFor(() => expect(item).toHaveTextContent("PageLamp couldn't read this token"));
+  });
+});

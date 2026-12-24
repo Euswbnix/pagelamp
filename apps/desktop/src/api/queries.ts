@@ -55,6 +55,8 @@ export const queryKeys = {
   // Once per launch, outside `all`: a sync finishing must not bring back "What's new" or start
   // another automatic check.
   startupTasks: () => ["startup-tasks"] as const,
+  /** Reminders that were sent and may not have been seen. */
+  unseenReminders: () => [...queryKeys.all, "reminders", "unseen"] as const,
   updaterStatus: () => ["updater-status"] as const,
 };
 
@@ -198,6 +200,7 @@ export function useSetDeadlineDone() {
       void client.invalidateQueries(lists);
       void client.invalidateQueries({ queryKey: queryKeys.courses() });
       void client.invalidateQueries({ queryKey: [...queryKeys.all, "course"] });
+      void client.invalidateQueries({ queryKey: queryKeys.unseenReminders() });
       // A reminder that is waiting may be for this one.
       void client.invalidateQueries({ queryKey: queryKeys.startupTasks() });
     },
@@ -551,6 +554,15 @@ export function useStartupTasks() {
     refetchIntervalInBackground: true,
     retry: false,
   });
+}
+
+/**
+ * The options of a text about a secret that the system asks about before PageLamp may read it. On
+ * Linux that is a keyring that is locked, with words of its own (i18next's context: `…_linux`); on
+ * a Mac, the question for the keychain's password.
+ */
+export function useKeychainWords(): { context?: "linux" } {
+  return useUpdaterStatus().data?.platform === "linux" ? { context: "linux" } : {};
 }
 
 /** This build's version and how it updates; fixed for the whole launch. */
