@@ -12,6 +12,8 @@ import PageLampModel
 
 package struct CourseDatesSheet: View {
     package static let width: CGFloat = 620
+    /// The sheet's first frame is on screen by then; counted from when the form was built for it.
+    private static let afterTheFirstFrame = Duration.milliseconds(50)
 
     let dates: CourseDatesModel
     @Bindable var draft: CourseDatesDraft
@@ -23,6 +25,9 @@ package struct CourseDatesSheet: View {
     @Environment(\.drawsControlStandIns) private var standIns
     @FocusState private var focus: DateFieldId?
     @State private var moreOptions = false
+    /// A break's own dates are drawn. As the sheet opens, its edge is above them, and drawing them for
+    /// its first frame (two date pickers for each break) kept it from the screen for 12 ms and more.
+    @State private var showsBreakDates = false
 
     package init(dates: CourseDatesModel, draft: CourseDatesDraft, undoManager: UndoManager?) {
         self.dates = dates
@@ -62,6 +67,10 @@ package struct CourseDatesSheet: View {
         .frame(minHeight: standIns ? nil : 420, idealHeight: standIns ? nil : 680)
         .environment(\.calendar, model.calendar)
         .environment(\.timeZone, model.calendar.timeZone)
+        .task {
+            try? await Task.sleep(for: Self.afterTheFirstFrame)
+            showsBreakDates = true
+        }
         // The student's edits only: the form started again from other dates in force is a new
         // draft, and keeps what it says (a failed copy).
         .onChange(of: draft.edit) { old, new in
@@ -162,7 +171,7 @@ package struct CourseDatesSheet: View {
             }
             ForEach(Array(draft.breaks.enumerated()), id: \.element.id) { index, row in
                 BreakRowView(
-                    draft: draft, row: row, number: index + 1, today: today,
+                    draft: draft, row: row, number: index + 1, today: today, showsDates: showsBreakDates || standIns,
                     startProblem: problem(.breakStart(row.id), status), endProblem: problem(.breakEnd(row.id), status),
                     focus: $focus
                 )
@@ -443,6 +452,8 @@ private struct BreakRowView: View {
     let number: Int
     /// The day a ticked date starts at when the row and the first day of classes have none.
     let today: String
+    /// What stands below its kind is drawn: not in the sheet's first frame, whose edge is above it.
+    let showsDates: Bool
     let startProblem: String?
     let endProblem: String?
     var focus: FocusState<DateFieldId?>.Binding
@@ -476,36 +487,41 @@ private struct BreakRowView: View {
                 }
             }
             .fixedSize()
-            DateField(
-                label: l10n("calendar.form2.breakStart"), value: binding(\.start),
-                suggested: row.start ?? draft.firstClass ?? row.end ?? today, problem: startProblem,
-                focus: focus, id: .breakStart(row.id)
-            )
-            DateField(
-                label: l10n("calendar.form2.breakEnd"), value: binding(\.end),
-                suggested: row.end ?? row.start ?? draft.firstClass ?? today, problem: endProblem,
-                focus: focus, id: .breakEnd(row.id)
-            )
-            HStack(spacing: PLSpace.s2) {
-                Text(l10n("calendar.form2.breakLabel"))
-                if standIns {
-                    FieldStandIn(text: row.label)
-                } else {
-                    TextField(l10n("calendar.form2.breakLabel"), text: binding(\.label))
-                        .labelsHidden()
-                        .onChange(of: row.label) { _, label in
-                            if label.count > 80 { draft.updateBreak(id: row.id) { $0.label = String(label.prefix(80)) } }
-                        }
-                }
-            }
-            Toggle(l10n("calendar.form2.breakNumbered"), isOn: binding(\.numbered))
-                .toggleStyle(.checkbox)
+            if showsDates { dates }
         }
         .font(PLType.body.font)
         .padding(PLSpace.s3)
         .calloutSurface()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(legend)
+    }
+
+    /// Its first and last day, its name, and whether it has its own week number.
+    @ViewBuilder private var dates: some View {
+        DateField(
+            label: l10n("calendar.form2.breakStart"), value: binding(\.start),
+            suggested: row.start ?? draft.firstClass ?? row.end ?? today, problem: startProblem,
+            focus: focus, id: .breakStart(row.id)
+        )
+        DateField(
+            label: l10n("calendar.form2.breakEnd"), value: binding(\.end),
+            suggested: row.end ?? row.start ?? draft.firstClass ?? today, problem: endProblem,
+            focus: focus, id: .breakEnd(row.id)
+        )
+        HStack(spacing: PLSpace.s2) {
+            Text(l10n("calendar.form2.breakLabel"))
+            if standIns {
+                FieldStandIn(text: row.label)
+            } else {
+                TextField(l10n("calendar.form2.breakLabel"), text: binding(\.label))
+                    .labelsHidden()
+                    .onChange(of: row.label) { _, label in
+                        if label.count > 80 { draft.updateBreak(id: row.id) { $0.label = String(label.prefix(80)) } }
+                    }
+            }
+        }
+        Toggle(l10n("calendar.form2.breakNumbered"), isOn: binding(\.numbered))
+            .toggleStyle(.checkbox)
     }
 
     private func binding<Value>(_ path: WritableKeyPath<CourseDatesDraft.BreakRow, Value>) -> Binding<Value> {
