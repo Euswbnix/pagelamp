@@ -174,13 +174,45 @@ private struct FoldedDeadlines: View {
                     .font(PLType.callout.font)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                DeadlineList(deadlines: deadlines, today: today, isPast: true, showsCourse: true)
+                PortionedDeadlines(deadlines: deadlines, today: today)
             }
             .padding(.top, PLSpace.s2)
         } label: {
             Text(title)
                 .font(PLType.headline.font)
                 .accessibilityAddTraits(.isHeader)
+        }
+    }
+}
+
+/// The rows of a list just unfolded: a few with the click, more every other frame. A screen full of them
+/// at once held the window for 48 ms. Those below the screen are built as it scrolls (`isLazy`).
+private struct PortionedDeadlines: View {
+    private static let portion = 4
+
+    let deadlines: [Deadline]
+    let today: String
+    /// How many rows may show; `.max` once all of them do, however many a refresh adds.
+    @State private var shown: Int
+    @State private var frames = NextFrame()
+
+    init(deadlines: [Deadline], today: String) {
+        self.deadlines = deadlines
+        self.today = today
+        _shown = State(initialValue: deadlines.count > Self.portion ? Self.portion : .max)
+    }
+
+    var body: some View {
+        DeadlineList(deadlines: Array(deadlines.prefix(shown)), today: today, isPast: true, showsCourse: true, isLazy: true)
+            .onAppear { showMore() }
+            .onDisappear { frames.cancel() }
+    }
+
+    private func showMore() {
+        guard shown < .max else { return }
+        frames.run(afterFrames: 2) {
+            shown = shown + Self.portion < deadlines.count ? shown + Self.portion : .max
+            showMore()
         }
     }
 }
