@@ -66,8 +66,9 @@ jobs:
               codesign --verify --deep --strict /Applications/PageLamp.app
               swiftc -O .github/trial/ax.swift -o work/ax; [ "$(work/ax trusted)" = true ] ;;
             linux)
-              sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ./work/test.deb webkit2gtk-driver xvfb gnome-keyring dbus-x11 xdotool openbox scrot dunst gcr libglib2.0-bin dbus-bin
-              if [ "$ANSWER" = gnome ]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q gnome-shell gnome-shell-extension-appindicator; gnome-shell --version | tee work/out/gnome.txt; fi ;;
+              sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ./work/test.deb webkit2gtk-driver xvfb gnome-keyring dbus-x11 xdotool openbox scrot gcr libglib2.0-bin dbus-bin
+              # (Not both: dunst would take the notifications from GNOME.)
+              if [ "$ANSWER" != gnome ]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q dunst; else sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q gnome-shell gnome-shell-extension-appindicator; gnome-shell --version | tee work/out/gnome.txt; fi ;;
           esac
       - name: Try it (Windows, macOS)
         if: matrix.system != 'linux'

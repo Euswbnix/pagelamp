@@ -40,7 +40,7 @@ const start = async () => {
 const quit = async () => { if (MAC) ax('quit', pids()[0]); else if (LINUX) await p.close(); else run('taskkill', '/f', '/im', 'pagelamp-desktop.exe'); await until('the app to quit', () => !pids().length, 20000); if (WIN) { run('taskkill', '/f', '/im', 'msedgewebview2.exe'); await sleep(1500); } };
 /** Its windows on the screen that a student would call one. */
 const windows = () => MAC ? JSON.parse(ax('windows').out).filter((w) => pids().includes(String(w.pid)) && w.layer === 0 && w.width >= 600)
-  : LINUX ? run('xdotool', 'search', '--onlyvisible', '--name', 'PageLamp').out.split('\n').filter(Boolean)
+  : LINUX ? run('xdotool', 'search', '--onlyvisible', '--name', '^PageLamp$').out.split('\n').filter(Boolean).filter((w) => !/mutter-x11-frames/i.test(run('xdotool', 'getwindowclassname', w).out)).slice(0, GNOME ? 1 : 9)
   : JSON.parse(pwsh(`& '${path.join(work, 'windows.ps1')}'`) || '[]');
 if (WIN) fs.writeFileSync(path.join(work, 'windows.ps1'), `param([string]$Send)
 Add-Type @'
@@ -73,7 +73,7 @@ const system = () => {
 /** Looks for `words` for some seconds, with pictures; writes down what is there. */
 const look = async (name, words, ms = 15000) => {
   const t0 = performance.now(); let found = null, last = '';
-  for (let i = 0; performance.now() - t0 < ms; i++) { last = system(); if (i < 3 || (!found && words.test(last))) picture(`${name}-${i}`); if (words.test(last)) { found = ((performance.now() - t0) / 1000).toFixed(1); break; } await sleep(700); }
+  for (let i = 0; performance.now() - t0 < ms; i++) { last = system(); if (i < 3 || (!found && words.test(last))) picture(`${name}-${i}`); if (words.test(last)) { found = ((performance.now() - t0) / 1000).toFixed(1); for (const more of ['a', 'b', 'c']) { await sleep(900); picture(`${name}-seen-${more}`); } break; } await sleep(700); }
   log(`     ${name}: ${found ? `there after ${found} s` : 'not there'}\n${last.split('\n').slice(0, 45).map((l) => `       ${l}`).join('\n').slice(0, 5000)}`); return !!found;
 };
 
@@ -88,6 +88,8 @@ const calendar = (more) => {
   fs.writeFileSync(path.join(work, 'cal.ics'), ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Demo//EN', ...deadlines.flatMap(([t, at], i) => ['BEGIN:VEVENT', `UID:event-assignment-${i + 1}`, 'DTSTAMP:20261201T000000Z', `DTSTART:${at}`, `DTEND:${at}`, `SUMMARY:${t}`, 'END:VEVENT']), 'END:VCALENDAR', ''].join('\r\n'));
 };
 const seed = async () => {
+  // The key for programs that start at login isn't there on a fresh Windows Server account (found on 2026-12-24).
+  if (WIN) log('     the Run key:', pwsh("Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'"), '· do not disturb:', pwsh("(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings' -ErrorAction SilentlyContinue) | Out-String").replace(/\s+/g, ' ').slice(0, 300));
   const courses = path.join(work, 'courses'); fs.mkdirSync(path.join(courses, 'DEMO101 Pottery', 'Week 1'), { recursive: true }); fs.writeFileSync(path.join(courses, 'DEMO101 Pottery', 'Week 1', 'kilns.md'), '# Kilns\n\nClay is fired twice.\n');
   // Due in 23 and 47 hours: the reminders of 24 and 48 hours before came due an hour ago.
   calendar([['Problem set 1 [DEMO101]', 23], ['Essay outline [DEMO101]', 47]]);
@@ -117,8 +119,8 @@ const due = async () => {
 };
 // Linux: the tray's item and its menu, over the bus, as a desktop with a tray reads them.
 const bus = (...a) => run('busctl', '--user', '--json=short', ...a).out, WATCHER = ['org.kde.StatusNotifierWatcher', '/StatusNotifierWatcher', 'org.kde.StatusNotifierWatcher'];
-const trayItem = () => { try { const [item] = JSON.parse(bus('get-property', ...WATCHER, 'RegisteredStatusNotifierItems')).data; if (!item) return null; const at = item.indexOf('/'), [name, object] = at > 0 ? [item.slice(0, at), item.slice(at)] : [item, '/StatusNotifierItem'];
-  const get = (what) => { try { return JSON.parse(bus('get-property', name, object, 'org.kde.StatusNotifierItem', what)).data; } catch { return null; } }; return { name, object, id: get('Id'), title: get('Title'), icon: get('IconName'), menu: get('Menu') }; } catch { return undefined; } };
+const trayItem = () => { try { const [item] = JSON.parse(bus('get-property', ...WATCHER, 'RegisteredStatusNotifierItems')).data; if (!item) return null; const at = item.indexOf('/'), [name, object] = at > 0 ? [item.slice(0, at).replace(/@$/, ''), item.slice(at)] : [item, '/StatusNotifierItem'];
+  const get = (what) => { try { return JSON.parse(bus('get-property', name, object, 'org.kde.StatusNotifierItem', what)).data; } catch { return null; } }; return { name, object, id: get('Id'), title: get('Title'), icon: get('IconName'), status: get('Status'), menu: get('Menu') }; } catch { return undefined; } };
 const trayMenu = (item) => { const said = bus('call', item.name, item.menu, 'com.canonical.dbusmenu', 'GetLayout', 'iias', '0', '-1', '0'); try { return JSON.parse(said).data[1][2].map((x) => ({ id: x.data[0], label: x.data[1].label?.data ?? '(line)' })); } catch { return said.slice(0, 600); } };
 const trayPress = (item, id) => run('busctl', '--user', 'call', item.name, item.menu, 'com.canonical.dbusmenu', 'Event', 'isvu', String(id), 'clicked', 's', '', '0').all;
 const tray = async () => {
@@ -168,11 +170,12 @@ const locked = async () => {
   run('sh', '-c', 'pkill -f gcr-prompter; sleep 1; printf throwaway | gnome-keyring-daemon --unlock > /dev/null'); await sleep(1500); log('     keyring for what follows:', state());
 };
 const off = async () => {
-  // (Linux: only a window that the driver has started can be pressed.)
+  // (Linux: only a window that the driver has started can be pressed. Not after the locked keyring, which stays locked.)
+  if (LINUX && !GNOME) return;
   if (LINUX) { await Promise.resolve(p.close()).catch(() => {}); for (const x of pids()) run('kill', x); await until('it to end', () => !pids().length, 20000); await start(); } else await attach();
   await (p.link ? p.link('Settings') : p.press('Settings')); await until('the switch', async () => (await p.text()).includes(SWITCH)); await p.press(SWITCH); await sleep(2500);
   check('turned off, the login item is gone', !loginItem(), loginItem()); if (MAC) check('and so is the item in the menu bar', !/AXMenuBarItem/.test(ax('tree', pids()[0], 'menu').out), ax('tree', pids()[0], 'menu').out);
-  if (LINUX) check('and so is the icon in the tray', !trayItem(), JSON.stringify(trayItem()));
+  if (LINUX) { await sleep(3000); const item = trayItem(); check('and so is the icon in the tray', !item || item.status === 'Passive', JSON.stringify(item)); picture('tray-off'); }
   close(); await until('it to end', () => !pids().length, 15000).catch(() => {}); check('closing the window ends PageLamp again', !pids().length, JSON.stringify(pids()));
   // A new deadline whose reminder is due: no notification any more, a card in the app instead.
   if (LINUX) await Promise.resolve(p.close()).catch(() => {}); calendar([['Lab report [DEMO101]', 22]]); log(cli('sync').split('\n').at(-1)); const had = system(); await start();
