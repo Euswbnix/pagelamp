@@ -99,6 +99,17 @@ private actor NotesSwitch {
     func set(_ on: Bool) { failing = on }
 }
 
+/// Reads of the note's settings fail while the switch is on.
+private struct FailingSettings: ForwardingService {
+    let base: any PageLampService
+    let settings: NotesSwitch
+
+    func weeklyNoteSettings() async throws(PageLampFailure) -> WeeklyNoteSettings {
+        if await settings.failing { throw PageLampFailure(kind: .internal, message: "unreadable") }
+        return try await base.weeklyNoteSettings()
+    }
+}
+
 private struct FailingNotes: ForwardingService {
     let base: any PageLampService
     let notes: NotesSwitch
@@ -550,6 +561,65 @@ struct WeeklyNoteModelTests {
         note.estimate.overrideBudget = true
         await note.write(uiLanguage: "en")
         #expect(note.automaticProblem == nil && finished(note) != nil)
+    }
+
+    @Test("Monday's note cut off as PageLamp closed: said that day, with nothing asked for by itself, until a note is written")
+    func cutOff() async throws {
+        let time = TestTime()
+        let gate = SyncStepGate()
+        let writes = Writes()
+        let note = noteModel(CountingWrites(base: mock(.weeklyNoteCutOff, time: time, gate: gate), writes: writes), time: time)
+        #expect(!note.wasCutOff(at: time.now))  // not read yet
+        await note.load()
+        await note.estimate.settle()
+        #expect(note.wasCutOff(at: time.now) && note.automaticProblem == nil && note.shown == nil)
+        await note.check()
+        await settle()
+        #expect(await writes.count == 0 && note.estimate.canGenerate)
+        // The next day it says nothing more, also when nothing was read since.
+        #expect(!note.wasCutOff(at: time.now.addingTimeInterval(86_400)))
+
+        let run = Task { await note.write(uiLanguage: "en") }
+        _ = await gate.held()
+        #expect(note.run.isRunning && !note.wasCutOff(at: time.now))
+        await gate.open()
+        await run.value
+        #expect(finished(note) != nil && !note.wasCutOff(at: time.now) && note.cutOffOn == nil)
+    }
+
+    @Test("once a note is written the line is gone, also when the settings can't be read then")
+    func cutOffGoesWithTheNote() async throws {
+        let time = TestTime()
+        let settings = NotesSwitch()
+        let note = noteModel(FailingSettings(base: mock(.weeklyNoteCutOff, time: time), settings: settings), time: time)
+        await note.load()
+        await note.estimate.settle()
+        #expect(note.wasCutOff(at: time.now))
+        await settings.set(true)
+        await note.load()
+        #expect(note.wasCutOff(at: time.now))  // unread: what was read before stays
+        await note.estimate.settle()
+        await note.write(uiLanguage: "en")
+        #expect(finished(note) != nil && note.cutOffOn != nil && !note.wasCutOff(at: time.now))
+    }
+
+    @Test("a stopped click leaves the line about the note that was cut off; another data source doesn't")
+    func cutOffStays() async throws {
+        let time = TestTime()
+        let gate = SyncStepGate()
+        let note = noteModel(mock(.weeklyNoteCutOff, time: time, gate: gate), time: time)
+        await note.load()
+        await note.estimate.settle()
+        let run = Task { await note.write(uiLanguage: "en") }
+        _ = await gate.held()
+        await note.stop()
+        await gate.open()
+        await run.value
+        #expect(finished(note) == nil && note.wasCutOff(at: time.now))
+        note.replace(service: mock(.aiKey, time: time))
+        #expect(!note.wasCutOff(at: time.now))
+        await note.load()
+        #expect(!note.wasCutOff(at: time.now))
     }
 
     @Test("an empty week: Write is off and says why before the click")

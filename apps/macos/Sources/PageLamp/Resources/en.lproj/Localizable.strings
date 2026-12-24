@@ -1394,6 +1394,7 @@
 "mac.debug.scenario.error" = "Missing Course Folder";
 "mac.debug.scenario.expired" = "Expired Canvas Token";
 "mac.debug.scenario.proposals" = "Dates proposed";
+"mac.debug.scenario.weeklyNoteCutOff" = "AI: Weekly Note Cut Off";
 "mac.debug.scenario.weeklyNoteMonday" = "AI: Weekly Note on Monday";
 "mac.debug.systemSectionPicker" = "Course Pages Use the System Section Picker";
 "mac.diagnostics.previewTitle" = "Diagnostic Report";
