@@ -44,6 +44,7 @@
       "aiDisclosureChanged": "AI：披露说明有变",
       "aiErrors": "AI：服务出错",
       "weeklyNoteMonday": "AI：周一的每周笔记",
+      "weeklyNoteCutOff": "AI：没写完的每周笔记",
       "proposals": "有待确认的日期"
     },
     "runMockSync": "运行模拟同步",
