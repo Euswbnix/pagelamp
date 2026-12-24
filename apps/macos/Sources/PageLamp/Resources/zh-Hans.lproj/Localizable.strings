@@ -233,6 +233,7 @@
 "ai.features.hint" = "读取课程大纲，小而便宜的模型就够了：它找到的每个日期都会和课程原文核对。讲解要读你的课程资料，用更强的模型效果更好。";
 "ai.features.model" = "%1$@使用的模型";
 "ai.features.modelsAfterNote" = "在上面接受 %1$@ 的说明之后，这里才会列出它的模型。";
+"ai.features.modelsAsk" = "你的 Mac 要先问你的密码，PageLamp 才能列出 %1$@ 的模型。";
 "ai.features.modelsFailed" = "无法从 %1$@ 获取模型列表。";
 "ai.features.modelsLoading" = "正在加载模型…";
 "ai.features.name.course_calendar" = "读取课程日历";
@@ -242,6 +243,8 @@
 "ai.features.noPriceNote" = "PageLamp 没有 %1$@ 的价格，所以无法事先预估它的费用，每月预算也不会拦下它的运行。只有 OpenRouter 会告知实际收费，那部分会计入预算。第一次使用它之前会请你确认。";
 "ai.features.notSet" = "未设置";
 "ai.features.saved" = "已保存";
+"ai.features.showModels" = "列出模型";
+"ai.features.showModelsOf" = "列出模型：%1$@";
 "ai.features.test" = "测试";
 "ai.features.testAfterCloudNote" = "先在上面阅读并接受关于 %1$@ 云端模型的说明，才能测试这个模型。";
 "ai.features.testAfterNote" = "先在上面阅读并接受 %1$@ 的说明，才能测试这个模型。";

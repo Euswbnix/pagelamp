@@ -103,6 +103,31 @@ describe("an API key the keychain asks about", () => {
     expect((await api.aiStatus()).backends[0]?.problems).toEqual([]);
   });
 
+  it("isn't read because Settings was opened: a click lists the models", async () => {
+    const api = mock();
+    const list = vi.spyOn(api, "listModels");
+    const { user } = renderRoute("/settings", { api });
+    const ASKS = "Your Mac asks for your password before PageLamp can list the models of OpenAI.";
+    const show = await screen.findByRole("button", { name: "Show models of OpenAI" });
+    // The line beside the button, and the select's description.
+    expect(screen.getAllByText(new RegExp(ASKS))).toHaveLength(2);
+    const select = screen.getByRole("combobox", { name: "Model for Study plans" });
+    expect(select).toHaveAccessibleDescription(ASKS);
+    await user.click(select);
+    expect(await screen.findByRole("option", { name: ASKS })).toHaveAttribute("aria-disabled");
+    // The model chosen before can still be seen, and nothing was read for all this.
+    expect(screen.getByRole("option", { name: /^gpt-6-luna/ })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(list).not.toHaveBeenCalled();
+
+    await user.click(show);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    expect(list.mock.calls[0]?.[0]).toEqual({ kind: "provider", provider_id: "openai" });
+    await waitFor(() => expect(screen.queryByText(new RegExp(ASKS))).toBeNull());
+    await user.click(select);
+    expect((await screen.findAllByRole("option")).length).toBeGreaterThan(2);
+  });
+
   it("leaves Monday's note unwritten with one quiet line, and a click writes it", async () => {
     const api = mock();
     const write = vi.spyOn(api, "writeWeeklyNote");

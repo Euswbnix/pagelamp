@@ -208,10 +208,16 @@ export function cloudNoteRead(status: AiBackendStatus): boolean {
   return !!cloud && status.cloud_disclosure_acknowledged === cloud.version;
 }
 
+/** The keychain asks the student before it gives out the backend's key (macOS). */
+export function keychainAsks(status: AiBackendStatus): boolean {
+  return status.problems.includes("keychain_asks");
+}
+
 /**
- * Whether the app may ask the backend for its models by itself, which contacts the provider:
- * only once its note is accepted. A server here has two notes; with one accepted, it may wait
+ * Whether the backend's note lets the app ask it for its models by itself, which contacts the
+ * provider: only once it is accepted. A server here has two notes; with one accepted, it may wait
  * for the other (the one of the model chosen), and another model can be chosen meanwhile.
+ * (Where reading the key brings up the keychain's question, `keychainAsks`, a click comes first.)
  */
 export function mayListModels(status: AiBackendStatus): boolean {
   return (

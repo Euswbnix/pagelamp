@@ -233,6 +233,7 @@
 "ai.features.hint" = "A small, cheap model is enough to read a syllabus: every date it finds is checked against the course's own words. Explanations read your materials and do better with a stronger one.";
 "ai.features.model" = "Model for %1$@";
 "ai.features.modelsAfterNote" = "%1$@'s models appear here once you accept its note above.";
+"ai.features.modelsAsk" = "Your Mac asks for your password before PageLamp can list the models of %1$@.";
 "ai.features.modelsFailed" = "Couldn't load the models from %1$@.";
 "ai.features.modelsLoading" = "Loading the models…";
 "ai.features.name.course_calendar" = "Reading course calendars";
@@ -242,6 +243,8 @@
 "ai.features.noPriceNote" = "PageLamp has no price for %1$@, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged. You'll be asked to confirm before its first run.";
 "ai.features.notSet" = "Not set";
 "ai.features.saved" = "Saved";
+"ai.features.showModels" = "Show models";
+"ai.features.showModelsOf" = "Show models of %1$@";
 "ai.features.test" = "Test";
 "ai.features.testAfterCloudNote" = "You can test this model once you have read and accepted the note about %1$@'s cloud models above.";
 "ai.features.testAfterNote" = "You can test this model once you have read and accepted %1$@'s note above.";
