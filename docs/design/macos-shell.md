@@ -1125,10 +1125,13 @@ Measured with `scripts/perf-probe.sh` on a release build with mock data, next to
 | The longest piece of main-thread work after a change's first frame | aim 8.3 ms (a frame at 120 Hz); one piece up to 16.6 ms is acceptable; over 33 ms blocks |
 | The same while the sidebar or the inspector opens or closes | median 12 ms, worst 18 ms |
 | The toolbar's items after a change of page | the one piece of 26 ms accepted for 60 Hz (§2.3 "Motion order") |
+| Sync Now, from the click | its first drawing, up to 31 ms, accepted |
 | A page's first frame, or a sheet on screen | 100 ms |
 | Doing nothing, in front or hidden | no view is drawn |
 
 - **Why the side columns have a limit of their own:** 8.3 ms can't be had there. The system's bare split view needs 9 to 10 ms at worst, and an empty page in our window with its toolbar 15 to 16. What is left of the 18 is the split view and the window around the page, not the page.
+- **Why Sync Now has 31 ms:** it is the click's own first drawing (the source shown as running, the buttons turned off, the capsule), 28 to 31 ms, and counts as a piece after the first frame only when a display frame happens to fall between the click and the drawing. In the median the longest piece is 10 ms. Without the capsule it is still about 25.
+- **The status capsule keeps its motion.** Its animation is 45 % of Sync Now's work and three quarters of "Token replaced", but no frame of it is over the limits (10 and 14 ms in the median). Measured: a material instead of the glass, one glass that stays, a fixed width or a hosting view of its own save an eighth at most or cost more; only no motion, or a shorter one, saves much.
 - **Lengths count only at the processor's low clock**, median and worst of at least three such launches of each build (the probe's `clock`): the same work takes a third less time at the high one, and a quiet Mac runs at the low one. For the same reason a count of stalls says little by itself: one build gave 6 per sidebar toggle in one launch and 1 in the next.
 - **Two builds compare by the instructions of a change**, which the clock doesn't alter (launches agree within 1 %).
 - These hold for a 60 Hz display. A measurement at 120 Hz is still to come and can change them.
