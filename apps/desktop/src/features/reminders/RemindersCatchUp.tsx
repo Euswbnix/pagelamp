@@ -25,7 +25,7 @@ function nearestFirst(a: Reminder, b: Reminder): number {
 
 /**
  * What the student may not know of yet (design §5.3): the course code, title and due time.
- * - Reminders on: what was sent as a notification while nobody may have looked. No system says
+ * - Reminders on: what was sent as a notification, also with the window in front. No system says
  *   whether one was seen, and it may have been refused, silenced or gone by.
  * - Reminders off ("Not now"): what came due since the last launch, instead of notifications.
  * Opening one, or "Got it" for all, and they don't come back.

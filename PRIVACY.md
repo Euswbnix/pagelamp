@@ -335,9 +335,8 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   that came due show only inside PageLamp, under *Since you last opened PageLamp*. With it on,
   PageLamp shows a tray icon (on Linux only if an AppIndicator library is installed), closing its
   window keeps it running, and a login item (see the table above) starts it in the background, in
-  the tray, when you log in. No system tells PageLamp whether you saw a notification, so those it
-  sent while its window wasn't in front, or late, are listed once more under *Since you last opened
-  PageLamp* until you press *Got it*. You can then turn reminders for deadlines, your week and today's study
+  the tray, when you log in. No system tells PageLamp whether you saw a notification, so what it
+  sent is listed once more under *Since you last opened PageLamp* until you press *Got it*. You can then turn reminders for deadlines, your week and today's study
   plan on or off one by one (the first two are on by default). Turning the switch off stops the
   notifications and removes the tray icon and the login item; from the next time you open
   PageLamp, reminders that are still due show only inside it, under *Since you last opened

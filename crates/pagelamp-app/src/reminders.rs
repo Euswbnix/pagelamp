@@ -21,9 +21,7 @@ use std::collections::HashSet;
 use chrono::Duration;
 use pagelamp_core::dates::{Tz, time_zone};
 use pagelamp_core::model::Timestamp;
-use pagelamp_core::reminders::{
-    self, CATCH_UP_DAYS, IN_TIME_MINUTES, REMINDER_ID_PREFIXES, ReminderInputs,
-};
+use pagelamp_core::reminders::{self, CATCH_UP_DAYS, REMINDER_ID_PREFIXES, ReminderInputs};
 pub use pagelamp_core::reminders::{DayOfWeek, Reminder, ReminderKind, ReminderSettings};
 use pagelamp_core::store::Store;
 use pagelamp_core::views::{self, AsOf, WeeklyDigest};
@@ -155,28 +153,17 @@ impl App {
     }
 
     /// The desktop app handed these to the system as notifications. They aren't due again; and as
-    /// no system says whether a notification was seen (refused, "do not disturb", a banner gone by
-    /// while nobody looked), `unseen_reminders` lists them until `mark_reminders_seen`. Not those
-    /// that came in time while the app's window was in front (`in_front`).
-    pub fn mark_reminders_sent(
-        &self,
-        ids: &[String],
-        in_front: bool,
-        now: Timestamp,
-    ) -> Result<()> {
+    /// no system says whether a notification was seen (refused, "do not disturb", two at once of
+    /// which it shows one, a banner gone by while nobody looked), `unseen_reminders` lists them
+    /// until `mark_reminders_seen`.
+    pub fn mark_reminders_sent(&self, ids: &[String], now: Timestamp) -> Result<()> {
         only_reminders(ids)?;
         let tz = self.zone();
         self.write_store()?.in_transaction(|store| {
-            let scheduled = fired(store, tz, now)?;
-            let in_time: HashSet<&String> = scheduled
-                .iter()
-                .filter(|r| in_front && now - r.fire_at < Duration::minutes(IN_TIME_MINUTES))
-                .map(|r| &r.id)
-                .collect();
             let mut unseen = unseen_ids(store)?;
-            unseen.extend(ids.iter().filter(|id| !in_time.contains(id)).cloned());
+            unseen.extend(ids.iter().cloned());
             store.mark_reminders_shown(ids, now)?;
-            set_unseen(store, scheduled, now, tz, &unseen)
+            set_unseen(store, fired(store, tz, now)?, now, tz, &unseen)
         })?;
         Ok(())
     }
