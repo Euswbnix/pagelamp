@@ -44,6 +44,8 @@
       "aiDisclosureChanged": "AI: Disclosure Changed",
       "aiErrors": "AI: Provider Errors",
       "weeklyNoteMonday": "AI: Weekly Note on Monday",
+      "weeklyNoteCutOff": "AI: Weekly Note Cut Off",
+      "proposals": "Dates proposed",
       "keychainAsks": "Keychain Asks First"
     },
     "runMockSync": "Run Mock Sync",

@@ -611,6 +611,22 @@
 			<string>in %1$ld min</string>
 		</dict>
 	</dict>
+	<key>mac.course.dates.skippedOwnCalendar</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Not used in %1$@: it counts its weeks from a calendar of its own. Change that calendar with Set Term Dates…, on that course's Timeline.</string>
+			<key>other</key>
+			<string>Not used in %1$@: they count their weeks from calendars of their own. Change those calendars with Set Term Dates…, on each course's Timeline.</string>
+		</dict>
+	</dict>
 	<key>mac.course.dates.undoApply</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

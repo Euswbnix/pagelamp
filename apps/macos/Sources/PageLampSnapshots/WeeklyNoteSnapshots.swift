@@ -1,6 +1,7 @@
 // The weekly note (M3, preview builds) for the snapshot catalogue, on This Week: none yet with
 // "≈ $x"; two notes written (the newest shows, the other in Earlier notes); Monday's note prepared;
-// Monday's run blocked by the budget (its one line); a run in progress; the narrowest window; and
+// Monday's run blocked by the budget (its one line); Monday's note cut off as PageLamp closed; a run
+// in progress; the narrowest window; and
 // Settings ▸ AI with the opt-in paused. The pages are named weekly-note-* (the this-week-* pages
 // are pinned by ThisWeekRenderTests).
 
@@ -15,6 +16,7 @@ enum WeeklyNoteSnapshots {
         page("weekly-note-written", scenario: .aiKey, prepare: writeTwice),
         page("weekly-note-monday", scenario: .weeklyNoteMonday, prepare: prepareMonday),
         page("weekly-note-monday-blocked", scenario: .aiKey, moment: monday, prepare: blockMonday),
+        page("weekly-note-cut-off", scenario: .weeklyNoteCutOff, prepare: nothing),
         page("weekly-note-running", scenario: .aiKey, syncStep: .seconds(30), prepare: startAndHold),
         page("weekly-note-narrow", scenario: .aiKey, width: ThisWeekSnapshots.narrowWidth, prepare: writeTwice),
         SnapshotPage(

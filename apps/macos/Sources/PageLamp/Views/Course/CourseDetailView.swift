@@ -94,13 +94,28 @@ struct CourseDetailView: View {
     private var datesFormShown: Binding<Bool> {
         Binding(
             get: { detail.dates.draft != nil },
-            set: { shown in if !shown { detail.dates.closeForm() } }
+            set: { shown in if !shown { detail.dates.closeForm(using: model) } }
         )
     }
 
     private struct WeekRequest: Hashable {
         var week: UInt32?
         var summary: CourseSummary
+    }
+}
+
+/// The page's candidates for the window's tinted action. It reads the proposals itself, so that a card
+/// that goes, or an answer that lets Accept through, doesn't run the page's body.
+private struct CoursePrimaryActions: ViewModifier {
+    let source: SourceRecord?
+    let timeline: CourseTimeline
+    /// Where the Timeline shows them.
+    let proposals: CourseProposalsModel?
+
+    func body(content: Content) -> some View {
+        content.primaryActionCandidates(
+            CourseDetailModel.primaryActionCandidates(source: source, timeline: timeline, proposals: proposals?.cards ?? [])
+        )
     }
 }
 
@@ -130,7 +145,7 @@ package struct CourseDetailPage: View {
             currentWeek: timeline.currentWeek,
             outsideTerm: timeline.outsideTerm
         )
-        let source = model.sources.first { $0.id == summary.course.sourceId }
+        let source = model.sourceInTrouble(id: summary.course.sourceId)
         ReadingPage(spacing: PLLayout.sectionGapCourse) {
             LampBand(lit: weekLine.lit) {
                 CourseHeader(summary: summary, detail: detail, weekLine: weekLine)
@@ -159,7 +174,7 @@ package struct CourseDetailPage: View {
             }
             .animation(reduceMotion ? PLMotion.reduced : PLMotion.section, value: section)
         }
-        .primaryActionCandidates(CourseDetailModel.primaryActionCandidates(source: source, timeline: timeline))
+        .modifier(CoursePrimaryActions(source: source, timeline: timeline, proposals: section == .timeline ? detail.proposals : nil))
         // Explain's run belongs to the course, not to its section: it goes on while another
         // section shows, and stops when the student leaves the course (another course, another
         // page, the window closing).

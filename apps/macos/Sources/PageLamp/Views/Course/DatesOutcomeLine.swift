@@ -58,6 +58,10 @@ struct DatesOutcomeLine: View {
 
     private func words(_ outcome: DatesOutcome) -> Words {
         switch outcome {
+        case .proposalAccepted:
+            return Words(tone: .success, title: l10n("proposals.card.accepted"))
+        case .proposalDismissed:
+            return Words(tone: .success, title: l10n("proposals.card.dismissed"))
         case .saved(let skipped):
             return Words(tone: .success, title: l10n("calendar.form.saved"), lines: skipped.map(skippedLine))
         case .cleared:
@@ -89,7 +93,8 @@ struct DatesOutcomeLine: View {
     /// "Not used in DEM240H5: …", one sentence per reason.
     private func skippedLine(_ skipped: DatesOutcome.Given.Skipped) -> String {
         l10n.plural(
-            "calendar.sameSession.skipped.\(skipped.reason.key)",
+            // The form has a name of its own here (the Tauri app's section is "Course dates").
+            skipped.reason == .ownCalendar ? "mac.course.dates.skippedOwnCalendar" : "calendar.sameSession.skipped.\(skipped.reason.key)",
             count: skipped.courses.count,
             ["courses": skipped.courses.joined(separator: ", ")]
         )

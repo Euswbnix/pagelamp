@@ -169,6 +169,12 @@ extension AppModel {
         return SourceProblem(source: source)
     }
 
+    /// A course's source, when its page has something to say about it: the alert, and the fix as a
+    /// candidate for the page's tint.
+    public func sourceInTrouble(id: String) -> SourceRecord? {
+        sources.first { $0.id == id && problem(of: $0) != nil }
+    }
+
     /// The sources This Week says something about: those waiting for the keychain and those whose
     /// last sync failed, in list order.
     public var sourcesToMention: [SourceRecord] {

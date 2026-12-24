@@ -2463,7 +2463,8 @@ pub struct ProposalNotice {
 pub struct ProposalAnswer {
     pub key: String,
     pub answer: String,
-    #[uniffi(default = [])]
+    // No default: an answer to a question without one counts only with every answer it took then,
+    // so leaving this out would drop the student's choice without a word.
     pub among: Vec<String>,
 }
 

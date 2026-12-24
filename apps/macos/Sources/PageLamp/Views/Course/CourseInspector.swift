@@ -20,21 +20,22 @@ struct InspectorColumn: View {
 
     var body: some View {
         let open = model.inspectorShown
+        let now = model.course(id: page.courseId).map { ClosedInspector.Content(detail: page, summary: $0) }
         Group {
-            if let detail = closed.content(for: page, open: open), let summary = model.course(id: detail.courseId) {
-                CourseInspector(summary: summary, detail: detail)
+            if let content = closed.content(for: now, open: open) {
+                CourseInspector(summary: content.summary, detail: content.detail)
             } else {
                 Color.clear
             }
         }
-        .onChange(of: Shown(course: page.courseId, open: open), initial: true) { _, shown in
-            closed.pageShows(page, open: shown.open)
+        .onChange(of: Shown(content: now, open: open), initial: true) { _, shown in
+            closed.pageShows(shown.content, open: shown.open)
         }
         .onDisappear { closed.pageGone() }
     }
 
     private struct Shown: Equatable {
-        var course: String
+        var content: ClosedInspector.Content?
         var open: Bool
     }
 }

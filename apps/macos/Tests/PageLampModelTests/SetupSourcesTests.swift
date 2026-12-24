@@ -94,6 +94,12 @@ struct SetupSourcesTests {
         #expect(model.sourceRows.allSatisfy { $0.problem == nil } && model.problem(of: canvas) == nil)
         #expect(model.sourcesPrimaryCandidates == [.pagePrimary] && model.capsule == .hidden)
         #expect(model.sourcesToMention.map(\.id) == [canvas.id])
+        // A course of it: no alert, no tinted fix.
+        #expect(model.sourceInTrouble(id: canvas.id) == nil)
+        let (expired, _) = makeModel(scenario: .expired)
+        await expired.refresh()
+        #expect(expired.sourceInTrouble(id: canvas.id)?.id == canvas.id)
+        #expect(expired.sourceInTrouble(id: "folder:demo-courses") == nil)
     }
 
     @Test("with nothing to fix, Sync All is the page's primary action")
