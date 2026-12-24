@@ -272,6 +272,14 @@ extension ForwardingService {
         try await base.setDeadlineDone(eventId: eventId, done: done)
     }
 
+    public func examsAhead(withinDays: UInt32) async throws(PageLampFailure) -> [ExamAhead] {
+        try await base.examsAhead(withinDays: withinDays)
+    }
+
+    public func calendarIcs(options: CalendarExportOptions) async throws(PageLampFailure) -> CalendarExport {
+        try await base.calendarIcs(options: options)
+    }
+
     public func cancelGeneration(generationId: String) async throws(PageLampFailure) {
         try await base.cancelGeneration(generationId: generationId)
     }

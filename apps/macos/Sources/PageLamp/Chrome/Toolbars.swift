@@ -75,6 +75,8 @@ struct WindowToolbar: ToolbarContent {
             .hidden(courseId == nil)
         ToolbarItem(placement: .primaryAction) { InspectorToggleButton() }
             .hidden(courseId == nil)
+        ToolbarItem(placement: .primaryAction) { SaveCalendarFileButton() }
+            .hidden(model.toolbarDestination != .deadlines)
         ToolbarItem(placement: .primaryAction) { AddSourceToolbarButton() }
             .hidden(model.toolbarDestination != .sources)
         ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -220,5 +222,21 @@ struct ProminentToolbarButton: View {
                     .labelStyle(.titleAndIcon)
             }
         }
+    }
+}
+
+/// The Deadlines page's calendar file.
+private struct SaveCalendarFileButton: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        Button {
+            Task { await model.deadlinesPage.file.save(using: model) }
+        } label: {
+            Label(l10n("mac.actions.saveCalendarFile"), systemImage: "square.and.arrow.down")
+        }
+        .help(l10n("mac.actions.saveCalendarFile"))
+        .disabled(!model.canSaveCalendarFile)
     }
 }

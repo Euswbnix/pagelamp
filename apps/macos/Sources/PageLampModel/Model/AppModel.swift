@@ -47,7 +47,7 @@ public struct SourceHighlight: Equatable, Sendable {
 /// A menu command that shows its result in the main window, which may be closed (only Settings
 /// open): the command opens the main window first (spec §2.7).
 public enum MainWindowCommand: Equatable, Sendable {
-    /// View ▸ This Week ⌘1 · Sources & Sync ⌘2 · Connect AI App ⌘3.
+    /// View ▸ This Week ⌘1 · Deadlines ⌘2 · Sources & Sync ⌘3 · Connect AI App ⌘4.
     case show(Destination)
     /// Go ▸ Previous Week ⌘[ (-1) · Next Week ⌘] (+1).
     case stepWeek(Int)
@@ -59,6 +59,8 @@ public enum MainWindowCommand: Equatable, Sendable {
     case liveData
     /// File ▸ Add Source… ⇧⌘N (the sheet is Sources & Sync's).
     case addSource
+    /// File ▸ Save Deadlines as Calendar File… (the panel is the Deadlines page's).
+    case saveCalendarFile
 }
 
 /// The notification centers the reminders use: the system's for live data (in the app bundle),
@@ -639,7 +641,7 @@ public final class AppModel {
         busyPoll != nil
     }
 
-    private nonisolated static func load<T: Sendable>(
+    nonisolated static func load<T: Sendable>(
         _ body: @Sendable () async throws(PageLampFailure) -> T
     ) async -> Result<T, PageLampFailure> {
         do throws(PageLampFailure) {
@@ -948,6 +950,9 @@ public final class AppModel {
             if dataMode != .live { confirmingLiveData = true }
         case .addSource:
             showAddSource()
+        case .saveCalendarFile:
+            destination = .deadlines
+            Task { await deadlinesPage.file.save(using: self) }
         }
     }
 

@@ -1234,6 +1234,7 @@
 "mac.a11y.contentsRowNoDeadline" = "%1$@，%2$@。%3$@。AI 使用规定：%4$@。%5$@。";
 "mac.a11y.deadlineRow" = "%1$@。%2$@，%3$@。%4$@截止。";
 "mac.a11y.deadlineRowCountdown" = "%1$@。%2$@，%3$@。%4$@截止，%5$@。";
+"mac.a11y.examRow" = "%2$@，%1$@。%3$@，%4$@。";
 "mac.a11y.planItem" = "%1$@，%2$@，%3$@，%4$@";
 "mac.a11y.sidebar" = "边栏";
 "mac.a11y.sidebarCourse" = "%1$@，%2$@，%3$@";
@@ -1251,6 +1252,7 @@
 "mac.actions.allDeadlines" = "所有截止日期";
 "mac.actions.backToThisWeek" = "返回本周";
 "mac.actions.checkAgain" = "重新检查";
+"mac.actions.checkDates" = "核对日期";
 "mac.actions.chooseFolder" = "选择文件夹…";
 "mac.actions.connectYourAiApp" = "连接 AI 应用";
 "mac.actions.continueInBackground" = "在后台继续";
@@ -1288,6 +1290,9 @@
 "mac.actions.replaceToken" = "更换访问令牌…";
 "mac.actions.reportProblem" = "反馈问题…";
 "mac.actions.reportProblemOnGitHub" = "在 GitHub 上反馈问题";
+"mac.actions.saveCalendarFile" = "保存为日历文件…";
+"mac.actions.saveDeadlinesFile" = "将截止日期保存为日历文件…";
+"mac.actions.saveWithFeed" = "连同它们一起保存…";
 "mac.actions.setTermDates" = "设置学期日期…";
 "mac.actions.setUp" = "设置 PageLamp…";
 "mac.actions.showFullPlan" = "查看完整计划";

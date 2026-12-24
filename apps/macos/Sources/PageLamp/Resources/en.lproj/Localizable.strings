@@ -1234,6 +1234,7 @@
 "mac.a11y.contentsRowNoDeadline" = "%1$@, %2$@. %3$@. AI policy: %4$@. %5$@.";
 "mac.a11y.deadlineRow" = "%1$@. %2$@, %3$@. Due %4$@.";
 "mac.a11y.deadlineRowCountdown" = "%1$@. %2$@, %3$@. Due %4$@, %5$@.";
+"mac.a11y.examRow" = "%1$@, %2$@. %3$@, %4$@.";
 "mac.a11y.planItem" = "%1$@, %2$@, %3$@, %4$@";
 "mac.a11y.sidebar" = "Sidebar";
 "mac.a11y.sidebarCourse" = "%1$@, %2$@, %3$@";
@@ -1251,6 +1252,7 @@
 "mac.actions.allDeadlines" = "All Deadlines";
 "mac.actions.backToThisWeek" = "Back to This Week";
 "mac.actions.checkAgain" = "Check Again";
+"mac.actions.checkDates" = "Check the Dates";
 "mac.actions.chooseFolder" = "Choose Folder…";
 "mac.actions.connectYourAiApp" = "Connect Your AI App";
 "mac.actions.continueInBackground" = "Continue in the Background";
@@ -1288,6 +1290,9 @@
 "mac.actions.replaceToken" = "Replace Token…";
 "mac.actions.reportProblem" = "Report a Problem…";
 "mac.actions.reportProblemOnGitHub" = "Report a Problem on GitHub";
+"mac.actions.saveCalendarFile" = "Save as Calendar File…";
+"mac.actions.saveDeadlinesFile" = "Save Deadlines as Calendar File…";
+"mac.actions.saveWithFeed" = "Save with Them…";
 "mac.actions.setTermDates" = "Set Term Dates…";
 "mac.actions.setUp" = "Set Up PageLamp…";
 "mac.actions.showFullPlan" = "Show Full Plan";

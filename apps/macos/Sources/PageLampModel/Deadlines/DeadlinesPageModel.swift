@@ -32,6 +32,10 @@ public final class DeadlinesPageModel {
     }
 
     public private(set) var content: CourseLoadable<Content> = .loading
+    /// Each course's final exam or exam period in the next 30 days. Its failure leaves the deadlines alone.
+    public private(set) var exams: CourseLoadable<[ExamAhead]> = .loading
+    /// "Save as Calendar File…".
+    @ObservationIgnored public let file = CalendarFileModel()
     /// Why the last read failed, while the rows from before it stand (`content` says so itself without any).
     public private(set) var failure: PageLampFailure?
     /// How many days ahead the student asked for; the rows may still be on their way.
@@ -63,7 +67,10 @@ public final class DeadlinesPageModel {
         await load(using: model)
     }
 
-    public func close() { isShown = false }
+    public func close() {
+        isShown = false
+        file.reset()
+    }
 
     public func showMore(using model: AppModel) async {
         guard asked < Self.moreDays else { return }
@@ -81,16 +88,17 @@ public final class DeadlinesPageModel {
         let days: UInt32
         let saves: Int
         let result: Result<[Deadline], PageLampFailure>
+        let exams: Result<[ExamAhead], PageLampFailure>
     }
 
     func read(using model: AppModel) async -> Read {
         reads += 1
         let (number, days, saves, service) = (reads, asked, model.deadlineMarks.saves, model.service)
-        do throws(PageLampFailure) {
-            return Read(number: number, days: days, saves: saves, result: .success(try await service.listDeadlines(course: nil, daysAhead: days, daysBack: Self.daysBack)))
-        } catch {
-            return Read(number: number, days: days, saves: saves, result: .failure(error))
+        async let list = AppModel.load { () async throws(PageLampFailure) in
+            try await service.listDeadlines(course: nil, daysAhead: days, daysBack: Self.daysBack)
         }
+        async let exams = AppModel.load { () async throws(PageLampFailure) in try await service.examsAhead(withinDays: Self.days) }
+        return await Read(number: number, days: days, saves: saves, result: list, exams: exams)
     }
 
     /// Shows what was read, unless a later read began meanwhile. A failure leaves the rows that are there:
@@ -98,6 +106,11 @@ public final class DeadlinesPageModel {
     func land(_ read: Read, using model: AppModel) {
         defer { place(using: model) }
         guard read.number == reads else { return }
+        let exams: CourseLoadable<[ExamAhead]> = switch read.exams {
+        case .success(let rows): .loaded(rows)
+        case .failure(let failure): .failed(failure)
+        }
+        if self.exams != exams { self.exams = exams }
         switch read.result {
         case .success(let list):
             if failure != nil { failure = nil }
@@ -121,6 +134,8 @@ public final class DeadlinesPageModel {
         kept.clear()
         asked = Self.days
         content = .loading
+        exams = .loading
+        file.reset()
     }
 
     private func place(using model: AppModel) {
