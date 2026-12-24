@@ -27,7 +27,7 @@ pub(crate) const MODE_A_WEEKLY_CAP: &str = "ai.mode_a_weekly_cap";
 pub(crate) const CODEX_OUTDATED: &str = "ai.codex_outdated";
 /// The language of explanations (`OutputLanguage`; absent: the UI's).
 pub(crate) const OUTPUT_LANGUAGE: &str = "ai.output_language";
-/// "Prepare my weekly note when I open PageLamp on Monday" (bool; absent: off).
+/// "Prepare my weekly note on Mondays" (bool; absent: off).
 pub(crate) const NOTE_ON_MONDAY: &str = "ai.weekly_note_on_monday";
 /// The Monday an automatic weekly note was last tried (a date; `MondayTry`): at most once a Monday.
 pub(crate) const NOTE_TRIED_ON: &str = "ai.weekly_note_tried_on";

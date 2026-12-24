@@ -1948,6 +1948,7 @@ nonisolated enum L10nKeys {
         "reminders.notify.planBody",
         "reminders.notify.planTitle",
         "reminders.notify.when",
+        "reminders.remind.alsoBackground",
         "reminders.remind.no",
         "reminders.remind.offDone",
         "reminders.remind.onDone",

@@ -130,7 +130,7 @@ public protocol PageLampService: Sendable {
     /// The kept weekly notes, newest first.
     func weeklyNotes() async throws(PageLampFailure) -> [WeeklyNote]
     func deleteWeeklyNote(generationId: String) async throws(PageLampFailure)
-    /// "Prepare it when I open PageLamp on Monday", and whether the note's model allows it.
+    /// "Prepare my weekly note on Mondays", and whether the note's model allows it.
     func weeklyNoteSettings() async throws(PageLampFailure) -> WeeklyNoteSettings
     /// Turns "prepare it on Monday" on (an API key or a model on this computer only) or off.
     func setPrepareWeeklyNoteOnMonday(on: Bool) async throws(PageLampFailure) -> WeeklyNoteSettings

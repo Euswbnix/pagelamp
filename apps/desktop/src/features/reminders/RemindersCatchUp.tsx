@@ -10,7 +10,6 @@ import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { focusPageHeading } from "@/lib/focus";
 import { paths, settingsSections } from "@/lib/routes";
-import { REMINDERS_UI } from "./availability";
 import { useReminderSettings, useUnseenReminders } from "./queries";
 import { reminderText } from "./reminderText";
 
@@ -31,11 +30,6 @@ function nearestFirst(a: Reminder, b: Reminder): number {
  * Opening one, or "Got it" for all, and they don't come back.
  */
 export function RemindersCatchUp() {
-  // Behind the switch before any query: a build without the reminder screens asks nothing.
-  return REMINDERS_UI ? <CatchUp /> : null;
-}
-
-function CatchUp() {
   const { t, i18n } = useTranslation("reminders");
   const api = useApi();
   const tasks = useStartupTasks();

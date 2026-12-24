@@ -4765,7 +4765,7 @@ export interface WeeklyNoteSettings {
    */
   cut_off_on?: string | null;
   /**
-   * "Prepare it when I open PageLamp on Monday", as the student set it.
+   * "Prepare my weekly note on Mondays", as the student set it.
    */
   prepare_on_monday: boolean;
   /**

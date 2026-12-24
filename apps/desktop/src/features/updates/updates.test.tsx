@@ -798,7 +798,7 @@ describe("Settings → Updates", () => {
     renderRoute("/settings", { api: mockApi() });
     const section = await updatesSection();
     expect(
-      await within(section).findByText(/^Once a day, while PageLamp is open\./),
+      await within(section).findByText(/^Once a day, while PageLamp runs\./),
     ).toBeInTheDocument();
     expect(within(section).queryByText(/At launch/)).toBeNull();
   });

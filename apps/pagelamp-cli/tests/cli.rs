@@ -133,7 +133,7 @@ fn folder_add_sync_and_read_commands() {
         stderr.contains(
             "If you turn on the weekly note for Mondays, PageLamp also writes one by itself once \
              on a Monday while it's running (when it starts, or within the hour if it's already \
-             open), unless you already wrote one that day, and never over your monthly budget. \
+             running), unless you already wrote one that day, and never over your monthly budget. \
              For it, PageLamp sends the titles and dates of your courses' materials and deadlines \
              and how much of your study plan you've done, but no text from your materials, to the \
              model you chose for weekly notes."
@@ -1191,7 +1191,7 @@ fn sync_auto_sets_the_setting_and_status_shows_it() {
     let home = temp.path().join("home");
     let status = ok(&pagelamp(&home, &["status"]));
     assert!(
-        status.contains("Automatic sync: twice a day, while the PageLamp app is open."),
+        status.contains("Automatic sync: twice a day, while the PageLamp app is running."),
         "{status}"
     );
     assert_eq!(

@@ -14,7 +14,7 @@ function isAutoSync(value: string): value is AutoSync {
 }
 
 /**
- * How often PageLamp syncs by itself while it is open: off, once or twice a day. Saved as soon
+ * How often PageLamp syncs by itself while it runs: off, once or twice a day. Saved as soon
  * as it is chosen; the facade is then asked again what is due, so turning it on can start a due
  * sync right away. The hint says what each kind of automatic sync fetches, and that Canvas may
  * record a full one as the student's activity.

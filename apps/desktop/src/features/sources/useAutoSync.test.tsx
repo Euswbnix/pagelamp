@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PageLampApi } from "@/api/client";
 import { ApiError } from "@/api/errors";
 import { createMockApi, MOCK_STARTUP_CHECK_EVENT, type MockOptions } from "@/api/mock";
+import { MOCK_REMINDER_CHECK_EVENT } from "@/api/mock/reminders";
 import { queryKeys } from "@/api/queries";
 import { createTauriApi } from "@/api/tauri";
 import type {
@@ -3031,6 +3032,53 @@ describe("automatic sync", () => {
     } finally {
       Reflect.deleteProperty(window, "__PAGELAMP_WINDOW__");
     }
+  });
+
+  it("runs no full sync for days in the tray with reminders on, until the student does something in the window", async () => {
+    const start = startClock();
+    // A full sync is due by the setting the whole time; the reminders are on and one is due.
+    const api = mockApi({ scenario: "reminders-due", startedHidden: true });
+    await api.setReminderSettings({ ...(await api.reminderSettings()), run_in_background: true });
+    alwaysDue(api);
+    const sync = vi.spyOn(api, "syncAll");
+    const sent = vi.spyOn(api, "showReminders");
+    const triggers = () => sync.mock.calls.map((call) => call[0]);
+    /** What the shell sends every quarter of an hour, and after a sleep. */
+    const tick = () =>
+      act(() => {
+        window.dispatchEvent(new Event(MOCK_REMINDER_CHECK_EVENT));
+        window.dispatchEvent(new Event(MOCK_STARTUP_CHECK_EVENT));
+      });
+    const runs = async (count: number) => {
+      await waitFor(() => expect(sync).toHaveBeenCalledTimes(count));
+      await waitFor(() => expect(useSyncStore.getState().running).toBe(false));
+      await settle();
+    };
+    renderRoute("/courses", { api });
+    await runs(1);
+    await waitFor(() => expect(sent).toHaveBeenCalled());
+
+    // Three days: awake for hours, asleep over night, awake again with the first tick.
+    for (let day = 0; day < 3; day++) {
+      pass(10 * HOUR);
+      tick();
+      await runs(2 + 2 * day);
+      sleep(14 * HOUR);
+      tick();
+      await runs(3 + 2 * day);
+    }
+    // The window comes to the front with nobody there, as when another app quits.
+    onlyFullDue(api);
+    pass(2 * HOUR);
+    focusWindow();
+    await settle();
+    expect(triggers()).toEqual(Array(7).fill({ automatic: "unattended" }));
+
+    // The student opens it from a notification or the tray, and presses something in it.
+    press();
+    await waitFor(() => expect(sync).toHaveBeenCalledTimes(8));
+    expect(triggers()[7]).toEqual({ automatic: "attended" });
+    expect(Date.now() - start.getTime()).toBeGreaterThan(3 * 24 * HOUR);
   });
 
   it("still asks again when a dialog was opened while it waited for a sync to end", async () => {

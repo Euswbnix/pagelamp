@@ -16,7 +16,8 @@ function tick() {
   for (const listener of listeners) listener();
 }
 
-function subscribe(listener: () => void) {
+/** `listener` once a minute while the page can be seen, and as it comes back (also for useToday). */
+export function subscribeToMinutes(listener: () => void) {
   listeners.add(listener);
   if (timer === null) {
     // The stored minute is as old as the last reader.
@@ -36,9 +37,9 @@ function subscribe(listener: () => void) {
 
 /**
  * Re-renders its caller once a minute, so "Synced 5 minutes ago" keeps counting while PageLamp
- * sits open; not while its window is hidden. Returns the current minute (minutes since the epoch); read the time itself with
- * `new Date()`.
+ * sits open; not while its window is hidden. Returns the current minute (minutes since the
+ * epoch); read the time itself with `new Date()`.
  */
 export function useMinute(): number {
-  return useSyncExternalStore(subscribe, () => minute);
+  return useSyncExternalStore(subscribeToMinutes, () => minute);
 }

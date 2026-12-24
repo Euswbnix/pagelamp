@@ -540,11 +540,13 @@ describe("the disclosure's wording", () => {
     );
     const sha256 = createHash("sha256").update(JSON.stringify(paragraphs)).digest("hex");
     // Failing here: the paragraphs changed. Raise the version in Rust (so whoever accepted the
-    // old ones is asked again), then both values here. v0.3.0-alpha.4 was released with version 5
-    // and these paragraphs.
+    // old ones is asked again), then both values here. v0.3.0-alpha.4 was released with version 5.
+    // Since beta.2 the paragraph on Mondays says "already running" where it said "already open":
+    // the same thing, said so that it also fits the tray. So the version stayed: who accepted it
+    // accepted this (decided 2026-12-24). The tray's own switch says what it does on a Monday.
     expect({ version, sha256 }).toEqual({
       version: 5,
-      sha256: "756ccb0b0a01f59625c4726d2e3b1900d3f41f3086bc091bfe896c94248a5d88",
+      sha256: "ccd39c086d92056f87b668c5c897bc0dec6f759133407efd7c580b9bd8e314f9",
     });
   });
 
