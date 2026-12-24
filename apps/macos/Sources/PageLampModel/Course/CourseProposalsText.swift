@@ -280,8 +280,8 @@ public struct CourseProposalsText: Sendable {
     /// "The syllabus has changed": which materials lost words the dates in force quote.
     public func stale(_ accepted: AcceptedCalendar) -> String {
         accepted.lostQuotesIn.isEmpty
-            ? l10n("proposals.stale.bodyNoNames")
-            : l10n("proposals.stale.body", ["materials": list(accepted.lostQuotesIn)])
+            ? l10n("mac.course.proposals.staleNoNames")
+            : l10n("mac.course.proposals.stale", ["materials": list(accepted.lostQuotesIn)])
     }
 
     /// "Course outline and Lecture schedule".

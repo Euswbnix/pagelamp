@@ -21,9 +21,21 @@ public final class CourseProposalsModel {
     /// One was decided elsewhere (the command line, a newer reading) before Accept or Dismiss here:
     /// its card went, and this says why.
     public private(set) var goneFailure: PageLampFailure?
-    /// Counts the cards that went (accepted, dismissed, decided elsewhere): focus goes on from the
-    /// section's heading then.
+    /// Counts the cards that went (accepted, dismissed, saved from their form, decided elsewhere):
+    /// VoiceOver goes on from `goesOn` then.
     public private(set) var gone = 0
+    /// The last card that went was saved from its form, which closes with it.
+    public private(set) var wentWithForm = false
+
+    /// Where VoiceOver goes on once a card went.
+    public enum GoesOn: Sendable {
+        /// The section's heading, with the next card below it.
+        case proposals
+        /// No card is left: "Where this course is now", which has the new dates.
+        case timeline
+    }
+
+    public var goesOn: GoesOn { cards.isEmpty ? .timeline : .proposals }
 
     /// Accepted or dismissed here: a read begun before that may still bring them.
     @ObservationIgnored private var decided: Set<Int64> = []
@@ -37,10 +49,11 @@ public final class CourseProposalsModel {
 
     /// Shows what a read found, all in this one change. A card keeps the student's answers; the one
     /// in the dates form stays as it was when the form opened (`editing`), because the dates there
-    /// are the student's own.
-    func land(_ result: CourseLoadable<CourseCalendarView>, editing: Int64?, service: Int) {
-        if service != self.service {
-            self.service = service
+    /// are the student's own. Where a proposal changed under the student's answers, what they bring is
+    /// worked out again.
+    func land(_ result: CourseLoadable<CourseCalendarView>, editing: Int64?, using model: AppModel) {
+        if service != model.serviceGeneration {
+            service = model.serviceGeneration
             decided = []
             if !cards.isEmpty { cards = [] }
             if goneFailure != nil { goneFailure = nil }
@@ -61,7 +74,7 @@ public final class CourseProposalsModel {
                     next.append(ProposalCardModel(proposal, inForce: view.accepted?.calendar))
                     continue
                 }
-                if proposal.id != editing { card.update(proposal, inForce: view.accepted?.calendar) }
+                if proposal.id != editing { card.update(proposal, inForce: view.accepted?.calendar, using: model.service) }
                 next.append(card)
             }
             if next.map(\.id) != cards.map(\.id) { cards = next }
@@ -102,10 +115,11 @@ public final class CourseProposalsModel {
         await decide(card, using: model)
     }
 
-    /// The dates form saved this proposal's dates as the student's own: the next read is without it.
+    /// The dates form saved this proposal's dates as the student's own: its card goes at once, as
+    /// with Accept.
     func settle(_ id: Int64) {
         decided.insert(id)
-        gone += 1
+        remove(id, withForm: true)
     }
 
     /// The card goes at once and the course is read again after it: the page with its new dates (the
@@ -132,8 +146,9 @@ public final class CourseProposalsModel {
         goneFailure = nil
     }
 
-    private func remove(_ id: Int64) {
+    private func remove(_ id: Int64, withForm: Bool = false) {
         if cards.contains(where: { $0.id == id }) { cards.removeAll { $0.id == id } }
+        wentWithForm = withForm
         gone += 1
     }
 }
@@ -160,7 +175,7 @@ public final class ProposalCardModel: Identifiable {
     /// The core's card for the proposal, the dates in force and the answers.
     public private(set) var card: ProposalCard
     /// What accepting would bring: the proposal's own, or with the student's choices once the facade
-    /// has worked them out (until then the last one's).
+    /// has worked them out (until then the last one's; where it couldn't, the proposal's own).
     public private(set) var after: ProposalPreview
     /// The facade is working out what the last choice changes.
     public private(set) var checking = false
@@ -205,24 +220,14 @@ public final class ProposalCardModel: Identifiable {
         work(outWith: model.service)
     }
 
-    /// Read again with other dates or questions: the answers that still hold stay.
-    func update(_ proposal: CalendarProposal, inForce: CourseCalendar?) {
+    /// Read again with other dates or questions: the answers that still hold stay, and what they bring
+    /// is worked out again.
+    func update(_ proposal: CalendarProposal, inForce: CourseCalendar?, using service: any PageLampService) {
         guard proposal != self.proposal || inForce != self.inForce else { return }
         let own = after == Self.own(self.proposal)
         self.proposal = proposal
         self.inForce = inForce
-        let card = proposalCard(proposal: proposal, inForce: inForce, answers: Array(answers.values))
-        if card != self.card { self.card = card }
-        if own || card.edits == nil { after = Self.own(proposal) }
-        stalePreview = card.edits != nil
-    }
-
-    /// The proposal changed under the student's choices: what they bring is to be worked out again.
-    @ObservationIgnored private(set) var stalePreview = false
-
-    /// Works out again what the choices bring, if the proposal changed under them (after `land`).
-    func catchUp(using service: any PageLampService) {
-        guard stalePreview else { return }
+        if own { after = Self.own(proposal) }
         work(outWith: service)
     }
 
@@ -241,9 +246,9 @@ public final class ProposalCardModel: Identifiable {
     }
 
     /// The card for the answers now, and (where they choose other dates) what the facade says they
-    /// bring. The latest choice counts: an earlier one's answer that comes later is dropped.
+    /// bring. The latest call counts: an earlier one's answer that comes later is dropped, also when
+    /// the dates are the proposal's own again and nothing is asked.
     private func work(outWith service: any PageLampService) {
-        stalePreview = false
         let card = proposalCard(proposal: proposal, inForce: inForce, answers: Array(answers.values))
         if card != self.card { self.card = card }
         previews += 1
@@ -265,8 +270,11 @@ public final class ProposalCardModel: Identifiable {
             guard preview == previews else { return }
             switch result {
             case .success(let bring): if after != bring { after = bring }
-            // Only a refusal of the dates holds Accept back; anything else Accept itself will say.
-            case .failure(let failure): refused = failure.kind == .invalid
+            case .failure(let failure):
+                // The last choice's dates don't stand under this one.
+                after = Self.own(proposal)
+                // Only a refusal of the dates holds Accept back; anything else Accept itself will say.
+                refused = failure.kind == .invalid
             }
             checking = false
         }

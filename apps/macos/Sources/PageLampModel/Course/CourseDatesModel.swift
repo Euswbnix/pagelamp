@@ -258,10 +258,10 @@ public final class CourseDatesModel {
         }
         model.datesUndo.datesChanged([courseId])
         editedProposal = nil
-        // Settled before the read: the card goes with the new dates, in one change.
+        // The card goes and the page says so at once, whatever becomes of the read after it.
         proposals.settle(proposal)
-        await finish(using: model)
         say(.proposalAccepted)
+        await finish(using: model)
     }
 
     /// A line about a proposal, for the page (Accept, Dismiss).

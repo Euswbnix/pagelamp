@@ -1352,6 +1352,8 @@
 "mac.course.proposals.compareEstimate" = "If you accept them as they are, the weeks count as an estimate until you save the dates yourself under “Set Term Dates…”.";
 "mac.course.proposals.quote" = "“%1$@”";
 "mac.course.proposals.readError" = "The proposed dates couldn't be loaded";
+"mac.course.proposals.stale" = "Some quoted words aren't in %1$@ any more. The dates stay in force until you change them under “Set Term Dates…”.";
+"mac.course.proposals.staleNoNames" = "Some quoted words aren't in the course's materials any more. The dates stay in force until you change them under “Set Term Dates…”.";
 "mac.course.readableShort" = "%1$@ of %2$@ readable";
 "mac.course.sections.week" = "This Week";
 "mac.course.sourceAlert.expiredBody" = "This course isn't updating. Replace the token in Sources & Sync to get new materials and deadlines.";

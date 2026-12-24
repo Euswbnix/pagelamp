@@ -31,7 +31,9 @@
     "proposals": {
       "compareEstimate": "If you accept them as they are, the weeks count as an estimate until you save the dates yourself under “Set Term Dates…”.",
       "quote": "“{{quote}}”",
-      "readError": "The proposed dates couldn't be loaded"
+      "readError": "The proposed dates couldn't be loaded",
+      "stale": "Some quoted words aren't in {{materials}} any more. The dates stay in force until you change them under “Set Term Dates…”.",
+      "staleNoNames": "Some quoted words aren't in the course's materials any more. The dates stay in force until you change them under “Set Term Dates…”."
     }
   }
 }

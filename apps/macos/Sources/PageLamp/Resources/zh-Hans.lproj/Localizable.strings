@@ -1352,6 +1352,8 @@
 "mac.course.proposals.compareEstimate" = "如果直接接受，周数会先按估计显示，直到你在“设置学期日期…”里自己保存这些日期。";
 "mac.course.proposals.quote" = "“%1$@”";
 "mac.course.proposals.readError" = "无法加载待确认的日期";
+"mac.course.proposals.stale" = "%1$@ 里已经找不到部分引用的原文。在你用“设置学期日期…”修改之前，这些日期仍然有效。";
+"mac.course.proposals.staleNoNames" = "课程资料里已经找不到部分引用的原文。在你用“设置学期日期…”修改之前，这些日期仍然有效。";
 "mac.course.readableShort" = "%2$@ 份中 %1$@ 份可读取";
 "mac.course.sections.week" = "本周";
 "mac.course.sourceAlert.expiredBody" = "这门课程目前无法更新。请到“数据来源与同步”中更换访问令牌，才能获取新的资料和截止日期。";

@@ -25,6 +25,7 @@ struct CourseTimelineSection: View {
             CourseProposalsSection(detail: detail)
             VStack(alignment: .leading, spacing: PLSpace.s3) {
                 SectionHeader(title: l10n("course.timeline.title"))
+                    .goesOnHere(.timeline, after: detail.proposals)
                 InlineText.joined(weekParts)
                     .font(PLType.title3.font.weight(.regular))
                     .monospacedDigit()
