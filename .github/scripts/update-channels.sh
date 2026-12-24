@@ -182,7 +182,7 @@ cmd_promote() {
 
 cmd_test_publish() {
   : "${RUN_ID:?Enter the ID of the rehearsal run}"
-  local run path event branch status sha short name screens="" dir="$WORK/test" f
+  local run path event branch status sha short name dir="$WORK/test" f
   case "$RUN_ID" in '' | *[!0-9]*) fail "The run ID is the number in the run's URL, not '$RUN_ID'" ;; esac
   run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '[.path, .event, .head_branch, .status, .head_sha] | @tsv') ||
     fail "There is no workflow run $RUN_ID in $GH_REPO"
@@ -194,12 +194,7 @@ cmd_test_publish() {
   name=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
     --jq '[.artifacts[] | select(.expired | not) | select(.name | startswith("updater-test-"))] | sort_by(.created_at) | last | .name // empty')
   [ -n "$name" ] || fail "Run $RUN_ID has no updater-test artifact: the updater was off, updater-manifest failed, or the artifact expired (7 days)"
-  # A run with the box "reminders" says so in the name, and the test channel says it on.
-  case "$name" in
-    "updater-test-$sha-attempt"*) ;;
-    "updater-test-reminders-$sha-attempt"*) screens=" with the reminders screens" ;;
-    *) fail "The artifact $name doesn't belong to the run's commit $sha" ;;
-  esac
+  case "$name" in "updater-test-$sha-attempt"*) ;; *) fail "The artifact $name doesn't belong to the run's commit $sha" ;; esac
   short=${sha:0:7}
   gh run download "$RUN_ID" --name "$name" --dir "$dir"
   (cd "$dir" && ls) > "$WORK/test-assets.txt"
@@ -215,8 +210,8 @@ cmd_test_publish() {
     [ "$(basename "$f")" = latest.json ] || cp "$f" "$SITE/updates/test/$short/"
   done
   cp "$dir/latest.json" "$SITE/updates/test.json"
-  summary "test → rehearsal $short$screens (run $RUN_ID, version $(node -p 'require(process.argv[1]).version' "$dir/latest.json")): $CHANNELS_URL/updates/test.json"
-  push_site "Test channel → rehearsal $short$screens (run $RUN_ID)"
+  summary "test → rehearsal $short (run $RUN_ID, version $(node -p 'require(process.argv[1]).version' "$dir/latest.json")): $CHANNELS_URL/updates/test.json"
+  push_site "Test channel → rehearsal $short (run $RUN_ID)"
 }
 
 cmd_test_delete() {
