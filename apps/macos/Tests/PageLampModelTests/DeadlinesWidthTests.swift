@@ -39,4 +39,16 @@ struct DeadlinesWidthTests {
             before = now
         }
     }
+    @Test("a list just unfolded comes four rows at a time and is complete after ten portions, however long it is")
+    func portions() {
+        for count in [1, 4, 5, 39, 40, 41, 49, 500] {
+            var (shown, portions) = (PortionedDeadlines.next(after: 0, of: count), 1)
+            while shown < .max {
+                #expect(shown == portions * 4 && shown < count)
+                shown = PortionedDeadlines.next(after: shown, of: count)
+                portions += 1
+            }
+            #expect(portions == min((count + 3) / 4, 10), "\(count) rows")
+        }
+    }
 }

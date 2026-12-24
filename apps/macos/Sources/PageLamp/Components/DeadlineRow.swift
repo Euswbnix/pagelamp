@@ -18,6 +18,8 @@ struct DeadlineList: View {
     var showsCourse = false
     /// Only the rows on the screen are built (a list that can be long and appears with one click).
     var isLazy = false
+    /// How many rows may show yet (`PortionedDeadlines`). The rotor has them all from the start.
+    var limit = Int.max
     @Environment(\.l10n) private var l10n
     @Environment(\.detailColumnWidth) private var detailWidth
 
@@ -38,7 +40,7 @@ struct DeadlineList: View {
     }
 
     private var rows: some View {
-        ForEach(Array(deadlines.enumerated()), id: \.element.event.id) { index, deadline in
+        ForEach(Array(deadlines.enumerated().prefix(limit)), id: \.element.event.id) { index, deadline in
             DeadlineRow(
                 deadline: deadline, today: today, isPast: isPast, showsDay: showsDay, showsCourse: showsCourse,
                 compact: ReadingMeasure.isColumn(of: detailWidth, narrowerThan: showsCourse ? DeadlineRow.compactWithCourseBelow : DeadlineRow.compactBelow)

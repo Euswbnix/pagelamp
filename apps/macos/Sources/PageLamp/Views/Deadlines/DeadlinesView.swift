@@ -188,9 +188,12 @@ private struct FoldedDeadlines: View {
 }
 
 /// The rows of a list just unfolded: a few with the click, more every other frame. A screen full of them
-/// at once held the window for 48 ms. Those below the screen are built as it scrolls (`isLazy`).
-private struct PortionedDeadlines: View {
-    private static let portion = 4
+/// at once held the window for 48 ms. Those below the screen are built as it scrolls (`isLazy`), so past a
+/// screen full the rest comes at once: however long the list, it is complete after a third of a second.
+struct PortionedDeadlines: View {
+    nonisolated static let portion = 4
+    /// More rows than a tall window shows.
+    nonisolated static let screenful = 40
 
     let deadlines: [Deadline]
     let today: String
@@ -201,11 +204,17 @@ private struct PortionedDeadlines: View {
     init(deadlines: [Deadline], today: String) {
         self.deadlines = deadlines
         self.today = today
-        _shown = State(initialValue: deadlines.count > Self.portion ? Self.portion : .max)
+        _shown = State(initialValue: Self.next(after: 0, of: deadlines.count))
+    }
+
+    /// How many rows may show after `shown` of `count`.
+    nonisolated static func next(after shown: Int, of count: Int) -> Int {
+        let next = shown + portion
+        return next < min(count, screenful) ? next : .max
     }
 
     var body: some View {
-        DeadlineList(deadlines: Array(deadlines.prefix(shown)), today: today, isPast: true, showsCourse: true, isLazy: true)
+        DeadlineList(deadlines: deadlines, today: today, isPast: true, showsCourse: true, isLazy: true, limit: shown)
             .onAppear { showMore() }
             .onDisappear { frames.cancel() }
     }
@@ -213,7 +222,7 @@ private struct PortionedDeadlines: View {
     private func showMore() {
         guard shown < .max else { return }
         frames.run(afterFrames: 2) {
-            shown = shown + Self.portion < deadlines.count ? shown + Self.portion : .max
+            shown = Self.next(after: shown, of: deadlines.count)
             showMore()
         }
     }
