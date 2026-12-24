@@ -8,6 +8,8 @@
 //! - PageLamp was moved later. A start from the new place writes its path into the item (`moved`)
 //!   and leaves everything else in it as it is: what the student turned off stays off.
 //!
+//! And on macOS the item says which app it belongs to (`plist_of_app`), which the plugin leaves out.
+//!
 //! On macOS and Linux the item is a file of our own. On Windows it is a value in the registry, and
 //! the installer puts PageLamp in one place; but the plugin writes the path without quotes, which a
 //! space in it needs (`C:\\Users\\Jane Doe\\…`: Windows would try `C:\\Users\\Jane` first), and it fails
@@ -102,6 +104,15 @@ pub fn make_room() -> windows_registry::Result<()> {
     windows_registry::CURRENT_USER.create(RUN_KEY).map(drop)
 }
 
+/// Whether the value is there, whatever Windows keeps beside it.
+#[cfg(windows)]
+pub fn value_there() -> bool {
+    windows_registry::CURRENT_USER
+        .open(RUN_KEY)
+        .and_then(|key| key.get_string(pagelamp_core::brand::PRODUCT_NAME))
+        .is_ok()
+}
+
 /// Windows: `follow` for the value the plugin writes. What Windows keeps beside it (whether the
 /// student turned the item off in the Task Manager) isn't touched.
 #[cfg(windows)]
@@ -131,8 +142,9 @@ fn run_command(program: &str) -> String {
     format!("\"{program}\" {}", crate::background::HIDDEN_ARG)
 }
 
-/// Sees that the item in `file` starts `program`; whether it had to be changed. Also right after
-/// it was made: the plugin writes the path as it is, and a `&` or a space in it needs more.
+/// Sees that the item in `file` starts `program`, and on macOS that it belongs to the app; whether
+/// it had to be changed. Also right after it was made: the plugin writes the path as it is, and a
+/// `&` or a space in it needs more.
 #[cfg(not(windows))]
 pub fn follow(file: &Path, program: &Path) -> std::io::Result<bool> {
     let text = std::fs::read_to_string(file)?;
@@ -140,7 +152,12 @@ pub fn follow(file: &Path, program: &Path) -> std::io::Result<bool> {
         return Ok(false);
     };
     let changed = if cfg!(target_os = "macos") {
-        plist_for(&text, program)
+        let named = plist_for(&text, program);
+        // The plugin names the file after the app's identifier.
+        let identifier = file.file_stem().and_then(|stem| stem.to_str());
+        identifier
+            .and_then(|id| plist_of_app(named.as_deref().unwrap_or(&text), id))
+            .or(named)
     } else {
         desktop_entry_for(&text, program)
     };
@@ -164,6 +181,19 @@ fn plist_for(text: &str, program: &str) -> Option<String> {
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     replaced(text, BEFORE, "</string>", &escaped)
+}
+
+/// A LaunchAgent that says which app it belongs to. Without that, macOS names whoever signed the
+/// program: "Software from “…” can run in the background", as the item appears, and in System
+/// Settings → Login Items. `None` if it says so already, or isn't laid out as the plugin writes it.
+#[cfg(any(not(windows), test))]
+fn plist_of_app(text: &str, identifier: &str) -> Option<String> {
+    const KEY: &str = "<key>AssociatedBundleIdentifiers</key>";
+    let at = text.find("<key>ProgramArguments</key>")?;
+    (!text.contains(KEY)).then(|| {
+        let (before, after) = text.split_at(at);
+        format!("{before}{KEY}\n  <string>{identifier}</string>\n  {after}")
+    })
 }
 
 /// The same for an XDG autostart entry (its `Exec=` line, with our argument at the end).
@@ -334,6 +364,46 @@ mod tests {
         assert!(!again.unwrap(), "it says so already");
     }
 
+    #[test]
+    fn the_app_is_written_before_the_program_and_once() {
+        let item = agent("/Applications/PageLamp.app/Contents/MacOS/pagelamp-desktop");
+        let tied = plist_of_app(&item, "dev.pagelamp.test").unwrap();
+        let key =
+            "<key>AssociatedBundleIdentifiers</key>\n  <string>dev.pagelamp.test</string>\n  ";
+        assert_eq!(
+            tied,
+            item.replace(
+                "<key>ProgramArguments</key>",
+                &format!("{key}<key>ProgramArguments</key>")
+            )
+        );
+        assert_eq!(plist_of_app(&tied, "dev.pagelamp.test"), None);
+        // Not one of ours.
+        assert_eq!(plist_of_app("<plist><dict/></plist>", "x"), None);
+    }
+
+    /// macOS then names PageLamp, not whoever signed it.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_launch_agent_says_which_app_it_belongs_to() {
+        let program = "/Applications/PageLamp.app/Contents/MacOS/pagelamp-desktop";
+        let folder = tempfile::tempdir().unwrap();
+        let item = folder.path().join("dev.pagelamp.test.plist");
+        // One that an earlier build made, for the same program.
+        std::fs::write(&item, agent(program)).unwrap();
+        assert!(follow(&item, Path::new(program)).unwrap());
+        let read = plist::Value::from_file(&item).unwrap();
+        let of = |key: &str| read.as_dictionary().unwrap().get(key).cloned();
+        assert_eq!(
+            of("AssociatedBundleIdentifiers"),
+            Some("dev.pagelamp.test".into())
+        );
+        let arguments = of("ProgramArguments").unwrap().into_array().unwrap();
+        assert_eq!(arguments, [program.into(), "--hidden".into()]);
+        assert_eq!(of("RunAtLoad"), Some(true.into()));
+        assert!(!follow(&item, Path::new(program)).unwrap(), "once");
+    }
+
     /// The file in a folder of the test's own, never this computer's login items.
     #[test]
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -355,7 +425,15 @@ mod tests {
         std::fs::write(&item, written("/old/pagelamp-desktop")).unwrap();
         assert!(follow(&item, program).unwrap());
         let now = std::fs::read_to_string(&item).unwrap();
-        assert_eq!(now, written("/somewhere/else/pagelamp-desktop"));
+        let moved = written("/somewhere/else/pagelamp-desktop");
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                Some(&now),
+                plist_of_app(&moved, "dev.pagelamp.test").as_ref()
+            );
+        } else {
+            assert_eq!(now, moved);
+        }
         assert!(!follow(&item, program).unwrap(), "it says so already");
         let left = std::fs::read_dir(item.parent().unwrap()).unwrap().count();
         assert_eq!(left, 1, "no copy stays beside it");

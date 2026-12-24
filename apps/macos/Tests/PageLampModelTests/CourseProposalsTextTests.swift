@@ -40,6 +40,8 @@ struct CourseProposalsTextTests {
             let l10n = makeModel(language: language).0.l10n
             let button = l10n("mac.actions.setTermDates")
             #expect(l10n("mac.course.proposals.compareEstimate").contains(button))
+            #expect(l10n("mac.course.proposals.staleNoNames").contains(button))
+            #expect(l10n("mac.course.proposals.stale", ["materials": "Course outline"]).contains(button))
             for count in [1, 2] {
                 #expect(l10n.plural("mac.course.dates.skippedOwnCalendar", count: count, ["courses": "DEMO205"]).contains(button))
             }

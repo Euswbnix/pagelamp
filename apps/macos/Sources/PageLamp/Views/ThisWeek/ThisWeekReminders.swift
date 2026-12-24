@@ -34,7 +34,7 @@ struct RemindersCatchUp: View {
                         Task { try? await delivery.setConsent(true) }
                     }
                     .buttonStyle(.bordered)
-                    Button(l10n("reminders.catchUp.dismiss")) {
+                    Button(l10n("reminders.catchUp.gotIt")) {
                         Task { await delivery.dismissCatchUp() }
                     }
                     .linkButtonStyle()

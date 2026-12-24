@@ -16,7 +16,6 @@ struct CourseProposalsSection: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.l10n) private var l10n
-    @AccessibilityFocusState private var headingFocused: Bool
 
     var body: some View {
         let _ = PerfProbe.bodyRan("proposalsSection")  // the perf probe's body counter: does nothing unless it runs
@@ -41,7 +40,7 @@ struct CourseProposalsSection: View {
             VStack(alignment: .leading, spacing: PLSpace.s4) {
                 VStack(alignment: .leading, spacing: PLSpace.s2) {
                     SectionHeader(title: l10n("proposals.section.title"))
-                        .accessibilityFocused($headingFocused)
+                        .goesOnHere(.proposals, after: proposals)
                     Text(l10n("proposals.section.description"))
                         .font(PLType.body.font)
                         .foregroundStyle(.secondary)
@@ -51,9 +50,37 @@ struct CourseProposalsSection: View {
                     ProposalCardView(card: card, detail: detail)
                 }
             }
-            // A card accepted or dismissed is gone: VoiceOver goes on from the section's heading.
-            .onChange(of: proposals.gone) { headingFocused = true }
         }
+    }
+}
+
+/// VoiceOver goes on from this heading once a card went, where `goesOn` says so. The heading of the
+/// course's own dates has it too: with the last card, the section goes.
+private struct GoesOnHere: ViewModifier {
+    let place: CourseProposalsModel.GoesOn
+    let proposals: CourseProposalsModel
+    @AccessibilityFocusState private var focused: Bool
+
+    /// A card saved from its form goes while the sheet still closes, over the whole window.
+    private static let sheetCloses = Duration.milliseconds(600)
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityFocused($focused)
+            .onChange(of: proposals.gone) {
+                guard proposals.goesOn == place else { return }
+                let waits = proposals.wentWithForm
+                Task {
+                    if waits { try? await Task.sleep(for: Self.sheetCloses) }
+                    focused = true
+                }
+            }
+    }
+}
+
+extension View {
+    func goesOnHere(_ place: CourseProposalsModel.GoesOn, after proposals: CourseProposalsModel) -> some View {
+        modifier(GoesOnHere(place: place, proposals: proposals))
     }
 }
 
@@ -184,13 +211,16 @@ struct ProposalCardView: View {
             }
             if let failure = card.failure {
                 let text = failure.localizedDescription(in: l10n)
-                Text(text)
-                    .foregroundStyle(PLColor.danger)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onAppear { AccessibilityNotification.Announcement(text).post() }
-                    .onChange(of: card.failures) { AccessibilityNotification.Announcement(text).post() }
+                Label {
+                    Text(text).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+                }
+                .foregroundStyle(PLColor.danger)
+                .onAppear { AccessibilityNotification.Announcement(text).post() }
+                .onChange(of: card.failures) { AccessibilityNotification.Announcement(text).post() }
             }
-            HStack(spacing: PLSpace.s2) {
+            ChipFlow(spacing: PLSpace.s2) {
                 // Not greyed for the moment in which a choice is worked out: a click then does nothing.
                 Button(l10n(card.card.chose ? "proposals.card.acceptChoices" : "proposals.card.accept")) {
                     Task { await detail.acceptProposal(card, in: model) }
@@ -205,6 +235,11 @@ struct ProposalCardView: View {
                 }
                 .disabled(card.work != nil)
             }
+        }
+        // A choice that can't stand with the others: said once it is known, not only by Accept's hint.
+        .onChange(of: card.held) { _, held in
+            guard held == .chosenDontFit else { return }
+            AccessibilityNotification.Announcement(l10n("proposals.card.chosenDontFit")).post()
         }
     }
 }
@@ -310,7 +345,7 @@ private struct Quotes: View {
                     Text(l10n("mac.course.proposals.quote", ["quote": quote]))
                         .textSelection(.enabled)
                 }
-                HStack(alignment: .firstTextBaseline, spacing: PLSpace.s2) {
+                ChipFlow(spacing: PLSpace.s2) {
                     Text(source(item))
                         .foregroundStyle(.secondary)
                     Button(l10n("proposals.card.open", ["title": item.title])) {

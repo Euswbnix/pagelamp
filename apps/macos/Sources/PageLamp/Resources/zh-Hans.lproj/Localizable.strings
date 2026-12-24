@@ -1352,6 +1352,8 @@
 "mac.course.proposals.compareEstimate" = "如果直接接受，周数会先按估计显示，直到你在“设置学期日期…”里自己保存这些日期。";
 "mac.course.proposals.quote" = "“%1$@”";
 "mac.course.proposals.readError" = "无法加载待确认的日期";
+"mac.course.proposals.stale" = "%1$@ 里已经找不到部分引用的原文。在你用“设置学期日期…”修改之前，这些日期仍然有效。";
+"mac.course.proposals.staleNoNames" = "课程资料里已经找不到部分引用的原文。在你用“设置学期日期…”修改之前，这些日期仍然有效。";
 "mac.course.readableShort" = "%2$@ 份中 %1$@ 份可读取";
 "mac.course.sections.week" = "本周";
 "mac.course.sourceAlert.expiredBody" = "这门课程目前无法更新。请到“数据来源与同步”中更换访问令牌，才能获取新的资料和截止日期。";
@@ -1845,7 +1847,8 @@
 "proposals.stale.proposed" = "%1$@ 里已经找不到部分引用的原文，所以这些日期可能已经过时。";
 "proposals.stale.reread" = "重新读取课程大纲";
 "proposals.stale.title" = "教学大纲有改动";
-"reminders.catchUp.dismiss" = "关闭";
+"reminders.catchUp.gotIt" = "知道了";
+"reminders.catchUp.notSeeing" = "没有收到这些通知？";
 "reminders.catchUp.open" = "打开";
 "reminders.catchUp.title" = "自你上次打开 PageLamp 以来";
 "reminders.catchUp.turnOn" = "改为用通知提醒";
@@ -1871,6 +1874,7 @@
 "reminders.settings.description" = "在这台电脑上用通知提醒你截止日期和本周安排。通知里只有课程代码和标题，不会出现资料内容。";
 "reminders.settings.fieldOf" = "%2$@的%1$@";
 "reminders.settings.invalidTime" = "请输入类似 09:00 的时间。";
+"reminders.settings.loginItemMissing" = "PageLamp 不在登录时启动的程序里，所以要等你打开它之后才会开始提醒。要加进去，请把这个开关关掉再打开。";
 "reminders.settings.loginItemOff" = "系统设置里关闭了登录时启动，所以要在你打开 PageLamp 之后才会开始提醒。";
 "reminders.settings.mustMove" = "PageLamp 还没有移到“应用程序”文件夹，所以无法在你登录时启动。请先退出 PageLamp，把它移过去，再从那里打开。";
 "reminders.settings.notSeeing" = "收不到提醒？请在系统的通知设置里允许 PageLamp。";

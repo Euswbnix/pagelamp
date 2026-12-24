@@ -249,7 +249,12 @@ extension CourseDetailModel {
         if let source, SourceProblem(source: source)?.fix != nil {
             candidates.append(.fixSource(source.id))
         }
-        if proposals.count == 1, let card = proposals.first, card.held == nil { candidates.append(.acceptProposal(card.id)) }
+        if proposals.count == 1, let card = proposals.first, card.held == nil {
+            // While Accept or Dismiss runs, its button does nothing, and no other takes the tint for
+            // that moment.
+            if card.work != nil { return candidates }
+            candidates.append(.acceptProposal(card.id))
+        }
         if needsTermDates(timeline) { candidates.append(.setTermDates) }
         return candidates
     }

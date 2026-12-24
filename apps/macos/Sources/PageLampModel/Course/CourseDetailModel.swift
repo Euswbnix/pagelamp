@@ -159,8 +159,7 @@ public final class CourseDetailModel {
             landed = true
         }
         if let read = parts.calendar, read.generation == calendarGeneration {
-            proposals.land(read.result, editing: dates.editedProposal, service: model.serviceGeneration)
-            for card in proposals.cards { card.catchUp(using: model.service) }
+            proposals.land(read.result, editing: dates.editedProposal, using: model)
         }
         if landed { partsFor = summary }
     }
@@ -195,7 +194,7 @@ public final class CourseDetailModel {
         let generation = calendarGeneration
         let result = await readCalendar(using: model)
         guard generation == calendarGeneration else { return }
-        proposals.land(result, editing: dates.editedProposal, service: model.serviceGeneration)
+        proposals.land(result, editing: dates.editedProposal, using: model)
     }
 
     private func readWeek(_ requested: UInt32?, using model: AppModel) async -> CourseLoadable<WeekMaterials> {

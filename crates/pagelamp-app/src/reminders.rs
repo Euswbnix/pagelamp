@@ -6,6 +6,9 @@
 //! - `reminders(from, to)`: what fires in a window, for Swift's calendar triggers (each with its
 //!   wall-clock time and IANA time zone);
 //! - `mark_reminders_shown` after a UI showed some;
+//! - `mark_reminders_sent` for the desktop app, which hands them to the system and can't know
+//!   whether anybody saw them; `unseen_reminders` and `mark_reminders_seen` for its card with
+//!   those;
 //! - `reminder_settings` / `set_reminder_settings`;
 //! - `weekly_digest`: the digest itself;
 //! - `startup_tasks` (updates.rs) carries the due reminders at launch.
@@ -18,7 +21,9 @@ use std::collections::HashSet;
 use chrono::Duration;
 use pagelamp_core::dates::{Tz, time_zone};
 use pagelamp_core::model::Timestamp;
-use pagelamp_core::reminders::{self, CATCH_UP_DAYS, REMINDER_ID_PREFIXES, ReminderInputs};
+use pagelamp_core::reminders::{
+    self, CATCH_UP_DAYS, IN_TIME_MINUTES, REMINDER_ID_PREFIXES, ReminderInputs,
+};
 pub use pagelamp_core::reminders::{DayOfWeek, Reminder, ReminderKind, ReminderSettings};
 use pagelamp_core::store::Store;
 use pagelamp_core::views::{self, AsOf, WeeklyDigest};
@@ -33,6 +38,9 @@ const SETTINGS_KEY: &str = "reminder_settings";
 const MAC_RUN_IN_BACKGROUND_KEY: &str = "app.mac.run_in_background";
 /// The desktop app's login item was asked for where none could be made (`login_item_waits`).
 const LOGIN_ITEM_WAITS_KEY: &str = "app.login_item_waits";
+/// The ids of reminders the desktop app sent and the student may not have seen
+/// (`mark_reminders_sent`).
+const UNSEEN_KEY: &str = "app.reminders_unseen";
 /// The longest window `reminders(from, to)` accepts.
 const MAX_WINDOW_DAYS: i64 = 62;
 
@@ -133,27 +141,69 @@ impl App {
     pub fn due_reminders(&self, now: Timestamp) -> Result<Vec<Reminder>> {
         let store = self.read_store()?;
         let tz = self.zone();
-        let from = now - Duration::days(CATCH_UP_DAYS);
-        let scheduled = schedule(&store, tz, from, now + Duration::seconds(1))?;
         let shown: HashSet<String> = store.shown_reminders()?;
-        Ok(reminders::due(scheduled, now, tz, &shown))
+        Ok(reminders::due(fired(&store, tz, now)?, now, tz, &shown))
     }
 
     /// The UI showed these reminders: they aren't due again. `Invalid` for an id that isn't a
     /// reminder's (nothing is recorded then).
     pub fn mark_reminders_shown(&self, ids: &[String]) -> Result<()> {
-        if let Some(id) = ids
-            .iter()
-            .find(|id| !REMINDER_ID_PREFIXES.iter().any(|p| id.starts_with(p)))
-        {
-            return Err(AppError::new(
-                AppErrorKind::Invalid,
-                format!("'{id}' is not a reminder id."),
-            ));
-        }
+        only_reminders(ids)?;
         Ok(self
             .write_store()?
             .mark_reminders_shown(ids, chrono::Utc::now())?)
+    }
+
+    /// The desktop app handed these to the system as notifications. They aren't due again; and as
+    /// no system says whether a notification was seen (refused, "do not disturb", a banner gone by
+    /// while nobody looked), `unseen_reminders` lists them until `mark_reminders_seen`. Not those
+    /// that came in time while the app's window was in front (`in_front`).
+    pub fn mark_reminders_sent(
+        &self,
+        ids: &[String],
+        in_front: bool,
+        now: Timestamp,
+    ) -> Result<()> {
+        only_reminders(ids)?;
+        let tz = self.zone();
+        self.write_store()?.in_transaction(|store| {
+            let scheduled = fired(store, tz, now)?;
+            let in_time: HashSet<&String> = scheduled
+                .iter()
+                .filter(|r| in_front && now - r.fire_at < Duration::minutes(IN_TIME_MINUTES))
+                .map(|r| &r.id)
+                .collect();
+            let mut unseen = unseen_ids(store)?;
+            unseen.extend(ids.iter().filter(|id| !in_time.contains(id)).cloned());
+            store.mark_reminders_shown(ids, now)?;
+            set_unseen(store, scheduled, now, tz, &unseen)
+        })?;
+        Ok(())
+    }
+
+    /// The reminders the app sent and the student may not have seen, as far as they still matter:
+    /// of a deadline only the latest, while it is open, until the end of the day it is due; a
+    /// digest 3 days; today's plan until midnight.
+    pub fn unseen_reminders(&self, now: Timestamp) -> Result<Vec<Reminder>> {
+        let store = self.read_store()?;
+        let tz = self.zone();
+        let unseen = unseen_ids(&store)?;
+        if unseen.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(reminders::unseen(fired(&store, tz, now)?, now, tz, &unseen))
+    }
+
+    /// The student saw these in the app: `unseen_reminders` doesn't list them again.
+    pub fn mark_reminders_seen(&self, ids: &[String], now: Timestamp) -> Result<()> {
+        only_reminders(ids)?;
+        let tz = self.zone();
+        self.write_store()?.in_transaction(|store| {
+            let mut unseen = unseen_ids(store)?;
+            unseen.retain(|id| !ids.contains(id));
+            set_unseen(store, fired(store, tz, now)?, now, tz, &unseen)
+        })?;
+        Ok(())
     }
 
     /// Use `zone` (an IANA name) for reminders and the digest instead of the computer's time
@@ -200,12 +250,56 @@ impl App {
     }
 }
 
-fn settings_in(store: &Store) -> Result<ReminderSettings> {
+/// `Invalid` for an id that isn't a reminder's.
+fn only_reminders(ids: &[String]) -> Result<()> {
+    match ids
+        .iter()
+        .find(|id| !REMINDER_ID_PREFIXES.iter().any(|p| id.starts_with(p)))
+    {
+        Some(id) => Err(AppError::new(
+            AppErrorKind::Invalid,
+            format!("'{id}' is not a reminder id."),
+        )),
+        None => Ok(()),
+    }
+}
+
+fn unseen_ids(store: &Store) -> pagelamp_core::Result<HashSet<String>> {
+    Ok(store.setting_or_absent(UNSEEN_KEY)?.unwrap_or_default())
+}
+
+/// Stores `unseen` without what no longer matters at `now`.
+fn set_unseen(
+    store: &Store,
+    scheduled: Vec<Reminder>,
+    now: Timestamp,
+    tz: Tz,
+    unseen: &HashSet<String>,
+) -> pagelamp_core::Result<()> {
+    let ids: Vec<String> = reminders::unseen(scheduled, now, tz, unseen)
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    store.set_setting(UNSEEN_KEY, &ids)
+}
+
+/// Every reminder of the last days that fired by `now` (shown or not).
+fn fired(store: &Store, tz: Tz, now: Timestamp) -> pagelamp_core::Result<Vec<Reminder>> {
+    let from = now - Duration::days(CATCH_UP_DAYS);
+    schedule(store, tz, from, now + Duration::seconds(1))
+}
+
+fn settings_in(store: &Store) -> pagelamp_core::Result<ReminderSettings> {
     Ok(store.setting_or_absent(SETTINGS_KEY)?.unwrap_or_default())
 }
 
 /// Every reminder that fires in [`from`, `to`) (shown or not).
-fn schedule(store: &Store, tz: Tz, from: Timestamp, to: Timestamp) -> Result<Vec<Reminder>> {
+fn schedule(
+    store: &Store,
+    tz: Tz,
+    from: Timestamp,
+    to: Timestamp,
+) -> pagelamp_core::Result<Vec<Reminder>> {
     let settings = settings_in(store)?;
     // A deadline's reminders fire 48 h to 24 h before it; a digest counts to the evening of the
     // 7th day after it, which can be the 9th day after `to` when the clock goes back.
