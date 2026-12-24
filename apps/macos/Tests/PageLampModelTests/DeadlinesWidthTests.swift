@@ -22,6 +22,10 @@ struct DeadlinesWidthTests {
     @Test("a wider window never makes the page taller, also with a row that says who says it is done", arguments: [AppLanguage.english, .simplifiedChinese])
     func widths(language: AppLanguage) async throws {
         let (model, mock) = makeModel(scenario: .demo, language: language)
+        let course = try #require(try await mock.listCourses().first { $0.course.code == "DEMO205" })
+        _ = try await mock.setCourseDates(course: course.course.id, dates: CourseDatesInput(
+            firstClass: "2026-09-08", lastClass: nil, examsEnd: nil, finalExamOn: "2026-10-07", breaks: [], secondSegment: nil
+        ))
         await model.refresh()
         let page = model.deadlinesPage
         await page.open(using: model)
@@ -31,6 +35,7 @@ struct DeadlinesWidthTests {
         await mock.markDone(title: title, by: .submitted)
         await model.refresh()
         #expect(page.content.value?.open.flatMap(\.deadlines).first { $0.event.title == title }?.done?.by == .submitted)
+        #expect(page.exams.value?.count == 1)
         var before = height(model, width: 280)
         #expect(before > 400)
         for width in stride(from: CGFloat(300), through: 1000, by: 20) {

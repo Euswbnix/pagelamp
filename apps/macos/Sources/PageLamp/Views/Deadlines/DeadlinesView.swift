@@ -1,5 +1,5 @@
 // The Deadlines page (the desktop's DeadlinesPage): every deadline of the courses that show. Open, by day,
-// for 30 days or 120; folded below it what is past and not ticked, and what is done and who says so. The
+// for 30 days or 120; above it the exams ahead, folded below it what is past and not ticked, and what is done and who says so. The
 // rows and their boxes are the course section's (`DeadlineRow`). The band is unlit: only this week is lit.
 
 import SwiftUI
@@ -17,6 +17,7 @@ struct DeadlinesView: View {
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         .accessoryBar()
         .navigationTitle(l10n("deadlines.title"))
+        .savesCalendarFile(model.deadlinesPage.file)
         .task { await model.deadlinesPage.open(using: model) }
         .onDisappear { model.deadlinesPage.close() }
     }
@@ -48,6 +49,14 @@ package struct DeadlinesPage: View {
                         Task { await page.load(using: model) }
                     }
                 case .loaded(let content):
+                    if page.file.saved != nil || page.file.failure != nil {
+                        CalendarFileResult(file: page.file)
+                            .padding(.bottom, PLLayout.sectionGap - PLLayout.dayGroupGap)
+                    }
+                    if page.exams.value?.isEmpty != true, page.exams != .loading {
+                        ExamsAheadSection(exams: page.exams) { Task { await page.load(using: model) } }
+                            .padding(.bottom, PLLayout.sectionGap - PLLayout.dayGroupGap)
+                    }
                     open(content, page: page)
                     if !content.past.isEmpty {
                         FoldedDeadlines(

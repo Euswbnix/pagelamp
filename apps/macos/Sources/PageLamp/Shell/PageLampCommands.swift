@@ -21,7 +21,7 @@ struct PageLampCommands: Commands {
             }
         }
 
-        // File ▸ Add Source… ⇧⌘N · Sync Now ⌘R
+        // File ▸ Add Source… ⇧⌘N · Sync Now ⌘R · Save Deadlines as Calendar File…
         CommandGroup(replacing: .newItem) {
             Button(l10n("mac.actions.addSource")) { perform(.addSource) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
@@ -31,6 +31,8 @@ struct PageLampCommands: Commands {
             }
             .keyboardShortcut("r")
             .disabled(!model.canSync)
+            Button(l10n("mac.actions.saveDeadlinesFile")) { perform(.saveCalendarFile) }
+                .disabled(!model.canSaveCalendarFile)
         }
 
         // View ▸ This Week ⌘1 · Deadlines ⌘2 · Sources & Sync ⌘3 · Connect AI App ⌘4 (above the sidebar toggle)

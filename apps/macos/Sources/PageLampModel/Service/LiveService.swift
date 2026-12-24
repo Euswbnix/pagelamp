@@ -325,6 +325,14 @@ public final class LiveService: PageLampService {
         try await call { try await core.setDeadlineDone(eventId: eventId, done: done) }
     }
 
+    public func examsAhead(withinDays: UInt32) async throws(PageLampFailure) -> [ExamAhead] {
+        try await call { try await core.examsAhead(withinDays: withinDays) }
+    }
+
+    public func saveCalendarIcs(path: String, options: CalendarExportOptions) async throws(PageLampFailure) -> CalendarExport {
+        try await call { try await core.saveCalendarIcs(path: path, options: options) }
+    }
+
     public func cancelGeneration(generationId: String) async throws(PageLampFailure) {
         try await call { try await core.cancelGeneration(generationId: generationId) }
     }
@@ -606,6 +614,8 @@ public struct UnavailableService: PageLampService {
     public func acceptStudyPlan(generationId: String) async throws(PageLampFailure) -> StoredStudyPlan { throw failure }
     public func setStudyPlanItemDone(planId: Int64, itemIndex: UInt32, done: Bool) async throws(PageLampFailure) -> StoredStudyPlan { throw failure }
     public func setDeadlineDone(eventId: String, done: Bool) async throws(PageLampFailure) -> Deadline { throw failure }
+    public func examsAhead(withinDays: UInt32) async throws(PageLampFailure) -> [ExamAhead] { throw failure }
+    public func saveCalendarIcs(path: String, options: CalendarExportOptions) async throws(PageLampFailure) -> CalendarExport { throw failure }
     public func cancelGeneration(generationId: String) async throws(PageLampFailure) { throw failure }
     public func courseCalendar(course: String) async throws(PageLampFailure) -> CourseCalendarView { throw failure }
     public func calendarCandidates(course: String) async throws(PageLampFailure) -> [CalendarCandidate] { throw failure }

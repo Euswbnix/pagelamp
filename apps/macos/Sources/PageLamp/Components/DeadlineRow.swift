@@ -63,9 +63,9 @@ struct DeadlineRow: View {
     /// The same with the course's column, the day beside the rows or in them (the Deadlines page).
     nonisolated static let compactWithCourseBelow: CGFloat = 700
     /// The time column's minimum, so "11:59 PM" and "9:00 AM" right-align.
-    private static let timeColumn: CGFloat = 64
+    static let timeColumn: CGFloat = 64
     /// The course's column: a code fits, a name without one is cut.
-    private static let courseColumn: CGFloat = 88
+    static let courseColumn: CGFloat = 88
 
     let deadline: Deadline
     let today: String

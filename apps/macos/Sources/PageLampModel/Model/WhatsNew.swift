@@ -47,6 +47,12 @@ public enum WhatsNewCatalog {
             bodyKey: "updates.whatsNew.topics.course_weeks.body",
             symbol: "calendar"
         ),
+        .deadlines: WhatsNewItem(
+            topic: .deadlines,
+            titleKey: "updates.whatsNew.topics.deadlines.title",
+            bodyKey: "updates.whatsNew.topics.deadlines.body",
+            symbol: "checklist"
+        ),
     ]
 
     /// The topics this build can show, in the facade's order: those with a row here and both

@@ -142,6 +142,10 @@ public protocol PageLampService: Sendable {
     func setStudyPlanItemDone(planId: Int64, itemIndex: UInt32, done: Bool) async throws(PageLampFailure) -> StoredStudyPlan
     /// The student says a deadline is done, or not done after all: the row as `listDeadlines` gives it.
     func setDeadlineDone(eventId: String, done: Bool) async throws(PageLampFailure) -> Deadline
+    /// Each visible course's final exam or exam period from its own dates, within `withinDays` days, soonest first.
+    func examsAhead(withinDays: UInt32) async throws(PageLampFailure) -> [ExamAhead]
+    /// Writes a calendar file of the deadlines, exams and study plan tasks from today on to `path`, whole or not at all.
+    func saveCalendarIcs(path: String, options: CalendarExportOptions) async throws(PageLampFailure) -> CalendarExport
     /// Stops a running generation or batch by the id the caller gave it; it ends with `Cancelled`.
     /// Unknown or finished ids are fine.
     func cancelGeneration(generationId: String) async throws(PageLampFailure)
