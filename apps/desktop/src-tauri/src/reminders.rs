@@ -5,6 +5,8 @@
 //! What is due, the catch-up window and the dedupe are the facade's; the page's own check at
 //! launch is the catch-up.
 
+#[cfg(any(target_os = "linux", test))]
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -254,12 +256,32 @@ fn notify<R: Runtime>(
     body: &str,
 ) -> tauri_plugin_notification::Result<()> {
     let notification = linux_notification(title, body);
-    tauri::async_runtime::spawn_blocking(move || {
-        if let Err(error) = notification.show() {
+    tauri::async_runtime::spawn_blocking(move || match notification.show() {
+        Ok(shown) => keep(&mut SHOWN.lock().unwrap_or_else(|e| e.into_inner()), shown),
+        Err(error) => {
             tracing::warn!(target: "pagelamp::reminders", %error, "notification not shown");
         }
     });
     Ok(())
+}
+
+/// What was shown last, and with it its connection to the desktop: GNOME takes the notifications
+/// of an app away as soon as the connection they came over ends, before anybody sees them, and
+/// `notify-rust` makes one for each.
+#[cfg(target_os = "linux")]
+static SHOWN: std::sync::Mutex<VecDeque<notify_rust::NotificationHandle>> =
+    std::sync::Mutex::new(VecDeque::new());
+
+/// More than are due at once; the oldest go.
+#[cfg(any(target_os = "linux", test))]
+const KEPT: usize = 8;
+
+#[cfg(any(target_os = "linux", test))]
+fn keep<T>(shown: &mut VecDeque<T>, new: T) {
+    shown.push_back(new);
+    while shown.len() > KEPT {
+        shown.pop_front();
+    }
 }
 
 /// From "PageLamp", with the app's icon; `desktop-entry` names its entry in the menu, by which a
@@ -329,6 +351,15 @@ mod tests {
             ..on.clone()
         };
         assert!(super::save_settings(&facade, &digest).expect("save"));
+    }
+
+    #[test]
+    fn the_last_notifications_keep_their_connection() {
+        let mut shown = std::collections::VecDeque::new();
+        for n in 0..=super::KEPT {
+            super::keep(&mut shown, n);
+        }
+        assert_eq!(shown, (1..=super::KEPT).collect::<Vec<_>>());
     }
 
     /// What the desktop is told; nothing is shown here.
