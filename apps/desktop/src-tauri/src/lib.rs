@@ -15,6 +15,7 @@ mod auto_sync_log;
 pub mod backend;
 pub mod background;
 mod commands;
+mod login_item;
 pub mod reminders;
 pub mod updates;
 pub mod window;
@@ -196,6 +197,7 @@ pub fn run() {
                 .map(|settings| settings.run_in_background)
                 .ok();
             background::start(app.handle(), run_in_background);
+            background::see_to_login_item(app.handle());
             reminders::start(app.handle().clone());
             #[cfg(debug_assertions)]
             background::debug_restart_once(app.handle());

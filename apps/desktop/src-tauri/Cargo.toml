@@ -50,6 +50,8 @@ libloading = "0.7"
 # The restart after an update reads the new bundle's executable name, as Tauri's own restart
 # does (updates.rs); already in the tree through Tauri.
 plist = "1"
+# Whether PageLamp runs from a disk image (login_item.rs); already in the tree.
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # The build number gates Mica (window.rs); already in the tree through Tauri.

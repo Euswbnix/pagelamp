@@ -30,6 +30,11 @@ export interface BackgroundStatus {
   tray_unavailable: boolean;
   /** The login item exists; the student may have removed it in the system's settings. */
   login_item: boolean;
+  /**
+   * On, but PageLamp runs from its disk image (or a temporary copy macOS made), so no login item
+   * was made: moved to Applications and opened there, it makes one.
+   */
+  must_move: boolean;
 }
 
 /** A notification as the page words it; Rust shows it and marks the reminder shown. */

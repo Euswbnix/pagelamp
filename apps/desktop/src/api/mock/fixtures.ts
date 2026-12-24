@@ -109,6 +109,8 @@ export type MockScenario =
   | "weekly-note-monday"
   | "weekly-note-cut-off"
   | "reminders-no-tray"
+  // A Mac app opened from its disk image: it can't start at login from there.
+  | "reminders-from-image"
   // The sharing question before a cloud reading (D37).
   | SharingScenario;
 
@@ -172,6 +174,7 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "weekly-note-monday",
   "weekly-note-cut-off",
   "reminders-no-tray",
+  "reminders-from-image",
   ...SHARING_SCENARIOS,
 ];
 

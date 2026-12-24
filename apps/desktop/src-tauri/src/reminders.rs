@@ -138,7 +138,16 @@ pub async fn set_reminder_settings<R: Runtime>(
     let was = backend
         .blocking(move |facade| save_settings(facade, &settings))
         .await?;
-    Ok(background::apply(&app, was, on))
+    let (status, waits) = background::apply(&app, was, on);
+    if let Some(waits) = waits
+        && let Err(error) = backend
+            .blocking(move |facade| facade.set_login_item_waits(waits))
+            .await
+    {
+        // At worst the next start from a lasting place makes no login item: Settings says so.
+        tracing::warn!(target: "pagelamp::reminders", %error, "login item note");
+    }
+    Ok(status)
 }
 
 /// Saves the settings; returns `run_in_background` as it was stored before.

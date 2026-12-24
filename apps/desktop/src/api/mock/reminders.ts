@@ -45,6 +45,8 @@ export function createRemindersMock(deps: {
 }): RemindersApi & { dueNow: () => Reminder[] } {
   const { scenario, now, respond } = deps;
   const noTray = scenario === "reminders-no-tray";
+  // Opened from its disk image, never moved to Applications.
+  const fromImage = scenario === "reminders-from-image";
   let settings: ReminderSettings = {
     ...DEFAULT_REMINDER_SETTINGS,
     run_in_background: noTray,
@@ -57,7 +59,8 @@ export function createRemindersMock(deps: {
       run_in_background: on,
       tray: on && !noTray,
       tray_unavailable: on && noTray,
-      login_item: on,
+      login_item: on && !fromImage,
+      must_move: on && fromImage,
     };
   }
 

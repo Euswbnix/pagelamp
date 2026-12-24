@@ -31,6 +31,8 @@ const SETTINGS_KEY: &str = "reminder_settings";
 /// The Mac app's own `run_in_background` (its "Remind me" consent), apart from the desktop
 /// app's, which lives in `SETTINGS_KEY` (like What's new's `app.mac.*` keys). Absent: false.
 const MAC_RUN_IN_BACKGROUND_KEY: &str = "app.mac.run_in_background";
+/// The desktop app's login item was asked for where none could be made (`login_item_waits`).
+const LOGIN_ITEM_WAITS_KEY: &str = "app.login_item_waits";
 /// The longest window `reminders(from, to)` accepts.
 const MAX_WINDOW_DAYS: i64 = 62;
 
@@ -57,6 +59,25 @@ impl App {
                 .unwrap_or(false);
         }
         Ok(settings)
+    }
+
+    /// The desktop app's own note: the student turned "Remind me" on while PageLamp ran from a
+    /// disk image, so no login item was made. The first start from a lasting place makes it. (Not
+    /// to be told otherwise from an item the student removed, which stays removed.)
+    pub fn login_item_waits(&self) -> Result<bool> {
+        Ok(self
+            .read_store()?
+            .setting_or_absent(LOGIN_ITEM_WAITS_KEY)?
+            .unwrap_or(false))
+    }
+
+    pub fn set_login_item_waits(&self, waits: bool) -> Result<()> {
+        if self.login_item_waits()? == waits {
+            return Ok(());
+        }
+        Ok(self
+            .write_store()?
+            .set_setting(LOGIN_ITEM_WAITS_KEY, &waits)?)
     }
 
     /// `Invalid` when a time isn't "HH:MM".
