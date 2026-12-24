@@ -1864,7 +1864,7 @@
 "reminders.settings.fieldOf" = "%2$@的%1$@";
 "reminders.settings.invalidTime" = "请输入类似 09:00 的时间。";
 "reminders.settings.loginItemOff" = "系统设置里关闭了登录时启动，所以要在你打开 PageLamp 之后才会开始提醒。";
-"reminders.settings.mustMove" = "PageLamp 正从磁盘映像中运行，所以无法在你登录时启动。请先退出 PageLamp，把它移到“应用程序”文件夹，再从那里打开。";
+"reminders.settings.mustMove" = "PageLamp 还没有移到“应用程序”文件夹，所以无法在你登录时启动。请先退出 PageLamp，把它移过去，再从那里打开。";
 "reminders.settings.notSeeing" = "收不到提醒？请在系统的通知设置里允许 PageLamp。";
 "reminders.settings.openNotificationSettings" = "打开通知设置";
 "reminders.settings.planToday" = "今天的学习计划";
