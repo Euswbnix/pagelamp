@@ -864,6 +864,18 @@
     }
   },
   {
+    "cmd": "unseen_reminders",
+    "args": {}
+  },
+  {
+    "cmd": "mark_reminders_seen",
+    "args": {
+      "ids": [
+        "contract-test-reminder"
+      ]
+    }
+  },
+  {
     "cmd": "open_notification_settings",
     "args": {}
   },

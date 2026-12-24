@@ -35,6 +35,11 @@ export interface BackgroundStatus {
    * was made: moved to Applications and opened there, it makes one.
    */
   must_move: boolean;
+  /**
+   * On, and there is no login item: it couldn't be made, or it was removed. One that is there and
+   * doesn't start was turned off in the system's settings.
+   */
+  login_item_missing: boolean;
 }
 
 /** A notification as the page words it; Rust shows it and marks the reminder shown. */

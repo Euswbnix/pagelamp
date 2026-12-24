@@ -201,6 +201,9 @@ pub struct BackgroundStatus {
     /// copy: it is to be moved to Applications and opened there, which then makes the item. (Quit
     /// first: opening the moved one while this one runs only shows this one's window.)
     pub must_move: bool,
+    /// On, and there is no login item: it couldn't be made, or it was removed. (One that is there
+    /// and doesn't start was turned off in the system's settings.)
+    pub login_item_missing: bool,
 }
 
 /// Turns running in the background on or off after a save: the tray, the login item and the
@@ -277,16 +280,7 @@ fn name_this_program<R: Runtime>(_app: &AppHandle<R>) {
 /// The login item, if there is one, starts this PageLamp.
 #[cfg(not(windows))]
 fn name_this_program<R: Runtime>(app: &AppHandle<R>) {
-    let Some(file) = app
-        .path()
-        .home_dir()
-        .ok()
-        .and_then(|home| login_item::file(&home, &app.config().identifier))
-        .filter(|file| file.exists())
-    else {
-        return;
-    };
-    let Some(program) = login_item::program() else {
+    let (Some(file), Some(program)) = (login_item_file(app), login_item::program()) else {
         return;
     };
     match login_item::follow(&file, &program) {
@@ -428,7 +422,27 @@ pub fn status<R: Runtime>(app: &AppHandle<R>) -> BackgroundStatus {
         tray_unavailable: on && state.tray_failed.load(Ordering::SeqCst),
         login_item,
         must_move: on && !login_item && login_item::passing(),
+        login_item_missing: on && !login_item && !login_item::passing() && !there(app),
     }
+}
+
+/// Whether there is a login item, turned on or off.
+#[cfg(windows)]
+fn there<R: Runtime>(_app: &AppHandle<R>) -> bool {
+    login_item::value_there()
+}
+
+/// Whether there is a login item, turned on or off.
+#[cfg(not(windows))]
+fn there<R: Runtime>(app: &AppHandle<R>) -> bool {
+    login_item_file(app).is_some()
+}
+
+/// The login item's file, if it is there.
+#[cfg(not(windows))]
+fn login_item_file<R: Runtime>(app: &AppHandle<R>) -> Option<std::path::PathBuf> {
+    let home = app.path().home_dir().ok()?;
+    login_item::file(&home, &app.config().identifier).filter(|file| file.exists())
 }
 
 /// New tray menu words; the tray, if shown, gets them at once.

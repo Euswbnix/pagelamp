@@ -49,6 +49,8 @@ export function useRefreshOnWindowFocus() {
           [...queryKeys.all, "calendar-preview"],
           [...queryKeys.all, "syllabus-offers"],
           [...queryKeys.all, "session-courses"],
+          // What was sent as a notification meanwhile.
+          queryKeys.unseenReminders(),
         ]) {
           void client.invalidateQueries({ queryKey });
         }
