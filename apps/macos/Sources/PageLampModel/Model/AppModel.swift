@@ -952,7 +952,7 @@ public final class AppModel {
             showAddSource()
         case .saveCalendarFile:
             destination = .deadlines
-            Task { await deadlinesPage.file.save(using: self) }
+            deadlinesPage.file.save()
         }
     }
 

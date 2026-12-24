@@ -10,8 +10,8 @@ extension MockService {
         return exams(within: withinDays)
     }
 
-    public func calendarIcs(options: CalendarExportOptions) async throws(PageLampFailure) -> CalendarExport {
-        await respond("calendarIcs")
+    public func saveCalendarIcs(path: String, options: CalendarExportOptions) async throws(PageLampFailure) -> CalendarExport {
+        await respond("saveCalendarIcs")
         let visible = db.courses.filter { !$0.course.hidden }
         let today = IsoDate.string(from: now(), calendar: calendar)
         let feeds = Set(db.sources.filter { $0.kind == .ical }.map(\.id))
@@ -46,9 +46,14 @@ extension MockService {
             }
         }
         let events = titles.map { "BEGIN:VEVENT\r\nSUMMARY:\($0)\r\nEND:VEVENT\r\n" }.joined()
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\(events)END:VCALENDAR\r\n"
+        do {
+            try Data(ics.utf8).write(to: URL(filePath: path), options: .atomic)
+        } catch {
+            throw PageLampFailure(kind: .internal, message: error.localizedDescription)
+        }
         return CalendarExport(
-            ics: "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\(events)END:VCALENDAR\r\n",
-            deadlines: due, exams: exams, planTasks: tasks, feedDeadlinesLeftOut: leftOut
+            ics: ics, deadlines: due, exams: exams, planTasks: tasks, feedDeadlinesLeftOut: leftOut
         )
     }
 

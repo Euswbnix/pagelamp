@@ -1,6 +1,6 @@
-// "Save as Calendar File…" (the desktop's CalendarFile): what goes into the file comes from the facade, the
-// system asks where and writes it, then the page says what is in it. A calendar feed's deadlines are left
-// out at first: the student's calendar has them already.
+// "Save as Calendar File…" (the desktop's CalendarFile): the system's save panel asks where, the facade writes
+// the file, then the page says what is in it. A calendar feed's deadlines are left out at first: the student's
+// calendar has them already.
 
 import Foundation
 import Observation
@@ -10,9 +10,9 @@ import PageLampKit
 public final class CalendarFileModel {
     public enum State: Equatable, Sendable {
         case idle
-        case preparing
-        /// The system's save panel is up over the page.
-        case asking(CalendarExport)
+        /// The page shows the save panel; a number for each time it is asked.
+        case asking(Int)
+        case saving
     }
 
     public private(set) var state = State.idle
@@ -20,59 +20,47 @@ public final class CalendarFileModel {
     public private(set) var saved: CalendarExport?
     public private(set) var failure: PageLampFailure?
     @ObservationIgnored private var withFeed = false
-    @ObservationIgnored private var tries = 0
+    @ObservationIgnored private var asked = 0
 
     init() {}
 
     /// The name the panel offers.
     public static let fileName = "PageLamp.ics"
 
-    public func save(withFeed: Bool = false, using model: AppModel) async {
+    /// Asks where to save: the page's panel answers with `chose`.
+    public func save(withFeed: Bool = false) {
         guard state == .idle else { return }
         self.withFeed = withFeed
-        state = .preparing
-        tries += 1
-        let number = tries
+        asked += 1
+        state = .asking(asked)
+    }
+
+    public func tryAgain() { save(withFeed: withFeed) }
+
+    /// The answer of panel `number`: a file, or nil where the student closed it.
+    public func chose(_ url: URL?, panel number: Int, using model: AppModel) async {
+        guard state == .asking(number) else { return }
+        guard let url else {
+            state = .idle
+            return
+        }
+        state = .saving
         let chinese = model.l10n.locale.language.languageCode == .chinese
         do throws(PageLampFailure) {
-            let file = try await model.service.calendarIcs(options: CalendarExportOptions(
-                includeFeedEntries: withFeed, locale: chinese ? "zh-CN" : "en"
-            ))
-            guard number == tries else { return }
-            state = .asking(file)
-        } catch {
-            guard number == tries else { return }
-            fail(error)
-        }
-    }
-
-    public func tryAgain(using model: AppModel) async { await save(withFeed: withFeed, using: model) }
-
-    /// The system wrote the file, or couldn't.
-    public func written(_ result: Result<URL, any Error>) {
-        guard case .asking(let file) = state else { return }
-        switch result {
-        case .success:
+            let file = try await model.service.saveCalendarIcs(
+                path: url.path(percentEncoded: false),
+                options: CalendarExportOptions(includeFeedEntries: withFeed, locale: chinese ? "zh-CN" : "en")
+            )
+            guard number == asked, state == .saving else { return }
             (state, saved, failure) = (.idle, file, nil)
-        case .failure(let error):
-            fail(PageLampFailure(kind: .internal, message: error.localizedDescription))
+        } catch {
+            guard number == asked, state == .saving else { return }
+            (state, saved, failure) = (.idle, nil, error)
         }
-    }
-
-    /// The student closed the panel.
-    public func cancelled() {
-        if case .asking = state { state = .idle }
     }
 
     /// The page closes, or another data source.
-    func reset() {
-        tries += 1
-        (state, saved, failure) = (.idle, nil, nil)
-    }
-
-    private func fail(_ failure: PageLampFailure) {
-        (state, saved, self.failure) = (.idle, nil, failure)
-    }
+    func reset() { (state, saved, failure) = (.idle, nil, nil) }
 }
 
 /// The lines under a saved file.

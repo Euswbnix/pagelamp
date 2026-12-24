@@ -58,8 +58,10 @@ enum DeadlinesSnapshots {
         await model.deadlinesPage.open(using: model)
         (model.deadlinesPage.showsPast, model.deadlinesPage.showsDone) = (marked, marked)
         if saves {
-            await model.deadlinesPage.file.save(using: model)
-            model.deadlinesPage.file.written(.success(URL(filePath: "/PageLamp.ics")))
+            let target = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).ics")
+            defer { try? FileManager.default.removeItem(at: target) }
+            model.deadlinesPage.file.save()
+            if case .asking(let panel) = model.deadlinesPage.file.state { await model.deadlinesPage.file.chose(target, panel: panel, using: model) }
         }
         return AnyView(DeadlinesPage())
     }

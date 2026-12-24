@@ -25,9 +25,9 @@ private struct ExamsDouble: ForwardingService {
         return rows
     }
 
-    func calendarIcs(options: CalendarExportOptions) async throws(PageLampFailure) -> CalendarExport {
+    func saveCalendarIcs(path: String, options: CalendarExportOptions) async throws(PageLampFailure) -> CalendarExport {
         await seen.ask(options)
-        let export = try await base.calendarIcs(options: options)
+        let export = try await base.saveCalendarIcs(path: path, options: options)
         if let failure = await file.pass() { throw failure }
         return export
     }
@@ -71,11 +71,13 @@ struct ExamsAndCalendarFileTests {
         await double.exams.release()
         await refresh.value
         #expect(page.exams.failure == failure && page.content.value?.toDo == 6 && page.failure == nil)
+        #expect(page.content.value?.isEmpty == false)
         await page.load(using: model)
         #expect(page.exams.value == rows)
         // Another data source has none of them.
+        page.close()
         await model.useMock(.empty)
-        #expect(page.exams.value?.isEmpty == true)
+        #expect(page.exams == .loading)
     }
 
     @Test("the words of an exam, in both languages")
@@ -95,70 +97,101 @@ struct ExamsAndCalendarFileTests {
         #expect(chinese.left(final) == "12天后" && chinese.left(period) == "正在进行" && chinese.kind(period) == "考试周")
     }
 
-    @Test("the file is asked for in the app's language, without the feed's deadlines; the page says what is in it")
+    /// The page's panel answers with `url`.
+    private func answer(_ model: AppModel, _ url: URL?) async {
+        guard case .asking(let panel) = model.deadlinesPage.file.state else { Issue.record("no panel"); return }
+        await model.deadlinesPage.file.chose(url, panel: panel, using: model)
+    }
+
+    /// A file of its own in a folder of its own, gone afterwards.
+    private func target() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "PageLampTests \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appending(path: "课程 100%.ics")
+    }
+
+    @Test("the file is written where the student says, in the app's language, without the feed's deadlines; the page says what is in it")
     func file() async throws {
         let (model, mock, double) = try await opened()
+        let url = try target()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         try await give(mock, "DEMO205", exam: "2026-10-07")
         let file = model.deadlinesPage.file
         #expect(model.canSaveCalendarFile)
-        await file.save(using: model)
-        guard case .asking(let export) = file.state else { Issue.record("no panel"); return }
-        #expect(!model.canSaveCalendarFile && file.saved == nil && export.ics.hasPrefix("BEGIN:VCALENDAR\r\n"))
-        #expect(export.exams == 1 && export.ics.contains("DEMO205: Final exam"))
-        // Closed without saving: as before.
-        file.cancelled()
+        file.save()
+        #expect(!model.canSaveCalendarFile)
+        // Closed without saving: nothing is asked for, nothing changes.
+        await answer(model, nil)
         #expect(file.state == .idle && file.saved == nil && model.canSaveCalendarFile)
+        #expect(await double.seen.options.isEmpty)
 
-        await file.save(using: model)
-        file.written(.success(URL(filePath: "/tmp/PageLamp.ics")))
-        #expect(file.state == .idle && file.saved == export)
+        file.save()
+        await answer(model, url)
+        let export = try #require(file.saved)
+        let written = try String(contentsOf: url, encoding: .utf8)
+        #expect(file.state == .idle && written == export.ics && written.hasPrefix("BEGIN:VCALENDAR\r\n") && written.contains("DEMO205: Final exam"))
         let text = CalendarFileText(l10n: model.l10n)
-        #expect(export.deadlines == 0 && export.feedDeadlinesLeftOut == 6 && export.planTasks > 1)
+        #expect(export.exams == 1 && export.deadlines == 0 && export.feedDeadlinesLeftOut == 6 && export.planTasks > 1)
         #expect(text.saved(export) == "Saved: 1 exam and \(export.planTasks) plan tasks.")
         #expect(text.leftOut(export) == "6 deadlines were left out, because your calendar feed has them already.")
 
-        // With them, only when asked; the panel closed leaves what the last file said.
-        await file.save(withFeed: true, using: model)
-        guard case .asking(let whole) = file.state else { Issue.record("no panel"); return }
-        #expect(whole.deadlines == 6 && whole.feedDeadlinesLeftOut == 0 && text.leftOut(whole) == nil)
-        file.cancelled()
+        // With them, only when asked; a panel that is closed leaves what the last file said.
+        file.save(withFeed: true)
+        await answer(model, nil)
         #expect(file.saved == export)
+        file.save(withFeed: true)
+        await answer(model, url)
+        let whole = try #require(file.saved)
+        #expect(whole.deadlines == 6 && whole.feedDeadlinesLeftOut == 0 && text.leftOut(whole) == nil)
         let options = await double.seen.options
-        #expect(options.map(\.includeFeedEntries) == [false, false, true])
+        #expect(options.map(\.includeFeedEntries) == [false, true])
         #expect(options.allSatisfy { $0.locale == "en" && $0.deadlines && $0.exams && $0.planTasks && !$0.includeDone })
         // Gone with the page.
         model.deadlinesPage.close()
         #expect(file.saved == nil)
 
         let (chinese, _, asked) = try await opened(language: .simplifiedChinese)
-        await chinese.deadlinesPage.file.save(using: chinese)
+        chinese.deadlinesPage.file.save()
+        await answer(chinese, url)
         #expect(await asked.seen.options.map(\.locale) == ["zh-CN"])
         #expect(text.saved(CalendarExport(ics: "", deadlines: 0, exams: 0, planTasks: 0)) == "Saved, but the file is empty.")
     }
 
-    @Test("a file that can't be made or written says so, and Try Again asks for the same; one that comes too late asks nothing")
+    @Test("a file that can't be written says so, and Try Again asks for the same; an answer that comes too late changes nothing")
     func fileFails() async throws {
         let (model, _, double) = try await opened()
+        let url = try target()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let file = model.deadlinesPage.file
+        file.save(withFeed: true)
+        await answer(model, URL(filePath: "/no such folder/PageLamp.ics"))
+        #expect(file.state == .idle && file.failure?.kind == .internal && file.saved == nil && model.canSaveCalendarFile)
+        file.tryAgain()
         await double.file.arm(failing: failure)
-        let first = Task { await file.save(withFeed: true, using: model) }
+        guard case .asking(let panel) = file.state else { Issue.record("no panel"); return }
+        let saving = Task { await file.chose(url, panel: panel, using: model) }
         await double.file.waitUntilHeld()
-        #expect(file.state == .preparing && !model.canSaveCalendarFile)
         // A second click meanwhile asks for nothing.
-        await file.save(using: model)
+        file.save()
+        #expect(file.state == .saving && !model.canSaveCalendarFile)
         await double.file.release()
-        await first.value
-        #expect(file.state == .idle && file.failure == failure)
-        await file.tryAgain(using: model)
+        await saving.value
+        #expect(file.failure == failure && file.state == .idle)
         #expect(await double.seen.options.map(\.includeFeedEntries) == [true, true])
-        file.written(.failure(CocoaError(.fileWriteNoPermission)))
-        #expect(file.state == .idle && file.failure?.kind == .internal && file.saved == nil)
-        await file.tryAgain(using: model)
-        file.written(.success(URL(filePath: "/tmp/PageLamp.ics")))
+        file.tryAgain()
+        await answer(model, url)
         #expect(file.failure == nil && file.saved != nil)
 
+        // The page is left while the panel is up, or while the file is being written.
+        file.save()
+        guard case .asking(let old) = file.state else { Issue.record("no panel"); return }
+        model.deadlinesPage.close()
+        #expect(file.state == .idle)
+        file.save()
+        await file.chose(url, panel: old, using: model)
+        #expect(file.state == .asking(old + 1))
         await double.file.arm()
-        let late = Task { await file.save(using: model) }
+        let late = Task { await answer(model, url) }
         await double.file.waitUntilHeld()
         model.deadlinesPage.close()
         await double.file.release()
@@ -166,13 +199,11 @@ struct ExamsAndCalendarFileTests {
         #expect(file.state == .idle && file.saved == nil)
     }
 
-    @Test("the system can write the file on a thread of its own, byte for byte as an .ics")
-    func document() async {
-        let written = await Task.detached {
-            (CalendarDocument(ics: "BEGIN:VCALENDAR\r\nSUMMARY:期末考试\r\n").data, CalendarDocument.readableContentTypes)
-        }.value
-        #expect(String(data: written.0, encoding: .utf8) == "BEGIN:VCALENDAR\r\nSUMMARY:期末考试\r\n")
-        #expect(written.1.map(\.preferredFilenameExtension) == ["ics"])
+    @Test("the panel offers PageLamp.ics, and only calendar files")
+    func panel() {
+        let panel = CalendarSavePanel.make()
+        #expect(panel.nameFieldStringValue == "PageLamp.ics" && panel.canCreateDirectories)
+        #expect(panel.allowedContentTypes.map(\.preferredFilenameExtension) == ["ics"])
     }
 
     @Test("the menu's command opens the page and asks")
@@ -180,7 +211,6 @@ struct ExamsAndCalendarFileTests {
         let (model, _) = makeModel(scenario: .demo)
         await model.refresh()
         await model.perform(.saveCalendarFile) {}
-        #expect(model.destination == .deadlines)
-        #expect(await until { if case .asking = model.deadlinesPage.file.state { true } else { false } })
+        #expect(model.destination == .deadlines && model.deadlinesPage.file.state == .asking(1))
     }
 }

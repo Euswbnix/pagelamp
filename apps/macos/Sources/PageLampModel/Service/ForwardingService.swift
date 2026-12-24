@@ -276,8 +276,8 @@ extension ForwardingService {
         try await base.examsAhead(withinDays: withinDays)
     }
 
-    public func calendarIcs(options: CalendarExportOptions) async throws(PageLampFailure) -> CalendarExport {
-        try await base.calendarIcs(options: options)
+    public func saveCalendarIcs(path: String, options: CalendarExportOptions) async throws(PageLampFailure) -> CalendarExport {
+        try await base.saveCalendarIcs(path: path, options: options)
     }
 
     public func cancelGeneration(generationId: String) async throws(PageLampFailure) {

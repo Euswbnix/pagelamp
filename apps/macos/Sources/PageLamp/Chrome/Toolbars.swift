@@ -232,7 +232,7 @@ private struct SaveCalendarFileButton: View {
 
     var body: some View {
         Button {
-            Task { await model.deadlinesPage.file.save(using: model) }
+            model.deadlinesPage.file.save()
         } label: {
             Label(l10n("mac.actions.saveCalendarFile"), systemImage: "square.and.arrow.down")
         }
