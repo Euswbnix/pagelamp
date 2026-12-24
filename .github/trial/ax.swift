@@ -88,6 +88,9 @@ case "windows":
     return ["owner": w[kCGWindowOwnerName as String] ?? "", "pid": w[kCGWindowOwnerPID as String] ?? 0, "layer": w[kCGWindowLayer as String] ?? 0,
             "width": b["Width"] ?? 0, "height": b["Height"] ?? 0]
   })
+case "minimise":
+  let win = (get(AXUIElementCreateApplication(pid_t(args[2])!), "AXWindows") as? [AXUIElement])?.first
+  print(win.map { AXUIElementSetAttributeValue($0, "AXMinimized" as CFString, kCFBooleanTrue).rawValue } ?? -1)
 case "quit": print(NSRunningApplication(processIdentifier: pid_t(args[2])!)?.terminate() ?? false)
 case "tree":
   // Everything of a program's windows (or, with "menu", of its item in the menu bar), with what can be done to it.

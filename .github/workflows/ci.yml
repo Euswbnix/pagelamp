@@ -28,7 +28,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.jobs) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.answer == 'soak' && 355 || 38 }}
+    timeout-minutes: ${{ (matrix.answer == 'soak' || matrix.answer == 'rest') && 355 || 38 }}
     env:
       GH_TOKEN: ${{ github.token }}
       RUN: ${{ inputs.run }}
@@ -36,6 +36,7 @@ jobs:
       NEXT: ${{ inputs.next }}
       HOURS: ${{ matrix.hours }}
       SCALE: ${{ matrix.scale }}
+      HOW: ${{ matrix.how }}
       BUILD: ${{ inputs.build }}
       SYSTEM: ${{ matrix.system }}
       ANSWER: ${{ matrix.answer }}
@@ -58,7 +59,7 @@ jobs:
           }
           case $SYSTEM in
             windows) get 'setup-rehearsal-reminders-.*[.]exe$' work/setup.exe; [ "$(head -c 2 work/setup.exe)" = MZ ] ;;
-            macos) get 'universal-rehearsal-reminders-.*[.]dmg$' work/test.dmg; hdiutil verify -quiet work/test.dmg ;;
+            macos) gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n branch-dmg -D work 2> /dev/null || get 'universal-rehearsal-reminders-.*[.]dmg$' work/test.dmg; hdiutil verify -quiet work/test.dmg ;;
             linux) # all Linux packages in one zip
               get '^linux-packages-rehearsal-reminders-' work/linux.zip; unzip -q work/linux.zip -d work/linux
               cp "$(find work/linux -name '*.deb' | head -n 1)" work/test.deb; dpkg-deb -I work/test.deb > /dev/null ;;
@@ -74,7 +75,7 @@ jobs:
               mkdir work/image; hdiutil attach -nobrowse -readonly -mountpoint work/image work/test.dmg
               if [ "$ANSWER" != image ]; then ditto work/image/PageLamp.app /Applications/PageLamp.app; hdiutil detach work/image; fi
               if [ "$ANSWER" != image ]; then codesign --verify --deep --strict /Applications/PageLamp.app; fi
-              swiftc -O .github/trial/ax.swift -o work/ax; [ "$(work/ax trusted)" = true ]
+              swiftc -O .github/trial/ax.swift -o work/ax; swiftc -O .github/trial/cover.swift -o work/cover; [ "$(work/ax trusted)" = true ]
               # A runner has the program switched off that draws the notifications.
               U=$(id -u); launchctl enable "gui/$U/com.apple.notificationcenterui.agent"; launchctl bootstrap "gui/$U" /System/Library/LaunchAgents/com.apple.notificationcenterui.plist; sleep 8
               pgrep -lx NotificationCenter; osascript -e 'display notification "a control" with title "Control"'; sleep 2; screencapture -x work/out/control.png ;;
@@ -107,6 +108,6 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: reminders-${{ matrix.os }}-${{ matrix.answer }}
+          name: reminders-${{ matrix.os }}-${{ matrix.answer }}${{ matrix.how && format('-{0}', matrix.how) || '' }}
           path: work/out
           retention-days: 3

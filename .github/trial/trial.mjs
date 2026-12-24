@@ -327,9 +327,26 @@ const soak = async () => {
   check('the same PageLamp runs, without a window', pids().length === 1 && pids()[0] === pid && !windows().length, JSON.stringify([pid, pids(), windows()])); log(`     automatic syncs seen: ${times.size - 1} · reminders that the system has: ${(system().match(/Task \d+/g) ?? []).length}`);
   log(`     from ${first[2]} to ${last[2]} MB, ${first[5]} to ${last[5]} wake-ups a second, ${first[6]} to ${last[6]} handles, in ${last[0]} minutes, ${last[4]} s of CPU`);
 };
-const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, (ANSWER === 'soak' ? 345 : ANSWER === 'monday' ? 28 : 15) * 60000);
+// What PageLamp costs in ten minutes in which nobody asks it anything (macOS). Read once before and once after, with `top`
+// alone: `footprint`, `lsof` and the command itself wake what they look at. HOW: tray, minimised, covered or open.
+const rest = async () => {
+  const how = process.env.HOW || 'tray', MIN = 60000, quit1 = async () => { ax('quit', pids()[0]); await until('it to end', () => !pids().length, 20000); };
+  const family = () => run('sh', '-c', "ps -axo pid=,comm= | grep -E 'pagelamp-desktop$|com.apple.WebKit.(WebContent|Networking|GPU)$'").out.split('\n').filter(Boolean).map((l) => { const [id] = l.trim().split(/\s+/); return [id, l.trim().slice(id.length + 1).split('/').at(-1).replace('com.apple.WebKit.', '')]; });
+  const secs = (t) => t.split(':').reduce((n, x) => n * 60 + Number(x), 0);
+  const look1 = () => { const f = family(), rows = run('top', '-l', '1', '-stats', 'pid,idlew,time,mem', ...f.flatMap(([id]) => ['-pid', id])).out.split('\n').slice(-f.length).map((l) => l.trim().split(/\s+/)); return { at: performance.now(), of: Object.fromEntries(f.map(([id, name]) => { const x = rows.find((y) => y[0] === id) ?? []; return [id, { name, woken: parseInt(x[1], 10) || 0, cpu: secs(x[2] ?? '0'), mem: x[3] }]; })) }; };
+  const ten = async (what, minutes = 10) => { const a = look1(); await sleep(minutes * MIN); const b = look1(), t = (b.at - a.at) / 1000; let w = 0, c = 0; const parts = Object.entries(b.of).map(([id, y]) => { const x = a.of[id] ?? { woken: y.woken, cpu: y.cpu, mem: '?' }; w += y.woken - x.woken; c += y.cpu - x.cpu; return `${y.name} ${((y.woken - x.woken) / t).toFixed(2)}/s ${(y.cpu - x.cpu).toFixed(2)} s ${x.mem}→${y.mem}`; }); log(`REST  ${what}: ${(w / t).toFixed(2)} wake-ups/s, ${c.toFixed(2)} s of CPU in ${minutes} min · ${parts.join(' · ')}`); };
+  if (how === 'tray') { await quit1(); run('/bin/launchctl', 'bootstrap', `gui/${process.getuid()}`, LOGIN); await until('PageLamp', () => pids().length, 30000); }
+  if (how === 'minimised') { await p.press('Courses'); log('     minimised:', ax('minimise', pids()[0]).out); }
+  if (how === 'covered') { await p.press('Courses'); spawn(path.join(work, 'cover'), [], { detached: true, stdio: 'ignore' }).unref(); }
+  await sleep(3 * MIN); picture(`rest-${how}`); await ten(`${how}, before a sync`, 5);
+  // Thirteen hours on: the next look at what is due starts an automatic sync (in a window that is open, too).
+  const synced = () => JSON.parse(cli('--json', 'status')).sources.map((x) => x.last_synced_at).sort().at(-1); let before = synced();
+  for (let n = 1; n <= Number(process.env.HOURS || 1); n++) { clockTo(new Date(Date.now() + 13 * 3600000)); await sleep(6 * MIN); const now = synced(); log(`     sync ${n}: ${before} → ${now}`); before = now; await sleep(MIN); await ten(`${how}, after sync ${n}`); }
+  check(how === 'open' ? 'it has its window' : 'it is as it was', pids().length === 1, JSON.stringify([pids(), windows()]));
+};
+const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, (ANSWER === 'soak' || ANSWER === 'rest' ? 345 : ANSWER === 'monday' ? 28 : 15) * 60000);
 log(SYSTEM, os.release(), process.arch, `answer: ${MAC ? ANSWER : '-'}`); let failed;
-for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'soak' ? [seed, consent, soak] : ANSWER === 'monday' ? [seed, consent, monday] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, click, update, locked, off]) {
+for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'soak' ? [seed, consent, soak] : ANSWER === 'rest' ? (process.env.HOW && process.env.HOW !== 'tray' ? [seed, start, rest] : [seed, consent, rest]) : ANSWER === 'monday' ? [seed, consent, monday] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, click, update, locked, off]) {
   log(`--- ${step.name}`);
   // A step that can't go on is written down; the next ones are tried all the same.
   try { await step(); } catch (e) { failed = true; log('STOP ', step.name, e.stack?.split('\n').slice(0, 4).join(' ')); picture(`stopped-${step.name}`); if (step === seed) break; if (!pids().length) await start().catch(() => {}); }
