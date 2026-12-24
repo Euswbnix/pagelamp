@@ -59,6 +59,34 @@ describe("a source the keychain asks about", () => {
     expect(item).not.toHaveTextContent("It said no.");
   });
 
+  // Its token had expired before: that is no longer what keeps it from syncing.
+  it("isn't said to be failing anywhere, whatever error it still carries", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "expired" });
+    const status = api.status.bind(api);
+    const before = await status();
+    const canvas = before.sources.find((s) => s.last_error_kind === "auth_expired_or_revoked");
+    const course = (await api.listCourses()).find((c) => c.course.source_id === canvas?.id);
+    if (!canvas || !course) throw new Error("no course of a failing source");
+    const first = renderRoute("/courses", { api });
+    expect(await screen.findAllByText("Access expired")).not.toHaveLength(0);
+    first.unmount();
+
+    api.status = async () => ({ ...(await status()), waits_for_keychain: [canvas.id] });
+    const { unmount } = renderRoute("/courses", { api });
+    expect(await screen.findByText("Demo Canvas is waiting for you")).toBeInTheDocument();
+    expect(await screen.findAllByText(course.course.code ?? "")).not.toHaveLength(0);
+    expect(screen.queryByText("Access expired")).toBeNull();
+    // It does need the student, but nothing failed.
+    const pill = screen.getByRole("link", { name: /^Sync status: Needs attention\./ });
+    expect(pill).not.toHaveClass("text-destructive");
+    unmount();
+
+    renderRoute(`/courses/${encodeURIComponent(course.course.id)}`, { api });
+    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("link", { name: /^Sync status: Needs attention\./ });
+    expect(screen.queryByText("Your access token has expired")).toBeNull();
+  });
+
   it("is named on Courses, with the same sync", async () => {
     const api = mock();
     const sync = vi.spyOn(api, "syncSource");

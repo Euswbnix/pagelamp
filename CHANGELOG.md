@@ -11,9 +11,9 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
   `pagelamp` you installed on its own. Until now it could appear when PageLamp synced by itself,
   when you only opened the *Courses* page or *Settings*, or on Mondays before the weekly note. Now
   an automatic sync leaves such a source out: *Sources & sync* and *Courses* say that it is waiting
-  for you, with a button that syncs it and lets macOS ask. *Settings → AI models* says so of a key,
-  and Monday's note isn't written until you have answered. Entering the token, link or key again
-  ends the question.
+  for you, with a button that syncs it and lets macOS ask. Meanwhile an error it had before, such as
+  an expired token, is shown nowhere. *Settings → AI models* says so of a key, and Monday's note
+  isn't written until you have answered. Entering the token, link or key again ends the question.
 - On Linux, PageLamp no longer brings up the window for your keyring's password by itself while the
   keyring is locked, as it can be after an automatic login. An automatic sync leaves out the sources
   whose token or link is in it, and *Sync now* asks you to unlock it.
