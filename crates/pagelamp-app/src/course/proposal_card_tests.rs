@@ -1566,3 +1566,265 @@ fn sends_the_proposals_dates_with_labels_only_where_it_has_them() {
     assert_eq!((edits.final_exam_on, edits.no_final_exam), (None, true));
     assert_eq!(edits.second_segment, None);
 }
+
+// ----- the student's choices (`calendarInput.test.ts`), where a rule had no case of its own ----
+
+/// `proposal` with each of `breaks` asked about by the school's calendar too: "no break then" is
+/// an answer to it.
+fn asked_by_the_school(
+    mut proposal: CalendarProposal,
+    breaks: &[(&str, &str)],
+) -> CalendarProposal {
+    proposal.conflicts = breaks
+        .iter()
+        .map(|(start, end)| {
+            let days = vec![alt(d(start), Some(d(end)))];
+            conflict(
+                ConflictCode::DiffersFromInstitutionCalendar,
+                DateKind::BreakSpan,
+                0,
+                days,
+            )
+        })
+        .collect();
+    proposal
+}
+
+/// What Accept sends after `answer` to the question `key`.
+fn sent_after(proposal: &CalendarProposal, key: &str, answer: &str) -> CourseDatesInput {
+    let card = proposal_card(proposal, None, &[]);
+    let asked = question(&card, key);
+    let at = asked.answers.iter().position(|a| a == answer);
+    let option = at.unwrap_or_else(|| panic!("{key} doesn't take {answer}"));
+    proposal_card(proposal, None, &[choose(asked, option)])
+        .edits
+        .expect("a choice")
+}
+
+#[test]
+fn a_second_part_that_starts_again_at_week_0_keeps_its_number() {
+    let mut proposal = year_proposal(true);
+    proposal.calendar.segments[1].first_week_number = 0;
+    for key in [
+        "first_class-0",
+        "last_class-0",
+        "break_span-2026-10-26/2026-10-30",
+    ] {
+        let (second, recount) = second_after(&proposal, key, 1);
+        assert_eq!(second.first_week_number, Some(0), "{key}");
+        assert!(second.restart_numbering && !recount, "{key}");
+    }
+}
+
+#[test]
+fn the_proposals_own_day_or_break_chosen_doesnt_count_the_second_part_again() {
+    // Canvas disagrees about each: none has a default, and choosing the proposal's own is a choice.
+    let mut proposal = year_proposal(false);
+    let other = |kind, day: &str, end: Option<&str>| {
+        let days = vec![alt(d(day), end.map(d))];
+        conflict(ConflictCode::DisagreesWithLmsDates, kind, 0, days)
+    };
+    proposal.dates[4].alternatives.clear();
+    proposal.conflicts = vec![
+        other(DateKind::FirstClass, "2026-09-10", None),
+        other(DateKind::LastClass, "2026-12-04", None),
+        other(DateKind::BreakSpan, "2026-10-26", Some("2026-10-30")),
+    ];
+    for (key, own) in [
+        ("first_class-0", "2026-09-08"),
+        ("last_class-0", "2026-12-08"),
+        ("break_span-2026-10-26/2026-10-30", "2026-10-26/2026-10-30"),
+    ] {
+        let sent = sent_after(&proposal, key, own);
+        assert_eq!(sent, calendar_input(&proposal.calendar), "{key}");
+        let second = sent.second_segment.expect("two parts");
+        assert_eq!(second.first_week_number, Some(14), "{key}");
+    }
+}
+
+#[test]
+fn the_second_parts_first_class_comes_with_its_number_too() {
+    let mut proposal = year_proposal(false);
+    let first = proposal
+        .dates
+        .iter()
+        .position(|date| date.kind == DateKind::FirstClass && date.segment == 1);
+    proposal.dates[first.expect("the second part's")].alternatives = vec![AlternativeDate {
+        first_week_number: Some(15),
+        ..alt(d("2027-01-12"), None)
+    }];
+    let (second, recount) = second_after(&proposal, "first_class-1", 1);
+    assert_eq!(second.first_class, d("2027-01-12"));
+    assert_eq!(second.first_week_number, Some(15));
+    assert!(!recount);
+}
+
+#[test]
+fn no_break_takes_it_out_and_counts_only_a_second_part_after_it_again() {
+    let (fall, winter) = (("2026-10-26", "2026-10-30"), ("2027-02-15", "2027-02-19"));
+    let starts = |sent: &CourseDatesInput| -> Vec<NaiveDate> {
+        sent.breaks.iter().map(|b| b.start).collect()
+    };
+    let number = |sent: &CourseDatesInput| {
+        let second = sent.second_segment.as_ref().expect("two parts");
+        second.first_week_number
+    };
+    let year = asked_by_the_school(year_proposal(false), &[fall, winter]);
+    // Before the second part starts: it is counted again.
+    let sent = sent_after(&year, "break_span-2026-10-26/2026-10-30", NO_BREAK);
+    assert_eq!(starts(&sent), [d(winter.0)]);
+    assert_eq!(number(&sent), None);
+    // In it: its first week stays where it is.
+    let sent = sent_after(&year, "break_span-2027-02-15/2027-02-19", NO_BREAK);
+    assert_eq!(starts(&sent), [d(fall.0)]);
+    assert_eq!(number(&sent), Some(14));
+    // A calendar with one part has nothing to count again.
+    let term = asked_by_the_school(term_proposal(), &[fall]);
+    let sent = sent_after(&term, "break_span-2026-10-26/2026-10-30", NO_BREAK);
+    assert_eq!(starts(&sent), []);
+    assert_eq!(sent.second_segment, None);
+    // A break that the calendar doesn't have: nothing changes, the second part's number neither.
+    let other = asked_by_the_school(year_proposal(false), &[("2026-11-09", "2026-11-13")]);
+    let other = CalendarProposal {
+        dates: Vec::new(),
+        ..other
+    };
+    let sent = sent_after(&other, "break_span-2026-11-09/2026-11-13", NO_BREAK);
+    assert_eq!(sent, calendar_input(&other.calendar));
+}
+
+#[test]
+fn a_break_of_one_day_starts_and_ends_on_it() {
+    let proposal = changed(|dates, _| {
+        let at = of_kind(dates, DateKind::BreakSpan);
+        dates[at].alternatives = vec![alt(d("2026-10-28"), None)];
+    });
+    let sent = sent_after(
+        &proposal,
+        "break_span-2026-10-26/2026-10-30",
+        "2026-10-28/2026-10-28",
+    );
+    assert_eq!(sent.breaks.len(), 1);
+    assert_eq!(
+        (sent.breaks[0].start, sent.breaks[0].end),
+        (d("2026-10-28"), d("2026-10-28"))
+    );
+}
+
+#[test]
+fn a_break_before_the_calendars_own_is_added_before_it() {
+    let proposal = asked_by_the_school(term_proposal(), &[("2026-09-21", "2026-09-25")]);
+    let sent = sent_after(
+        &proposal,
+        "break_span-2026-09-21/2026-09-25",
+        "2026-09-21/2026-09-25",
+    );
+    let starts: Vec<NaiveDate> = sent.breaks.iter().map(|b| b.start).collect();
+    assert_eq!(starts, [d("2026-09-21"), d("2026-10-26")]);
+    // Nobody named it or gave its week a number.
+    assert_eq!(
+        (sent.breaks[0].label.as_deref(), sent.breaks[0].numbered),
+        (None, false)
+    );
+}
+
+#[test]
+fn a_moved_break_keeps_its_number_and_takes_the_options_own_name() {
+    let moved = |label: &str, numbered: Option<bool>| {
+        let mut proposal = term_proposal();
+        proposal.calendar.breaks[0].numbered = true;
+        let at = of_kind(&proposal.dates, DateKind::BreakSpan);
+        proposal.dates[at].alternatives = vec![AlternativeDate {
+            label: label.to_string(),
+            numbered,
+            ..alt(d("2026-11-02"), Some(d("2026-11-06")))
+        }];
+        let sent = sent_after(
+            &proposal,
+            "break_span-2026-10-26/2026-10-30",
+            "2026-11-02/2026-11-06",
+        );
+        let [moved] = sent.breaks.as_slice() else {
+            panic!("one break: {:?}", sent.breaks);
+        };
+        (moved.label.clone(), moved.numbered)
+    };
+    assert_eq!(moved("", None), (some("Reading Week"), true));
+    assert_eq!(
+        moved("Fall Study Week", None),
+        (some("Fall Study Week"), true)
+    );
+    // What the schedule says about the other week goes first.
+    assert_eq!(moved("", Some(false)), (some("Reading Week"), false));
+}
+
+#[test]
+fn a_third_reason_joins_two_questions_about_breaks_into_one() {
+    let (late, early) = (("2026-11-02", "2026-11-06"), ("2026-09-21", "2026-09-25"));
+    let days = |days: (&str, &str)| alt(d(days.0), Some(d(days.1)));
+    let two = changed(|dates, conflicts| {
+        let at = of_kind(dates, DateKind::BreakSpan);
+        dates[at].alternatives = vec![days(late)];
+        *conflicts = vec![
+            conflict(
+                ConflictCode::DiffersFromInstitutionCalendar,
+                DateKind::BreakSpan,
+                0,
+                vec![days(early)],
+            ),
+            conflict(
+                ConflictCode::DisagreesWithLmsDates,
+                DateKind::LastClass,
+                0,
+                vec![alt(d("2026-12-04"), None)],
+            ),
+        ];
+    });
+    let keys = |card: &ProposalCard| -> Vec<String> {
+        card.questions.iter().map(|q| q.key.clone()).collect()
+    };
+    let before = proposal_card(&two, None, &[]);
+    assert_eq!(
+        keys(&before),
+        [
+            "break_span-2026-10-26/2026-10-30",
+            "break_span-2026-09-21/2026-09-25",
+            "last_class-0"
+        ]
+    );
+    // One that names a day of each: both are about the same break. It stands where the first was.
+    let mut three = two.clone();
+    three.conflicts.push(conflict(
+        ConflictCode::DisagreesWithNotes,
+        DateKind::BreakSpan,
+        0,
+        vec![days(late), days(early)],
+    ));
+    let card = proposal_card(&three, None, &[]);
+    assert_eq!(
+        keys(&card),
+        ["break_span-2026-10-26/2026-10-30", "last_class-0"]
+    );
+    let asked = &card.questions[0];
+    assert_eq!(
+        asked.answers,
+        [
+            "2026-10-26/2026-10-30",
+            "2026-11-02/2026-11-06",
+            "2026-09-21/2026-09-25",
+            NO_BREAK
+        ]
+    );
+    assert!(asked.materials_differ && asked.required);
+    assert_eq!(
+        asked.codes,
+        [
+            ConflictCode::DiffersFromInstitutionCalendar,
+            ConflictCode::DisagreesWithNotes
+        ]
+    );
+    // The student's one answer moves the one break.
+    let sent = sent_after(&three, &asked.key, &asked.answers[2]);
+    let spans: Vec<(NaiveDate, NaiveDate)> = sent.breaks.iter().map(|b| (b.start, b.end)).collect();
+    assert_eq!(spans, [(d(early.0), d(early.1))]);
+}
