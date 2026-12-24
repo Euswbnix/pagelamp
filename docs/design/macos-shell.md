@@ -1116,6 +1116,23 @@ Presets (§10.4): **calm** `.smooth(duration: 0.45)` · **quick** `.snappy(durat
 
 Never animated: blur radius, the minute countdown, compliance text; no idle loops.
 
+### 5.1 How long the main thread may work (limits, 2026-12-23)
+
+Measured with `scripts/perf-probe.sh` on a release build with mock data, next to the build before the change, launches alternating, on a quiet Mac.
+
+| What | Limit |
+|---|---|
+| The longest piece of main-thread work after a change's first frame | aim 8.3 ms (a frame at 120 Hz); one piece up to 16.6 ms is acceptable; over 33 ms blocks |
+| The same while the sidebar or the inspector opens or closes | median 12 ms, worst 18 ms |
+| The toolbar's items after a change of page | the one piece of 26 ms accepted for 60 Hz (§2.3 "Motion order") |
+| A page's first frame, or a sheet on screen | 100 ms |
+| Doing nothing, in front or hidden | no view is drawn |
+
+- **Why the side columns have a limit of their own:** 8.3 ms can't be had there. The system's bare split view needs 9 to 10 ms at worst, and an empty page in our window with its toolbar 15 to 16. What is left of the 18 is the split view and the window around the page, not the page.
+- **Lengths count only at the processor's low clock**, median and worst of at least three such launches of each build (the probe's `clock`): the same work takes a third less time at the high one, and a quiet Mac runs at the low one. For the same reason a count of stalls says little by itself: one build gave 6 per sidebar toggle in one launch and 1 in the next.
+- **Two builds compare by the instructions of a change**, which the clock doesn't alter (launches agree within 1 %).
+- These hold for a 60 Hz display. A measurement at 120 Hz is still to come and can change them.
+
 ## 6. Signature moments
 
 ### 6.1 One light: the lamp band [M1]
