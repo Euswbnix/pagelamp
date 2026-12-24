@@ -352,6 +352,8 @@ const rest = async () => {
 };
 // Windows: what grows in the waiting page, and whether it is garbage. The page is looked into every ten minutes, for HOURS.
 const heap = async () => {
+  // ROWS=few: the two deadlines there are; else 110, as in `soak`: some 55 rows under "This week".
+  if (process.env.HOW !== 'few') { calendar(Array.from({ length: 110 }, (_, i) => [`Task ${i + 1} [DEMO101]`, 26 + i * 3])); log(cli('sync').split('\n').at(-1)); }
   await quit(); spawn(APP, ['--hidden'], { detached: true, stdio: 'ignore' }).unref(); await until('PageLamp', () => pids().length, 30000); await sleep(5 * 60000); await attach();
   log('     the page says:', await p.js("document.visibilityState + ' · hidden ' + document.hidden + ' · focus ' + document.hasFocus()")); await p.ask('Performance.enable');
   const one = async (what) => { const m = Object.fromEntries((await p.ask('Performance.getMetrics')).metrics.map((x) => [x.name, x.value])), total = family().reduce((n, [id]) => n + of(id)[0], 0), page = Math.max(...family().filter(([, name]) => /webview/.test(name)).map(([id]) => of(id)[0]));
