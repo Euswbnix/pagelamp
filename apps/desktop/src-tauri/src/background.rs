@@ -264,6 +264,18 @@ pub fn see_to_login_item<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// The login item, if there is one, starts this PageLamp.
+#[cfg(windows)]
+fn name_this_program<R: Runtime>(_app: &AppHandle<R>) {
+    let Some(program) = login_item::program() else {
+        return;
+    };
+    if let Err(error) = login_item::follow_value(&program) {
+        tracing::warn!(target: "pagelamp::background", %error, "login item: its program");
+    }
+}
+
+/// The login item, if there is one, starts this PageLamp.
+#[cfg(not(windows))]
 fn name_this_program<R: Runtime>(app: &AppHandle<R>) {
     let Some(file) = app
         .path()
@@ -351,6 +363,10 @@ trait LoginItem {
 
 impl LoginItem for AutoLaunchManager {
     fn set(&self, on: bool) -> Result<(), String> {
+        #[cfg(windows)]
+        if on {
+            login_item::make_room().map_err(|error| error.to_string())?;
+        }
         if on { self.enable() } else { self.disable() }.map_err(|error| error.to_string())
     }
 }

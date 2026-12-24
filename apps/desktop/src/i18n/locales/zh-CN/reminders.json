@@ -15,7 +15,7 @@
     "background": "让 {{product}} 常驻托盘，并在登录时启动",
     "backgroundHint": "只有开启这一项、并且 {{product}} 在运行时才会提醒。关闭时，关闭窗口就会退出 {{product}}。",
     "trayUnavailable": "这个系统无法显示托盘图标；安装 libayatana-appindicator3-1 即可。{{product}} 仍会在登录时启动并提醒你；再次打开它即可看到窗口。",
-    "mustMove": "{{product}} 正从磁盘映像中运行，所以无法在你登录时启动。请先退出 {{product}}，把它移到“应用程序”文件夹，再从那里打开。",
+    "mustMove": "{{product}} 还没有移到“应用程序”文件夹，所以无法在你登录时启动。请先退出 {{product}}，把它移过去，再从那里打开。",
     "loginItemOff": "系统设置里关闭了登录时启动，所以要在你打开 {{product}} 之后才会开始提醒。",
     "notSeeing": "收不到提醒？请在系统的通知设置里允许 {{product}}。",
     "openNotificationSettings": "打开通知设置",

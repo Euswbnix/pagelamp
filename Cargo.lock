@@ -3825,6 +3825,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "tracing",
+ "windows-registry",
  "windows-version",
 ]
 

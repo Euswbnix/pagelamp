@@ -8,8 +8,10 @@
 //! - PageLamp was moved later. A start from the new place writes its path into the item (`moved`)
 //!   and leaves everything else in it as it is: what the student turned off stays off.
 //!
-//! macOS and Linux only: there the item is a file of our own. On Windows the installer puts
-//! PageLamp in one place.
+//! On macOS and Linux the item is a file of our own. On Windows it is a value in the registry, and
+//! the installer puts PageLamp in one place; but the plugin writes the path without quotes, which a
+//! space in it needs (`C:\\Users\\Jane Doe\\…`: Windows would try `C:\\Users\\Jane` first), and it fails
+//! where the user has no key for such values yet, as on a new account (`make_room`).
 
 use std::path::{Path, PathBuf};
 
@@ -75,6 +77,7 @@ fn read_only(path: &Path) -> bool {
 }
 
 /// The login item's file, as the autostart plugin names it. `None` where there is none.
+#[cfg(not(windows))]
 pub fn file(home: &Path, identifier: &str) -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         Some(home.join(format!("Library/LaunchAgents/{identifier}.plist")))
@@ -88,8 +91,49 @@ pub fn file(home: &Path, identifier: &str) -> Option<PathBuf> {
     }
 }
 
+/// Windows: the user's programs that start at login.
+#[cfg(windows)]
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+/// Before the plugin makes the item: it opens the registry's key and doesn't make it. One that is
+/// there stays as it is.
+#[cfg(windows)]
+pub fn make_room() -> windows_registry::Result<()> {
+    windows_registry::CURRENT_USER.create(RUN_KEY).map(drop)
+}
+
+/// Windows: `follow` for the value the plugin writes. What Windows keeps beside it (whether the
+/// student turned the item off in the Task Manager) isn't touched.
+#[cfg(windows)]
+pub fn follow_value(program: &Path) -> windows_registry::Result<bool> {
+    follow_value_in(RUN_KEY, pagelamp_core::brand::PRODUCT_NAME, program)
+}
+
+#[cfg(windows)]
+fn follow_value_in(key: &str, name: &str, program: &Path) -> windows_registry::Result<bool> {
+    let key = windows_registry::CURRENT_USER
+        .options()
+        .read()
+        .write()
+        .open(key)?;
+    let command = run_command(&program.display().to_string());
+    if key.get_string(name)? == command {
+        return Ok(false);
+    }
+    key.set_string(name, command)?;
+    Ok(true)
+}
+
+/// What Windows runs at login: the program in quotes (a path there can't have one), and our
+/// argument.
+#[cfg(any(windows, test))]
+fn run_command(program: &str) -> String {
+    format!("\"{program}\" {}", crate::background::HIDDEN_ARG)
+}
+
 /// Sees that the item in `file` starts `program`; whether it had to be changed. Also right after
 /// it was made: the plugin writes the path as it is, and a `&` or a space in it needs more.
+#[cfg(not(windows))]
 pub fn follow(file: &Path, program: &Path) -> std::io::Result<bool> {
     let text = std::fs::read_to_string(file)?;
     let Some(program) = program.to_str() else {
@@ -112,6 +156,7 @@ pub fn follow(file: &Path, program: &Path) -> std::io::Result<bool> {
 
 /// A LaunchAgent with `program` as what it starts. `None` if it says so already, or isn't laid out
 /// as the plugin writes it.
+#[cfg(any(not(windows), test))]
 fn plist_for(text: &str, program: &str) -> Option<String> {
     const BEFORE: &str = "<array><string>";
     let escaped = program
@@ -122,12 +167,14 @@ fn plist_for(text: &str, program: &str) -> Option<String> {
 }
 
 /// The same for an XDG autostart entry (its `Exec=` line, with our argument at the end).
+#[cfg(any(not(windows), test))]
 fn desktop_entry_for(text: &str, program: &str) -> Option<String> {
     let end = format!(" {}\n", crate::background::HIDDEN_ARG);
     replaced(text, "\nExec=", &end, &exec_argument(program))
 }
 
 /// `text` with what stands between the first `before` and the next `after` replaced by `by`.
+#[cfg(any(not(windows), test))]
 fn replaced(text: &str, before: &str, after: &str, by: &str) -> Option<String> {
     let start = text.find(before)? + before.len();
     let end = start + text[start..].find(after)?;
@@ -137,6 +184,7 @@ fn replaced(text: &str, before: &str, after: &str, by: &str) -> Option<String> {
 /// A path as an argument of `Exec=` (Desktop Entry Specification): in quotes if it has a character
 /// that means something there, and `%` doubled. The backslashes of the quoting are doubled once
 /// more, as in every value of such a file.
+#[cfg(any(not(windows), test))]
 fn exec_argument(program: &str) -> String {
     let doubled = program.replace('%', "%%");
     let plain = |c: char| c.is_alphanumeric() || "/._-+,:@%".contains(c);
@@ -251,6 +299,39 @@ mod tests {
         ] {
             assert_eq!(exec_argument(path), argument);
         }
+    }
+
+    #[test]
+    fn windows_gets_the_path_in_quotes() {
+        let program = r"C:\Users\Jane Doe\AppData\Local\PageLamp\pagelamp-desktop.exe";
+        assert_eq!(
+            run_command(program),
+            r#""C:\Users\Jane Doe\AppData\Local\PageLamp\pagelamp-desktop.exe" --hidden"#
+        );
+    }
+
+    /// In a key of the test's own, never the one Windows reads at a login.
+    #[test]
+    #[cfg(windows)]
+    fn the_value_follows_the_program_and_is_never_made() {
+        let user = windows_registry::CURRENT_USER;
+        let path = format!("Software\\PageLamp test {}", std::process::id());
+        let program = Path::new(r"C:\Users\Jane Doe\PageLamp\pagelamp-desktop.exe");
+        // Neither the key nor the value is there: nothing is made.
+        assert!(follow_value_in(&path, "PageLamp", program).is_err());
+        let key = user.create(&path).unwrap();
+        assert!(follow_value_in(&path, "PageLamp", program).is_err());
+        assert!(key.get_string("PageLamp").is_err());
+        // As the plugin writes it.
+        key.set_string("PageLamp", format!("{} --hidden", program.display()))
+            .unwrap();
+        let followed = follow_value_in(&path, "PageLamp", program);
+        let now = key.get_string("PageLamp");
+        let again = follow_value_in(&path, "PageLamp", program);
+        user.remove_tree(&path).unwrap();
+        assert!(followed.unwrap());
+        assert_eq!(now.unwrap(), run_command(&program.display().to_string()));
+        assert!(!again.unwrap(), "it says so already");
     }
 
     /// The file in a folder of the test's own, never this computer's login items.
