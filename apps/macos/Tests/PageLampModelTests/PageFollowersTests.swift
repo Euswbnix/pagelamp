@@ -153,6 +153,44 @@ struct PageFollowersTests {
         #expect(ran == ["second"])
     }
 
+    @Test("the first course ever visited brings the inspector in the same change as its page, in a wide window, once")
+    func firstCourseVisit() async throws {
+        let name = "PageFollowersTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let (model, _) = makeModel(scenario: .demo)
+        await model.refresh()
+        let visit = FirstCourseVisit(defaults: defaults)
+        let pages = PageSwitch(toolbar: Frames().later, latest: Frames().later, firstVisit: visit)
+        pages.start(model)
+        func choose(_ destination: Destination, wide: Bool = true) {
+            model.destination = destination
+            pages.destinationChanged(model, windowIsWide: wide)
+        }
+        let (first, second) = (Destination.course(model.courses[0].course.id), Destination.course(model.courses[1].course.id))
+        // While the window restores where the student was, nothing counts as a visit.
+        choose(first)
+        #expect(!model.inspectorShown && !defaults.bool(forKey: FirstCourseVisit.doneKey))
+        choose(.thisWeek)
+        model.restoredWindowState = true
+        choose(.sources)
+        #expect(!model.inspectorShown)
+        // Both within the one call: the page never shows without it.
+        choose(first)
+        #expect(model.pageDestination == first && model.inspectorShown)
+        // The student closes it: it stays closed.
+        model.inspectorShown = false
+        choose(second)
+        choose(first)
+        #expect(!model.inspectorShown)
+
+        // The first visit in a narrow window counts too.
+        defaults.removeObject(forKey: FirstCourseVisit.doneKey)
+        choose(second, wide: false)
+        choose(first)
+        #expect(!model.inspectorShown)
+    }
+
     @Test("the capsule says when a slide waits and when it's over, and waits for none where nobody sees it")
     func capsuleSaysWhenItWaits() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
