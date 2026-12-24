@@ -340,10 +340,14 @@ const rest = async () => {
     if (MAC) run('/bin/launchctl', 'bootstrap', `gui/${process.getuid()}`, LOGIN); else spawn(APP, ['--hidden'], { detached: true, stdio: 'ignore' }).unref(); await until('PageLamp', () => pids().length, 30000); }
   if (how === 'minimised') { await p.press('Courses'); log('     minimised:', ax('minimise', pids()[0]).out); }
   if (how === 'covered') { await p.press('Courses'); spawn(path.join(work, 'cover'), [], { detached: true, stdio: 'ignore' }).unref(); }
-  await sleep(3 * MIN); picture(`rest-${how}`); await ten(`${how}, before a sync`, 5);
+  await sleep(3 * MIN); picture(`rest-${how}`);
+  // Linux: which threads of PageLamp's own process they are.
+  const threads = () => Object.fromEntries((LINUX ? fs.readdirSync(`/proc/${pids()[0]}/task`) : []).map((t) => { const x = read(`/proc/${pids()[0]}/task/${t}/status`); return [t, [x.match(/^Name:\s+(.*)/m)?.[1], Number(x.match(/^voluntary_ctxt_switches:\s+(\d+)/m)?.[1])]]; })), was = threads();
+  await ten(`${how}, before a sync`, 5);
+  if (LINUX) log('     by thread, a second:', Object.entries(threads()).map(([t, [name, n]]) => [name, (n - (was[t]?.[1] ?? n)) / 300]).filter(([, n]) => n > 0.01).sort((x, y) => y[1] - x[1]).map(([name, n]) => `${name} ${n.toFixed(2)}`).join(', '));
   // Thirteen hours on: the next look at what is due starts an automatic sync (in a window that is open, too).
   const synced = () => JSON.parse(cli('--json', 'status')).sources.map((x) => x.last_synced_at).sort().at(-1); let before = synced();
-  for (let n = 1; n <= Number(process.env.HOURS || 1); n++) { clockTo(new Date(Date.now() + 13 * 3600000)); await sleep(6 * MIN); const now = synced(); log(`     sync ${n}: ${before} → ${now}`); before = now; await sleep(MIN); await ten(`${how}, after sync ${n}`); }
+  for (let n = 1; n <= Number(process.env.HOURS ?? 1); n++) { clockTo(new Date(Date.now() + 13 * 3600000)); await sleep(6 * MIN); const now = synced(); log(`     sync ${n}: ${before} → ${now}`); before = now; await sleep(MIN); await ten(`${how}, after sync ${n}`); }
   check(how === 'open' ? 'it has its window' : 'it is as it was', pids().length === 1, JSON.stringify([pids(), windows()]));
 };
 const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, (ANSWER === 'soak' || ANSWER === 'rest' ? 345 : ANSWER === 'monday' ? 28 : 15) * 60000);
