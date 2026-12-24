@@ -350,9 +350,18 @@ const rest = async () => {
   for (let n = 1; n <= Number(process.env.HOURS ?? 1); n++) { clockTo(new Date(Date.now() + 13 * 3600000)); await sleep(6 * MIN); const now = synced(); log(`     sync ${n}: ${before} → ${now}`); before = now; await sleep(MIN); await ten(`${how}, after sync ${n}`); }
   check(how === 'open' ? 'it has its window' : 'it is as it was', pids().length === 1, JSON.stringify([pids(), windows()]));
 };
-const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, (ANSWER === 'soak' || ANSWER === 'rest' ? 345 : ANSWER === 'monday' ? 28 : 15) * 60000);
+// Windows: what grows in the waiting page, and whether it is garbage. The page is looked into every ten minutes, for HOURS.
+const heap = async () => {
+  await quit(); spawn(APP, ['--hidden'], { detached: true, stdio: 'ignore' }).unref(); await until('PageLamp', () => pids().length, 30000); await sleep(5 * 60000); await attach();
+  log('     the page says:', await p.js("document.visibilityState + ' · hidden ' + document.hidden + ' · focus ' + document.hasFocus()")); await p.ask('Performance.enable');
+  const one = async (what) => { const m = Object.fromEntries((await p.ask('Performance.getMetrics')).metrics.map((x) => [x.name, x.value])), total = family().reduce((n, [id]) => n + of(id)[0], 0), page = Math.max(...family().filter(([, name]) => /webview/.test(name)).map(([id]) => of(id)[0]));
+    log(`     ${what}: all ${total.toFixed(0)} MB, the page ${page.toFixed(0)} MB · JS used ${(m.JSHeapUsedSize / 1048576).toFixed(1)} of ${(m.JSHeapTotalSize / 1048576).toFixed(1)} MB · nodes ${m.Nodes} · listeners ${m.JSEventListeners} · layouts ${m.LayoutCount} · styles ${m.RecalcStyleCount} · script ${m.ScriptDuration?.toFixed(2)} s`); };
+  await one('at first'); for (let i = 1; i <= Number(process.env.HOURS || 1) * 6; i++) { await sleep(10 * 60000); await one(`${i * 10} min`); }
+  await p.ask('HeapProfiler.collectGarbage'); await sleep(5000); await one('after the garbage was collected'); picture('heap');
+};
+const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, (['soak', 'rest', 'heap'].includes(ANSWER) ? 345 : ANSWER === 'monday' ? 28 : 15) * 60000);
 log(SYSTEM, os.release(), process.arch, `answer: ${MAC ? ANSWER : '-'}`); let failed;
-for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'soak' ? [seed, consent, soak] : ANSWER === 'rest' ? (process.env.HOW && process.env.HOW !== 'tray' ? [seed, start, rest] : [seed, consent, rest]) : ANSWER === 'monday' ? [seed, consent, monday] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, click, update, locked, off]) {
+for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'heap' ? [seed, consent, heap] : ANSWER === 'soak' ? [seed, consent, soak] : ANSWER === 'rest' ? (process.env.HOW && process.env.HOW !== 'tray' ? [seed, start, rest] : [seed, consent, rest]) : ANSWER === 'monday' ? [seed, consent, monday] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, click, update, locked, off]) {
   log(`--- ${step.name}`);
   // A step that can't go on is written down; the next ones are tried all the same.
   try { await step(); } catch (e) { failed = true; log('STOP ', step.name, e.stack?.split('\n').slice(0, 4).join(' ')); picture(`stopped-${step.name}`); if (step === seed) break; if (!pids().length) await start().catch(() => {}); }
