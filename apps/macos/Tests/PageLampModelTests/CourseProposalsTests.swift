@@ -31,14 +31,38 @@ private struct PreviewDouble: ForwardingService {
     }
 }
 
-/// Over the mock: the next read of a course's proposals held.
+/// Over the mock: the next read of a course's proposals held, before it reads or once it has.
 private struct ReadDouble: ForwardingService {
     let base: any PageLampService
     let hold: CallHold
+    var afterReading = false
 
     func courseCalendar(course: String) async throws(PageLampFailure) -> CourseCalendarView {
+        let early: CourseCalendarView? = if afterReading { try await base.courseCalendar(course: course) } else { nil }
         if let failure = await hold.pass() { throw failure }
+        if let early { return early }
         return try await base.courseCalendar(course: course)
+    }
+}
+
+/// Over the mock: the next Accept, Dismiss or Save of a proposal fails with what its hold is armed with.
+private struct FailingDouble: ForwardingService {
+    let base: any PageLampService
+    let hold: CallHold
+
+    func acceptCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView {
+        if let failure = await hold.pass() { throw failure }
+        return try await base.acceptCalendarProposal(proposalId: proposalId, edits: edits)
+    }
+
+    func dismissCalendarProposal(proposalId: Int64) async throws(PageLampFailure) {
+        if let failure = await hold.pass() { throw failure }
+        try await base.dismissCalendarProposal(proposalId: proposalId)
+    }
+
+    func saveProposalDates(proposalId: Int64, dates: CourseDatesInput) async throws(PageLampFailure) -> CourseCalendarView {
+        if let failure = await hold.pass() { throw failure }
+        return try await base.saveProposalDates(proposalId: proposalId, dates: dates)
     }
 }
 
@@ -87,6 +111,40 @@ struct CourseProposalsTests {
         await accepting.value
         #expect(detail.proposals.cards.isEmpty && detail.proposals.gone == 1)
         #expect(detail.proposals.accepted?.id == card.id)
+    }
+
+    @Test("a read begun before Accept that comes after it doesn't bring the card back")
+    func earlierRead() async throws {
+        let hold = CallHold()
+        let (model, _, detail) = try await page("DEMO205") { ReadDouble(base: $0, hold: hold, afterReading: true) }
+        let card = try #require(detail.proposals.cards.first)
+        // The course is gone from the model's sight for the read after Accept: only the earlier one lands.
+        await hold.arm()
+        let earlier = Task { await detail.loadProposals(using: model) }
+        await hold.waitUntilHeld()
+        model.shownCourse = nil
+        await detail.acceptProposal(card, in: model)
+        #expect(detail.proposals.cards.isEmpty)
+        await hold.release()
+        await earlier.value
+        #expect(detail.proposals.cards.isEmpty)
+    }
+
+    @Test("Accept may be the page's tinted action only for one card that nothing holds back")
+    func tintCandidate() async throws {
+        func candidates(_ detail: CourseDetailModel, _ cards: [ProposalCardModel], _ model: AppModel) throws -> [PrimaryActionCandidate] {
+            let summary = try #require(model.course(id: detail.courseId))
+            return CourseDetailModel.primaryActionCandidates(source: nil, timeline: summary.timeline, proposals: cards)
+        }
+        let (model, _, simple) = try await page("DEMO205")
+        let card = try #require(simple.proposals.cards.first)
+        #expect(try candidates(simple, [card], model).first == .acceptProposal(card.id))
+        #expect(try !candidates(simple, [card, card], model).contains(.acceptProposal(card.id)))
+        #expect(try !candidates(simple, [], model).contains(.acceptProposal(card.id)))
+        let (other, _, asking) = try await page("DEMO101")
+        let waits = try #require(asking.proposals.cards.first)
+        #expect(waits.held == .chooseFirst)
+        #expect(try !candidates(asking, [waits], other).contains(.acceptProposal(waits.id)))
     }
 
     @Test("Accept waits for each question without a default; the choices are what it sends and what the card shows")
@@ -150,6 +208,14 @@ struct CourseProposalsTests {
         card.choose(first.options[2].answer, for: first, using: model)
         await settled(card)
         #expect(card.held == nil && !card.acceptWaits)
+        // Not worked out for another reason: that says nothing about the dates, Accept itself will.
+        await hold.arm(failing: PageLampFailure(kind: .internal, message: "The database is locked."))
+        card.choose(first.options[1].answer, for: first, using: model)
+        await hold.waitUntilHeld()
+        #expect(card.checking && card.acceptWaits)
+        await hold.release()
+        await settled(card)
+        #expect(card.held == nil && !card.acceptWaits)
     }
 
     @Test("a sync that brings another date to a question asks it again; the other answers stay")
@@ -172,6 +238,33 @@ struct CourseProposalsTests {
         let asked = card.card.questions.filter { $0.required && card.value(of: $0) == nil }
         #expect(asked.map(\.kind) == [.breakSpan])
         #expect(card.held == .chooseFirst)
+    }
+
+    @Test("when Accept, Dismiss or Save fails, the card stays with its answers and says so, and can be tried again")
+    func failures() async throws {
+        let hold = CallHold()
+        let (model, _, detail) = try await page("DEMO205") { FailingDouble(base: $0, hold: hold) }
+        let card = try #require(detail.proposals.cards.first)
+        let failure = PageLampFailure(kind: .busy, message: "Another PageLamp is syncing.")
+        func failed(_ run: @escaping @MainActor () async -> Void) async {
+            await hold.arm(failing: failure)
+            let running = Task { await run() }
+            await hold.waitUntilHeld()
+            await hold.release()
+            await running.value
+        }
+        await failed { await detail.acceptProposal(card, in: model) }
+        #expect(detail.proposals.cards.first === card && card.failure == failure && card.failures == 1)
+        #expect(card.work == nil && !card.acceptWaits)
+        await failed { await detail.dismissProposal(card, in: model) }
+        #expect(detail.proposals.cards.first === card && card.failures == 2)
+        #expect(detail.proposals.goneFailure == nil && detail.proposals.gone == 0 && detail.dates.outcome == nil)
+        detail.editProposal(card, in: model)
+        await failed { await detail.dates.save(using: model, undoManager: nil) }
+        #expect(detail.dates.draft != nil && detail.dates.saveFailure == failure && detail.dates.outcome == nil)
+        detail.dates.closeForm(using: model)
+        await detail.acceptProposal(card, in: model)
+        #expect(detail.proposals.cards.isEmpty && detail.dates.outcome == .proposalAccepted)
     }
 
     @Test("one decided elsewhere goes when Accept finds out, and the page says why")
