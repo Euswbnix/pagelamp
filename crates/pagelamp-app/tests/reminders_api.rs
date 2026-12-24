@@ -240,6 +240,9 @@ fn a_deadline_reminds_48_and_24_hours_ahead_and_never_after() {
     let later = app.due_reminders(due - Duration::hours(23)).unwrap();
     assert_eq!(later.len(), 1);
     assert_eq!(later[0].hours_before, Some(24));
+    // Not shown at all: over all the same once it is due.
+    let over = app.due_reminders(due + Duration::hours(1)).unwrap();
+    assert!(over.is_empty(), "{over:?}");
     app.mark_reminders_shown(&[later[0].id.clone()]).unwrap();
     assert!(
         app.due_reminders(due - Duration::hours(1))
@@ -1012,4 +1015,39 @@ fn what_is_gone_is_not_listed_as_unseen() {
     assert_eq!(listed(), ["DEMO202", "DEMO101"], "removed");
     set_events(&app, &events[..1]);
     assert_eq!(listed(), ["DEMO101"], "gone from its feed");
+}
+
+/// Not in the order they were sent in: Wednesday's reminder two days ahead came before Tuesday's
+/// one day ahead, and the week is no deadline.
+#[test]
+fn the_nearest_unseen_deadline_comes_first() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app(&temp);
+    let course = fall_course(&app, "101");
+    let kind = EventKind::AssignmentDue;
+    set_events(
+        &app,
+        &[
+            deadline("wednesday", &course, kind, utc(2026, 11, 4, 6, 0)),
+            deadline("tuesday", &course, kind, utc(2026, 11, 3, 14, 15)),
+        ],
+    );
+    // Monday, 09:30 in Toronto.
+    let now = utc(2026, 11, 2, 14, 30);
+    let order = |reminders: Vec<pagelamp_app::Reminder>| -> Vec<String> {
+        let title = |r: pagelamp_app::Reminder| r.title.unwrap_or("the week".into());
+        reminders.into_iter().map(title).collect()
+    };
+    let due = app.due_reminders(now).unwrap();
+    let ids: Vec<String> = due.iter().map(|r| r.id.clone()).collect();
+    assert_eq!(
+        order(due),
+        ["Essay wednesday", "the week", "Essay tuesday"],
+        "as they fired"
+    );
+    app.mark_reminders_sent(&ids, false, now).unwrap();
+    assert_eq!(
+        order(app.unseen_reminders(now).unwrap()),
+        ["Essay tuesday", "Essay wednesday", "the week"]
+    );
 }
