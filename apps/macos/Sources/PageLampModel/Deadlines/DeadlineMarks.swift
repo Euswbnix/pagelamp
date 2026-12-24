@@ -57,6 +57,10 @@ public final class KeptDeadlines {
 @MainActor
 public final class DeadlineMarks {
     private var ticks: [String: DeadlineTick] = [:]
+    /// What the facade made of each deadline ticked here, and the how many-th save that was.
+    private var stored: [String: (save: Int, done: DoneMark?)] = [:]
+    /// How many were saved. A list notes it as it begins to read (`current`).
+    private(set) var saves = 0
 
     init() {}
 
@@ -89,6 +93,9 @@ public final class DeadlineMarks {
             guard tick.clicks == click else { return }
             do throws(PageLampFailure) {
                 let row = try await service.setDeadlineDone(eventId: id, done: done)
+                guard ticks[id] === tick else { return }
+                saves += 1
+                stored[id] = (saves, row.done)
                 guard tick.clicks == click else { return }
                 tick.saved = row.done
                 tick.isSaved = true
@@ -111,6 +118,16 @@ public final class DeadlineMarks {
     /// Waits until a deadline's last click is saved, or wasn't (tests, snapshots).
     public func settle(_ deadline: Deadline) async { await ticks[deadline.event.id]?.saving?.value }
 
+    /// `rows`, read when `saves` had been saved, with what was saved since. The page's own read can fail or
+    /// be overtaken while the lists around it have the tick and let go of it (`landed`).
+    func current(_ rows: [Deadline], readAt saves: Int) -> [Deadline] {
+        guard self.saves > saves else { return rows }
+        return rows.map { row in
+            guard let stored = stored[row.event.id], stored.save > saves, stored.done != row.done else { return row }
+            return Deadline(event: row.event, courseCode: row.courseCode, courseName: row.courseName, done: stored.done)
+        }
+    }
+
     /// The deadlines are shown as just read: a tick that was saved is in them, one on its way isn't.
     func landed() {
         for tick in ticks.values where tick.isSaved {
@@ -121,5 +138,8 @@ public final class DeadlineMarks {
     }
 
     /// Another data source: its deadlines can have the same ids.
-    func reset() { ticks = [:] }
+    func reset() {
+        ticks = [:]
+        stored = [:]
+    }
 }

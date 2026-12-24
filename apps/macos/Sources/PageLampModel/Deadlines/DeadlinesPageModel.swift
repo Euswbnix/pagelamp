@@ -44,7 +44,8 @@ public final class DeadlinesPageModel {
 
     /// Whether the page is on screen: only then does a refresh read it.
     @ObservationIgnored private(set) var isShown = false
-    @ObservationIgnored private var rows: (list: [Deadline], days: UInt32)?
+    /// The rows as read, and how many ticks had been saved by then.
+    @ObservationIgnored private var rows: (list: [Deadline], days: UInt32, saves: Int)?
     @ObservationIgnored private var reads = 0
 
     init() {}
@@ -78,28 +79,29 @@ public final class DeadlinesPageModel {
     struct Read: Sendable {
         let number: Int
         let days: UInt32
+        let saves: Int
         let result: Result<[Deadline], PageLampFailure>
     }
 
     func read(using model: AppModel) async -> Read {
         reads += 1
-        let (number, days, service) = (reads, asked, model.service)
+        let (number, days, saves, service) = (reads, asked, model.deadlineMarks.saves, model.service)
         do throws(PageLampFailure) {
-            return Read(number: number, days: days, result: .success(try await service.listDeadlines(course: nil, daysAhead: days, daysBack: Self.daysBack)))
+            return Read(number: number, days: days, saves: saves, result: .success(try await service.listDeadlines(course: nil, daysAhead: days, daysBack: Self.daysBack)))
         } catch {
-            return Read(number: number, days: days, result: .failure(error))
+            return Read(number: number, days: days, saves: saves, result: .failure(error))
         }
     }
 
     /// Shows what was read, unless a later read began meanwhile. A failure leaves the rows that are there:
-    /// they were right a moment ago.
+    /// they were right a moment ago, but for what was ticked since (`DeadlineMarks.current`).
     func land(_ read: Read, using model: AppModel) {
+        defer { place(using: model) }
         guard read.number == reads else { return }
         switch read.result {
         case .success(let list):
             if failure != nil { failure = nil }
-            rows = (list, read.days)
-            place(using: model)
+            rows = (list, read.days, read.saves)
         case .failure(let failure):
             guard let rows else {
                 content = .failed(failure)
@@ -124,7 +126,8 @@ public final class DeadlinesPageModel {
     private func place(using model: AppModel) {
         guard let rows else { return }
         let (now, calendar) = (model.clock(), model.calendar)
-        let places = placeDeadlines(rows: rows.list, now: now, timeZone: calendar.timeZone.identifier, kept: kept.rows)
+        let current = model.deadlineMarks.current(rows.list, readAt: rows.saves)
+        let places = placeDeadlines(rows: current, now: now, timeZone: calendar.timeZone.identifier, kept: kept.rows)
         let days = min(rows.days, asked)
         func list(_ positions: [UInt32]) -> [Int] {
             positions.map(Int.init).filter { (places.rows[$0].day ?? 0) <= Int64(days) }
@@ -135,12 +138,12 @@ public final class DeadlinesPageModel {
             if open.last?.dayOffset != day {
                 open.append(.init(dayOffset: day, day: calendar.startOfDay(for: at), deadlines: [], classes: []))
             }
-            open[open.count - 1].deadlines.append(rows.list[position])
+            open[open.count - 1].deadlines.append(current[position])
         }
-        let toDo = list(places.open + places.done).count { rows.list[$0].done == nil && !places.rows[$0].over }
+        let toDo = list(places.open + places.done).count { current[$0].done == nil && !places.rows[$0].over }
         let content = Content(
             today: IsoDate.string(from: now, calendar: calendar), days: days, open: open,
-            past: list(places.past).map { rows.list[$0] }, done: list(places.done).map { rows.list[$0] }, toDo: toDo
+            past: list(places.past).map { current[$0] }, done: list(places.done).map { current[$0] }, toDo: toDo
         )
         if self.content.value != content { self.content = .loaded(content) }
     }

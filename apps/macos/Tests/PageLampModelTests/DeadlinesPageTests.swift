@@ -16,6 +16,8 @@ private struct PageDouble: ForwardingService {
 
     let base: any PageLampService
     var hold = CallHold()
+    /// For the reads of 120 days, where they need a hold of their own.
+    var more: CallHold?
     var seen = Seen()
 
     func listDeadlines(course: String?, daysAhead: UInt32, daysBack: UInt32) async throws(PageLampFailure) -> [Deadline] {
@@ -32,16 +34,16 @@ private struct PageDouble: ForwardingService {
             )
             rows.append(Deadline(event: essay, courseCode: last.courseCode, courseName: last.courseName))
         }
-        if let failure = await hold.pass() { throw failure }
+        if let failure = await (daysAhead == DeadlinesPageModel.moreDays ? more ?? hold : hold).pass() { throw failure }
         return rows
     }
 }
 
 @Suite("The Deadlines page") @MainActor
 struct DeadlinesPageTests {
-    private func opened(_ scenario: MockScenario = .demo) async throws -> (AppModel, MockService, PageDouble) {
+    private func opened(_ scenario: MockScenario = .demo, more: CallHold? = nil) async throws -> (AppModel, MockService, PageDouble) {
         let mock = MockService(scenario: scenario, timing: .instant, calendar: TestClock.calendar, now: { TestClock.now })
-        let double = PageDouble(base: mock)
+        let double = PageDouble(base: mock, more: more)
         let (model, _) = makeModel(scenario: scenario) { _ in double }
         await model.refresh()
         await model.deadlinesPage.open(using: model)
@@ -151,6 +153,68 @@ struct DeadlinesPageTests {
         #expect(other.deadlinesPage.content.failure == failure)
         await other.deadlinesPage.load(using: other)
         #expect(other.deadlinesPage.content.value?.toDo == 6)
+    }
+
+    @Test("what is ticked and saved stands on the page also when its own read fails or is overtaken, and when it was ticked elsewhere")
+    func savedButNotRead() async throws {
+        let failure = PageLampFailure(kind: .internal, message: "The database is locked.")
+        let slow = CallHold()
+        let (model, mock, double) = try await opened(more: slow)
+        let page = model.deadlinesPage
+        func row(_ title: String) throws -> Deadline {
+            let content = try #require(page.content.value)
+            return try #require((content.open.flatMap(\.deadlines) + content.past + content.done).first { $0.event.title == title })
+        }
+        // The refresh after the tick reads everything but the page.
+        await double.hold.arm(failing: failure)
+        let essay = try row("Problem Set 2")
+        model.deadlineMarks.set(essay, done: true, in: page.kept, using: model)
+        await double.hold.waitUntilHeld()
+        await double.hold.release()
+        await model.deadlineMarks.settle(essay)
+        #expect(page.failure == failure && model.deadlineMarks.tick(essay).pending == nil)
+        #expect(try row("Problem Set 2").done?.by == .student && page.content.value?.toDo == 5 && open(model).first == "Problem Set 2")
+
+        // The page's part of it is overtaken by more days, which are slow.
+        await double.hold.arm()
+        let quiz = try row("Quiz 3 — Sampling")
+        model.deadlineMarks.set(quiz, done: true, in: page.kept, using: model)
+        await double.hold.waitUntilHeld()
+        await slow.arm()
+        let more = Task { await page.showMore(using: model) }
+        await slow.waitUntilHeld()
+        await double.hold.release()
+        await model.deadlineMarks.settle(quiz)
+        #expect(try row("Quiz 3 — Sampling").done?.by == .student && page.content.value?.days == 30)
+        await slow.release()
+        await more.value
+        #expect(try row("Quiz 3 — Sampling").done?.by == .student && page.content.value?.days == 120)
+
+        // Ticked in This Week while the page is closed: right at once when it opens, before it is read.
+        page.close()
+        let exercises = try #require(model.upcomingDeadlines.first { $0.event.title == "Exercise set 3" })
+        model.deadlineMarks.set(exercises, done: true, in: nil, using: model)
+        await model.deadlineMarks.settle(exercises)
+        await double.hold.arm()
+        let opening = Task { await page.open(using: model) }
+        await double.hold.waitUntilHeld()
+        #expect(!open(model).contains("Exercise set 3") && page.content.value?.toDo == 3)
+        await double.hold.release()
+        await opening.value
+        #expect(page.content.value?.toDo == 3 && page.failure == nil)
+
+        // Another program opens it again, and that is read: a later tick whose read fails doesn't bring back
+        // what was saved here before.
+        _ = try await mock.setDeadlineDone(eventId: exercises.event.id, done: false)
+        await model.refresh()
+        #expect(try row("Exercise set 3").done == nil)
+        await double.hold.arm(failing: failure)
+        let midterm = try row("Midterm test")
+        model.deadlineMarks.set(midterm, done: true, in: page.kept, using: model)
+        await double.hold.waitUntilHeld()
+        await double.hold.release()
+        await model.deadlineMarks.settle(midterm)
+        #expect(try row("Midterm test").done?.by == .student && row("Exercise set 3").done == nil)
     }
 
     @Test("a read that began earlier and ends later isn't shown; another data source starts from nothing")
