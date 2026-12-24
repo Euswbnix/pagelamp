@@ -1,6 +1,8 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useApi } from "@/api/context";
+import { queryKeys } from "@/api/queries";
 import type { NotificationText } from "@/api/reminders";
 import { REMINDERS_UI } from "./availability";
 import { reminderText } from "./reminderText";
@@ -8,14 +10,16 @@ import { reminderText } from "./reminderText";
 /**
  * Delivers due reminders (design §5.3): once at launch (the catch-up) and whenever the shell asks
  * (every 15 minutes, after a sleep). The facade says what is due; this words it and the shell
- * hands it to the system and marks it shown (one the shell couldn't hand over comes back next
- * time; the system doesn't report whether it showed one).
+ * hands it to the system and marks it sent (one the shell couldn't hand over comes back next
+ * time). The system doesn't report whether it showed one: the card above every page lists what may
+ * not have been seen (RemindersCatchUp).
  * Only after the student said "Remind me" (run_in_background): the first notification is where
  * the system asks whether PageLamp may notify, and that must follow their choice, never a launch.
  * Also keeps the tray menu in the student's language. Mount once, in the app shell.
  */
 export function useReminderDelivery(enabled: boolean = REMINDERS_UI) {
   const api = useApi();
+  const client = useQueryClient();
   const { t, i18n } = useTranslation("reminders");
   const locale = i18n.language;
 
@@ -43,7 +47,9 @@ export function useReminderDelivery(enabled: boolean = REMINDERS_UI) {
             if (!(await api.reminderSettings()).run_in_background) continue;
             const due = await api.dueReminders();
             const notifications: NotificationText[] = due.map((r) => reminderText(r, t, locale));
-            if (notifications.length > 0 && !stopped) await api.showReminders(notifications);
+            if (notifications.length === 0 || stopped) continue;
+            await api.showReminders(notifications);
+            void client.invalidateQueries({ queryKey: queryKeys.unseenReminders() });
           } catch {
             // Unshown reminders stay due: the next check tries again.
           }
@@ -59,5 +65,5 @@ export function useReminderDelivery(enabled: boolean = REMINDERS_UI) {
       stopped = true;
       stop();
     };
-  }, [api, enabled, t, locale]);
+  }, [api, client, enabled, t, locale]);
 }

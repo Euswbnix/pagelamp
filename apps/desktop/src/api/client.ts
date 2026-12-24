@@ -551,10 +551,17 @@ export interface PageLampApi {
   setTrayLabels(labels: TrayLabels): Promise<void>;
   /** What is due now: catch-up, dedupe and maximum age are the facade's. */
   dueReminders(): Promise<Reminder[]>;
-  /** Shows these notifications, then marks their reminders shown. */
+  /** Shows these notifications, then marks their reminders sent. */
   showReminders(notifications: NotificationText[]): Promise<void>;
   /** Seen in the app instead (the catch-up card): they don't come back. */
   markRemindersShown(ids: string[]): Promise<void>;
+  /**
+   * What was sent as a notification and may not have been seen (no system says whether it was),
+   * as far as it still matters: everything but what came in time while the window was in front.
+   */
+  unseenReminders(): Promise<Reminder[]>;
+  /** The student saw them in the app: `unseenReminders` doesn't list them again. */
+  markRemindersSeen(ids: string[]): Promise<void>;
   /**
    * The one notification when reminders are turned on: where the system asks whether PageLamp
    * may notify (desktop systems have no other way to ask). Marks nothing.

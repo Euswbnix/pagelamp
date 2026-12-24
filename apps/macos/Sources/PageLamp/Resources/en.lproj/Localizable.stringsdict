@@ -1075,6 +1075,22 @@
 			<string>%1$ld dates were left out because they couldn't be checked against the materials:</string>
 		</dict>
 	</dict>
+	<key>reminders.catchUp.more</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>and %1$ld more, under Deadlines</string>
+			<key>other</key>
+			<string>and %1$ld more, under Deadlines</string>
+		</dict>
+	</dict>
 	<key>reminders.notify.digestBody</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

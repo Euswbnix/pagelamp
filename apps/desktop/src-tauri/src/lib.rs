@@ -16,6 +16,8 @@ pub mod backend;
 pub mod background;
 mod commands;
 mod login_item;
+#[cfg(target_os = "macos")]
+mod mac_banner;
 pub mod reminders;
 pub mod updates;
 pub mod window;
@@ -158,6 +160,8 @@ pub fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Bu
         reminders::due_reminders,
         reminders::show_reminders,
         reminders::mark_reminders_shown,
+        reminders::unseen_reminders,
+        reminders::mark_reminders_seen,
         reminders::show_reminders_on_notice,
         reminders::open_notification_settings,
         updates::updates_status,

@@ -21,6 +21,16 @@ export function useBackgroundStatus() {
 }
 
 /**
+ * What was sent as a notification and may not have been seen. Asked again when more was sent
+ * (useReminderDelivery), when the student comes back to the window (useRefreshOnWindowFocus) and
+ * when they tick a deadline off.
+ */
+export function useUnseenReminders() {
+  const api = useApi();
+  return useQuery({ queryKey: queryKeys.unseenReminders(), queryFn: () => api.unseenReminders() });
+}
+
+/**
  * Saves the reminder settings (optimistically, so quick changes build on each other); the shell
  * follows run_in_background. Turning it on sends the one "Reminders are on" notification: where
  * the system asks whether PageLamp may notify.
