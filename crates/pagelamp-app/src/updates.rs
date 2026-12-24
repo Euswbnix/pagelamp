@@ -516,7 +516,6 @@ fn shown_by(shell: Shell, mut topics: Vec<WhatsNewTopic>) -> Vec<WhatsNewTopic> 
                     | WhatsNewTopic::CourseRemoval
                     | WhatsNewTopic::TermDates
                     | WhatsNewTopic::SyllabusReading
-                    | WhatsNewTopic::Deadlines
             )
         });
     }
@@ -616,7 +615,7 @@ mod tests {
         assert_eq!(shown_by(Shell::Desktop, all.to_vec()), all);
         assert_eq!(
             shown_by(Shell::Mac, all.to_vec()),
-            [CourseWeeks, AiWriting, Reminders]
+            [CourseWeeks, Deadlines, AiWriting, Reminders]
         );
     }
 

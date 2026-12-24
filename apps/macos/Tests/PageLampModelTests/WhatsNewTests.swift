@@ -29,7 +29,7 @@ struct WhatsNewTests {
     @Test("the Mac shows its own topics in the facade's order, never the Tauri app's update check")
     func catalog() {
         let all: (String) -> Bool = { _ in true }
-        #expect(WhatsNewCatalog.items(for: [.updateCheck, .courseWeeks], has: all).map(\.topic) == [.courseWeeks])
+        #expect(WhatsNewCatalog.items(for: [.updateCheck, .courseWeeks, .deadlines], has: all).map(\.topic) == [.courseWeeks, .deadlines])
         #expect(WhatsNewCatalog.items(for: [.updateCheck], has: all).isEmpty)
         // A topic whose strings this build lacks is left out.
         let noBody: (String) -> Bool = { !$0.hasSuffix(".body") }
@@ -38,7 +38,7 @@ struct WhatsNewTests {
 
     @Test("every topic the Mac shows has its title and body in the string table")
     func strings() {
-        let items = WhatsNewCatalog.items(for: [.updateCheck, .courseWeeks]) { _ in true }
+        let items = WhatsNewCatalog.items(for: [.updateCheck, .courseWeeks, .deadlines]) { _ in true }
         for item in items {
             #expect(StringTable.app.keys.contains(item.titleKey), "\(item.titleKey)")
             #expect(StringTable.app.keys.contains(item.bodyKey), "\(item.bodyKey)")
