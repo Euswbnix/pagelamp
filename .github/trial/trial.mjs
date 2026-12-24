@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Ax, Cdp, Driver, sleep, until } from './page.mjs';
 
-const { SYSTEM, BUILD, ANSWER = 'allow' } = process.env, MAC = SYSTEM === 'macos', WIN = SYSTEM === 'windows', LINUX = SYSTEM === 'linux', GNOME = LINUX && ANSWER === 'gnome', QUIET = process.env.QUIET === '1';
+const { SYSTEM, BUILD, ANSWER = 'allow' } = process.env, MAC = SYSTEM === 'macos', WIN = SYSTEM === 'windows', LINUX = SYSTEM === 'linux', GNOME = LINUX && ANSWER.startsWith('gnome'), QUIET = process.env.QUIET === '1', NEXT = process.env.NEXT ?? '', CARD = Number(BUILD.split('.').at(-1)) >= 2; // CARD: from 0.3.0-beta.1.2 on, with the card for what may not have been seen
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('only on a throwaway runner');
 const work = path.resolve('work'), out = path.join(work, 'out'); fs.mkdirSync(out, { recursive: true });
 const lines = []; let bad = 0;
@@ -21,8 +21,10 @@ const pwsh = (code) => run('pwsh', '-NoProfile', '-Command', code).out;
 
 // ----- the program
 const LOCAL = process.env.LOCALAPPDATA ?? '', HOME = os.homedir();
-const PROGRAM = { windows: path.join(LOCAL, 'PageLamp', 'pagelamp.exe'), macos: '/Applications/PageLamp.app/Contents/MacOS/pagelamp', linux: '/usr/bin/pagelamp' }[SYSTEM];
-const APP = { windows: path.join(LOCAL, 'PageLamp', 'pagelamp-desktop.exe'), macos: '/Applications/PageLamp.app', linux: '/usr/bin/pagelamp-desktop' }[SYSTEM];
+let PROGRAM = { windows: path.join(LOCAL, 'PageLamp', 'pagelamp.exe'), macos: '/Applications/PageLamp.app/Contents/MacOS/pagelamp', linux: '/usr/bin/pagelamp' }[SYSTEM];
+let APP = { windows: path.join(LOCAL, 'PageLamp', 'pagelamp-desktop.exe'), macos: '/Applications/PageLamp.app', linux: '/usr/bin/pagelamp-desktop' }[SYSTEM];
+// ANSWER=image: not installed yet, opened from the mounted disk image (ci.yml leaves it there).
+if (MAC && ANSWER === 'image') { APP = path.join(work, 'image', 'PageLamp.app'); PROGRAM = `${APP}/Contents/MacOS/pagelamp`; }
 const MAIN = MAC ? `${APP}/Contents/MacOS/pagelamp-desktop` : APP;
 const cli = (...args) => run(PROGRAM, ...args).all;
 const pids = () => (WIN ? run('tasklist', '/fi', 'imagename eq pagelamp-desktop.exe', '/fo', 'csv', '/nh').out.split('\n').filter((l) => l.startsWith('"pagelamp')).map((l) => l.split('","')[1])
@@ -81,6 +83,8 @@ const look = async (name, words, ms = 15000) => {
 const SWITCH = 'Keep PageLamp in the tray and start it at login';
 const LOGIN = { macos: path.join(HOME, 'Library', 'LaunchAgents', 'dev.pagelamp.desktop.plist'), linux: path.join(HOME, '.config', 'autostart', 'PageLamp.desktop') }[SYSTEM];
 const loginItem = () => (WIN ? pwsh("(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -ErrorAction SilentlyContinue).PageLamp") : fs.existsSync(LOGIN) ? fs.readFileSync(LOGIN, 'utf8').replace(/\s+/g, ' ') : '');
+/** What PageLamp stores of the reminders that may not have been seen. */
+const stored = () => { const at = JSON.parse(cli('--json', 'status')).data_dir; try { const db = new DatabaseSync(path.join(at, 'pagelamp.db'), { readOnly: true }); const row = db.prepare("SELECT value FROM settings WHERE key = 'app.reminders_unseen'").get(); db.close(); return row?.value; } catch (e) { return String(e); } };
 const deadlines = [];
 /** The stand-in calendar with these deadlines too: [title, hours from now]. */
 const calendar = (more) => {
@@ -97,7 +101,9 @@ const seed = async () => {
   spawn(process.execPath, [path.join(work, 'feed.mjs')], { detached: true, stdio: 'ignore' }).unref(); await until('the feed', async () => (await fetch('http://127.0.0.1:18765/')).ok);
   if (WIN) for (const root of ['HKCU', 'HKLM']) run('reg', 'add', `${root}\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments`, '/v', 'pagelamp-desktop.exe', '/t', 'REG_SZ', '/d', `--remote-debugging-port=${PORT} --remote-allow-origins=*`, '/f');
   check('the test build is installed', cli('--version') === `pagelamp ${BUILD}`, cli('--version')); log(cli('folder', 'add', courses).split('\n')[0]);
-  const r = spawnSync(PROGRAM, ['ical', 'add'], { encoding: 'utf8', input: 'http://127.0.0.1:18765/cal.ics\n', timeout: 60000 }); log(`${r.stdout}${r.stderr}`.trim().split('\n')[0]); log(cli('sync').split('\n').at(-1));
+  // ANSWER=quiet: the address is stored by a command on its own, another program to macOS.
+  if (MAC && ANSWER === 'quiet') run('/usr/bin/ditto', PROGRAM, path.join(work, 'alone', 'pagelamp'));
+  const r = spawnSync(MAC && ANSWER === 'quiet' ? path.join(work, 'alone', 'pagelamp') : PROGRAM, ['ical', 'add'], { encoding: 'utf8', input: 'http://127.0.0.1:18765/cal.ics\n', timeout: 60000 }); log(`${r.stdout}${r.stderr}`.trim().split('\n')[0]); if (MAC && ANSWER === 'quiet') log(run(path.join(work, 'alone', 'pagelamp'), 'sync').all.split('\n').at(-1)); else log(cli('sync').split('\n').at(-1));
 };
 const consent = async () => {
   await start(); check('no notification before the student said yes', !(await look('before', /PageLamp|Reminders/, 4000))); check('no login item yet', !loginItem(), loginItem());
@@ -109,14 +115,18 @@ const consent = async () => {
     log(`     answered ${ANSWER}: ${r.out}`); await sleep(1500); await look(`answered-${ANSWER}`, /Reminders are on/, 8000);
   }
   await sleep(1500); check('the login item is there', loginItem().includes('--hidden'), loginItem()); log('     login item:', loginItem().slice(0, 700));
+  if (CARD && WIN) check('its path stands in quotes', /^"[^"]+pagelamp-desktop[.]exe" --hidden$/.test(loginItem()), loginItem());
+  if (CARD && MAC) { let said = ''; for (let i = 0; i < 20 && !/background[^\n]*PageLamp|PageLamp[^\n]*background|Software from/i.test(said); i++) { await sleep(2000); said = ax('tree', center()).out; } check("macOS's own notice names PageLamp, nobody else", /“PageLamp” (can run|added items)/.test(said) && !/Software from/.test(said), said.split('\n').filter((l) => /background/i.test(l)).join(' | ')); picture('login-item-notice'); }
   const text = await p.text(); log('     Settings says:', text.split('\n').filter((l) => /tray|login|Not seeing|reminds/i.test(l)).join(' | ')); picture('settings');
 };
 const due = async () => {
   await quit(); await start(); const arrives = await look('due', /Problem set 1/, 20000); const both = /Essay outline/.test(system());
-  if (MAC && ANSWER !== 'allow') log(`note  without permission: ${arrives ? 'it is shown all the same' : 'nothing is seen'}`); else check('what is due arrives at the start, both of them', arrives && both, system());
+  if (MAC && ANSWER !== 'allow') log(`note  without permission: ${arrives ? 'it is shown all the same' : 'nothing is seen'}`); else check(MAC ? 'what is due shows a banner with PageLamp in front' : 'what is due arrives at the start, both of them', arrives && both, system());
   if (WIN) { run('cmd', '/c', 'start', 'ms-actioncenter:'); await sleep(3000); picture('center'); run('cmd', '/c', 'start', 'ms-actioncenter:'); await sleep(1500); }
   // Whatever became of them, PageLamp counts them as shown.
-  log('     pagelamp remind says now:', JSON.stringify(cli('remind'))); await p.press('Courses'); await sleep(800); log('     Courses says:', (await p.text()).includes('Since you last opened') ? 'the card "Since you last opened PageLamp"' : 'nothing of them');
+  log('     pagelamp remind says now:', JSON.stringify(cli('remind')));
+  if (CARD) { const here = await p.text(); check('the card lists what came due before the start', /Since you last opened PageLamp[\s\S]*Problem set 1[\s\S]*Essay outline/.test(here), here.slice(0, 600)); check('and the way to the settings', here.includes('Not seeing these as notifications?')); picture('due-card'); await p.press('Got it'); await sleep(1500); check('"Got it" takes it away', !(await p.text()).includes('Since you last opened')); }
+  await p.press('Courses'); await sleep(800); log('     Courses says:', (await p.text()).includes('Since you last opened') ? 'the card "Since you last opened PageLamp"' : 'nothing of them');
 };
 // Linux: the tray's item and its menu, over the bus, as a desktop with a tray reads them.
 const bus = (...a) => run('busctl', '--user', '--json=short', '--', ...a).out, WATCHER = ['org.kde.StatusNotifierWatcher', '/StatusNotifierWatcher', 'org.kde.StatusNotifierWatcher'];
@@ -160,14 +170,29 @@ const hidden = async () => {
   calendar([['Reading quiz [DEMO101]', 21]]); log(cli('sync').split('\n').at(-1));
   if (MAC) log('     launchd:', run('/bin/launchctl', 'kickstart', `gui/${process.getuid()}/dev.pagelamp.desktop`).all || 'started'); else spawn(APP, ['--hidden'], { detached: true, stdio: 'ignore' }).unref();
   const came = await look('hidden-due', /Reading quiz/, 30000); check('what comes due while PageLamp waits in the tray arrives', came, system()); check('no window came with it', !windows().length, JSON.stringify(windows()));
-  if (MAC && came) { const r = ax('do', center(), 'Reading quiz', 'AXPress'); await sleep(3000); log(`note  a click on it (${r.out}): ${windows().length ? 'the window comes' : 'no window'}`); picture('hidden-clicked'); }
+  if (MAC && came && !CARD) { const r = ax('do', center(), 'Reading quiz', 'AXPress'); await sleep(3000); log(`note  a click on it (${r.out}): ${windows().length ? 'the window comes' : 'no window'}`); picture('hidden-clicked'); }
   if (MAC) run('/usr/bin/open', APP); else spawn(APP, [], { detached: true, stdio: 'ignore' }).unref(); await sleep(4000);
+  if (CARD && !LINUX) { await attach(); const here = await p.text(); check('opened, the card lists what was sent meanwhile, and only that', /Since you last opened PageLamp[\s\S]*Reading quiz/.test(here) && !/Since you last opened PageLamp[\s\S]*Essay outline[\s\S]*Got it/.test(here), here.slice(0, 600)); picture('hidden-card'); }
+  if (CARD) log('     stored:', JSON.stringify(stored()));
+};
+// An update of a PageLamp that a login started, without a window, and that waited in the tray (NEXT: the version on
+// the test channel; not for the .deb, which doesn't update itself). Right after `hidden`: the student opened the window.
+const update = async () => {
+  if (!NEXT || LINUX) return;
+  const item = loginItem(), [old] = pids(), version = () => cli('--version').replace('pagelamp ', ''); check('it was started for the tray', /--hidden/.test(WIN ? pwsh(`(Get-CimInstance Win32_Process -Filter "ProcessId=${old}").CommandLine`) : run('ps', '-o', 'args=', '-p', old).out), old);
+  await attach(); await (p.link ? p.link('Settings') : p.press('Settings')); await p.press('Check now'); await until('the new version', async () => (await p.text()).includes(`PageLamp ${NEXT} is available`), 90000);
+  await p.press('Install and restart…'); await until('its question', async () => (await p.text()).includes(`Install PageLamp ${NEXT}?`)); picture('update-asks'); await p.press('Install and restart'); const t0 = Date.now();
+  await until('the new version on the disk', () => version() === NEXT, 180000); const back = await until('it to come back by itself', () => { const now = pids(); return now.length === 1 && now[0] !== old && windows().length === 1; }, 60000).then(() => true, () => false);
+  log(`     back after ${Date.now() - t0} ms`); await sleep(8000); picture('updated'); check('after the update one PageLamp runs, WITH its window', back && pids().length === 1 && windows().length === 1, JSON.stringify([old, pids(), windows()]));
+  check('the login item is as it was', loginItem() === item, `${item} -> ${loginItem()}`); if (MAC) check('the menu bar has its item', /AXMenuBarItem/.test(ax('tree', pids()[0], 'menu').out));
+  const [now] = pids(); close(); await sleep(2500); check('closing hides it, as before the update', pids()[0] === now && !windows().length, JSON.stringify([pids(), windows()]));
+  if (MAC) run('/usr/bin/open', APP); else spawn(APP, [], { detached: true, stdio: 'ignore' }).unref(); await sleep(4000); await attach();
 };
 // Linux: the keyring is locked (as after a login without a password), an automatic sync is due, and PageLamp starts
 // hidden: does something come up that asks for the keyring's password?
 const everything = () => run('sh', '-c', 'for w in $(xdotool search --onlyvisible --name "." 2>/dev/null); do echo "$(xdotool getwindowname $w) [$(xdotool getwindowclassname $w 2>/dev/null)]"; done | sort -u').out;
 const locked = async () => {
-  if (!LINUX || (GNOME && !QUIET)) return;
+  if (!LINUX || ANSWER === 'gnome') return;
   for (const x of pids()) run('kill', x); await until('it to end', () => !pids().length, 20000);
   const ask = (...a) => run('gdbus', 'call', '--session', '--dest', 'org.freedesktop.secrets', ...a), state = () => ask('--object-path', '/org/freedesktop/secrets/collection/login', '--method', 'org.freedesktop.DBus.Properties.Get', 'org.freedesktop.Secret.Collection', 'Locked').all;
   log('     keyring before:', state()); log('     locked:', ask('--object-path', '/org/freedesktop/secrets', '--method', 'org.freedesktop.Secret.Service.Lock', "[objectpath '/org/freedesktop/secrets/collection/login']").all, '· now:', state());
@@ -179,7 +204,7 @@ const locked = async () => {
   for (const x of pids()) run('kill', x);
   if (QUIET) { await Promise.resolve(p.close()).catch(() => {}); await until('it to end', () => !pids().length, 20000); log('     pagelamp status:', cli('status').replaceAll('\n', ' | ')); await start(); const here = await p.text(); check('Courses says that the keyring is locked', /keyring is locked/i.test(here), here.slice(0, 700)); picture('locked-courses');
     await (p.link ? p.link('Sources & sync') : p.press('Sources & sync')); await sleep(2500); const there = await p.text(); check('Sources says so of the source', /keyring is locked/i.test(there), there.slice(0, 900)); log('     Sources says:', there.match(/[^\n]*keyring is locked[^\n]*/i)?.[0]); picture('locked-sources');
-    await p.press('Sync now'); await sleep(6000); picture('locked-asked'); log('     after "Sync now":', everything().replaceAll('\n', ' | ')); if (!GNOME) check('"Sync now" lets the keyring ask', /unlock|keyring|password/i.test(everything()), everything()); await Promise.resolve(p.close()).catch(() => {}); for (const x of pids()) run('kill', x); }
+    await p.press('Sync Calendar feed now'); await sleep(6000); picture('locked-asked'); log('     after "Sync now":', everything().replaceAll('\n', ' | ')); if (!GNOME) check('"Sync now" lets the keyring ask', /unlock|keyring|password/i.test(everything()), everything()); await Promise.resolve(p.close()).catch(() => {}); for (const x of pids()) run('kill', x); }
   run('sh', '-c', 'pkill -f gcr-prompter; sleep 1; printf throwaway | gnome-keyring-daemon --unlock > /dev/null'); await sleep(1500); log('     keyring for what follows:', state());
 };
 const off = async () => {
@@ -194,9 +219,26 @@ const off = async () => {
   if (LINUX) await Promise.resolve(p.close()).catch(() => {}); calendar([['Lab report [DEMO101]', 22]]); log(cli('sync').split('\n').at(-1)); const had = system(); await start();
   const came = await look('after-off', /Lab report/, 10000); check('turned off, no reminder comes as a notification', !came || had.includes('Lab report')); const text = await p.text(); check('the app shows it instead, "Since you last opened PageLamp"', /Since you last opened PageLamp[\s\S]*Lab report/.test(text), text.slice(0, 700)); picture('card');
 };
+// macOS (#213): opened from the disk image, no login item is made; moved and opened again, it is.
+const image = async () => {
+  const MOVE = "hasn't been moved to your Applications folder yet"; await start(); await p.press('Settings'); await until('the switch', async () => (await p.text()).includes(SWITCH)); await p.press(SWITCH); await until('it to be on', () => p.on(SWITCH)); await sleep(2500);
+  check('no login item from the disk image', !loginItem(), loginItem()); check('Settings asks to move PageLamp', (await p.text()).includes(MOVE), await p.text()); picture('image-must-move');
+  ax('quit', pids()[0]); await until('it to end', () => !pids().length, 20000); run('/usr/bin/ditto', APP, '/Applications/PageLamp.app'); APP = '/Applications/PageLamp.app'; PROGRAM = `${APP}/Contents/MacOS/pagelamp`;
+  await start(); await sleep(3000); check('opened from Applications, it makes the login item, for that place', loginItem().includes('<string>/Applications/PageLamp.app/Contents/MacOS/pagelamp-desktop</string><string>--hidden</string>'), loginItem());
+  await p.press('Settings'); await sleep(1500); const text = await p.text(); check('Settings says nothing of it any more', !text.includes(MOVE) && !/turned off in your system|isn't among the programs/.test(text), text); picture('image-moved');
+};
+// macOS (#214): an automatic sync is due, and the address belongs to another program's entry: macOS isn't made to ask.
+const quiet = async () => {
+  const asks = () => JSON.parse(ax('windows').out).filter((w) => /SecurityAgent|CoreServicesUIAgent|coreautha/i.test(w.owner)).map((w) => w.owner); const feed = () => JSON.parse(cli('--json', 'status')).sources.find((s) => /ical/.test(s.kind ?? s.id));
+  run('sudo', 'systemsetup', '-setusingnetworktime', 'off'); log('     clock 13 hours on:', run('sh', '-c', 'sudo date "$(date -v+13H +%m%d%H%M%Y)"').all); const before = feed()?.last_synced_at;
+  await start(); let came = []; for (let i = 0; i < 30 && !came.length; i++) { await sleep(1000); came = asks(); } picture('quiet-start'); check('an automatic sync is due, and macOS asks nothing', !came.length, came.join(' ')); if (came.length) return;
+  const here = await p.text(); check('Courses says that the feed waits', /Calendar feed is waiting for you/.test(here) && /Your Mac asks for your password/.test(here), here.slice(0, 700)); check('it was not read', feed()?.last_synced_at === before, `${before} ${feed()?.last_synced_at}`);
+  await p.press('Sources & sync'); await sleep(2000); const there = await p.text(); check('Sources says so of the source', /Waiting for you/.test(there), there.slice(0, 900)); picture('quiet-sources'); log('     pagelamp status:', cli('status').split('\n').filter((l) => /wait|keychain/i.test(l)).join(' | '));
+  await p.press('Sync Calendar feed now'); for (let i = 0; i < 20 && !came.length; i++) { await sleep(1000); came = asks(); } picture('quiet-asked'); check('"Sync now" lets macOS ask (nobody answers it here)', came.length > 0, JSON.stringify(came));
+};
 const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, 15 * 60000);
 log(SYSTEM, os.release(), process.arch, `answer: ${MAC ? ANSWER : '-'}`); let failed;
-for (const step of [seed, consent, due, tray, login, hidden, locked, off]) {
+for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, update, locked, off]) {
   log(`--- ${step.name}`);
   // A step that can't go on is written down; the next ones are tried all the same.
   try { await step(); } catch (e) { failed = true; log('STOP ', step.name, e.stack?.split('\n').slice(0, 4).join(' ')); picture(`stopped-${step.name}`); if (step === seed) break; if (!pids().length) await start().catch(() => {}); }

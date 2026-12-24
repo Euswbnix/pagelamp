@@ -9,6 +9,9 @@ on:
       build:
         description: Its version
         required: true
+      next:
+        description: 'the version on the test channel, to update to; empty: no update'
+        default: ''
       quiet:
         description: '1: a build that asks no locked keyring by itself'
         default: ''
@@ -30,6 +33,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RUN: ${{ inputs.run }}
       QUIET: ${{ inputs.quiet }}
+      NEXT: ${{ inputs.next }}
       BUILD: ${{ inputs.build }}
       SYSTEM: ${{ matrix.system }}
       ANSWER: ${{ matrix.answer }}
@@ -66,8 +70,8 @@ jobs:
             windows) MSYS_NO_PATHCONV=1 work/setup.exe /S ;;
             macos)
               mkdir work/image; hdiutil attach -nobrowse -readonly -mountpoint work/image work/test.dmg
-              ditto work/image/PageLamp.app /Applications/PageLamp.app; hdiutil detach work/image
-              codesign --verify --deep --strict /Applications/PageLamp.app
+              if [ "$ANSWER" != image ]; then ditto work/image/PageLamp.app /Applications/PageLamp.app; hdiutil detach work/image; fi
+              if [ "$ANSWER" != image ]; then codesign --verify --deep --strict /Applications/PageLamp.app; fi
               swiftc -O .github/trial/ax.swift -o work/ax; [ "$(work/ax trusted)" = true ]
               # A runner has the program switched off that draws the notifications.
               U=$(id -u); launchctl enable "gui/$U/com.apple.notificationcenterui.agent"; launchctl bootstrap "gui/$U" /System/Library/LaunchAgents/com.apple.notificationcenterui.plist; sleep 8
@@ -75,7 +79,7 @@ jobs:
             linux)
               sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ./work/test.deb webkit2gtk-driver xvfb gnome-keyring dbus-x11 xdotool openbox scrot gcr libglib2.0-bin dbus-bin
               # (Not both: dunst would take the notifications from GNOME.)
-              if [ "$ANSWER" != gnome ]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q dunst; else sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q gnome-shell gjs gnome-shell-extension-appindicator; gnome-shell --version | tee work/out/gnome.txt; fi ;;
+              if [[ "$ANSWER" != gnome* ]]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q dunst; else sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q gnome-shell gjs gnome-shell-extension-appindicator; gnome-shell --version | tee work/out/gnome.txt; fi ;;
           esac
       - name: Try it (Windows, macOS)
         if: matrix.system != 'linux'
@@ -89,7 +93,7 @@ jobs:
           xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- bash -c '
             # A keyring made for this run, on a machine that is thrown away.
             printf "throwaway" | gnome-keyring-daemon --unlock --components=secrets > /dev/null; sleep 1
-            if [ "$ANSWER" = gnome ]; then
+            if [[ "$ANSWER" = gnome* ]]; then
               dbus-monitor "interface=org.freedesktop.Notifications,member=Notify" > work/out/bus.txt 2>&1 &
               gsettings set org.gnome.shell enabled-extensions "[\"appindicatorsupport@rgcjonas.gmail.com\", \"ubuntu-appindicators@ubuntu.com\"]"; gsettings set org.gnome.shell welcome-dialog-last-shown-version 99
               export XDG_CURRENT_DESKTOP=GNOME LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1; gnome-shell --x11 > work/out/gnome-shell.txt 2>&1 & sleep 15
