@@ -5,16 +5,15 @@
 //
 // Monday's note: the facade says when it's due (`startup_tasks().prepare_weekly_note`) and records
 // one try a Monday in the same transaction as the run's first request, so this asks as often as it
-// likes and starts a run whenever the answer says so and nothing runs. (Closed after that request,
-// the note is lost for that Monday: `WeeklyNoteSettings.cutOffOn`, which the card doesn't show
-// yet.) It asks at launch (60 s later
-// when PageLamp opens at login, before the network or a local model may be up), every hour while
-// the app runs, 60 s after a wake (the hour stops when the Mac goes to sleep and restarts at the
-// wake, so an hour that passed asleep never fires then), and on activation at most every 15
-// minutes or on a new day. Monday's run never
-// goes over the budget, never moves focus, and ends quietly: "not due any more" and "nothing to
-// write about" (the week emptied as the run started; Write already says so) say nothing, anything
-// else leaves one line on the card.
+// likes and starts a run whenever the answer says so and nothing runs. Closed after that request,
+// the note is lost for that Monday: the card says so for the rest of the day (`cutOffOn`), with
+// Write below it. It asks at launch (60 s later when PageLamp opens at login, before the network or
+// a local model may be up), every hour while the app runs, 60 s after a wake (the hour stops when
+// the Mac goes to sleep and restarts at the wake, so an hour that passed asleep never fires then),
+// and on activation at most every 15 minutes or on a new day. Monday's run never goes over the
+// budget, never moves focus, and ends quietly: "not due any more" and "nothing to write about" (the
+// week emptied as the run started; Write already says so) say nothing, anything else leaves one
+// line on the card.
 
 import AppKit
 import Foundation
@@ -58,6 +57,9 @@ public final class WeeklyNoteModel {
     public private(set) var automatic = false
     /// Why Monday's run didn't write a note (one line on the card), until a click or a note.
     public private(set) var automaticProblem: PageLampFailure?
+    /// The Monday whose note was asked for and never came, because PageLamp was closed meanwhile,
+    /// as last read with the notes ("YYYY-MM-DD"). See `wasCutOff(at:)`.
+    public private(set) var cutOffOn: String?
     /// The server `automaticProblem` names (see `silentServer`); it stays as long as that line.
     public private(set) var automaticServer: String?
     /// The model server on this computer the last click's run went to (its name), when it didn't
@@ -150,9 +152,19 @@ public final class WeeklyNoteModel {
         await loadNotes()
     }
 
+    /// Whether the card says that Monday's note was cut off: on that day only, and not while a note
+    /// is being written or once one is.
+    public func wasCutOff(at now: Date) -> Bool {
+        guard let cutOffOn, cutOffOn == IsoDate.string(from: now, calendar: calendar) else { return false }
+        if case .finished = run.phase { return false }
+        return !run.isRunning
+    }
+
     private func loadNotes() async {
         noteLoads += 1
         let (load, generation, service) = (noteLoads, self.generation, self.service)
+        // Read beside the notes: a note written meanwhile (also in another app) takes it away.
+        async let settings = try? service.weeklyNoteSettings()
         let list: [WeeklyNote]
         do throws(PageLampFailure) {
             list = try await service.weeklyNotes()
@@ -163,9 +175,11 @@ public final class WeeklyNoteModel {
             loaded = true
             return
         }
+        let read = await settings
         guard load == noteLoads, generation == self.generation else { return }
         notes = list
         loaded = true
+        if let read, cutOffOn != read.cutOffOn { cutOffOn = read.cutOffOn }
         // The run's note, gone from a read after it was kept (removed with all AI data, or a
         // course's generated content): not shown again.
         if case .finished(let fresh) = run.phase, !list.contains(where: { $0.meta.generationId == fresh.meta.generationId }) {
@@ -485,6 +499,7 @@ public final class WeeklyNoteModel {
         loaded = false
         automatic = false
         clearAutomaticProblem()
+        cutOffOn = nil
         silentServer = nil
         shownId = nil
         deleted = []

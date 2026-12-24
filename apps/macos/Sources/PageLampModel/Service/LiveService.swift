@@ -373,6 +373,14 @@ public final class LiveService: PageLampService {
         try await call { try await core.dismissCalendarProposal(proposalId: proposalId) }
     }
 
+    public func previewCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> ProposalPreview {
+        try await call { try await core.previewCalendarProposal(proposalId: proposalId, edits: edits) }
+    }
+
+    public func saveProposalDates(proposalId: Int64, dates: CourseDatesInput) async throws(PageLampFailure) -> CourseCalendarView {
+        try await call { try await core.saveProposalDates(proposalId: proposalId, dates: dates) }
+    }
+
     public func syllabusReadingOffers() async throws(PageLampFailure) -> [SyllabusOffer] {
         try await call { try await core.syllabusReadingOffers() }
     }
@@ -606,6 +614,8 @@ public struct UnavailableService: PageLampService {
     public func acceptCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView { throw failure }
     public func acceptPassingProposals(proposalIds: [Int64]) async throws(PageLampFailure) -> [CourseCalendarView] { throw failure }
     public func dismissCalendarProposal(proposalId: Int64) async throws(PageLampFailure) { throw failure }
+    public func previewCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> ProposalPreview { throw failure }
+    public func saveProposalDates(proposalId: Int64, dates: CourseDatesInput) async throws(PageLampFailure) -> CourseCalendarView { throw failure }
     public func syllabusReadingOffers() async throws(PageLampFailure) -> [SyllabusOffer] { throw failure }
     public func snoozeCalendarOffers() async throws(PageLampFailure) { throw failure }
     public func readCourseCalendar(course: String, generationId: String, options: ReadCalendarOptions, observer: any GenObserver) async throws(PageLampFailure) -> CalendarProposal { throw failure }

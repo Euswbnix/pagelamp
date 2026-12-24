@@ -22,8 +22,10 @@ struct CourseTimelineSection: View {
             if CourseDatesModel.asksToCheck(timeline.term) {
                 CheckDatesPrompt(dates: detail.dates) { detail.showDatesForm(in: model) }
             }
+            CourseProposalsSection(detail: detail)
             VStack(alignment: .leading, spacing: PLSpace.s3) {
                 SectionHeader(title: l10n("course.timeline.title"))
+                    .goesOnHere(.timeline, after: detail.proposals)
                 InlineText.joined(weekParts)
                     .font(PLType.title3.font.weight(.regular))
                     .monospacedDigit()
@@ -65,7 +67,7 @@ struct CourseTimelineSection: View {
             }
             DatesUsedList(rows: words.datesUsed(timeline.term, evidence: timeline.evidenceItems))
             DatesNotUsedList(items: words.datesNotUsed(timeline.term.notUsed))
-            HStack(alignment: .firstTextBaseline, spacing: PLSpace.s3) {
+            ChipFlow(spacing: PLSpace.s3) {
                 Text(l10n("mac.course.timeline.wrongWeek"))
                     .font(PLType.body.font)
                 Button(l10n("mac.actions.setTermDates")) { detail.showDatesForm(in: model) }

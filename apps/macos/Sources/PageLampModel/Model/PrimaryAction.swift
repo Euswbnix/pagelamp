@@ -9,9 +9,11 @@ public enum PrimaryActionCandidate: Hashable, Sendable {
     /// (2) The fix for a failing source (Replace Token… / Replace Feed Address…), by source id.
     /// A page lists it only when its button can do something (never a disabled Replace).
     case fixSource(String)
-    /// (3) Set Term Dates… when the week is unknown, outside the term or low-confidence.
+    /// (3) Accept on a proposal's card, by id: only while one card waits and nothing holds it back.
+    case acceptProposal(Int64)
+    /// (4) Set Term Dates… when the week is unknown, outside the term or low-confidence.
     case setTermDates
-    /// (4) The page's own primary action (Sync All; Add a Source… in S3; Sync Now in S4;
+    /// (5) The page's own primary action (Sync All; Add a Source… in S3; Sync Now in S4;
     /// Try Again in S2).
     case pagePrimary
 
@@ -19,8 +21,9 @@ public enum PrimaryActionCandidate: Hashable, Sendable {
         switch self {
         case .saveAIPolicy: 1
         case .fixSource: 2
-        case .setTermDates: 3
-        case .pagePrimary: 4
+        case .acceptProposal: 3
+        case .setTermDates: 4
+        case .pagePrimary: 5
         }
     }
 }

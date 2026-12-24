@@ -1349,6 +1349,11 @@
 "mac.course.eyebrowSyncing" = "%1$@ · %2$@ · Syncing now…";
 "mac.course.noAI.body" = "Your AI app can still see titles, dates and deadlines for planning, but it won't read this course's materials.";
 "mac.course.policy.syllabusRule" = "Rule from your syllabus";
+"mac.course.proposals.compareEstimate" = "If you accept them as they are, the weeks count as an estimate until you save the dates yourself under “Set Term Dates…”.";
+"mac.course.proposals.quote" = "“%1$@”";
+"mac.course.proposals.readError" = "The proposed dates couldn't be loaded";
+"mac.course.proposals.stale" = "Some quoted words aren't in %1$@ any more. The dates stay in force until you change them under “Set Term Dates…”.";
+"mac.course.proposals.staleNoNames" = "Some quoted words aren't in the course's materials any more. The dates stay in force until you change them under “Set Term Dates…”.";
 "mac.course.readableShort" = "%1$@ of %2$@ readable";
 "mac.course.sections.week" = "This Week";
 "mac.course.sourceAlert.expiredBody" = "This course isn't updating. Replace the token in Sources & Sync to get new materials and deadlines.";
@@ -1388,6 +1393,9 @@
 "mac.debug.scenario.empty" = "No Sources";
 "mac.debug.scenario.error" = "Missing Course Folder";
 "mac.debug.scenario.expired" = "Expired Canvas Token";
+"mac.debug.scenario.keychainAsks" = "Keychain Asks First";
+"mac.debug.scenario.proposals" = "Dates proposed";
+"mac.debug.scenario.weeklyNoteCutOff" = "AI: Weekly Note Cut Off";
 "mac.debug.scenario.weeklyNoteMonday" = "AI: Weekly Note on Monday";
 "mac.debug.systemSectionPicker" = "Course Pages Use the System Section Picker";
 "mac.diagnostics.previewTitle" = "Diagnostic Report";

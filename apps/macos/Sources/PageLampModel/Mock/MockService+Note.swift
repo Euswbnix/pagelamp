@@ -87,7 +87,20 @@ extension MockService {
         if case .provider = db.features.ai.routing[.weeklyNote]?.backend {
             allowed = true
         }
-        return WeeklyNoteSettings(prepareOnMonday: db.features.prepareNoteOnMonday, prepareOnMondayAllowed: allowed)
+        return WeeklyNoteSettings(
+            prepareOnMonday: db.features.prepareNoteOnMonday, prepareOnMondayAllowed: allowed, cutOffOn: cutOffOn(at: now())
+        )
+    }
+
+    /// The day the scenario's note was cut off, on that day and until a note is written.
+    private func cutOffOn(at date: Date) -> String? {
+        let day = IsoDate.string(from: date, calendar: calendar)
+        guard scenario == .weeklyNoteCutOff, db.features.noteTriedOn == day, !noteWritten(on: day) else { return nil }
+        return day
+    }
+
+    private func noteWritten(on day: String) -> Bool {
+        db.features.runs.notes.first.map { IsoDate.string(from: $0.meta.createdAt, calendar: calendar) == day } ?? false
     }
 
     /// Whether Monday's note is due at `date` (`startupTasks(now:)` and Monday's run alike): a
@@ -97,13 +110,10 @@ extension MockService {
     func noteDue(at date: Date) -> Bool {
         let settings = noteSettings()
         let day = IsoDate.string(from: date, calendar: calendar)
-        let writtenToday = db.features.runs.notes.first.map {
-            IsoDate.string(from: $0.meta.createdAt, calendar: calendar) == day
-        } ?? false
-        // The weekly-note-on-Monday scenario: every day is a Monday.
-        let monday = scenario == .weeklyNoteMonday || calendar.component(.weekday, from: date) == 2
+        // The weekly-note-on-Monday scenarios: every day is a Monday.
+        let monday = scenario == .weeklyNoteMonday || scenario == .weeklyNoteCutOff || calendar.component(.weekday, from: date) == 2
         return settings.prepareOnMonday && settings.prepareOnMondayAllowed && monday
-            && db.features.noteTriedOn != day && !writtenToday && !noteWeek(at: date).isEmpty
+            && db.features.noteTriedOn != day && !noteWritten(on: day) && !noteWeek(at: date).isEmpty
     }
 
     /// What the note writes about at `date` (the facade's note context): the active courses that
