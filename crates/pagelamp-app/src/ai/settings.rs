@@ -29,7 +29,7 @@ pub(crate) const CODEX_OUTDATED: &str = "ai.codex_outdated";
 pub(crate) const OUTPUT_LANGUAGE: &str = "ai.output_language";
 /// "Prepare my weekly note when I open PageLamp on Monday" (bool; absent: off).
 pub(crate) const NOTE_ON_MONDAY: &str = "ai.weekly_note_on_monday";
-/// The Monday an automatic weekly note was last started (a date): at most one try a Monday.
+/// The Monday an automatic weekly note was last tried (a date; `MondayTry`): at most once a Monday.
 pub(crate) const NOTE_TRIED_ON: &str = "ai.weekly_note_tried_on";
 /// From the last model list of a model server on this computer that may run models in the
 /// cloud (Ollama), by backend key: which models it runs here (`true`) and which it runs in the

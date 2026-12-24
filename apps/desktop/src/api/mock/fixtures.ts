@@ -107,6 +107,7 @@ export type MockScenario =
   // background is on, but this system has no tray (Linux without an AppIndicator library).
   | "reminders-due"
   | "weekly-note-monday"
+  | "weekly-note-cut-off"
   | "reminders-no-tray"
   // The sharing question before a cloud reading (D37).
   | SharingScenario;
@@ -169,6 +170,7 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "proposals",
   "reminders-due",
   "weekly-note-monday",
+  "weekly-note-cut-off",
   "reminders-no-tray",
   ...SHARING_SCENARIOS,
 ];
@@ -179,12 +181,12 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
  * its default update channel is beta.
  */
 export const MOCK_APP_VERSION = mockScreensEnabled(import.meta.env)
-  ? "0.3.0-beta.1"
-  : "0.3.0-alpha.4";
+  ? "0.3.0-beta.2"
+  : "0.3.0-beta.1";
 /** The earlier version the "upgrader" and "updated" scenarios come from (0.1 recorded none). */
 export const MOCK_PREVIOUS_VERSION = "0.3.0-alpha.0";
 /** The version mock mode offers as an update. */
-export const MOCK_UPDATE_VERSION = "0.3.0-beta.2";
+export const MOCK_UPDATE_VERSION = "0.3.0-beta.3";
 
 /** One course with everything the views need. */
 export interface MockCourse {

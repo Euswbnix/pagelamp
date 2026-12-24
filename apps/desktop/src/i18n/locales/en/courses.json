@@ -24,7 +24,8 @@
     "summary_other": "{{count}} deadlines in the next 7 days",
     "nothingDue": "Nothing due in the next 7 days",
     "emptyHint": "Deadlines from your courses and calendar feed show up here.",
-    "errorTitle": "Couldn't load this week's deadlines"
+    "errorTitle": "Couldn't load this week's deadlines",
+    "all": "All deadlines"
   },
   "plan": {
     "title": "Your study plan",
@@ -40,7 +41,6 @@
     "showLess": "Show less",
     "nothingSoon": "Nothing planned for today or the next 2 days.",
     "noItems": "This plan has no tasks yet.",
-    "readOnly": "Read-only here. To change the plan, ask your AI app.",
     "tickHint": "Tick tasks off as you finish them. To change the plan, ask your AI app or plan again with {{product}}.",
     "tickFailed": "That task couldn't be ticked off. Try again.",
     "emptyTitle": "No study plan yet",

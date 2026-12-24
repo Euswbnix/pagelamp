@@ -14,7 +14,8 @@
 // (elsewhere the plan isn't offered, as in every build until OpenAI confirms in writing);
 // course weeks and lifecycle (M0.10): uoft-fall · phases · all-past (see courseScenarios.ts);
 // reminders (M3): reminders-due · reminders-no-tray (see reminders.ts).
-// weekly note (beta.2): weekly-note-monday (opted in, an API key, Monday; see weeklyNote.ts).
+// weekly note: weekly-note-monday (opted in, an API key, Monday) · weekly-note-cut-off (PageLamp was
+// closed while it wrote that Monday's note; see weeklyNote.ts).
 //
 // Secrets passed to this mock (tokens, feed URLs) are validated and then dropped — never stored,
 // never logged.

@@ -15,17 +15,23 @@
 //!   it is Monday in the reminder zone (wall-clock, so a DST change doesn't move it), no
 //!   automatic note was tried yet that Monday, there is no note of that day, and there is
 //!   something to write about. Every surface then calls `write_weekly_note` with `automatic`,
-//!   which checks the same again and records the try as it starts: one try a Monday whatever
-//!   its outcome (a surface that asks again every hour never repeats a failed, paid run). A
-//!   week with nothing to write about records no try, so a course synced later that Monday
-//!   still gets its note. An automatic run never goes over the budget.
+//!   which checks the same again and sends one request a Monday at most, whatever comes of it (a
+//!   surface that asks again every hour never repeats a failed, paid run). A week with nothing
+//!   to write about records no try, so a course synced later that Monday still gets its note.
+//!   An automatic run never goes over the budget.
+//! - The Monday is taken as the run's first request is let go, in one transaction with the
+//!   check that it is still free (`MondayTry`), or at the end of a run that ends by itself
+//!   before that (over the budget, the model's server not there, stopped). So a PageLamp that
+//!   is closed while it still gathers leaves the Monday free: the next start writes the note.
+//!   One closed after the request sends no second one; `WeeklyNoteSettings::cut_off_on` says
+//!   so, and the student can write the note by hand.
 //! - Nothing to write about (no active course, no deadline in the next 7 days, no plan item)
 //!   is `Blocked(NothingToWrite)`, which `estimate_generation` already says before the click.
 //! - `weekly_notes`, `delete_weekly_note`; `delete_generated` covers notes too.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
-use chrono::{Datelike, NaiveDate, SubsecRound, Utc, Weekday};
+use chrono::{Datelike, NaiveDate, SubsecRound, TimeDelta, Utc, Weekday};
 use pagelamp_core::ai::{AiFeature, BlockReason, ModelErrorKind};
 use pagelamp_core::ai_gate::{
     AnswerLanguage, ContextManifest, ContextSummary, GateError, GatedContext, assemble_in,
@@ -35,12 +41,13 @@ use pagelamp_core::model::Timestamp;
 use pagelamp_core::planner::{focus_produces_graded_work, without_graded_sentences};
 use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store};
 use pagelamp_core::views::AsOf;
-use pagelamp_llm::OutputSpec;
+use pagelamp_llm::{CancellationToken, OutputSpec};
 use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::estimate::NOTE_MAX_OUTPUT;
+use super::ledger::{FirstRequest, UNFINISHED};
 use super::prompts::{PROMPT_VERSION, WEEKLY_NOTE};
 use super::run::{RunBackend, RunGate, RunRequest};
 use super::settings::{NOTE_ON_MONDAY, NOTE_TRIED_ON, backend_key};
@@ -105,6 +112,62 @@ pub struct WeeklyNoteSettings {
     /// D). False with the ChatGPT or Claude plan, or no model chosen: then nothing is
     /// prepared, whatever `prepare_on_monday` says.
     pub prepare_on_monday_allowed: bool,
+    /// Today (the student's date), if Monday's note was asked for today and PageLamp was closed
+    /// before it was there: it isn't asked for again by itself, but can be written by hand.
+    /// `None` once a note was written today, and on any other day.
+    #[serde(default)]
+    pub cut_off_on: Option<NaiveDate>,
+}
+
+/// The one try of a Monday's automatic note, of one run.
+struct MondayTry {
+    today: NaiveDate,
+    /// This run took the Monday, or found it taken.
+    settled: Mutex<Option<Taken>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    ByThisRun,
+    /// By another run (another PageLamp), or the student turned the setting off meanwhile.
+    Before,
+}
+
+impl MondayTry {
+    fn new(today: NaiveDate) -> Arc<Self> {
+        Arc::new(Self {
+            today,
+            settled: Mutex::default(),
+        })
+    }
+
+    /// Takes the Monday if it is free, in the caller's transaction.
+    fn take(&self, app: &App, store: &Store) -> pagelamp_core::Result<Taken> {
+        let taken = if app.monday_open(store, self.today)? {
+            store.set_setting(NOTE_TRIED_ON, &self.today)?;
+            Taken::ByThisRun
+        } else {
+            Taken::Before
+        };
+        *self.settled() = Some(taken);
+        Ok(taken)
+    }
+
+    fn settled(&self) -> MutexGuard<'_, Option<Taken>> {
+        self.settled.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn lost(&self) -> bool {
+        *self.settled() == Some(Taken::Before)
+    }
+}
+
+/// An automatic run that isn't due (any more).
+fn not_due() -> AppError {
+    AppError::new(
+        AppErrorKind::Invalid,
+        "The weekly note isn't due to be prepared now.",
+    )
 }
 
 /// The model's answer (schema-constrained).
@@ -197,13 +260,43 @@ impl App {
 
     /// The weekly note's settings. A failed read is an error.
     pub fn weekly_note_settings(&self) -> Result<WeeklyNoteSettings> {
+        self.weekly_note_settings_at(Utc::now())
+    }
+
+    /// `weekly_note_settings` as if it were `now` (tests: a Monday).
+    #[doc(hidden)]
+    pub fn weekly_note_settings_at(&self, now: Timestamp) -> Result<WeeklyNoteSettings> {
         let store = self.read_store()?;
+        let today = self.local_as_of(now).today;
         Ok(WeeklyNoteSettings {
             prepare_on_monday: store.setting_or_absent(NOTE_ON_MONDAY)?.unwrap_or(false),
             prepare_on_monday_allowed: allows_background_runs(
                 feature_choice(&store, AiFeature::WeeklyNote)?.as_ref(),
             ),
+            cut_off_on: self.note_cut_off(&store, now)?.then_some(today),
         })
+    }
+
+    /// Whether today's automatic note was asked for and never came, since the PageLamp that
+    /// asked is gone. The usage ledger tells: the row of such a run stays "unfinished", while a
+    /// run that ended (written, failed, stopped) says how, and one that never asked (over the
+    /// budget, no server) has no row.
+    fn note_cut_off(&self, store: &Store, now: Timestamp) -> Result<bool> {
+        let today = self.local_as_of(now).today;
+        let is_today = |at: Timestamp| self.local_as_of(at).today == today;
+        let tried_on: Option<NaiveDate> = store.setting_or_absent(NOTE_TRIED_ON)?;
+        // The one being written now has such a row too.
+        if tried_on != Some(today) || self.state.runs.writing_weekly_note() {
+            return Ok(false);
+        }
+        let runs = store.course_free_generations(AiFeature::WeeklyNote, None)?;
+        if runs.first().is_some_and(|run| is_today(run.created_at)) {
+            return Ok(false);
+        }
+        let around = store.ai_usage_between(now - TimeDelta::days(2), now + TimeDelta::days(1))?;
+        Ok(around.iter().any(|row| {
+            row.feature == AiFeature::WeeklyNote && row.outcome == UNFINISHED && is_today(row.at)
+        }))
     }
 
     /// Turn "prepare it when I open PageLamp on Monday" on or off. Turning it on is `Invalid`
@@ -239,6 +332,12 @@ impl App {
             && has_something_to_write(store, at)?)
     }
 
+    /// What the run asks as its first request is let go: this Monday, or nothing is sent.
+    fn take_monday(&self, monday: &Arc<MondayTry>) -> FirstRequest {
+        let (app, monday) = (self.clone(), Arc::clone(monday));
+        Arc::new(move |store| Ok((monday.take(&app, store)? == Taken::Before).then(not_due)))
+    }
+
     /// The opt-in is on, no automatic note was tried `today`, and none was written today (a
     /// note the student wrote first is this week's).
     fn monday_open(&self, store: &Store, today: NaiveDate) -> pagelamp_core::Result<bool> {
@@ -254,48 +353,6 @@ impl App {
             .is_some_and(|record| self.local_as_of(record.created_at).today == today))
     }
 
-    /// An automatic run starts: `Invalid` unless it is due, else its try is recorded. The
-    /// re-check and the record are one write transaction, so two runs (or two apps) never both
-    /// start one.
-    fn start_automatic_note(&self, at: AsOf) -> Result<()> {
-        let today = at.today;
-        let not_due = || {
-            AppError::new(
-                AppErrorKind::Invalid,
-                "The weekly note isn't due to be prepared now.",
-            )
-        };
-        {
-            let store = self.read_store()?;
-            // The cheap checks first: a Monday, and a model that may run in the background.
-            if today.weekday() != Weekday::Mon
-                || !allows_background_runs(feature_choice(&store, AiFeature::WeeklyNote)?.as_ref())
-            {
-                return Err(not_due());
-            }
-            // Nothing to write about: not due, and no try is recorded, so a course synced later
-            // that Monday still gets its note. Outside the write transaction, since
-            // `note_context` reads in its own. Should the week empty between here and the run's
-            // own check, the run stops with `Blocked(NothingToWrite)`: nothing is sent, its try
-            // is recorded, and the shells say nothing.
-            if !has_something_to_write(&store, at)? {
-                return Err(not_due());
-            }
-        }
-        let store = self.write_store()?;
-        let started = store.in_transaction(|store| {
-            let open = self.monday_open(store, today)?;
-            if open {
-                store.set_setting(NOTE_TRIED_ON, &today)?;
-            }
-            Ok(open)
-        })?;
-        if !started {
-            return Err(not_due());
-        }
-        Ok(())
-    }
-
     async fn write_note(
         &self,
         now: Timestamp,
@@ -305,9 +362,62 @@ impl App {
     ) -> Result<WeeklyNote> {
         // Registered until the note is stored.
         let (_run, cancel) = self.register_run(generation_id, None)?;
-        if options.automatic {
-            self.start_automatic_note(self.local_as_of(now))?;
+        self.state.runs.writes_weekly_note(generation_id);
+        if !options.automatic {
+            return self
+                .write_registered_note(now, generation_id, &cancel, options, None, on_event)
+                .await;
         }
+        let at = self.local_as_of(now);
+        // Not due: nothing is recorded, so a course synced later that Monday still gets its note.
+        // Should the week empty between here and the run's own check, the run stops with
+        // `Blocked(NothingToWrite)`: nothing is sent, its try is recorded, and the shells say
+        // nothing.
+        if !self.note_due_in(&self.read_store()?, at)? {
+            return Err(not_due());
+        }
+        let monday = MondayTry::new(at.today);
+        let result = self
+            .write_registered_note(
+                now,
+                generation_id,
+                &cancel,
+                options,
+                Some(&monday),
+                on_event,
+            )
+            .await;
+        if result.is_err() {
+            // It ended by itself, with or without a request: that was this Monday's try.
+            self.use_up(&monday);
+        }
+        result
+    }
+
+    /// `monday` is over for the automatic note, unless its run settled that already. (After
+    /// "Remove all AI data" the setting is gone and off: then nothing is written.)
+    fn use_up(&self, monday: &MondayTry) {
+        if monday.settled().is_some() {
+            return;
+        }
+        let taken = self
+            .write_store()
+            .and_then(|store| Ok(store.in_transaction(|store| monday.take(self, store))?));
+        if let Err(err) = taken {
+            tracing::warn!(target: "pagelamp::ai", "Monday's try wasn't recorded: {:?}", err.kind);
+        }
+    }
+
+    /// `write_note` once its run is registered; `monday` for an automatic one.
+    async fn write_registered_note(
+        &self,
+        now: Timestamp,
+        generation_id: &str,
+        cancel: &CancellationToken,
+        options: &WeeklyNoteOptions,
+        monday: Option<&Arc<MondayTry>>,
+        on_event: &(dyn Fn(GenEvent) + Send + Sync),
+    ) -> Result<WeeklyNote> {
         on_event(GenEvent::Stage {
             stage: GenStage::BuildingContext,
         });
@@ -327,7 +437,7 @@ impl App {
         };
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list): its note, its price and its label follow it. A note sends no material text.
-        let destination = self.run_destination(&choice, &cancel).await?;
+        let destination = self.run_destination(&choice, cancel).await?;
         // An automatic run never goes over the budget.
         let override_budget = options.override_budget && !options.automatic;
         // The context again after that wait (up to Ollama's timeout): a course hidden or removed
@@ -371,8 +481,9 @@ impl App {
             .run_model(
                 RunRequest {
                     generation_id,
-                    cancel: &cancel,
+                    cancel,
                     may_send: self.may_send(&gate),
+                    first_request: monday.map(|monday| self.take_monday(monday)),
                     feature: AiFeature::WeeklyNote,
                     choice: &choice,
                     backend: &backend,
@@ -385,6 +496,11 @@ impl App {
                 on_event,
             )
             .await;
+        // Another PageLamp was quicker with this Monday's note: this run sent nothing, and it is
+        // no failed one either.
+        if monday.is_some_and(|monday| monday.lost()) {
+            return Err(not_due());
+        }
         // Blocked as by the check above: another run took what was left of the budget since.
         if let Err(AppError {
             blocked: Some(reason),
@@ -423,7 +539,7 @@ impl App {
                         err.model_error.map(|kind| kind.as_str()),
                     ),
                 };
-                self.record_ending(&gate, &cancel, &record(status, None, kind), WRITING)?;
+                self.record_ending(&gate, cancel, &record(status, None, kind), WRITING)?;
                 return Err(err);
             }
         };
@@ -438,7 +554,7 @@ impl App {
         let Some((text, focus, graded_work_left_out)) = checked else {
             let bad = ModelErrorKind::BadOutput;
             let failed = record(GenerationStatus::Failed, None, Some(bad.as_str()));
-            self.record_ending(&gate, &cancel, &failed, WRITING)?;
+            self.record_ending(&gate, cancel, &failed, WRITING)?;
             return Err(AppError {
                 model_error: Some(bad),
                 ..AppError::new(
@@ -473,7 +589,7 @@ impl App {
             serde_json::to_string(&note).ok(),
             None,
         );
-        self.record_ending(&gate, &cancel, &kept, WRITING)?;
+        self.record_ending(&gate, cancel, &kept, WRITING)?;
         Ok(note)
     }
 }

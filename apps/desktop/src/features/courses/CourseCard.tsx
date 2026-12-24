@@ -10,12 +10,12 @@ import { SentenceWithTime, WHEN, WHEN_2 } from "@/components/common/SentenceWith
 import { WeekLabel } from "@/components/common/WeekLabel";
 import { Badge } from "@/components/ui/badge";
 import { KeepCurrentCardButton } from "@/features/course/lifecycle/KeepCurrentCardButton";
+import { deadlineTime } from "@/lib/deadlines";
 import { formatIsoDate } from "@/lib/format";
 import { deadlinesReadSince } from "@/lib/freshness";
 import { folderNotFound, hasNoFolder } from "@/lib/phase";
 import { paths } from "@/lib/routes";
 import { cn } from "@/lib/utils";
-import { deadlineTime } from "./lib/thisWeek";
 import { ShowInListButton } from "./ShowInListButton";
 
 interface CourseCardProps {

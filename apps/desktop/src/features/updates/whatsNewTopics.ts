@@ -6,6 +6,7 @@ import {
   CalendarRange,
   FileSearch,
   FolderSync,
+  ListChecks,
   type LucideIcon,
   RefreshCw,
   Sparkles,
@@ -21,6 +22,7 @@ export const TOPIC_ICON: Record<WhatsNewTopic, LucideIcon> = {
   course_removal: Archive,
   term_dates: CalendarCheck,
   syllabus_reading: FileSearch,
+  deadlines: ListChecks,
   ai_writing: Sparkles,
   reminders: Bell,
 };

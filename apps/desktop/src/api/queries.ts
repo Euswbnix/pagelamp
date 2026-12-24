@@ -11,6 +11,9 @@ import {
 import { useApi } from "./context";
 import type {
   AiPolicy,
+  CalendarExportOptions,
+  Deadline,
+  DoneMark,
   IsoDate,
   StartupTasks,
   StoredStudyPlan,
@@ -28,8 +31,11 @@ export const queryKeys = {
   sessionCourses: (courseId: string) => [...queryKeys.all, "session-courses", courseId] as const,
   week: (courseId: string, week: number | null) =>
     [...queryKeys.all, "course", courseId, "week", week] as const,
+  /** Every list of deadlines: This Week's, a course's, the Deadlines page's. */
+  allDeadlines: () => [...queryKeys.all, "deadlines"] as const,
   deadlines: (courseId: string | null, daysAhead: number, daysBack: number) =>
-    [...queryKeys.all, "deadlines", courseId, daysAhead, daysBack] as const,
+    [...queryKeys.allDeadlines(), courseId, daysAhead, daysBack] as const,
+  examsAhead: (withinDays: number) => [...queryKeys.all, "exams-ahead", withinDays] as const,
   studyPlan: () => [...queryKeys.all, "study-plan"] as const,
   planLimits: () => [...queryKeys.all, "plan-limits"] as const,
   lifecycleSummary: () => [...queryKeys.all, "lifecycle-summary"] as const,
@@ -130,7 +136,10 @@ export function useWeekMaterials(courseId: string, week: number | null) {
   });
 }
 
-/** `day` (e.g. from useToday) only keys the cache, so the window moves on at midnight. */
+/**
+ * `day` (e.g. from useToday) only keys the cache, so the window moves on at midnight. While another
+ * window loads, a list keeps the rows it has (never another course's).
+ */
 export function useDeadlines(
   courseId: string | null,
   daysAhead: number,
@@ -141,6 +150,74 @@ export function useDeadlines(
   return useQuery({
     queryKey: [...queryKeys.deadlines(courseId, daysAhead, daysBack), day ?? null],
     queryFn: () => api.listDeadlines(courseId, daysAhead, daysBack),
+    placeholderData: (rows, query) => (query?.queryKey[2] === courseId ? rows : undefined),
+  });
+}
+
+/**
+ * Ticks a deadline done or open again. Every list shows it at once, whichever it was ticked in, and
+ * all go back if saving fails. One at a time, in the order of the clicks (`scope`).
+ */
+export function useSetDeadlineDone() {
+  const api = useApi();
+  const client = useQueryClient();
+  const lists = { queryKey: queryKeys.allDeadlines() };
+  const mutationKey = ["set-deadline-done"] as const;
+  const show = (eventId: string, done: DoneMark | null) =>
+    client.setQueriesData<Deadline[]>(lists, (rows) =>
+      rows?.map((row) => (row.id === eventId ? { ...row, done } : row)),
+    );
+  /** The row was clicked again since: then the lists show that click, not this one's answer. */
+  const clickedAgain = (eventId: string) =>
+    client.isMutating({
+      mutationKey,
+      predicate: ({ state }) => (state.variables as { eventId: string }).eventId === eventId,
+    }) > 1;
+  return useMutation({
+    mutationKey,
+    scope: { id: "set-deadline-done" },
+    mutationFn: (v: { eventId: string; done: boolean }) => api.setDeadlineDone(v.eventId, v.done),
+    onMutate: async ({ eventId, done }) => {
+      // A list on its way would bring the old state back.
+      await client.cancelQueries(lists);
+      const rows = client.getQueriesData<Deadline[]>(lists).flatMap(([, list]) => list ?? []);
+      const before = rows.find((row) => row.id === eventId)?.done ?? null;
+      show(eventId, done ? { by: "student", at: new Date().toISOString() } : null);
+      return { before };
+    },
+    // Unticking what Canvas says, and ticking it again, follows Canvas: the answer says who.
+    onSuccess: (row) => {
+      if (!clickedAgain(row.id)) show(row.id, row.done ?? null);
+    },
+    onError: (_error, { eventId }, context) => {
+      if (!clickedAgain(eventId)) show(eventId, context?.before ?? null);
+    },
+    onSettled: () => {
+      // The last of several clicks reads everything again: the counts and next deadlines too.
+      if (client.isMutating({ mutationKey }) > 1) return;
+      void client.invalidateQueries(lists);
+      void client.invalidateQueries({ queryKey: queryKeys.courses() });
+      void client.invalidateQueries({ queryKey: [...queryKeys.all, "course"] });
+      // A reminder that is waiting may be for this one.
+      void client.invalidateQueries({ queryKey: queryKeys.startupTasks() });
+    },
+  });
+}
+
+/** `day` only keys the cache, as for `useDeadlines`. */
+export function useExamsAhead(withinDays: number, day: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: [...queryKeys.examsAhead(withinDays), day],
+    queryFn: () => api.examsAhead(withinDays),
+  });
+}
+
+/** Saves a calendar file; null when the student closes the save dialog. */
+export function useExportCalendar() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: (options: CalendarExportOptions) => api.exportCalendarIcs(options),
   });
 }
 

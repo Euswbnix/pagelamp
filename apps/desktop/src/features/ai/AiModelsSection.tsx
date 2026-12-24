@@ -6,7 +6,6 @@ import { useAiStatus } from "@/api/ai-queries";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SettingsSection } from "@/features/settings/SettingsSection";
-import { AI_WRITING_ENABLED } from "@/lib/features";
 import { settingsSections } from "@/lib/routes";
 import { ApiKeyDialog, type ApiKeyDialogMode } from "./ApiKeyDialog";
 import { type BackendNote, BackendRow, hasOwnNote } from "./BackendRow";
@@ -61,7 +60,7 @@ export function AiModelsSection() {
     <SettingsSection
       id={settingsSections.aiModels}
       title={t("settings.title")}
-      description={t(AI_WRITING_ENABLED ? "settings.descriptionWriting" : "settings.description")}
+      description={t("settings.description")}
     >
       {status.isPending ? (
         <Skeleton className="h-24 w-full" />

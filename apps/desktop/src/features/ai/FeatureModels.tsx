@@ -28,16 +28,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { AI_WRITING_ENABLED } from "@/lib/features";
+import { useWeeklyNoteSettings } from "@/features/weekly-note/useWeeklyNote";
 import { hasOwnNote } from "./BackendRow";
 import { stateText } from "./lib/backend";
 import { useAiErrorText } from "./useAiErrorText";
-
-/** What a model writes for the student has its rows only where those screens are on. */
-const WRITES: readonly AiFeature[] = ["study_plan", "weekly_explanation", "weekly_note"];
-const SHOWN_FEATURES = AI_WRITING_ENABLED
-  ? AI_FEATURES
-  : AI_FEATURES.filter((feature) => !WRITES.includes(feature));
 
 const NONE = "none";
 
@@ -96,16 +90,14 @@ export function FeatureModels({
         <h3 id={headingId} className="font-medium">
           {t("features.title")}
         </h3>
-        <p className="text-sm text-muted-foreground">
-          {t(AI_WRITING_ENABLED ? "features.hint" : "features.hintReading")}
-        </p>
+        <p className="text-sm text-muted-foreground">{t("features.hint")}</p>
       </div>
       {usable.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("features.turnOnFirst")}</p>
       ) : (
         <>
           <ul className="divide-y border-y">
-            {SHOWN_FEATURES.map((feature) => (
+            {AI_FEATURES.map((feature) => (
               <FeatureRow
                 key={feature}
                 feature={feature}
@@ -160,6 +152,14 @@ function FeatureRow({
   const resultId = useId();
   const nameId = useId();
   const heldId = useId();
+  const mondayId = useId();
+  // Monday's note is the one run that no click starts, so it is said where its model is picked,
+  // while it is on (not of a plan's model, which never writes it).
+  const note = useWeeklyNoteSettings().data;
+  const onMondays =
+    feature === "weekly_note" &&
+    note?.prepare_on_monday === true &&
+    (note.prepare_on_monday_allowed || !choice);
 
   const value = choice ? optionValue(backendKey(choice.backend), choice.model) : NONE;
   const chosen = choice
@@ -215,7 +215,9 @@ function FeatureRow({
           <SelectTrigger
             className="w-64"
             aria-label={t("features.model", { feature: name })}
-            aria-describedby={describedBy}
+            aria-describedby={
+              [describedBy, onMondays ? mondayId : null].filter(Boolean).join(" ") || undefined
+            }
           >
             <SelectValue />
           </SelectTrigger>
@@ -287,6 +289,11 @@ function FeatureRow({
           {test.isPending ? t("features.testing") : t("features.test")}
         </Button>
       </div>
+      {onMondays ? (
+        <p id={mondayId} className="text-sm text-muted-foreground">
+          {t("features.alsoOnMondays")}
+        </p>
+      ) : null}
       {held ? (
         <p id={heldId} className="text-sm text-muted-foreground">
           {t(`features.${testWaitsFor(backend, providerOf({ providers }, backend))}`, {

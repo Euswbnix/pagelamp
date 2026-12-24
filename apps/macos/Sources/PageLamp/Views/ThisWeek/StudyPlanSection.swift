@@ -123,7 +123,7 @@ struct StudyPlanSection: View {
                 }
             }
 
-            Text(l10n(stored.origin == .pageLamp ? "mac.plan.readOnly" : "courses.plan.readOnly"))
+            Text(l10n(stored.origin == .pageLamp ? "mac.plan.readOnly" : "mac.plan.readOnlyAiApp"))
                 .font(PLType.callout.font)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

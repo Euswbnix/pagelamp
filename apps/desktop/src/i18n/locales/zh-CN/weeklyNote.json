@@ -18,6 +18,7 @@
   "deleted": "笔记已删除。",
   "deleteFailed": "无法删除这份笔记。",
   "automaticProblem": "周一的笔记没能准备好：{{reason}}",
+  "cutOff": "周一的笔记还没写完，{{product}} 就关闭了。可以现在写。",
   "serverDidntAnswer": "这台电脑上的 {{name}} 没有回应。它在运行吗？",
   "history": {
     "title": "之前的笔记",
@@ -48,6 +49,7 @@
   "settings": {
     "title": "每周笔记",
     "prepare": "周一打开 PageLamp 时自动准备我的每周笔记",
+    "when": "每周一由 {{product}} 自动写一次：打开时写；如果已经开着，会在一小时之内写。当天你已经写过的话就不会再写。",
     "costKey": "使用 {{backend}} · {{model}}：每周一 {{cost}}，计入你的每月预算。",
     "costLocal": "使用 {{backend}} · {{model}}，在这台电脑上运行。",
     "costCloudViaLocal": "使用 {{backend}} · {{model}}，可能在云端运行（无法预估费用）。",

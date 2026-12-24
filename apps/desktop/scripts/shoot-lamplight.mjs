@@ -71,6 +71,14 @@ const SCREENS = {
     hash: `#/courses/${encodeURIComponent("folder:demo-courses/course/DEMO101")}?tab=settings`,
     scenario: "demo",
   },
+  // The Deadlines page: one ticked, the done ones open, the calendar file saved.
+  deadlines: {
+    hash: "#/deadlines",
+    scenario: "demo",
+    act: `document.querySelector("main [role=checkbox]").click(); await wait(400);
+  [...document.querySelectorAll(".pl-toolbar button")].at(-1).click(); await wait(900);
+  [...document.querySelectorAll("main h2 button")].at(-1)?.click(); await wait(400);`,
+  },
   sources: { hash: "#/sources", scenario: "demo" },
   connect: { hash: "#/connect", scenario: "demo" },
   settings: { hash: "#/settings", scenario: "demo" },

@@ -339,6 +339,7 @@ impl App {
                     generation_id,
                     cancel: &cancel,
                     may_send: self.may_send(&gate),
+                    first_request: None,
                     feature: AiFeature::StudyPlan,
                     choice: &choice,
                     backend: &backend,
