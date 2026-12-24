@@ -86,9 +86,9 @@ use pagelamp_core::model::{
 use pagelamp_core::planner::{PlanDeadline, UnscheduledReason, UnscheduledTask};
 use pagelamp_core::source::{CourseSyncSummary, SyncStage};
 use pagelamp_core::views::{
-    CourseCounts, CourseOverview, CourseSummary, Deadline, DigestCourse, DigestPlan, ExamAhead,
-    ExamAheadKind, ExamAheadState, MaterialView, TextProblem, WeekMaterials, WeekNoteKind,
-    WeeklyDigest,
+    CourseCounts, CourseOverview, CourseSummary, Deadline, DeadlinePlace, DeadlinePlaces,
+    DigestCourse, DigestPlan, ExamAhead, ExamAheadKind, ExamAheadState, KeptDeadline, MaterialView,
+    TextProblem, WeekMaterials, WeekNoteKind, WeeklyDigest,
 };
 
 use crate::PageLampError;
@@ -707,6 +707,45 @@ pub struct Deadline {
     pub course_name: Option<String>,
     #[uniffi(default = None)]
     pub done: Option<DoneMark>,
+}
+
+/// A row the student ticked or unticked in the list that is open, and whether it stood among the
+/// done ones before: it keeps that place until the list is opened again.
+#[uniffi::remote(Record)]
+pub struct KeptDeadline {
+    pub event_id: String,
+    pub done: bool,
+}
+
+/// What a list needs to know of one row (`place_deadlines`).
+#[uniffi::remote(Record)]
+pub struct DeadlinePlace {
+    /// When it is due, or an event starts; nil: undated, in no list.
+    pub at: Option<Timestamp>,
+    /// Calendar days from today to that day: 0 today, 1 tomorrow, -1 yesterday.
+    pub day: Option<i64>,
+    /// It can be ticked: work that is due, an exam or a to-do, no class and no other event.
+    pub can_be_done: bool,
+    /// Work is over from the next day on (due earlier today it is still to do), a class once it
+    /// has begun.
+    pub over: bool,
+    /// It stands among the done ones (a row ticked just now: where it stood before).
+    pub shown_done: bool,
+}
+
+/// Where a list puts its rows: one place for each row in the order given, and the lists of the
+/// Deadlines page as positions in the rows.
+#[uniffi::remote(Record)]
+pub struct DeadlinePlaces {
+    pub rows: Vec<DeadlinePlace>,
+    /// Open, from the start of today on, soonest first.
+    pub open: Vec<u32>,
+    /// Due before today and still open, latest first.
+    pub past: Vec<u32>,
+    /// Done, latest first, whenever it was due.
+    pub done: Vec<u32>,
+    /// How many are still to do, from the start of today on (one ticked just now doesn't count).
+    pub to_do: u32,
 }
 
 /// What a row of exams ahead is.

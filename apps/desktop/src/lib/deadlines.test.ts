@@ -3,6 +3,9 @@ import type { Deadline, DoneBy, EventKind } from "@/api/types";
 import { groupByDay } from "@/features/courses/lib/thisWeek";
 import { canBeDone, countOpen, isDone, isOver, placeDeadlines } from "./deadlines";
 
+// The core has the same rules (`views/places.rs`), for the Mac app, until this app takes them from
+// there: its tests are these cases, change both together.
+
 // A place whose clocks change, whatever the computer's own zone is (UTC on some).
 vi.hoisted(() => vi.stubEnv("TZ", "America/Toronto"));
 afterAll(() => {

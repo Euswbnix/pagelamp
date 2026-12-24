@@ -50,11 +50,14 @@ use pagelamp_core::calendar::proposal::CalendarProposal;
 use pagelamp_core::calendar_entry::deadline_kind;
 use pagelamp_core::lifecycle::SnoozeKind;
 use pagelamp_core::model::{
-    AiPolicy, Course, CourseTimeline, Event, SearchHit, SourceRecord, StoredStudyPlan,
+    AiPolicy, Course, CourseTimeline, Event, EventKind, SearchHit, SourceRecord, StoredStudyPlan,
     TermResolution,
 };
 use pagelamp_core::secrets::MemorySecrets;
-use pagelamp_core::views::{CourseOverview, CourseSummary, Deadline, ExamAhead, WeekMaterials};
+use pagelamp_core::views::{
+    self, AsOf, CourseOverview, CourseSummary, Deadline, DeadlinePlaces, ExamAhead, KeptDeadline,
+    WeekMaterials,
+};
 
 pub use crate::error::PageLampError;
 use crate::error::join_error;
@@ -656,6 +659,26 @@ pub fn plan_limits() -> pagelamp_app::ai::PlanLimits {
 #[uniffi::export]
 pub fn is_listed_deadline(event: Event) -> bool {
     deadline_kind(&event).is_some()
+}
+
+/// Whether an event of this kind can be ticked off: work that is due, an exam or a to-do, no class
+/// and no other event (as `DeadlinePlace.can_be_done` says for a list's rows).
+#[uniffi::export]
+pub fn deadline_can_be_done(kind: EventKind) -> bool {
+    kind.is_deadline()
+}
+
+/// Where a list puts its deadlines at `now` in `time_zone` (an IANA name: the calendar the app
+/// draws): what is still to do, past and not ticked, done, and for each row its day and whether it
+/// is over. `kept`: the rows ticked in this list since it was opened. Pure: no store, no clock.
+#[uniffi::export(default(kept = []))]
+pub fn place_deadlines(
+    rows: Vec<Deadline>,
+    now: Timestamp,
+    time_zone: String,
+    kept: Vec<KeptDeadline>,
+) -> DeadlinePlaces {
+    views::place_deadlines(&rows, &kept, AsOf::in_zone(now, &time_zone))
 }
 
 /// The date "Keep" stores as `removal_snoozed_until` (9999-12-31): never suggested again.
