@@ -1,6 +1,7 @@
 // Reminders in the mock (M3; design §5.3): settings with the facade's defaults and "HH:MM"
-// check, what is due in the reminders-due scenario (each shown once, like reminders_shown), and
-// the tray and login item that follow run_in_background.
+// check, what is due in the reminders-due scenario (each shown once, like reminders_shown; what is
+// sent as a notification counts as unseen), and the tray and login item that follow
+// run_in_background.
 
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
@@ -16,6 +17,8 @@ type RemindersApi = Pick<
   | "dueReminders"
   | "showReminders"
   | "markRemindersShown"
+  | "unseenReminders"
+  | "markRemindersSeen"
   | "openNotificationSettings"
   | "showRemindersOnNotice"
   | "onReminderCheck"
@@ -52,6 +55,7 @@ export function createRemindersMock(deps: {
     run_in_background: noTray,
   };
   const shown = new Set<string>();
+  let unseen: Reminder[] = [];
 
   function background(): BackgroundStatus {
     const on = settings.run_in_background;
@@ -136,7 +140,14 @@ export function createRemindersMock(deps: {
     dueReminders: () => respond(due),
     showReminders: (notifications) =>
       respond(() => {
-        for (const n of notifications) shown.add(n.id);
+        const sent = new Set(notifications.map((n) => n.id));
+        unseen = [...unseen, ...due().filter((r) => sent.has(r.id))];
+        for (const id of sent) shown.add(id);
+      }),
+    unseenReminders: () => respond(() => [...unseen]),
+    markRemindersSeen: (ids) =>
+      respond(() => {
+        unseen = unseen.filter((r) => !ids.includes(r.id));
       }),
     markRemindersShown: (ids) =>
       respond(() => {

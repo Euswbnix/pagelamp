@@ -1837,7 +1837,8 @@
 "proposals.stale.proposed" = "Some quoted words can't be found in %1$@ any more, so these dates may be out of date.";
 "proposals.stale.reread" = "Read the syllabus again";
 "proposals.stale.title" = "The syllabus has changed";
-"reminders.catchUp.dismiss" = "Dismiss";
+"reminders.catchUp.gotIt" = "Got it";
+"reminders.catchUp.notSeeing" = "Not seeing these as notifications?";
 "reminders.catchUp.open" = "Open";
 "reminders.catchUp.title" = "Since you last opened PageLamp";
 "reminders.catchUp.turnOn" = "Get these as notifications";

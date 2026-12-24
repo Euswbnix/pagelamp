@@ -770,3 +770,190 @@ fn a_login_item_that_waits_is_remembered_until_it_is_made() {
     app.set_login_item_waits(false).unwrap();
     assert!(!app.login_item_waits().unwrap());
 }
+
+/// No system says whether anybody saw a notification: what the desktop app sent is listed again
+/// until the student says so, or it no longer matters.
+#[test]
+fn what_was_sent_is_listed_until_the_student_has_seen_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app(&temp);
+    app.set_reminder_settings(&ReminderSettings {
+        weekly_digest: false,
+        ..ReminderSettings::default()
+    })
+    .unwrap();
+    let course = fall_course(&app, "101");
+    // Noon in Toronto.
+    let due = utc(2026, 11, 10, 17, 0);
+    set_events(
+        &app,
+        &[
+            deadline("1", &course, EventKind::AssignmentDue, due),
+            deadline(
+                "2",
+                &course,
+                EventKind::QuizDue,
+                due + Duration::minutes(30),
+            ),
+        ],
+    );
+    let listed = |now| {
+        let unseen = app.unseen_reminders(now).unwrap();
+        unseen
+            .into_iter()
+            .map(|r| (r.title.unwrap(), r.hours_before.unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let send = |now, in_front| {
+        let ids: Vec<String> = app
+            .due_reminders(now)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        app.mark_reminders_sent(&ids, in_front, now).unwrap();
+        assert!(app.due_reminders(now).unwrap().is_empty(), "sent once");
+        ids
+    };
+    let one = |hours| ("Essay 1".to_string(), hours);
+    let two = |hours| ("Essay 2".to_string(), hours);
+
+    // Two days before, PageLamp waits in the tray.
+    let first = due - Duration::hours(47);
+    assert!(listed(first).is_empty());
+    let early = send(first, false);
+    assert_eq!(listed(first), [one(48), two(48)]);
+    // A day before: only the later reminder counts, also before it is sent.
+    let second = due - Duration::hours(23);
+    assert!(listed(second).is_empty());
+    let late = send(second, false);
+    assert_eq!(listed(second), [one(24), two(24)]);
+
+    // One seen: the other stays, and the earlier one of it doesn't come back.
+    app.mark_reminders_seen(&late[..1], second).unwrap();
+    assert_eq!(listed(second), [two(24)]);
+    assert!(app.due_reminders(second).unwrap().is_empty());
+    let stored: Vec<String> = Store::open(&app.db_path())
+        .unwrap()
+        .setting("app.reminders_unseen")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored, late[1..], "ids only, and none that is over");
+    assert!(!stored.contains(&early[0]));
+
+    // Its hour has passed: still the day it was due, then over (05:00 UTC is midnight there).
+    assert_eq!(listed(due + Duration::hours(3)), [two(24)]);
+    assert_eq!(listed(utc(2026, 11, 11, 4, 59)), [two(24)]);
+    assert!(listed(utc(2026, 11, 11, 5, 1)).is_empty());
+
+    // Done meanwhile: nothing to be reminded of.
+    app.set_deadline_done(&format!("{SOURCE}/assignment/2"), true)
+        .unwrap();
+    assert!(listed(second).is_empty());
+}
+
+#[test]
+fn a_reminder_that_came_in_time_while_the_app_was_in_front_was_seen() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app(&temp);
+    app.set_reminder_settings(&ReminderSettings {
+        weekly_digest: false,
+        ..ReminderSettings::default()
+    })
+    .unwrap();
+    let course = fall_course(&app, "101");
+    let due = utc(2026, 11, 10, 17, 0);
+    let fires = due - Duration::hours(24);
+    // Sent 14 minutes after its time (the app looks every 15), or 2 hours after it, as PageLamp
+    // starts or the computer wakes: then nobody may have looked yet.
+    for (after, in_front, listed) in [
+        (14, true, false),
+        (14, false, true),
+        (120, true, true),
+        (120, false, true),
+    ] {
+        set_events(
+            &app,
+            &[deadline(
+                &format!("{after}-{in_front}"),
+                &course,
+                EventKind::AssignmentDue,
+                due,
+            )],
+        );
+        let now = fires + Duration::minutes(after);
+        let reminder = app.due_reminders(now).unwrap().remove(0);
+        app.mark_reminders_sent(std::slice::from_ref(&reminder.id), in_front, now)
+            .unwrap();
+        let unseen = app.unseen_reminders(now).unwrap();
+        assert_eq!(!unseen.is_empty(), listed, "{after} min, front {in_front}");
+        assert!(app.due_reminders(now).unwrap().is_empty());
+        app.mark_reminders_seen(&[reminder.id], now).unwrap();
+    }
+
+    // Printed by the command: the student read it there.
+    set_events(
+        &app,
+        &[deadline("cli", &course, EventKind::AssignmentDue, due)],
+    );
+    let printed = app.due_reminders(fires).unwrap().remove(0);
+    app.mark_reminders_shown(&[printed.id]).unwrap();
+    assert!(app.unseen_reminders(fires).unwrap().is_empty());
+
+    // Not a reminder: nothing is stored, neither as sent nor as seen.
+    for refused in [
+        app.mark_reminders_sent(&["material_sharing:x".into()], false, fires),
+        app.mark_reminders_seen(&["material_sharing:x".into()], fires),
+    ] {
+        assert_eq!(refused.unwrap_err().kind, AppErrorKind::Invalid);
+    }
+}
+
+#[test]
+fn an_unseen_digest_lasts_three_days_and_a_plan_until_midnight() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app(&temp);
+    app.set_reminder_settings(&ReminderSettings {
+        plan_today: true,
+        ..ReminderSettings::default()
+    })
+    .unwrap();
+    let course = fall_course(&app, "101");
+    let day = NaiveDate::from_ymd_opt(2026, 11, 2).unwrap();
+    Store::open(&app.db_path())
+        .unwrap()
+        .save_study_plan(&StudyPlan {
+            horizon_start: day,
+            horizon_end: day,
+            items: vec![StudyPlanItem {
+                date: day,
+                course_id: Some(course),
+                title: "Read ch. 3".into(),
+                description: None,
+                material_ids: Vec::new(),
+                minutes: Some(30),
+                done: false,
+            }],
+            notes: None,
+        })
+        .unwrap();
+    // Monday, 09:30 in Toronto: the plan came at 08:00, the week at 09:00.
+    let monday = utc(2026, 11, 2, 14, 30);
+    let ids: Vec<String> = app
+        .due_reminders(monday)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(ids, ["plan_today:2026-11-02", "weekly_digest:2026-11-02"]);
+    app.mark_reminders_sent(&ids, false, monday).unwrap();
+    let kinds = |now| {
+        let unseen = app.unseen_reminders(now).unwrap();
+        unseen.into_iter().map(|r| r.kind).collect::<Vec<_>>()
+    };
+    use ReminderKind::{PlanToday, WeeklyDigest};
+    assert_eq!(kinds(utc(2026, 11, 3, 4, 59)), [PlanToday, WeeklyDigest]);
+    assert_eq!(kinds(utc(2026, 11, 3, 5, 1)), [WeeklyDigest]);
+    assert_eq!(kinds(utc(2026, 11, 5, 13, 59)), [WeeklyDigest]);
+    assert!(kinds(utc(2026, 11, 5, 14, 1)).is_empty());
+}

@@ -51,7 +51,8 @@
   "catchUp": {
     "title": "Since you last opened {{product}}",
     "open": "Open",
-    "dismiss": "Dismiss",
-    "turnOn": "Get these as notifications"
+    "gotIt": "Got it",
+    "turnOn": "Get these as notifications",
+    "notSeeing": "Not seeing these as notifications?"
   }
 }

@@ -55,6 +55,8 @@ export const queryKeys = {
   // Once per launch, outside `all`: a sync finishing must not bring back "What's new" or start
   // another automatic check.
   startupTasks: () => ["startup-tasks"] as const,
+  /** Reminders that were sent and may not have been seen. */
+  unseenReminders: () => [...queryKeys.all, "reminders", "unseen"] as const,
   updaterStatus: () => ["updater-status"] as const,
 };
 
@@ -198,6 +200,7 @@ export function useSetDeadlineDone() {
       void client.invalidateQueries(lists);
       void client.invalidateQueries({ queryKey: queryKeys.courses() });
       void client.invalidateQueries({ queryKey: [...queryKeys.all, "course"] });
+      void client.invalidateQueries({ queryKey: queryKeys.unseenReminders() });
       // A reminder that is waiting may be for this one.
       void client.invalidateQueries({ queryKey: queryKeys.startupTasks() });
     },

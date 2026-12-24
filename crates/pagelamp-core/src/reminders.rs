@@ -10,6 +10,8 @@
 //! - `schedule` lists the reminders of a time window; `due` picks what to show now: catch-up
 //!   after a time the app wasn't running, a maximum age per kind, an earlier deadline reminder
 //!   replaced by a later one, and nothing already shown.
+//! - No system says whether anybody saw a notification. `unseen` picks those the app lists again
+//!   when the student comes back to it.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -27,6 +29,10 @@ pub const DEADLINE_HOURS: [u32; 2] = [48, 24];
 pub const DIGEST_MAX_AGE_DAYS: i64 = 3;
 /// How far back `due` looks: the longest maximum age of any kind.
 pub const CATCH_UP_DAYS: i64 = DIGEST_MAX_AGE_DAYS;
+/// A reminder sent within this long of its time, while the app is in front, can be seen there. One
+/// that comes later was waiting for the app to start or the computer to wake: nobody may have
+/// looked yet. (The app checks every 15 minutes.)
+pub const IN_TIME_MINUTES: i64 = 20;
 /// The id prefixes of reminders, one per kind (the only ids a UI may record as shown).
 pub const REMINDER_ID_PREFIXES: [&str; 3] = ["deadline_soon:", "weekly_digest:", "plan_today:"];
 
@@ -267,6 +273,50 @@ pub fn due(
     tz: Tz,
     shown: &HashSet<String>,
 ) -> Vec<Reminder> {
+    latest_fired(scheduled, now)
+        .into_iter()
+        .filter(|r| !shown.contains(&r.id))
+        .filter(|r| match r.due_at {
+            Some(due) => now < due,
+            None => still_new(r, now, tz),
+        })
+        .collect()
+}
+
+/// Which of the reminders that were sent, but may not have been seen (`unseen`), still matter at
+/// `now`: as in `due`, except that a deadline's stays until the end of the day it was due.
+pub fn unseen(
+    scheduled: Vec<Reminder>,
+    now: Timestamp,
+    tz: Tz,
+    unseen: &HashSet<String>,
+) -> Vec<Reminder> {
+    let day = |at: Timestamp| at.with_timezone(&tz).date_naive();
+    latest_fired(scheduled, now)
+        .into_iter()
+        .filter(|r| unseen.contains(&r.id))
+        .filter(|r| match r.due_at {
+            Some(due) => now < due || day(due) == day(now),
+            None => still_new(r, now, tz),
+        })
+        .collect()
+}
+
+/// A digest or today's plan that isn't too old.
+fn still_new(reminder: &Reminder, now: Timestamp, tz: Tz) -> bool {
+    match reminder.kind {
+        ReminderKind::PlanToday => {
+            // Until the end of that day.
+            reminder.fire_at.with_timezone(&tz).date_naive() == now.with_timezone(&tz).date_naive()
+        }
+        ReminderKind::WeeklyDigest | ReminderKind::DeadlineSoon => {
+            now - reminder.fire_at < Duration::days(DIGEST_MAX_AGE_DAYS)
+        }
+    }
+}
+
+/// The reminders that fired by `now`, without an earlier one of a deadline that had a later one.
+fn latest_fired(scheduled: Vec<Reminder>, now: Timestamp) -> Vec<Reminder> {
     let fired: Vec<Reminder> = scheduled.into_iter().filter(|r| r.fire_at <= now).collect();
     // The latest reminder that fired for each deadline (its event at its due time).
     let mut latest: BTreeMap<&str, Timestamp> = BTreeMap::new();
@@ -285,17 +335,9 @@ pub fn due(
         .collect();
     fired
         .into_iter()
-        .filter(|r| !shown.contains(&r.id))
-        .filter(|r| match r.kind {
-            ReminderKind::DeadlineSoon => {
-                r.due_at.is_some_and(|due| now < due)
-                    && latest.get(deadline_key(&r.id)) == Some(&r.fire_at)
-            }
-            ReminderKind::WeeklyDigest => now - r.fire_at < Duration::days(DIGEST_MAX_AGE_DAYS),
-            // Until the end of that day.
-            ReminderKind::PlanToday => {
-                r.fire_at.with_timezone(&tz).date_naive() == now.with_timezone(&tz).date_naive()
-            }
+        .filter(|r| {
+            r.kind != ReminderKind::DeadlineSoon
+                || latest.get(deadline_key(&r.id)) == Some(&r.fire_at)
         })
         .collect()
 }

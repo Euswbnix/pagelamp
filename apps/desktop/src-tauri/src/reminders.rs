@@ -1,7 +1,9 @@
 //! Reminders while PageLamp runs (v0.3 M3; design §5.3). A ticker asks the page to deliver due
 //! reminders every 15 minutes and right after the computer wakes. The page fetches them
 //! (`due_reminders`), words them in the student's language (course code and titles only, never
-//! material text) and hands them to `show_reminders`, which shows them and marks them shown.
+//! material text) and hands them to `show_reminders`, which shows them and marks them sent. No
+//! system says whether a notification was seen, so the page lists those again, for which nobody
+//! may have been there (`unseen_reminders`), until the student has read them there.
 //! What is due, the catch-up window and the dedupe are the facade's; the page's own check at
 //! launch is the catch-up.
 
@@ -162,11 +164,11 @@ pub async fn due_reminders(backend: State<'_, Backend>) -> CmdResult<Vec<Reminde
     backend.blocking(|app| app.due_reminders(Utc::now())).await
 }
 
-/// Shows the notifications, then marks their reminders shown. Nothing unless the student said
+/// Shows the notifications, then marks their reminders sent. Nothing unless the student said
 /// "Remind me", as stored (checked here too: an opt-out can land between the page's check and
 /// this call).
 /// On desktop the plugin hands each notification to the system without waiting and reports no
-/// failure, so every one handed over counts as shown; the Err branch covers only a failure to
+/// failure, so every one handed over counts as sent; the Err branch covers only a failure to
 /// build it (Windows: finding the executable).
 #[tauri::command]
 pub async fn show_reminders<R: Runtime>(
@@ -181,20 +183,46 @@ pub async fn show_reminders<R: Runtime>(
     if !on {
         return Ok(());
     }
-    let mut shown = Vec::new();
+    let in_front = in_front(&app);
+    let mut sent = Vec::new();
     for notification in notifications {
         match notify(&app, &notification.title, &notification.body) {
-            Ok(()) => shown.push(notification.id),
+            Ok(()) => sent.push(notification.id),
             Err(error) => {
                 tracing::warn!(target: "pagelamp::reminders", %error, "notification not shown")
             }
         }
     }
-    if shown.is_empty() {
+    if sent.is_empty() {
         return Ok(());
     }
     backend
-        .blocking(move |facade| facade.mark_reminders_shown(&shown))
+        .blocking(move |facade| facade.mark_reminders_sent(&sent, in_front, Utc::now()))
+        .await
+}
+
+/// Whether the student has PageLamp's window before them.
+fn in_front<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.get_webview_window("main").is_some_and(|window| {
+        window.is_focused().unwrap_or(false)
+            && window.is_visible().unwrap_or(false)
+            && !window.is_minimized().unwrap_or(false)
+    })
+}
+
+/// What was sent and may not have been seen (the card above every page).
+#[tauri::command]
+pub async fn unseen_reminders(backend: State<'_, Backend>) -> CmdResult<Vec<Reminder>> {
+    backend
+        .blocking(|app| app.unseen_reminders(Utc::now()))
+        .await
+}
+
+/// "Got it" on that card, or a row of it opened: these don't come back.
+#[tauri::command]
+pub async fn mark_reminders_seen(backend: State<'_, Backend>, ids: Vec<String>) -> CmdResult<()> {
+    backend
+        .blocking(move |app| app.mark_reminders_seen(&ids, Utc::now()))
         .await
 }
 

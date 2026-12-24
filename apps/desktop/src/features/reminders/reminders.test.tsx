@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createMockApi } from "@/api/mock";
 import { MOCK_REMINDER_CHECK_EVENT } from "@/api/mock/reminders";
+import type { Reminder } from "@/api/reminders";
 import { renderRoute, renderWithProviders } from "@/test/render";
 import { RemindMeCard } from "./RemindMeCard";
 
@@ -229,7 +230,7 @@ describe("reminders while they're off: the catch-up card", () => {
     return screen.findByRole("region", { name: "Since you last opened PageLamp" });
   }
 
-  it("lists what came due, and Dismiss marks them all shown", async () => {
+  it("lists what came due, and Got it marks them all shown", async () => {
     const api = mockApi({ scenario: "reminders-due" });
     const mark = vi.spyOn(api, "markRemindersShown");
     const { user } = renderRoute("/courses", { api });
@@ -241,7 +242,7 @@ describe("reminders while they're off: the catch-up card", () => {
       within(region).getByRole("link", { name: "Get these as notifications" }),
     ).toHaveAttribute("href", "/settings#reminders");
 
-    await user.click(within(region).getByRole("button", { name: "Dismiss" }));
+    await user.click(within(region).getByRole("button", { name: "Got it" }));
     expect(mark).toHaveBeenCalledWith(["deadline_soon:demo-ps3:24", "weekly_digest:2026-W40"]);
     expect(screen.queryByRole("region", { name: "Since you last opened PageLamp" })).toBeNull();
     // The card went with the focused button: the page's heading takes the focus.
@@ -274,6 +275,8 @@ describe("reminders while they're off: the catch-up card", () => {
     const api = mockApi({ scenario: "reminders-due" });
     await api.setReminderSettings({ ...(await api.reminderSettings()), run_in_background: true });
     const { user } = renderRoute("/settings", { api });
+    // Sent at the launch; the student has read them.
+    await user.click(within(await card()).getByRole("button", { name: "Got it" }));
     const on = await screen.findByRole("switch", {
       name: "Keep PageLamp in the tray and start it at login",
     });
@@ -282,13 +285,110 @@ describe("reminders while they're off: the catch-up card", () => {
     await waitFor(() => expect(on).not.toBeChecked());
     expect(screen.queryByRole("region", { name: "Since you last opened PageLamp" })).toBeNull();
   });
+});
 
-  it("isn't shown when reminders come as notifications", async () => {
-    const api = mockApi({ scenario: "reminders-due" });
+describe("reminders while they're on: the card with what may not have been seen", () => {
+  const TITLE = "Since you last opened PageLamp";
+  const card = () => screen.findByRole("region", { name: TITLE });
+  const noCard = () => expect(screen.queryByRole("region", { name: TITLE })).toBeNull();
+
+  async function on(options: Parameters<typeof createMockApi>[0] = { scenario: "reminders-due" }) {
+    const api = mockApi(options);
     await api.setReminderSettings({ ...(await api.reminderSettings()), run_in_background: true });
+    return api;
+  }
+  const QUIZ: Reminder = {
+    id: "deadline_soon:24h:quiz@1",
+    kind: "deadline_soon",
+    local_time: "2026-10-01T12:00",
+    time_zone: "UTC",
+    fire_at: "2026-10-01T12:00:00Z",
+    title: "Quiz 4",
+    course_code: "DEMO101",
+    due_at: "2026-10-02T12:00:00Z",
+    hours_before: 24,
+  };
+
+  it("lists what was sent, and Got it takes it all away for good", async () => {
+    const api = await on();
+    const seen = vi.spyOn(api, "markRemindersSeen");
+    const shown = vi.spyOn(api, "markRemindersShown");
+    const { user, unmount } = renderRoute("/courses", { api });
+    const region = await card();
+    expect(within(region).getByText(/^[A-Z]+\d+: Problem set 3$/)).toBeInTheDocument();
+    expect(within(region).getByText("Your week in PageLamp")).toBeInTheDocument();
+    // They were refused, perhaps: the way to the system's settings is there.
+    expect(
+      within(region).getByRole("link", { name: "Not seeing these as notifications?" }),
+    ).toHaveAttribute("href", "/settings#reminders");
+    expect(within(region).queryByText("Get these as notifications")).toBeNull();
+
+    await user.click(within(region).getByRole("button", { name: "Got it" }));
+    expect(seen).toHaveBeenCalledWith(["deadline_soon:demo-ps3:24", "weekly_digest:2026-W40"]);
+    expect(shown).not.toHaveBeenCalled();
+    noCard();
+    expect(await api.unseenReminders()).toEqual([]);
+    unmount();
     renderRoute("/courses", { api });
     await screen.findByRole("heading", { level: 1 });
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByRole("region", { name: "Since you last opened PageLamp" })).toBeNull();
+    noCard();
+  });
+
+  it("opens a deadline's course and takes only that one away", async () => {
+    const api = await on();
+    const seen = vi.spyOn(api, "markRemindersSeen");
+    const { user, router } = renderRoute("/courses", { api });
+    const [open] = within(await card()).getAllByRole("link", { name: /^Open .+: Problem set 3$/ });
+    if (!open) throw new Error("no Open link");
+    await user.click(open);
+    expect(seen).toHaveBeenCalledWith(["deadline_soon:demo-ps3:24"]);
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/courses\/.+/));
+    expect((await api.unseenReminders()).map((r) => r.id)).toEqual(["weekly_digest:2026-W40"]);
+  });
+
+  it("isn't there while nothing was missed, and comes as the student returns to the window", async () => {
+    const api = await on({});
+    const unseen = vi.spyOn(api, "unseenReminders").mockResolvedValue([]);
+    renderRoute("/courses", { api });
+    await screen.findByRole("heading", { level: 1 });
+    await waitFor(() => expect(unseen).toHaveBeenCalledTimes(1));
+    noCard();
+    // Sent while the window was in the tray.
+    unseen.mockResolvedValue([QUIZ]);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(within(await card()).getByText("DEMO101: Quiz 4")).toBeInTheDocument();
+  });
+
+  it("looks again when a deadline is ticked off", async () => {
+    const api = await on({});
+    const unseen = vi.spyOn(api, "unseenReminders");
+    const { user } = renderRoute("/courses", { api });
+    const [box] = await screen.findAllByRole("checkbox");
+    if (!box) throw new Error("no deadline to tick");
+    const before = unseen.mock.calls.length;
+    await user.click(box);
+    await waitFor(() => expect(unseen.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("stays when reminders are turned off, each only once", async () => {
+    // Due at the launch with reminders off, then sent as they were on for a while.
+    const api = mockApi({ scenario: "reminders-due" });
+    renderRoute("/courses", { api });
+    const region = await card();
+    expect(within(region).getAllByRole("listitem")).toHaveLength(2);
+    const due = await api.dueReminders();
+    vi.spyOn(api, "unseenReminders").mockResolvedValue(due);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(api.unseenReminders).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(within(await card()).getAllByRole("listitem")).toHaveLength(2);
+    expect(
+      within(await card()).getByRole("link", { name: "Get these as notifications" }),
+    ).toBeInTheDocument();
   });
 });

@@ -1,22 +1,25 @@
-import { BellRing, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { BellRing, Check } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useApi } from "@/api/context";
-import { useStartupTasks } from "@/api/queries";
+import { queryKeys, useStartupTasks } from "@/api/queries";
 import type { Reminder } from "@/api/reminders";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { focusPageHeading } from "@/lib/focus";
 import { paths, settingsSections } from "@/lib/routes";
 import { REMINDERS_UI } from "./availability";
-import { useReminderSettings } from "./queries";
+import { useReminderSettings, useUnseenReminders } from "./queries";
 import { reminderText } from "./reminderText";
 
 /**
- * Reminders off ("Not now"): what came due since the last launch shows here instead of as
- * notifications (design §5.3): the course code, title and due time.
- * Opening one, or dismissing the card, marks them shown, so they don't come back.
+ * What the student may not know of yet (design §5.3): the course code, title and due time.
+ * - Reminders on: what was sent as a notification while nobody may have looked. No system says
+ *   whether one was seen, and it may have been refused, silenced or gone by.
+ * - Reminders off ("Not now"): what came due since the last launch, instead of notifications.
+ * Opening one, or "Got it" for all, and they don't come back.
  */
 export function RemindersCatchUp() {
   // Behind the switch before any query: a build without the reminder screens asks nothing.
@@ -27,7 +30,9 @@ function CatchUp() {
   const { t, i18n } = useTranslation("reminders");
   const api = useApi();
   const tasks = useStartupTasks();
+  const client = useQueryClient();
   const settings = useReminderSettings();
+  const unseen = useUnseenReminders();
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const titleId = useId();
   const titleRef = useRef<HTMLDivElement>(null);
@@ -37,13 +42,24 @@ function CatchUp() {
   useEffect(() => {
     if (offAtLaunch === null && settings.data) setOffAtLaunch(!settings.data.run_in_background);
   }, [offAtLaunch, settings.data]);
-  if (!offAtLaunch || settings.data?.run_in_background !== false) return null;
-  const due = (tasks.data?.due_reminders ?? []).filter((r) => !seen.has(r.id));
-  if (due.length === 0) return null;
+  const on = settings.data?.run_in_background;
+  const sent = unseen.data ?? [];
+  const wasSent = (id: string) => sent.some((r) => r.id === id);
+  // (What was due at launch may have been sent since, if reminders were on in between.)
+  const due =
+    offAtLaunch && on === false
+      ? (tasks.data?.due_reminders ?? []).filter((r) => !wasSent(r.id))
+      : [];
+  const listed = [...sent, ...due].filter((r) => !seen.has(r.id));
+  if (listed.length === 0) return null;
 
-  function markShown(ids: string[]) {
+  function markSeen(ids: string[]) {
     setSeen((before) => new Set([...before, ...ids]));
-    api.markRemindersShown(ids).catch(() => {});
+    const refresh = () => client.invalidateQueries({ queryKey: queryKeys.unseenReminders() });
+    const answered = ids.filter(wasSent);
+    const shown = ids.filter((id) => !wasSent(id));
+    if (answered.length > 0) api.markRemindersSeen(answered).then(refresh, () => {});
+    if (shown.length > 0) api.markRemindersShown(shown).catch(() => {});
     // The row (or the whole card) goes. A new page takes the focus itself (AppShell); on the
     // same page it goes to the card's title, else the page's heading.
     requestAnimationFrame(() => {
@@ -62,7 +78,7 @@ function CatchUp() {
       </AlertTitle>
       <div className="col-start-2 space-y-3">
         <ul className="divide-y text-sm">
-          {due.map((reminder) => {
+          {listed.map((reminder) => {
             const text = reminderText(reminder, t, i18n.language);
             return (
               <li key={reminder.id} className="flex items-baseline justify-between gap-3 py-1.5">
@@ -75,7 +91,7 @@ function CatchUp() {
                     to={destination(reminder)}
                     // "Open" alone, once per row, says nothing about which one.
                     aria-label={`${t("catchUp.open")} ${text.title}`}
-                    onClick={() => markShown([reminder.id])}
+                    onClick={() => markSeen([reminder.id])}
                   >
                     {t("catchUp.open")}
                   </Link>
@@ -89,16 +105,16 @@ function CatchUp() {
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => markShown(due.map((r) => r.id))}
+            onClick={() => markSeen(listed.map((r) => r.id))}
           >
-            <X aria-hidden />
-            {t("catchUp.dismiss")}
+            <Check aria-hidden />
+            {t("catchUp.gotIt")}
           </Button>
           <Link
             to={`${paths.settings}#${settingsSections.reminders}`}
             className="text-sm underline underline-offset-2"
           >
-            {t("catchUp.turnOn")}
+            {t(on ? "catchUp.notSeeing" : "catchUp.turnOn")}
           </Link>
         </div>
       </div>
