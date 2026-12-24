@@ -323,6 +323,34 @@ pub fn block_reason(reason: BlockReason) -> String {
     }
 }
 
+/// Whether the student's secrets are in a Linux keyring, which waits to be unlocked. (macOS asks
+/// for one program and one entry; Windows never does.)
+pub const KEYRING: bool = cfg!(target_os = "linux");
+
+/// A source that an automatic sync left out; `what`: its token or its address.
+pub fn source_waits(what: &str, keyring: bool) -> String {
+    if keyring {
+        format!(
+            "Waits for you: your keyring is locked, so {PRODUCT_NAME} can't read its {what}. Sync \
+             it in the app and unlock the keyring."
+        )
+    } else {
+        format!(
+            "Waits for you: the keychain asks before {PRODUCT_NAME} may read its {what}. Sync it \
+             in the app to answer."
+        )
+    }
+}
+
+/// The same of a provider's API key, among its other facts.
+pub fn key_waits(keyring: bool) -> &'static str {
+    if keyring {
+        "your keyring is locked, and its key is in it"
+    } else {
+        "the keychain asks before its key is read"
+    }
+}
+
 /// A model error (`ModelErrorKind`) in a few words.
 pub fn model_error(kind: ModelErrorKind) -> &'static str {
     match kind {
@@ -501,9 +529,21 @@ mod tests {
     use pagelamp_core::source::CourseSyncSummary;
 
     use super::{
-        block_reason, copy_skipped, coverage_line, disclosure, for_course, reading_block_reason,
-        sharing_meaning,
+        block_reason, copy_skipped, coverage_line, disclosure, for_course, key_waits,
+        reading_block_reason, sharing_meaning, source_waits,
     };
+
+    /// On Linux it is the keyring that waits to be unlocked, not a question about one entry.
+    #[test]
+    fn a_locked_keyring_has_words_of_its_own() {
+        for said in [source_waits("token", true), key_waits(true).to_string()] {
+            assert!(said.contains("keyring is locked") && !said.contains("keychain"));
+        }
+        for said in [source_waits("token", false), key_waits(false).to_string()] {
+            assert!(said.contains("keychain asks before") && !said.contains("keyring"));
+        }
+        assert!(source_waits("address", true).contains("can't read its address"));
+    }
 
     /// Question (b)'s reasons say that no text is sent, and the exact command that answers, with
     /// the course as one argument; a reading that waits for it also where to see what it sends.

@@ -25,8 +25,8 @@
 //!   is closed while it still gathers leaves the Monday free: the next start writes the note.
 //!   One closed after the request sends no second one; `WeeklyNoteSettings::cut_off_on` says
 //!   so, and the student can write the note by hand.
-//! - Nobody started an automatic run, so it never makes macOS ask for the keychain's password.
-//!   Where macOS would ask before it gives out the API key, the run is `Blocked(KeychainAsks)`
+//! - Nobody started an automatic run, so it never makes the system ask for the keychain's
+//!   password. Where it would ask before it gives out the API key, the run is `Blocked(KeychainAsks)`
 //!   before any request, and leaves the Monday free: a note the student starts asks them.
 //! - Nothing to write about (no active course, no deadline in the next 7 days, no plan item)
 //!   is `Blocked(NothingToWrite)`, which `estimate_generation` already says before the click.

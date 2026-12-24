@@ -29,6 +29,7 @@
 "ai.backend.problem.disclosure_changed" = "The note about this service has changed since you last read it.";
 "ai.backend.problem.key_missing" = "The key is missing from your keychain. Replace it to use this service again.";
 "ai.backend.problem.keychain_asks" = "Your Mac asks for your password before PageLamp may read this key. It asks when you start something, never by itself, so Monday's note isn't prepared. Replace the key to end the question.";
+"ai.backend.problem.keychain_asks_linux" = "Your keyring is locked, so PageLamp can't read this key now. You'll be asked to unlock it when you start something, never by itself, so Monday's note isn't prepared.";
 "ai.backend.problem.model_missing" = "A model you chose is no longer offered. Choose another below.";
 "ai.backend.problem.not_signed_in" = "Codex isn't signed in to ChatGPT. Sign in to use your plan.";
 "ai.backend.problem.runtime_missing" = "Codex isn't installed. Download it to use your ChatGPT plan.";
@@ -53,6 +54,7 @@
 "ai.blocked.course_policy_prohibited" = "This course's rules say no AI, so PageLamp doesn't send the text of its materials.";
 "ai.blocked.disclosure_not_acknowledged" = "Read what this service receives, then turn it on.";
 "ai.blocked.keychain_asks" = "Your Mac asks for your password before PageLamp may read the API key. Write the note yourself and answer, or replace the key in Settings.";
+"ai.blocked.keychain_asks_linux" = "Your keyring is locked, so PageLamp can't read the API key. Write the note yourself and unlock the keyring.";
 "ai.blocked.material_sharing_not_allowed" = "You said this course's materials may not be shared with AI services, so PageLamp sends none of their text to a cloud model.";
 "ai.blocked.material_sharing_not_sure" = "You weren't sure whether this course's materials may be shared with AI services, so PageLamp sends none of their text to a cloud model. Once you know, answer on the course's “AI policy” tab.";
 "ai.blocked.material_sharing_unanswered" = "You haven't said yet whether this course's materials may be shared with AI services, so PageLamp sends none of their text to a cloud model. Answer on the course's “AI policy” tab.";
@@ -234,6 +236,7 @@
 "ai.features.model" = "Model for %1$@";
 "ai.features.modelsAfterNote" = "%1$@'s models appear here once you accept its note above.";
 "ai.features.modelsAsk" = "Your Mac asks for your password before PageLamp can list the models of %1$@.";
+"ai.features.modelsAsk_linux" = "Your keyring is locked. PageLamp can list the models of %1$@ once you unlock it.";
 "ai.features.modelsFailed" = "Couldn't load the models from %1$@.";
 "ai.features.modelsLoading" = "Loading the models…";
 "ai.features.name.course_calendar" = "Reading course calendars";
@@ -1123,6 +1126,7 @@
 "courses.problems.waitsSync" = "Sync now";
 "courses.problems.waitsSyncFor" = "Sync %1$@ now";
 "courses.problems.waitsTitle" = "%1$@ is waiting for you";
+"courses.problems.waits_linux" = "Your keyring is locked, so PageLamp couldn't read what it needs to sync it. Sync now and unlock the keyring to keep it up to date.";
 "courses.thisWeek.all" = "All deadlines";
 "courses.thisWeek.emptyHint" = "Deadlines from your courses and calendar feed show up here.";
 "courses.thisWeek.errorTitle" = "Couldn't load this week's deadlines";
@@ -2129,7 +2133,9 @@
 "sources.problem.expiredTitle" = "Access expired";
 "sources.problem.title" = "The last sync didn't work";
 "sources.problem.waitsCanvas" = "Your Mac asks for your password before PageLamp may read this token, so PageLamp didn't sync this source by itself. Sync now and answer, or replace the token: then your Mac doesn't ask again.";
+"sources.problem.waitsCanvas_linux" = "Your keyring is locked, so PageLamp couldn't read this token and didn't sync this source by itself. Sync now and unlock the keyring.";
 "sources.problem.waitsFeed" = "Your Mac asks for your password before PageLamp may read this feed address, so PageLamp didn't sync this source by itself. Sync now and answer, or replace the address: then your Mac doesn't ask again.";
+"sources.problem.waitsFeed_linux" = "Your keyring is locked, so PageLamp couldn't read this feed address and didn't sync this source by itself. Sync now and unlock the keyring.";
 "sources.problem.waitsSync" = "Sync now";
 "sources.problem.waitsSyncFor" = "Sync %1$@ now";
 "sources.problem.waitsTitle" = "Waiting for you";
