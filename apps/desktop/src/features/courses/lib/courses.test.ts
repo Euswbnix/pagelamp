@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { calendarFields, lifecycle } from "@/api/mock/calendar";
 import type { CourseSummary } from "@/api/types";
-import { courseLabelFor, sortCourses, sourceErrors } from "./courses";
+import { courseLabelFor, sortCourses } from "./courses";
 
 function summary(id: string, code: string | null, hidden = false): CourseSummary {
   return {
@@ -68,21 +68,5 @@ describe("courseLabelFor", () => {
     expect(courseLabelFor("canvas:host/course/42", courses)).toBeNull();
     expect(courseLabelFor("DEMO999", courses)).toBe("DEMO999");
     expect(courseLabelFor(null, courses)).toBeNull();
-  });
-});
-
-describe("sourceErrors", () => {
-  it("maps only failing sources", () => {
-    const map = sourceErrors([
-      {
-        id: "a",
-        kind: "canvas",
-        label: "A",
-        config: {},
-        last_error_kind: "auth_expired_or_revoked",
-      },
-      { id: "b", kind: "folder", label: "B", config: {}, last_error_kind: null },
-    ]);
-    expect([...map]).toEqual([["a", "auth_expired_or_revoked"]]);
   });
 });

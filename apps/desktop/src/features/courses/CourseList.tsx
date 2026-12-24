@@ -8,9 +8,9 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ReviewPastButton } from "@/features/course/removal/ReviewPastButton";
+import { sourceErrors } from "@/lib/sourceErrors";
 import { useUiStore } from "@/stores/ui";
 import { CourseCard } from "./CourseCard";
-import { sourceErrors } from "./lib/courses";
 import { groupCourses } from "./lib/groups";
 import { Section } from "./parts/Section";
 
@@ -29,7 +29,7 @@ export function CourseList({ courses }: { courses: CourseSummary[] }) {
   const showHidden = useUiStore((s) => s.showHiddenCourses);
   const setShowHidden = useUiStore((s) => s.setShowHiddenCourses);
   const status = useStatus();
-  const errors = sourceErrors(status.data?.sources);
+  const errors = sourceErrors(status.data);
 
   const hiddenCount = courses.filter((c) => c.course.hidden).length;
   const groups = groupCourses(courses, showHidden);

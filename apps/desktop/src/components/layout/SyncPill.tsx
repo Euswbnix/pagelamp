@@ -1,10 +1,18 @@
-import { CircleAlert, CircleCheck, CircleDashed, History, LoaderCircle } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  History,
+  KeyRound,
+  LoaderCircle,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useStatus } from "@/api/queries";
 import type { AutoSync } from "@/api/types";
 import { formatRelative } from "@/lib/format";
 import { paths } from "@/lib/routes";
+import { sourceErrors } from "@/lib/sourceErrors";
 import { useMinute } from "@/lib/useMinute";
 import { cn } from "@/lib/utils";
 import { useSyncStore } from "@/stores/sync";
@@ -43,7 +51,8 @@ export function SyncPill() {
   useMinute();
 
   const sources = status.data?.sources ?? [];
-  const failing = sources.some((s) => s.last_error_kind);
+  const failing = sourceErrors(status.data).size > 0;
+  const waiting = (status.data?.waits_for_keychain ?? []).length > 0;
   const externalSync = !running && (status.data?.sync_in_progress ?? false);
 
   let icon = <CircleDashed className="size-4" aria-hidden />;
@@ -58,6 +67,11 @@ export function SyncPill() {
     icon = <CircleAlert className="size-4" aria-hidden />;
     text = t("sync.needsAttention");
     tone = "text-destructive";
+  } else if (waiting) {
+    // Nothing failed: the keychain asks the student before PageLamp may read a token or an address.
+    icon = <KeyRound className="size-4" aria-hidden />;
+    text = t("sync.needsAttention");
+    tone = "text-foreground";
   } else if (status.data && sources.some((s) => s.last_synced_at)) {
     const synced = sources
       .map((s) => s.last_synced_at)
