@@ -1,6 +1,6 @@
 // Pure helpers for the course list.
 
-import type { CourseSummary, SourceErrorKind, SourceRecord } from "@/api/types";
+import type { CourseSummary } from "@/api/types";
 
 function sortKey(summary: CourseSummary): string {
   return summary.course.code ?? summary.course.name;
@@ -30,13 +30,4 @@ export function courseLabelFor(
   );
   if (match) return match.course.code ?? match.course.name;
   return /[:/]/.test(courseIdOrCode) ? null : courseIdOrCode;
-}
-
-/** source id → why its last sync failed (only failing sources are included). */
-export function sourceErrors(sources: SourceRecord[] | undefined): Map<string, SourceErrorKind> {
-  const map = new Map<string, SourceErrorKind>();
-  for (const source of sources ?? []) {
-    if (source.last_error_kind) map.set(source.id, source.last_error_kind);
-  }
-  return map;
 }
