@@ -254,6 +254,10 @@ fn notify<R: Runtime>(
 
 /// Starts the ticker for the app's lifetime.
 pub fn start<R: Runtime>(app: AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    if !crate::mac_banner::show_in_front() {
+        tracing::warn!(target: "pagelamp::reminders", "no banners while PageLamp is in front");
+    }
     let spawned = std::thread::Builder::new()
         .name("reminders".into())
         .spawn(move || {

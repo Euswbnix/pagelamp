@@ -16,6 +16,8 @@ pub mod backend;
 pub mod background;
 mod commands;
 mod login_item;
+#[cfg(target_os = "macos")]
+mod mac_banner;
 pub mod reminders;
 pub mod updates;
 pub mod window;

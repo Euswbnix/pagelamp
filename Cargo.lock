@@ -3808,6 +3808,7 @@ dependencies = [
  "chrono",
  "libc",
  "libloading",
+ "objc2",
  "pagelamp-app",
  "pagelamp-core",
  "plist",
