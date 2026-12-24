@@ -263,7 +263,7 @@ All screens: `.searchable(placement: .toolbar)` [M2]. The items change after the
 ### 3.0 Shared rules
 
 - **Backgrounds:** pages keep the system background; callouts, code and row fills use `.fill.tertiary` / `.quaternary` / `.secondary`; settings-like surfaces use `Form(.grouped)`. The system then handles Increase Contrast, the 27 tint slider and both appearances.
-- **ReadingColumn:** `.frame(maxWidth: 760, alignment: .leading)`, centred, 40 pt gutters (24 below a 760 pt detail). **LampBand** (§6.1) is the first view of every reading page.
+- **ReadingColumn:** `.frame(maxWidth: 760, alignment: .leading)`, centred, 40 pt gutters (24 below a 760 pt detail). Where the detail column has room for all of it (840 pt), the page is exactly that wide and only moves while a side column does (`PageWidth`); in a narrower one it is as wide as the column. **LampBand** (§6.1) is the first view of every reading page.
 - **Callout** (never glass): glyph + Headline title + body + actions on `.fill.tertiary` in `.rect(cornerRadius: 12)` + `.containerShape(.rect(cornerRadius: 12))`; 1 pt `.separator` border only under Increase Contrast / Show Borders. Tone = glyph only (`info.circle`, `exclamationmark.triangle` warning, `key`/`xmark.octagon` danger, `lock.shield` privacy); text stays `.primary`.
 - **CodeBlock:** `.callout.monospaced()`, `.textSelection(.enabled)`, in `ConcentricRectangle(corners: .concentric(minimum: .fixed(6)), isUniform: true)` on `.fill.quaternary`; Copy (`.bordered .controlSize(.small)`) shows "Copied" / 已复制 for 2 s (`.contentTransition(.symbolEffect(.replace))`), announced.
 - **Primary-action arbiter** (one tinted action per window): the first present of (1) **Save AI Policy** with a dirty draft, (2) the fix for the first failing source (**Replace Token…** / **Replace Feed Address…**), (3) **Set Term Dates…** when the course's phase is unknown (M0.10; exam period, break, not started and ended have known dates, so the button stays on the page but isn't tinted), (4) the page primary (Sync All; Add a Source… in S3; Sync Now in S4; Try Again in S2) renders `.borderedProminent` / `.glassProminent`; every other candidate `.bordered`. Sheets keep their own default button.
@@ -1127,6 +1127,26 @@ Presets (§10.4): **calm** `.smooth(duration: 0.45)` · **quick** `.snappy(durat
 
 Never animated: blur radius, the minute countdown, compliance text; no idle loops.
 
+### 5.1 How long the main thread may work (limits, 2026-12-23)
+
+Measured with `scripts/perf-probe.sh` on a release build with mock data, next to the build before the change, launches alternating, on a quiet Mac.
+
+| What | Limit |
+|---|---|
+| The longest piece of main-thread work after a change's first frame | aim 8.3 ms (a frame at 120 Hz); one piece up to 16.6 ms is acceptable; over 33 ms blocks |
+| The same while the sidebar or the inspector opens or closes | median 12 ms, worst 18 ms |
+| The toolbar's items after a change of page | the one piece of 26 ms accepted for 60 Hz (§2.3 "Motion order") |
+| Sync Now, from the click | its first drawing, up to 31 ms, accepted |
+| A page's first frame, or a sheet on screen | 100 ms |
+| Doing nothing, in front or hidden | no view is drawn |
+
+- **Why the side columns have a limit of their own:** 8.3 ms can't be had there. The system's bare split view needs 9 to 10 ms at worst, and an empty page in our window with its toolbar 15 to 16. What is left of the 18 is the split view and the window around the page, not the page.
+- **Why Sync Now has 31 ms:** it is the click's own first drawing (the source shown as running, the buttons turned off, the capsule), 28 to 31 ms, and counts as a piece after the first frame only when a display frame happens to fall between the click and the drawing. In the median the longest piece is 10 ms. Without the capsule it is still about 25.
+- **The status capsule keeps its motion.** Its animation is 45 % of Sync Now's work and three quarters of "Token replaced", but no frame of it is over the limits (10 and 14 ms in the median). Measured: a material instead of the glass, one glass that stays, a fixed width or a hosting view of its own save an eighth at most or cost more; only no motion, or a shorter one, saves much.
+- **Lengths count only at the processor's low clock**, median and worst of at least three such launches of each build (the probe's `clock`): the same work takes a third less time at the high one, and a quiet Mac runs at the low one. For the same reason a count of stalls says little by itself: one build gave 6 per sidebar toggle in one launch and 1 in the next.
+- **Two builds compare by the instructions of a change**, which the clock doesn't alter (launches agree within 1 %).
+- These hold for a 60 Hz display. A measurement at 120 Hz is still to come and can change them.
+
 ## 6. Signature moments
 
 ### 6.1 One light: the lamp band [M1]
@@ -1155,17 +1175,14 @@ struct LampBand<Content: View>: View {
       .padding(.leading, flat && lit ? 12 : 0)
       .overlay(alignment: .leading) { if flat && lit { Rectangle().fill(PLColor.lampRule).frame(width: 3) } }
       .frame(maxWidth: 760, alignment: .leading).padding(.horizontal, 40).padding(.vertical, 24)  // text: reading column
-      .frame(maxWidth: .infinity)                                                                  // band: FULL-BLEED
-      .background(alignment: .topLeading) {
-        LampWash(lit: lit && !flat)
-          .backgroundExtensionEffect(isEnabled: !flat)   // [26] on the wash only, never on the text
-          .ignoresSafeArea(edges: .top)                  // under the toolbar
-          .accessibilityHidden(true)
-      }
+      .frame(maxWidth: .infinity)                                                                  // band: as wide as the page
+      .anchorPreference(key: LampLight.self, value: .bounds) { flat ? nil : .init(band: $0, lit: lit) }
       .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: lit)
   }
 }
 ```
+The page draws the light behind itself, FULL-BLEED across the detail column and as high as the band, because the page itself keeps one width while the column's changes (§3.0): `LampWash(lit:).backgroundExtensionEffect().ignoresSafeArea(edges: .top)`, on the wash only, never on the text.
+
 One pool per screen by construction; always next to a word ("Today", "This week" / 今天, 本周); dark peak raised from 10 % to 17 %. [verify on 26 and 27: the wash reaches under the toolbar and mirrors under sidebar and inspector; fallback: move `.ignoresSafeArea(edges: .top)` to the `ScrollView` and pad the band's text by the top safe-area inset.]
 
 ### 6.2 One floating accessory bar: the lamp switch [M1; fuse/split M2]
