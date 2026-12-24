@@ -84,7 +84,9 @@ jobs:
             if [ "$ANSWER" = gnome ]; then
               dbus-monitor "interface=org.freedesktop.Notifications,member=Notify" > work/out/bus.txt 2>&1 &
               gsettings set org.gnome.shell enabled-extensions "[\"appindicatorsupport@rgcjonas.gmail.com\", \"ubuntu-appindicators@ubuntu.com\"]"; gsettings set org.gnome.shell welcome-dialog-last-shown-version 99
-              XDG_CURRENT_DESKTOP=GNOME gnome-shell --x11 > work/out/gnome-shell.txt 2>&1 & sleep 15
+              export XDG_CURRENT_DESKTOP=GNOME LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1; gnome-shell --x11 > work/out/gnome-shell.txt 2>&1 & sleep 15
+              # It begins with the overview, where every window is only a picture.
+              xdotool key Escape; sleep 2; scrot -o work/out/gnome-start.png
             else openbox > /dev/null 2>&1 & sleep 1; dunst > work/out/dunst.txt 2>&1 & sleep 1; fi
             WebKitWebDriver --port=4444 > work/out/driver.txt 2>&1 &
             sleep 2; node .github/trial/trial.mjs'
