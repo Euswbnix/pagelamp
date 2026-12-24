@@ -123,6 +123,7 @@ struct DetailColumn: View {
             case .ready:
                 switch model.pageDestination {
                 case .thisWeek: ThisWeekView()
+                case .deadlines: DeadlinesView()
                 case .course(let id): CourseDetailView(courseId: id, detail: details.model(for: id))
                 case .sources: SourcesView()
                 case .connect: ConnectView()

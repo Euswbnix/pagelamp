@@ -13,7 +13,7 @@ import Testing
 
 private let outline = SidebarOutline(
     courses: [(id: "101", title: "DEMO101"), (id: "205", title: "DEMO205"), (id: "310", title: "DEMO310")],
-    thisWeek: "This Week", sources: "Sources & Sync", connect: "Connect AI App"
+    thisWeek: "This Week", deadlines: "Deadlines", sources: "Sources & Sync", connect: "Connect AI App"
 )
 private let demo101 = Destination.course("101")
 private let demo205 = Destination.course("205")
@@ -21,15 +21,17 @@ private let demo310 = Destination.course("310")
 
 @Suite("Sidebar geometry")
 struct SidebarLayoutTests {
-    @Test("medium rows and headers sit where the system sidebar puts them (27.2: 52, 97, 116 … 276)")
+    // Measured on 27.2 with one row above Courses: 52, 97, 116 … 276. A row more is 32 more below it.
+    @Test("medium rows and headers sit where the system sidebar puts them")
     func mediumMatchesSystem() {
         let layout = SidebarLayout(outline: outline, metrics: SidebarMetrics(.medium))
-        #expect(layout.frames.map(\.top) == [0, 45, 64, 96, 128, 173, 192, 224])
+        #expect(layout.frames.map(\.top) == [0, 32, 77, 96, 128, 160, 205, 224, 256])
         // The system list starts below the 52 pt toolbar inset; ours starts at 0 inside it.
-        #expect(layout.frames.map { $0.top + 52 } == [52, 97, 116, 148, 180, 225, 244, 276])
-        #expect(layout.frames.map(\.height) == [32, 19, 32, 32, 32, 19, 32, 32])
-        #expect(layout.gap(before: 1) == 13)
-        #expect(layout.gap(before: 2) == 0)
+        #expect(layout.frames.map { $0.top + 52 } == [52, 84, 129, 148, 180, 212, 257, 276, 308])
+        #expect(layout.frames.map(\.height) == [32, 32, 19, 32, 32, 32, 19, 32, 32])
+        #expect(layout.gap(before: 1) == 0)
+        #expect(layout.gap(before: 2) == 13)
+        #expect(layout.gap(before: 3) == 0)
     }
 
     @Test("rows are the source-list table's rowHeight 24 / 32 / 40 (uniform at small on purpose); headers stay 19 pt with a 13 pt gap", arguments: [
@@ -42,8 +44,9 @@ struct SidebarLayoutTests {
         #expect(layout.metrics.rowHeight == row)
         #expect(layout.metrics.titleSize == title)
         #expect(layout.metrics.iconSize == title)
-        #expect(layout.frames[1] == SidebarLayout.Frame(top: row + 13, height: 19))
-        #expect(layout.frames[2].top == row + 13 + 19)
+        #expect(layout.frames[1] == SidebarLayout.Frame(top: row, height: row))
+        #expect(layout.frames[2] == SidebarLayout.Frame(top: 2 * row + 13, height: 19))
+        #expect(layout.frames[3].top == 2 * row + 13 + 19)
     }
 
     @Test("the title starts at x 42 / 46 / 48")
@@ -53,20 +56,20 @@ struct SidebarLayoutTests {
         #expect(SidebarMetrics(.large).titleX == 48)
     }
 
-    @Test("without courses the Setup header follows This Week")
+    @Test("without courses the Setup header follows Deadlines")
     func noCourses() {
-        let empty = SidebarOutline(courses: [], thisWeek: "This Week", sources: "Sources & Sync", connect: "Connect AI App")
-        #expect(empty.items.map(\.id) == [.row(.thisWeek), .header(.setup), .row(.sources), .row(.connect)])
+        let empty = SidebarOutline(courses: [], thisWeek: "This Week", deadlines: "Deadlines", sources: "Sources & Sync", connect: "Connect AI App")
+        #expect(empty.items.map(\.id) == [.row(.thisWeek), .row(.deadlines), .header(.setup), .row(.sources), .row(.connect)])
         let layout = SidebarLayout(outline: empty, metrics: SidebarMetrics(.medium))
-        #expect(layout.frames.map(\.top) == [0, 45, 64, 96])
-        #expect(layout.contentHeight == 128)
+        #expect(layout.frames.map(\.top) == [0, 32, 77, 96, 128])
+        #expect(layout.contentHeight == 160)
     }
 
     @Test("the content height is every row and header plus the header gaps")
     func contentHeight() {
-        #expect(SidebarLayout(outline: outline, metrics: SidebarMetrics(.medium)).contentHeight == 256)
-        #expect(SidebarLayout(outline: outline, metrics: SidebarMetrics(.small)).contentHeight == CGFloat(208))   // 6 × 24 + 2 × 19 + 2 × 13
-        #expect(SidebarLayout(outline: outline, metrics: SidebarMetrics(.large)).contentHeight == CGFloat(304))   // 6 × 40 + 2 × 19 + 2 × 13
+        #expect(SidebarLayout(outline: outline, metrics: SidebarMetrics(.medium)).contentHeight == 288)
+        #expect(SidebarLayout(outline: outline, metrics: SidebarMetrics(.small)).contentHeight == CGFloat(232))   // 7 × 24 + 2 × 19 + 2 × 13
+        #expect(SidebarLayout(outline: outline, metrics: SidebarMetrics(.large)).contentHeight == CGFloat(344))   // 7 × 40 + 2 × 19 + 2 × 13
     }
 
     @Test("the capsule spans the row: x 10, width W − 20, full height; nothing for an unlisted course", arguments: [
@@ -74,7 +77,7 @@ struct SidebarLayoutTests {
     ])
     func capsule(width: CGFloat, capsuleWidth: CGFloat) {
         let layout = SidebarLayout(outline: outline, metrics: SidebarMetrics(.medium))
-        #expect(layout.capsuleFrame(for: demo205, width: width) == CGRect(x: 10, y: 96, width: capsuleWidth, height: 32))
+        #expect(layout.capsuleFrame(for: demo205, width: width) == CGRect(x: 10, y: 128, width: capsuleWidth, height: 32))
         #expect(layout.capsuleFrame(for: .course("hidden"), width: width) == nil)
     }
 
@@ -83,11 +86,13 @@ struct SidebarLayoutTests {
         let layout = SidebarLayout(outline: outline, metrics: SidebarMetrics(.medium))
         #expect(layout.destination(atY: 0) == .thisWeek)
         #expect(layout.destination(atY: 31.9) == .thisWeek)
-        #expect(layout.destination(atY: 32) == nil)       // the gap above "Courses"
-        #expect(layout.destination(atY: 50) == nil)       // the header
-        #expect(layout.destination(atY: 64) == demo101)
-        #expect(layout.destination(atY: 255) == .connect)
-        #expect(layout.destination(atY: 256) == nil)
+        #expect(layout.destination(atY: 32) == .deadlines)
+        #expect(layout.destination(atY: 63.9) == .deadlines)
+        #expect(layout.destination(atY: 64) == nil)       // the gap above "Courses"
+        #expect(layout.destination(atY: 82) == nil)       // the header
+        #expect(layout.destination(atY: 96) == demo101)
+        #expect(layout.destination(atY: 287) == .connect)
+        #expect(layout.destination(atY: 288) == nil)
         #expect(layout.destination(atY: -1) == nil)
     }
 }
@@ -100,14 +105,14 @@ struct SidebarOutlineTests {
         await model.refresh()
         let english = model.sidebarOutline(l10n: model.l10n)
         let titles = english.rows.map(\.title)
-        #expect(titles.first == "This Week")
+        #expect(titles.prefix(2) == ["This Week", "Deadlines"])
         #expect(titles.suffix(2) == ["Sources & Sync", "Connect AI App"])
-        #expect(english.rows.count == model.visibleCourses.count + 3)
-        #expect(Array(titles.dropFirst().prefix(model.visibleCourses.count)) == model.visibleCourses.map { $0.course.code ?? $0.course.name })
+        #expect(english.rows.count == model.visibleCourses.count + 4)
+        #expect(Array(titles.dropFirst(2).prefix(model.visibleCourses.count)) == model.visibleCourses.map { $0.course.code ?? $0.course.name })
         #expect(english.items.contains { $0.id == .header(.courses) })
         model.language = .simplifiedChinese
         let chinese = model.sidebarOutline(l10n: model.l10n)
-        #expect(chinese.rows.first?.title == "本周")
+        #expect(chinese.rows.prefix(2).map(\.title) == ["本周", "截止日期"])
         #expect(chinese.rows.last?.title == "连接 AI 应用")
     }
 }
@@ -120,7 +125,8 @@ struct SidebarNavigationTests {
     @Test("↑/↓ skip headers and stop at the ends; from an unlisted row ↓ takes the first row, ↑ the last")
     func arrows() {
         var nav = SidebarNavigation()
-        #expect(nav.handle(.step(1, isRepeat: false), in: outline, selection: .thisWeek, now: idle) == .commit(demo101, announce: true))
+        #expect(nav.handle(.step(1, isRepeat: false), in: outline, selection: .thisWeek, now: idle) == .commit(.deadlines, announce: true))
+        #expect(nav.handle(.step(1, isRepeat: false), in: outline, selection: .deadlines, now: idle) == .commit(demo101, announce: true))
         #expect(nav.handle(.step(1, isRepeat: false), in: outline, selection: demo310, now: idle) == .commit(.sources, announce: true))
         #expect(nav.handle(.step(-1, isRepeat: false), in: outline, selection: .sources, now: idle) == .commit(demo310, announce: true))
         #expect(nav.handle(.step(1, isRepeat: false), in: outline, selection: .connect, now: idle) == .handled)
@@ -149,10 +155,11 @@ struct SidebarNavigationTests {
     @Test("type-select: a new letter searches after the selection and wraps; more letters extend the prefix")
     func typeSelect() {
         var nav = SidebarNavigation()
-        #expect(nav.handle(.typed("d"), in: outline, selection: .thisWeek, now: 10) == .commit(demo101, announce: true))
+        #expect(nav.handle(.typed("d"), in: outline, selection: .thisWeek, now: 10) == .commit(.deadlines, announce: true))
+        #expect(nav.handle(.typed("d"), in: outline, selection: .deadlines, now: 11.5) == .commit(demo101, announce: true))
         // After a pause, "d" again goes to the next match: repeating a letter cycles.
-        #expect(nav.handle(.typed("d"), in: outline, selection: demo101, now: 12) == .commit(demo205, announce: true))
-        #expect(nav.handle(.typed("d"), in: outline, selection: demo310, now: 14) == .commit(demo101, announce: true))
+        #expect(nav.handle(.typed("d"), in: outline, selection: demo101, now: 13) == .commit(demo205, announce: true))
+        #expect(nav.handle(.typed("d"), in: outline, selection: demo310, now: 15) == .commit(.deadlines, announce: true))
         // "demo2" typed quickly: the selection stays while it still matches, then moves.
         var fast = SidebarNavigation()
         var selection: Destination = .thisWeek
@@ -165,8 +172,8 @@ struct SidebarNavigationTests {
         #expect(fast.typeSelectBuffer == "demo2")
         // "dd" quickly matches nothing: no change (a fast repeat does not cycle).
         var double = SidebarNavigation()
-        #expect(double.handle(.typed("d"), in: outline, selection: .thisWeek, now: 30) == .commit(demo101, announce: true))
-        #expect(double.handle(.typed("d"), in: outline, selection: demo101, now: 30.05) == .handled)
+        #expect(double.handle(.typed("d"), in: outline, selection: .thisWeek, now: 30) == .commit(.deadlines, announce: true))
+        #expect(double.handle(.typed("d"), in: outline, selection: .deadlines, now: 30.05) == .handled)
     }
 
     @Test("type-select skips headers, ignores case, diacritics and width; a space only extends a search")
@@ -199,7 +206,7 @@ struct SidebarNavigationTests {
         #expect(within.handle(.typed("d"), in: outline, selection: .connect, now: 1.15) == .handled)   // "cd": nothing
         var after = SidebarNavigation()
         _ = after.handle(.typed("c"), in: outline, selection: .thisWeek, now: 0)
-        #expect(after.handle(.typed("d"), in: outline, selection: .connect, now: 1.2) == .commit(demo101, announce: true))
+        #expect(after.handle(.typed("d"), in: outline, selection: .connect, now: 1.2) == .commit(.deadlines, announce: true))
     }
 
     @Test("a press commits at once; the highlighted row, a header or a gap do nothing")
@@ -266,7 +273,7 @@ struct SidebarNavigationTests {
     @Test("while a page is being built, keys queue one row (moving on from it); the drawn frame commits it")
     func coalescing() {
         var nav = SidebarNavigation()
-        #expect(nav.handle(.step(1, isRepeat: false), in: outline, selection: .thisWeek, now: 10) == .commit(demo101, announce: true))
+        #expect(nav.handle(.step(1, isRepeat: false), in: outline, selection: .deadlines, now: 10) == .commit(demo101, announce: true))
         _ = nav.handle(.destinationChanged(demo101), in: outline, selection: demo101, now: 10)
         // Before the page's first frame: queued, no commit.
         #expect(nav.handle(.step(1, isRepeat: false), in: outline, selection: demo101, now: 10.04) == .highlight(hold: nil))
@@ -303,7 +310,7 @@ struct SidebarNavigationTests {
     func keyRepeat() {
         var nav = SidebarNavigation()
         let hold = 2.0 / 12
-        #expect(nav.handle(.step(1, isRepeat: false), in: outline, selection: .thisWeek, now: 10) == .commit(demo101, announce: true))
+        #expect(nav.handle(.step(1, isRepeat: false), in: outline, selection: .deadlines, now: 10) == .commit(demo101, announce: true))
         _ = nav.handle(.destinationChanged(demo101), in: outline, selection: demo101, now: 10)
         _ = nav.handle(.pageDrawn, in: outline, selection: demo101, now: 10.1)
         #expect(nav.previewHold == hold)
@@ -323,19 +330,19 @@ struct SidebarNavigationTests {
     @Test("a preview commits on focus loss, and queues when a page is in flight at release")
     func previewEdges() {
         var nav = SidebarNavigation()
-        _ = nav.handle(.step(1, isRepeat: true), in: outline, selection: .thisWeek, now: 10)
-        #expect(nav.handle(.focusLeft, in: outline, selection: .thisWeek, now: 10.1) == .commit(demo101, announce: true))
+        _ = nav.handle(.step(1, isRepeat: true), in: outline, selection: .deadlines, now: 10)
+        #expect(nav.handle(.focusLeft, in: outline, selection: .deadlines, now: 10.1) == .commit(demo101, announce: true))
         var inFlight = SidebarNavigation()
-        _ = inFlight.handle(.step(1, isRepeat: true), in: outline, selection: .thisWeek, now: 10)
-        _ = inFlight.handle(.step(1, isRepeat: true), in: outline, selection: .thisWeek, now: 10.08)
-        _ = inFlight.handle(.destinationChanged(.thisWeek), in: outline, selection: .thisWeek, now: 10.09)
+        _ = inFlight.handle(.step(1, isRepeat: true), in: outline, selection: .deadlines, now: 10)
+        _ = inFlight.handle(.step(1, isRepeat: true), in: outline, selection: .deadlines, now: 10.08)
+        _ = inFlight.handle(.destinationChanged(.deadlines), in: outline, selection: .deadlines, now: 10.09)
         // destinationChanged dropped the preview (the later change wins): nothing to settle.
         #expect(inFlight.pending == nil)
-        #expect(inFlight.handle(.previewSettled, in: outline, selection: .thisWeek, now: 10.1) == .handled)
-        _ = inFlight.handle(.step(1, isRepeat: true), in: outline, selection: .thisWeek, now: 10.11)
-        #expect(inFlight.handle(.previewSettled, in: outline, selection: .thisWeek, now: 10.2) == .highlight(hold: nil))
+        #expect(inFlight.handle(.previewSettled, in: outline, selection: .deadlines, now: 10.1) == .handled)
+        _ = inFlight.handle(.step(1, isRepeat: true), in: outline, selection: .deadlines, now: 10.11)
+        #expect(inFlight.handle(.previewSettled, in: outline, selection: .deadlines, now: 10.2) == .highlight(hold: nil))
         #expect(inFlight.pending == .queued(demo101, announce: true))
-        #expect(inFlight.handle(.pageDrawn, in: outline, selection: .thisWeek, now: 10.25) == .commit(demo101, announce: true))
+        #expect(inFlight.handle(.pageDrawn, in: outline, selection: .deadlines, now: 10.25) == .commit(demo101, announce: true))
     }
 
     @Test("a change of the destination from elsewhere drops a preview or a queued row")

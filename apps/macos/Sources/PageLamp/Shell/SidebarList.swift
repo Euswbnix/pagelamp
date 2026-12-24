@@ -396,6 +396,9 @@ struct SidebarRowContent {
         case .thisWeek:
             let title = l10n("mac.nav.thisWeek")
             (symbol, self.title, label, value, help, trailing) = ("lamp.desk", title, title, "", nil, .none)
+        case .deadlines:
+            let title = l10n("deadlines.title")
+            (symbol, self.title, label, value, help, trailing) = ("checklist", title, title, "", nil, .none)
         case .course(let id):
             guard let summary = model.course(id: id) else {
                 (symbol, title, label, value, help, trailing) = ("book.closed", id, id, "", nil, .none)

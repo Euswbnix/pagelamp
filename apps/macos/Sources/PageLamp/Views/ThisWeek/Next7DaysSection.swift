@@ -31,6 +31,9 @@ struct Next7DaysSection: View {
             } else {
                 days
             }
+            Button(l10n("mac.actions.allDeadlines")) { model.destination = .deadlines }
+                .linkButtonStyle()
+                .padding(.top, PLSpace.s2)
         }
     }
 

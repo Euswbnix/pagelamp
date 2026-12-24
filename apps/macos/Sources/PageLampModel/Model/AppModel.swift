@@ -174,6 +174,8 @@ public final class AppModel {
     public private(set) var upcomingDeadlines: [Deadline] = []
     /// The deadlines' ticks, for every list that shows them.
     @ObservationIgnored public let deadlineMarks = DeadlineMarks()
+    /// The Deadlines page, read while it shows.
+    @ObservationIgnored public let deadlinesPage = DeadlinesPageModel()
     public private(set) var studyPlan: StoredStudyPlan?
     public private(set) var lastCrash: CrashReport?
     /// Set while the app runs from a temporary location (Connect warns, spec S15).
@@ -545,8 +547,10 @@ public final class AppModel {
         async let launch = Self.load { () async throws(PageLampFailure) in try await service.mcpLaunch(pagelampBinary: sidecar) }
         let page = shownCourse
         async let pageParts = page?.readParts(using: self)
+        async let pageDeadlines = deadlinesPage.isShown ? deadlinesPage.read(using: self) : nil
         let loaded = await (courses, deadlines, plan, crash, launch)
         let parts = await pageParts
+        let allDeadlines = await pageDeadlines
         guard isLatestRefresh(sequence, generation) else { return }
 
         self.status = status
@@ -573,6 +577,7 @@ public final class AppModel {
         if case .success(let value) = loaded.3 { lastCrash = value }
         if case .success(let value) = loaded.4 { temporaryLocation = value.temporaryLocation }
         if let page, let parts { page.land(parts, summary: course(id: page.courseId), using: self) }
+        if let allDeadlines { deadlinesPage.land(allDeadlines, using: self) }
         sectionErrors = errors
         phase = .ready
         updateAttention()
@@ -1051,6 +1056,7 @@ public final class AppModel {
         dropRemovalCounts()
         upcomingDeadlines = []
         deadlineMarks.reset()
+        deadlinesPage.reset()
         studyPlan = nil
         lastCrash = nil
         temporaryLocation = nil

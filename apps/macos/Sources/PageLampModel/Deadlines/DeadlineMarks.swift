@@ -45,6 +45,9 @@ public final class KeptDeadlines {
 
     public init() {}
 
+    /// The list is opened again.
+    func clear() { rows = [] }
+
     func keep(_ deadline: Deadline) {
         guard !rows.contains(where: { $0.eventId == deadline.event.id }) else { return }
         rows.append(KeptDeadline(eventId: deadline.event.id, done: deadline.done != nil))

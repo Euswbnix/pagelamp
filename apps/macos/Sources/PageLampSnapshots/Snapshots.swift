@@ -66,7 +66,7 @@ public enum SnapshotCatalog {
 
     /// Every page, by screen.
     public static let pages: [SnapshotPage] =
-        ThisWeekSnapshots.pages + CourseSnapshots.pages + SetupSnapshots.pages + SidebarSnapshots.pages
+        ThisWeekSnapshots.pages + DeadlinesSnapshots.pages + CourseSnapshots.pages + SetupSnapshots.pages + SidebarSnapshots.pages
         + WhatsNewSnapshots.pages + RemindersSnapshots.pages + AiSettingsSnapshots.pages + PlanSnapshots.pages + ExplainSnapshots.pages
         + WeeklyNoteSnapshots.pages + SourceSheetSnapshots.pages + [
             SnapshotPage(name: "components") { _ in AnyView(ComponentGallery()) },

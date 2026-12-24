@@ -1248,6 +1248,7 @@
 "mac.actions.addSource" = "添加数据来源…";
 "mac.actions.addYourFirstSource" = "添加第一个数据来源";
 "mac.actions.aiPolicy" = "AI 使用规定…";
+"mac.actions.allDeadlines" = "所有截止日期";
 "mac.actions.backToThisWeek" = "返回本周";
 "mac.actions.checkAgain" = "重新检查";
 "mac.actions.chooseFolder" = "选择文件夹…";
@@ -1292,6 +1293,7 @@
 "mac.actions.showFullPlan" = "查看完整计划";
 "mac.actions.showInFinder" = "在访达中显示";
 "mac.actions.showLess" = "收起";
+"mac.actions.showMoreDays" = "显示未来 %1$@ 天";
 "mac.actions.skipForNow" = "暂时跳过";
 "mac.actions.syncAll" = "全部同步";
 "mac.actions.syncNow" = "立即同步";
