@@ -39,9 +39,24 @@ fn looks(found: std::result::Result<Found, ServiceError>) -> Looks {
         Ok(found) if found.open > 0 => Looks::Open,
         Ok(found) if found.keyring_locked => Looks::MayAsk,
         Ok(_) => Looks::Missing,
-        Err(err @ ServiceError::Unavailable) => Looks::None(err),
+        Err(err) if no_keyring(&err) => Looks::None(err),
         Err(_) => Looks::MayAsk,
     }
+}
+
+/// Nobody is there to ask: no session bus, or no program on it that keeps secrets. (The bus has an
+/// error of its own for the latter, which the library passes on as it is.)
+fn no_keyring(err: &ServiceError) -> bool {
+    matches!(err, ServiceError::Unavailable) || names_no_service(&err.to_string())
+}
+
+fn names_no_service(error: &str) -> bool {
+    [
+        "org.freedesktop.DBus.Error.ServiceUnknown",
+        "org.freedesktop.DBus.Error.NameHasNoOwner",
+    ]
+    .iter()
+    .any(|name| error.contains(name))
 }
 
 /// By the attributes that `keyring` stores an entry with.
@@ -104,6 +119,14 @@ mod tests {
         assert!(matches!(
             looks(Err(ServiceError::Unavailable)),
             Looks::None(_)
+        ));
+        // As the bus words it.
+        assert!(names_no_service(
+            "zbus error: org.freedesktop.DBus.Error.ServiceUnknown: The name \
+             org.freedesktop.secrets was not provided by any .service files"
+        ));
+        assert!(!names_no_service(
+            "zbus error: org.freedesktop.DBus.Error.NoReply: Did not receive a reply"
         ));
     }
 }
