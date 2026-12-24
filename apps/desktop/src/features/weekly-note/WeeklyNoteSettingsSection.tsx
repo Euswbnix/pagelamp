@@ -9,7 +9,7 @@ import { SettingsSection } from "@/features/settings/SettingsSection";
 import { useSetPrepareOnMonday, useWeeklyNoteSettings } from "./useWeeklyNote";
 
 /**
- * Settings → Weekly note (design §5.3): "Prepare my weekly note when I open PageLamp on Monday",
+ * Settings → Weekly note (design §5.3): "Prepare my weekly note on Mondays",
  * only where the note's model allows it (the student's own API key or a model on this computer,
  * never a subscription plan: decision D27; the facade decides). What it costs is said before it's
  * turned on. Turned on and no longer allowed, it stays, paused, so it can be turned off.

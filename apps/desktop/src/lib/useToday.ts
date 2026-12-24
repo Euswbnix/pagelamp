@@ -1,18 +1,13 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { todayIso } from "./format";
+import { subscribeToMinutes } from "./useMinute";
 
 /**
- * Today's local date ("YYYY-MM-DD"), updated at midnight — so "Today"/"Tomorrow" labels and
- * day windows stay right when the app is left open overnight.
+ * Today's local date ("YYYY-MM-DD"), so "Today"/"Tomorrow" labels and day windows stay right when
+ * the app is left open overnight or waits in the tray for days. The date is read once a minute and
+ * as the window comes back, never awaited with a timer to midnight: such a timer stands still while
+ * the computer sleeps, and knows nothing of a clock that was set. Draws again only on a new date.
  */
 export function useToday(): string {
-  const [today, setToday] = useState(todayIso);
-  useEffect(() => {
-    // The start of the day after `today`; +1 s so the new day has certainly begun.
-    const [y, m, d] = today.split("-").map(Number) as [number, number, number];
-    const nextMidnight = new Date(y, m - 1, d + 1).getTime();
-    const timer = setTimeout(() => setToday(todayIso()), nextMidnight - Date.now() + 1000);
-    return () => clearTimeout(timer);
-  }, [today]);
-  return today;
+  return useSyncExternalStore(subscribeToMinutes, todayIso);
 }

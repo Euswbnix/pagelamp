@@ -1,7 +1,7 @@
 //! The AI weekly note through the facade (model-access design §5.3; beta.2): the courses'
 //! structure and the plan's progress only (the policy golden), the answer checked (graded work
 //! and made-up course ids dropped, bad output), kept notes and their deletion, a run listed in
-//! `activity()`, and "prepare it when I open PageLamp on Monday" for API keys and local models
+//! `activity()`, and "prepare my weekly note on Mondays" for API keys and local models
 //! only (plan D27): once a Monday whatever the outcome, never over the budget, on the student's
 //! Monday across a DST change, and what becomes of it when PageLamp is closed meanwhile. Synthetic data only; no run leaves this computer.
 
@@ -845,7 +845,7 @@ async fn failed_runs_never_push_kept_notes_out() {
     assert_eq!(app.weekly_notes().unwrap().len(), 5);
 }
 
-/// Plan D27 (revised 2026-09-29): "prepare it when I open PageLamp on Monday" is for the
+/// Plan D27 (revised 2026-09-29): "prepare my weekly note on Mondays" is for the
 /// student's own API key (mode C) and a model on this computer (mode D); the ChatGPT plan
 /// (mode A) and the Claude plan (mode B) never run in the background.
 #[tokio::test]

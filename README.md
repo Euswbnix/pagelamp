@@ -326,13 +326,28 @@ PageLamp shows an estimate of the cost before you start, and asks before a run g
 budget; it can do neither for a model it has no price for. What it writes says that it is
 AI-generated. AI can be wrong. [PRIVACY.md](PRIVACY.md) says what is sent, and to whom.
 
+### Reminders (beta.2)
+
+PageLamp can remind you two days and one day before a deadline, sum up your week once a week, and say
+what your study plan has for today. All of it is off until you say yes, after the first sync or under
+*Settings → Reminders*.
+
+- Reminders come only while PageLamp runs. So with them on, closing the window keeps it in the tray
+  (on a Mac, in the menu bar), and it starts there when you log in. *Quit PageLamp* in the tray's
+  menu ends it.
+- They are notifications of your system, which can hold them back: a Mac asks you once whether
+  PageLamp may send them, and "do not disturb" silences them. So what was sent is also listed in
+  PageLamp, under *Since you last opened PageLamp*, until you press *Got it*.
+- On a Mac, move PageLamp to your Applications folder first. It can't start by itself from the disk
+  image.
+
 ### On the command line (alpha.4)
 
 - `pagelamp deadlines` lists your open deadlines, numbered, and the exams of the same days. `--done 2`
   marks the second one done.
 - `pagelamp export ics --out pagelamp.ics` writes the calendar file.
 - `pagelamp remind` prints the reminders that are due, and nothing when none is. `--digest` prints
-  your week. The app has no screens for reminders yet.
+  your week. What it printed, the app doesn't send as a notification again.
 - `pagelamp plan`, `pagelamp note` and `pagelamp explain <course>` write a study plan, a weekly note
   and an explanation of a week's materials. Choose a model for each first, in the app or for example
   with `pagelamp ai use study-plan <provider> <model>`. `pagelamp ai estimate --feature study-plan`
@@ -493,10 +508,15 @@ Linux 请用 `.deb`/`.rpm`（会同时安装 `/usr/bin/pagelamp`）；`.AppImage
 
 开始之前会显示预估费用，超出每月预算之前会先问你；如果 PageLamp 没有这个模型的价格，这两点都做不到。写出来的内容都标明由 AI 生成。AI 可能出错。会发送什么、发给谁，见 [PRIVACY.md](PRIVACY.md)。
 
+**提醒**（beta.2）：PageLamp 可以在截止日期前两天和前一天提醒你，每周总结一次你这一周，也可以告诉你学习计划里今天要做什么。默认全部关闭，第一次同步之后它会问你要不要开启，也可以在「设置 → 提醒」里开启。
+- 只有 PageLamp 在运行时才会有提醒。所以开启之后，关闭窗口时它会留在托盘里（Mac 上是菜单栏），并在你登录时自动在那里启动。要完全退出，点托盘菜单里的「退出 PageLamp」。
+- 提醒是系统通知，系统可能不显示：Mac 会问你一次是否允许 PageLamp 发送通知，勿扰模式也会让通知不出现。所以发出过的提醒也会列在 PageLamp 里的「自你上次打开 PageLamp 以来」，直到你点「知道了」。
+- 在 Mac 上，请先把 PageLamp 移到「应用程序」文件夹；直接从磁盘映像打开的 PageLamp 无法自动启动。
+
 **命令行**（alpha.4）：
 - `pagelamp deadlines`：列出还没完成的截止日期（带编号）和这几天里的考试。`--done 2` 把第二项标为完成。
 - `pagelamp export ics --out pagelamp.ics`：写出日历文件。
-- `pagelamp remind`：显示到时间的提醒，没有就什么都不显示。`--digest` 显示你这一周的概况。应用里还没有提醒的界面。
+- `pagelamp remind`：显示到时间的提醒，没有就什么都不显示。`--digest` 显示你这一周的概况。这里显示过的提醒，应用不会再发一次通知。
 - `pagelamp plan`、`pagelamp note`、`pagelamp explain <课程>`：写学习计划、每周笔记，讲解一周的资料。先为每项功能选一个模型，可以在应用里选，也可以用命令，例如 `pagelamp ai use study-plan <服务商> <模型>`；`pagelamp ai estimate --feature study-plan` 会显示运行一次最多花多少钱。
 
 （beta.1）在 Mac 上，你添加的令牌、链接和密钥，应用和它自带的 `pagelamp` 都能读取。早期版本保存的，以及你单独安装的 `pagelamp`，macOS 仍可能要求输入登录钥匙串的密码。在应用里重新添加一次令牌、链接或密钥，应用和它自带的 `pagelamp` 就不会再问。

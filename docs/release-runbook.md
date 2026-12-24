@@ -101,7 +101,7 @@ move.
 - **What's new matches what ships.** Every feature this release turns on for students has its
   `WhatsNewTopic` row in `crates/pagelamp-app/src/updates.rs` (`WHATS_NEW`, introduced in this
   version) and its desktop copy, and no row names a feature that is still behind a switch
-  (`REMINDERS_UI`, `CHATGPT_PLAN_OFFERED`…) in this build. A row lands in
+  (`CHATGPT_PLAN_OFFERED`…) in this build. A row lands in
   the same branch as its feature. A row that first ships in a later release than its
   `introduced_in` version is never shown to people upgrading from that version, so fix the
   version before tagging.
@@ -130,15 +130,6 @@ workflow artifacts for 7 days; their names say "rehearsal". If
 updater reads the test channel. With the updater on, the run
 also keeps `updater-test-<commit>-attempt<n>`: the test channel's `latest.json` with the macOS
 and Windows updater files.
-
-**With the reminders screens.** No release shows them yet (`REMINDERS_UI` in the frontend). To try
-them in a signed build while the switch stays off on `main`, tick **reminders** as well (or add
-`-f reminders=true`). The app files of such a run say `rehearsal-reminders`, its test channel
-artifact is `updater-test-reminders-<commit>-attempt<n>`, and `preflight` prints which kind of run
-it is. Ticked without "rehearsal", or for a tag, the box fails the run before anything is built.
-Every app build, a release's too, looks into the page it has just built and fails if the screens
-are on without being asked for. The box and `.github/scripts/reminders-build.mjs` go when the
-switch goes.
 
 `preflight` isn't strict in a rehearsal (warnings only), and `deny` doesn't hold the signing jobs
 back (a red `deny` still marks the run failed). Nothing is created or changed in any release.

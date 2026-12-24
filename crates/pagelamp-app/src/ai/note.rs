@@ -8,7 +8,7 @@
 //!   the answer is schema-constrained JSON. Focus items that would produce graded work are left
 //!   out, a course id the context doesn't have is dropped, and an empty note is `bad_output`.
 //!   The note is stored with its AI label (`meta`); the latest 5 runs are kept.
-//! - "Prepare it when I open PageLamp on Monday" (`set_prepare_weekly_note_on_monday`): an
+//! - "Prepare my weekly note on Mondays" (`set_prepare_weekly_note_on_monday`): an
 //!   opt-in for the student's own API key or a model on this computer only (modes C and D).
 //!   The ChatGPT and Claude plans never run in the background (plan D27, revised 2026-09-29).
 //!   `startup_tasks` says when to prepare it: the opt-in is on, the note's model allows it,
@@ -109,7 +109,7 @@ pub struct NoteFocus {
 /// The weekly note's settings (Settings → AI).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WeeklyNoteSettings {
-    /// "Prepare it when I open PageLamp on Monday", as the student set it.
+    /// "Prepare my weekly note on Mondays", as the student set it.
     pub prepare_on_monday: bool,
     /// The note's model allows it now: an API key or a model on this computer (modes C and
     /// D). False with the ChatGPT or Claude plan, or no model chosen: then nothing is
@@ -302,7 +302,7 @@ impl App {
         }))
     }
 
-    /// Turn "prepare it when I open PageLamp on Monday" on or off. Turning it on is `Invalid`
+    /// Turn "prepare my weekly note on Mondays" on or off. Turning it on is `Invalid`
     /// unless the note's model is an API key or a model on this computer (modes C and D, plan
     /// D27); turning it off always works.
     pub fn set_prepare_weekly_note_on_monday(&self, on: bool) -> Result<WeeklyNoteSettings> {

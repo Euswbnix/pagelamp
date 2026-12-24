@@ -178,7 +178,7 @@
 "ai.disclosure.cost.plan_credits" = "Runs count toward your ChatGPT plan's usage limits. Past your plan limit, runs may use your ChatGPT credits.";
 "ai.disclosure.cost.self_hosted" = "Costs, if any, are set by whoever runs this server.";
 "ai.disclosure.freeTier.confirm" = "I understand that on the free tier, what's sent may be used to improve %1$@'s products and reviewed by people.";
-"ai.disclosure.gai.body" = "When you ask it to, PageLamp uses a generative AI model to find a course's dates in its syllabus, write a study plan, explain a week's materials or write a weekly note. If you turn on the weekly note for Mondays, PageLamp also writes one by itself once on a Monday while it's running (when it starts, or within the hour if it's already open), unless you already wrote one that day, and never over your monthly budget. It uses the model you chose for weekly notes, which must use your own API key or run on this computer, and that model gets what a weekly note sends (below), no text from your materials. What the model writes is labelled AI-generated, with the service, the model and the date.";
+"ai.disclosure.gai.body" = "When you ask it to, PageLamp uses a generative AI model to find a course's dates in its syllabus, write a study plan, explain a week's materials or write a weekly note. If you turn on the weekly note for Mondays, PageLamp also writes one by itself once on a Monday while it's running (when it starts, or within the hour if it's already running), unless you already wrote one that day, and never over your monthly budget. It uses the model you chose for weekly notes, which must use your own API key or run on this computer, and that model gets what a weekly note sends (below), no text from your materials. What the model writes is labelled AI-generated, with the service, the model and the date.";
 "ai.disclosure.gai.heading" = "PageLamp uses generative AI";
 "ai.disclosure.intro" = "This is what happens when PageLamp uses this service. If any of it changes, PageLamp asks you again.";
 "ai.disclosure.later" = "Not now";
@@ -732,7 +732,7 @@
 "common.diagnostics.reportProblemOnGitHub" = "Report a problem on GitHub";
 "common.disclosure.acknowledge" = "I understand";
 "common.disclosure.acknowledgedOn" = "You confirmed this on %1$@.";
-"common.disclosure.full" = "When you ask your AI app about a course, it reads that course's materials from PageLamp and sends them to your AI provider under your own account. PageLamp itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. If you turn on the weekly note for Mondays, PageLamp also writes one by itself once on a Monday while it's running (when it starts, or within the hour if it's already open), unless you already wrote one that day, and never over your monthly budget. For it, PageLamp sends the titles and dates of your courses' materials and deadlines and how much of your study plan you've done, but no text from your materials, to the model you chose for weekly notes. You're responsible for following each course's AI policy — and you can turn sharing off for any course.";
+"common.disclosure.full" = "When you ask your AI app about a course, it reads that course's materials from PageLamp and sends them to your AI provider under your own account. PageLamp itself stores nothing remotely. It sends a course's materials to a cloud AI service only if you set one up, say that this is allowed for the course, and start the reading yourself. If you turn on the weekly note for Mondays, PageLamp also writes one by itself once on a Monday while it's running (when it starts, or within the hour if it's already running), unless you already wrote one that day, and never over your monthly budget. For it, PageLamp sends the titles and dates of your courses' materials and deadlines and how much of your study plan you've done, but no text from your materials, to the model you chose for weekly notes. You're responsible for following each course's AI policy — and you can turn sharing off for any course.";
 "common.disclosure.short" = "PageLamp keeps your courses on this computer. AI reads them only when you ask, or once on a Monday for the weekly note if you turn that on.";
 "common.disclosure.title" = "Privacy";
 "common.doneBy.done" = "Done";
@@ -1866,6 +1866,7 @@
 "reminders.notify.onTitle" = "Reminders are on";
 "reminders.notify.planTitle" = "Today's study plan";
 "reminders.notify.when" = "%1$@ %2$@";
+"reminders.remind.alsoBackground" = "It then also syncs by itself, and writes your Monday note if you turned that on, without opening its window.";
 "reminders.remind.no" = "Not now";
 "reminders.remind.offDone" = "No reminders. You can turn them on in Settings → Reminders.";
 "reminders.remind.onDone" = "PageLamp will remind you. You can change this in Settings → Reminders.";
@@ -1873,7 +1874,7 @@
 "reminders.remind.title" = "Remind me";
 "reminders.remind.yes" = "Yes, remind me";
 "reminders.settings.background" = "Keep PageLamp in the tray and start it at login";
-"reminders.settings.backgroundHint" = "PageLamp reminds you only with this on, and only while it runs. Off, closing the window quits PageLamp.";
+"reminders.settings.backgroundHint" = "PageLamp reminds you only with this on, and only while it runs. It then also syncs by itself, and writes your Monday note if you turned that on, without opening its window. Off, closing the window quits PageLamp.";
 "reminders.settings.day" = "Day";
 "reminders.settings.deadlineSoon" = "Deadlines coming up";
 "reminders.settings.deadlineSoonHint" = "Two days and one day before something is due.";
@@ -2082,14 +2083,14 @@
 "sources.addErrors.token.invalid" = "That doesn't look like a Canvas access token. Copy it again from Canvas and paste it here.";
 "sources.addErrors.token.network" = "Couldn't reach Canvas. Check your internet connection and try again.";
 "sources.addErrors.token.not_found" = "Canvas can no longer be found at this source's address. Remove the source and add it again with the current address.";
-"sources.autoSync.hint" = "Runs only while PageLamp is open. When you open PageLamp or come back to it and the last full sync is as old as your choice above, it syncs everything, the same as pressing Sync; Canvas may record that as your activity in each course. In between, it only refreshes your course list, deadlines and announcements, without opening any course.";
+"sources.autoSync.hint" = "Runs only while PageLamp runs, also while it waits in the tray. When you open PageLamp or come back to it and the last full sync is as old as your choice above, it syncs everything, the same as pressing Sync; Canvas may record that as your activity in each course. In between, it only refreshes your course list, deadlines and announcements, without opening any course.";
 "sources.autoSync.label" = "Automatic sync";
 "sources.autoSync.option.daily" = "Once a day";
 "sources.autoSync.option.off" = "Off";
 "sources.autoSync.option.twice_daily" = "Twice a day";
 "sources.busy.checkAgain" = "Check again";
 "sources.busy.title" = "Another sync is running";
-"sources.canvasForm.autoSync" = "PageLamp syncs by itself while it's open. You can turn that off on Sources & sync.";
+"sources.canvasForm.autoSync" = "PageLamp syncs by itself while it runs. You can turn that off on Sources & sync.";
 "sources.canvasForm.httpWarning" = "Canvas addresses use https. Check that yours starts with https://.";
 "sources.canvasForm.missingToken" = "Paste your access token.";
 "sources.canvasForm.missingUrl" = "Enter your Canvas address.";
@@ -2253,7 +2254,7 @@
 "updates.onboarding.autoCheck" = "Check for updates automatically";
 "updates.onboarding.autoCheckHint" = "Once a day PageLamp downloads a small file from GitHub to see whether there's a new version. GitHub sees your IP address and your PageLamp version, as with any download; nothing about your courses is sent. It always asks before installing, and you can change this in Settings.";
 "updates.settings.autoCheck" = "Check for updates automatically";
-"updates.settings.autoCheckHint" = "Once a day, while PageLamp is open. GitHub sees your IP address and your PageLamp version, as with any download; nothing about your courses is sent.";
+"updates.settings.autoCheckHint" = "Once a day, while PageLamp runs. GitHub sees your IP address and your PageLamp version, as with any download; nothing about your courses is sent.";
 "updates.settings.available" = "PageLamp %1$@ is available.";
 "updates.settings.channel" = "Update channel";
 "updates.settings.channelBeta" = "Beta";
@@ -2286,7 +2287,7 @@
 "updates.whatsNew.title" = "What's new in PageLamp";
 "updates.whatsNew.topics.ai_writing.body" = "With a model you set up, PageLamp can plan your study days around your deadlines, and explain a week's materials with the pages each point comes from. Start from “Plan with PageLamp…” on Courses, or a course's Explain tab.";
 "updates.whatsNew.topics.ai_writing.title" = "Study plans and weekly explanations";
-"updates.whatsNew.topics.auto_sync.body" = "While PageLamp is open, it keeps your deadlines and announcements current by itself. When you open PageLamp or come back to it, it also refreshes your course materials, about twice a day, the same as pressing Sync. It never downloads Canvas files by itself. Canvas may record a full sync as your activity in each course. To change how often it syncs, or to turn it off, go to Sources & sync → Automatic sync.";
+"updates.whatsNew.topics.auto_sync.body" = "While PageLamp runs, it keeps your deadlines and announcements current by itself. When you open PageLamp or come back to it, it also refreshes your course materials, about twice a day, the same as pressing Sync. It never downloads Canvas files by itself. Canvas may record a full sync as your activity in each course. To change how often it syncs, or to turn it off, go to Sources & sync → Automatic sync.";
 "updates.whatsNew.topics.auto_sync.title" = "PageLamp now syncs by itself";
 "updates.whatsNew.topics.canvas_coverage.body" = "A full sync now also reads a course's Home page, and a limited number of pages of the same course that the Home page, the syllabus, other pages and announcements link to. Files they link to are listed, not downloaded. A page that a module asks you to view isn't read until you have viewed it in Canvas, because Canvas may record a page that PageLamp reads as viewed by you. In two cases PageLamp can't know this beforehand; when it has opened such a page, the sync's warnings say so. On a Canvas course's page, “What PageLamp didn't read” shows what the last full sync didn't read, and why.";
 "updates.whatsNew.topics.canvas_coverage.title" = "PageLamp reads more of each Canvas course";
@@ -2344,10 +2345,10 @@
 "weeklyNote.settings.costUnpriced" = "With %1$@ · %2$@. PageLamp has no price for this model, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged.";
 "weeklyNote.settings.costWeekEmpty" = "With %1$@ · %2$@, counted toward your monthly budget (what it costs depends on the week).";
 "weeklyNote.settings.paused" = "Paused: the weekly note's model is no longer an API key or a model on this computer.";
-"weeklyNote.settings.prepare" = "Prepare my weekly note when I open PageLamp on Monday";
+"weeklyNote.settings.prepare" = "Prepare my weekly note on Mondays";
 "weeklyNote.settings.saveFailed" = "The setting couldn't be saved.";
 "weeklyNote.settings.title" = "Weekly note";
-"weeklyNote.settings.when" = "PageLamp writes it by itself, once each Monday: when you open it, or within the hour if it's already open. Not if you wrote one that day.";
+"weeklyNote.settings.when" = "PageLamp writes it by itself, once each Monday: when it starts, or within the hour if it's already running, also in the tray. Not if you wrote one that day.";
 "weeklyNote.title" = "Weekly note";
 "weeklyNote.write" = "Write my weekly note";
 "weeklyNote.writeAgain" = "Write a new note";

@@ -28,7 +28,9 @@ describe("Sources & sync → Automatic sync", () => {
         .map((r) => r.textContent),
     ).toEqual(["Off", "Once a day", "Twice a day"]);
     expect(checked("Twice a day")).toBe(true);
-    expect(setting).toHaveAccessibleDescription(/^Runs only while PageLamp is open\. /);
+    expect(setting).toHaveAccessibleDescription(
+      /^Runs only while PageLamp runs, also while it waits in the tray\. /,
+    );
     expect(setting).toHaveAccessibleDescription(
       /Canvas may record that as your activity in each course\./,
     );
@@ -119,7 +121,9 @@ describe("Sources & sync → Automatic sync", () => {
         .getAllByRole("radio")
         .map((r) => r.textContent),
     ).toEqual(["关闭", "每天一次", "每天两次"]);
-    expect(setting).toHaveAccessibleDescription(/^只有 PageLamp 开着的时候才会自动同步。/);
+    expect(setting).toHaveAccessibleDescription(
+      /^只有 PageLamp 在运行时才会自动同步，留在托盘里时也会。/,
+    );
     expect(setting).toHaveAccessibleDescription(/Canvas 可能会把这记为你在各门课里的活动。/);
     expect(setting).toHaveAccessibleDescription(/如果上次完整同步已经超过上面选的间隔/);
   });
@@ -141,7 +145,7 @@ describe("adding a Canvas source", () => {
     const dialog = await openCanvasForm();
     expect(
       await within(dialog).findByText(
-        "PageLamp syncs by itself while it's open. You can turn that off on Sources & sync.",
+        "PageLamp syncs by itself while it runs. You can turn that off on Sources & sync.",
       ),
     ).toBeInTheDocument();
   });

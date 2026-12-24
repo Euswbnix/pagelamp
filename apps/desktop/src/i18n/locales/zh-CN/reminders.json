@@ -13,7 +13,7 @@
     "planTodayHint": "已保存的学习计划里今天要做的事。",
     "invalidTime": "请输入类似 09:00 的时间。",
     "background": "让 {{product}} 常驻托盘，并在登录时启动",
-    "backgroundHint": "只有开启这一项、并且 {{product}} 在运行时才会提醒。关闭时，关闭窗口就会退出 {{product}}。",
+    "backgroundHint": "只有开启这一项、并且 {{product}} 在运行时才会提醒。之后它也会在不打开窗口的情况下自动同步；如果你开启了周一的笔记，也会自动写。关闭时，关闭窗口就会退出 {{product}}。",
     "trayUnavailable": "这个系统无法显示托盘图标；安装 libayatana-appindicator3-1 即可。{{product}} 仍会在登录时启动并提醒你；再次打开它即可看到窗口。",
     "mustMove": "{{product}} 还没有移到“应用程序”文件夹，所以无法在你登录时启动。请先退出 {{product}}，把它移过去，再从那里打开。",
     "loginItemMissing": "{{product}} 不在登录时启动的程序里，所以要等你打开它之后才会开始提醒。要加进去，请把这个开关关掉再打开。",
@@ -25,6 +25,7 @@
   "remind": {
     "title": "提醒我",
     "question": "让 {{product}} 常驻托盘并在登录时启动，以便提醒你截止日期和本周安排？",
+    "alsoBackground": "之后它也会在不打开窗口的情况下自动同步；如果你开启了周一的笔记，也会自动写。",
     "yes": "好，提醒我",
     "no": "暂不",
     "onDone": "{{product}} 会提醒你。可以在「设置 → 提醒」里更改。",

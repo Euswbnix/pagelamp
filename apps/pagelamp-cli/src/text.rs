@@ -16,7 +16,7 @@ pub fn ai_disclosure() -> String {
          AI service only if you set one up, say that this is allowed for the course, and start \
          the reading yourself. If you turn on the weekly note for Mondays, {PRODUCT_NAME} also \
          writes one by itself once on a Monday while it's running (when it starts, or within the \
-         hour if it's already open), unless you already wrote one that day, and never over your \
+         hour if it's already running), unless you already wrote one that day, and never over your \
          monthly budget. For it, {PRODUCT_NAME} sends the titles and dates of your courses' \
          materials and deadlines and how much of your study plan you've done, but no text from \
          your materials, to the model you chose for weekly notes. Follow each \
@@ -451,8 +451,8 @@ pub fn auto_sync(setting: pagelamp_core::auto_sync::AutoSync) -> &'static str {
     use pagelamp_core::auto_sync::AutoSync;
     match setting {
         AutoSync::Off => "off (PageLamp syncs only when you start a sync)",
-        AutoSync::Daily => "once a day, while the PageLamp app is open",
-        AutoSync::TwiceDaily => "twice a day, while the PageLamp app is open",
+        AutoSync::Daily => "once a day, while the PageLamp app is running",
+        AutoSync::TwiceDaily => "twice a day, while the PageLamp app is running",
     }
 }
 

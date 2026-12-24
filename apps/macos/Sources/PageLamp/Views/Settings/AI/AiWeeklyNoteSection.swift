@@ -1,5 +1,5 @@
 // Settings ▸ AI ▸ Weekly note (M3, preview builds; the Tauri app's WeeklyNoteSettingsSection):
-// "Prepare my weekly note when I open PageLamp on Monday". Offered while the note's model is a
+// "Prepare my weekly note on Mondays". Offered while the note's model is a
 // provider (an API key or a model on this computer; the facade decides), shown paused when it's on
 // but the model no longer allows it (it can still be turned off), hidden otherwise. The hint is
 // what Monday's note costs: on this computer, or through a server here that may use the cloud

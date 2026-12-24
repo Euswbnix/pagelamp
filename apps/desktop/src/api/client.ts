@@ -408,7 +408,7 @@ export interface PageLampApi {
   weeklyNotes(): Promise<WeeklyNote[]>;
   /** Deletes one note (`not_found` for another id). */
   deleteWeeklyNote(generationId: string): Promise<void>;
-  /** "Prepare it when I open PageLamp on Monday", and whether the note's model allows it. */
+  /** "Prepare my weekly note on Mondays", and whether the note's model allows it. */
   weeklyNoteSettings(): Promise<WeeklyNoteSettings>;
   /** Turning it on is `invalid` unless the note's model is an API key or a local model. */
   setPrepareWeeklyNoteOnMonday(on: boolean): Promise<WeeklyNoteSettings>;
