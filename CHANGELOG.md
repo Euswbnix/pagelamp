@@ -5,6 +5,10 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.3.0-beta.2] — 2026-12-24
+
+The second beta of v0.3.
+
 ### Added
 - Reminders as notifications. They are off until you say yes, after the first sync or under *Settings
   → Reminders*: two days and one day before a deadline, a summary of your week on the day and at the

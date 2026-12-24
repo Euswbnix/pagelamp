@@ -22,13 +22,13 @@
 > v0.3.0-alpha.2 fixes this, and more: see "Problems in earlier versions" in its [release
 > notes](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.2).
 >
-> **v0.3.0-beta.1 is a pre-release for testers.** It isn't finished and it can have bugs. Get it
-> from its own [release page](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.1): the
+> **v0.3.0-beta.2 is a pre-release for testers.** It isn't finished and it can have bugs. Get it
+> from its own [release page](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.2): the
 > "latest release" links on this page lead to v0.1.0, and v0.1.0 won't offer it. Read its release
 > notes first. It moves your data to a format that versions before v0.3.0-alpha.4 can't open, it
 > syncs by itself, and it reads more of a Canvas course. In this README, **(v0.3)** marks text about
-> the pre-releases, **(alpha.3)** and **(alpha.4)** what they have since that version, and
-> **(beta.1)** what is new in v0.3.0-beta.1.
+> the pre-releases, **(alpha.3)**, **(alpha.4)** and **(beta.1)** what they have since that version,
+> and **(beta.2)** what is new in v0.3.0-beta.2.
 >
 > Please [report anything odd](https://github.com/Euswbnix/pagelamp/issues/new/choose).
 
@@ -81,10 +81,10 @@ Download the installer for your system from the
 Linux the `.deb`, `.rpm` or `.AppImage` (Windows and Linux: x86_64 only). The desktop app includes
 the `pagelamp` command-line tool your AI app needs.
 
-**Pre-release (v0.3.0-beta.1).** Download it from the [v0.3.0-beta.1 release
-page](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.1). Its files differ from
+**Pre-release (v0.3.0-beta.2).** Download it from the [v0.3.0-beta.2 release
+page](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.2). Its files differ from
 v0.1.0's: macOS has one `.dmg` for Apple silicon and Intel (`universal`), and Windows has only the
-`-setup.exe` (no `.msi`). Installer names say `0.3.0`; the app says `0.3.0-beta.1`. The notes
+`-setup.exe` (no `.msi`). Installer names say `0.3.0`; the app says `0.3.0-beta.2`. The notes
 below apply to it too. Once installed, it looks for a new version once a day (you can turn that
 off). Nothing is installed until you choose to; a copy installed from the `.deb` or `.rpm` gets a
 link to the new version's page instead. To go back to an older version, follow "Going back" in the
@@ -104,7 +104,7 @@ pre-release's release notes.
   you installed v0.1.0 from the `.msi`, installing over it may need an administrator's permission.
   Nobody has tried that path by hand yet. Read "Installing" in the
   [notes of v0.3.0-alpha.1](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.1)
-  first, but take the installer from the v0.3.0-beta.1 page. Afterwards copy the setup from
+  first, but take the installer from the v0.3.0-beta.2 page. Afterwards copy the setup from
   *Connect your AI app* into your AI app again.
 - **Linux:** the `.deb`/`.rpm` also install `pagelamp` as `/usr/bin/pagelamp`. The `.AppImage` runs
   the app, but your AI app can't use the `pagelamp` inside it (the AppImage moves to a new place
@@ -139,7 +139,7 @@ cd pagelamp
 cargo install --path apps/pagelamp-cli --locked
 ```
 
-This builds the released version (use the tag of the latest release, or `v0.3.0-beta.1` for the
+This builds the released version (use the tag of the latest release, or `v0.3.0-beta.2` for the
 pre-release) and installs `pagelamp` into `~/.cargo/bin`. The pre-release and `main`, the
 development branch, move your database to a newer format that older versions of the app can't open
 (a backup is kept next to it).
@@ -356,7 +356,9 @@ what your study plan has for today. All of it is off until you say yes, after th
 **(beta.1)** On a Mac, the app and the `pagelamp` inside it can both read the tokens, links and keys
 that you add. For those that an earlier version stored, and for a `pagelamp` you installed on its own,
 macOS can still ask for the password of your login keychain. Adding the token, link or key again in
-the app ends that for the app and the `pagelamp` inside it.
+the app ends that for the app and the `pagelamp` inside it. **(beta.2)** PageLamp never brings up
+that question by itself: an automatic sync leaves such a source out and says that it is waiting for
+you.
 
 ## Troubleshooting and reporting problems
 
@@ -430,6 +432,10 @@ tell it that, so an AI app that can run commands could run `pagelamp sync` itsel
 
 - **v0.1** (released September 2026): your AI app reads your courses over MCP; signed builds for
   macOS and Windows.
+- **v0.3.0-beta.2** (pre-release): reminders as notifications, with PageLamp in the tray (on a Mac,
+  in the menu bar) and started when you log in, if you turn them on; and no password question of your
+  system by itself any more. Its [release
+  notes](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.2) say what it can't do.
 - **v0.3.0-beta.1** (pre-release): a page for your deadlines, which you can tick off and save as a
   calendar file, and the app's screens for study plans, explanations and weekly notes written with a
   model you set up. Its [release
@@ -447,8 +453,8 @@ tell it that, so an AI app that can run commands could run `pagelamp sync` itsel
 - **v0.3.0-alpha.1** (pre-release): automatic updates, automatic sync, course weeks that follow
   the real teaching dates, finished courses grouped under "Past courses", a wider and more
   careful reading of Canvas with a list of what wasn't read, and a new look.
-- **Planned for v0.3, not in the pre-releases:** reminders as notifications. Connecting your own AI
-  app over MCP stays available.
+- **Next, until v0.3.0:** fixes for what testers find in the pre-releases. Connecting your own AI app
+  over MCP stays available.
 
 PageLamp's own AI features use your API key or a model on your computer; they don't run on a ChatGPT
 plan. To use a ChatGPT plan with PageLamp, connect Codex or ChatGPT desktop as your AI app over MCP
@@ -467,7 +473,7 @@ Security issues: see [SECURITY.md](SECURITY.md).
 >
 > **不要把自己的文件放在 PageLamp 的下载文件夹里**（数据文件夹中的 `files/`）。在 v0.1.0 和 v0.3.0-alpha.1 中，同步会删除那里它不认识的文件；课程文件有新版本时，新文件会直接覆盖你写过批注的那份。请把笔记和批注过的文件另存到别处。在这两个版本中，移除 Canvas 来源还会把它的下载文件夹永久删除；重命名或移动课程文件夹里某门课的子文件夹，或者在它所在的磁盘没有连接时同步，可能会删除你为这门课做的设置，包括「禁止使用 AI」，之后你的 AI 应用就能读到它的资料。v0.3.0-alpha.2 修复了这些问题和另外几个问题，见它的[发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.2)里的“Problems in earlier versions”一节。
 >
-> v0.3.0-beta.1 是给测试者用的预发布版本，还没有做完，可能有问题。请到它自己的[发布页](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.1)下载：本页的 Releases 链接指向 v0.1.0，v0.1.0 也不会提示你更新到它。安装前请先读它的发布说明：它会把你的数据改成 v0.3.0-alpha.4 之前的版本都打不开的格式，会自己同步，读取 Canvas 课程的范围也更大。下文标有（v0.3）的内容讲的是预发布版本，标有（alpha.3）和（alpha.4）的从对应的版本开始有，标有（beta.1）的是 v0.3.0-beta.1 新增的内容。v0.1.0 读得更少：只读“页面”列表和模块里列出的页面，不跟随链接，没有“模块要求查看”的规则，不记录没读到的部分，也不会自己同步。
+> v0.3.0-beta.2 是给测试者用的预发布版本，还没有做完，可能有问题。请到它自己的[发布页](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.2)下载：本页的 Releases 链接指向 v0.1.0，v0.1.0 也不会提示你更新到它。安装前请先读它的发布说明：它会把你的数据改成 v0.3.0-alpha.4 之前的版本都打不开的格式，会自己同步，读取 Canvas 课程的范围也更大。下文标有（v0.3）的内容讲的是预发布版本，标有（alpha.3）、（alpha.4）和（beta.1）的从对应的版本开始有，标有（beta.2）的是 v0.3.0-beta.2 新增的内容。v0.1.0 读得更少：只读“页面”列表和模块里列出的页面，不跟随链接，没有“模块要求查看”的规则，不记录没读到的部分，也不会自己同步。
 
 PageLamp（"读书灯"：为每门课点一盏读书灯）把你的课程——每门课讲到第几周、本周材料、截止日期——整理成一份**存在你电脑上**的课程知识库，
 再通过 MCP 交给你已经在用的 AI 应用（Claude Desktop、Claude Code、Codex，或 ChatGPT 桌面版的 Work/Codex 模式）。它只读：从不提交或发布任何东西，也从不要求 Canvas 标记任何东西。但读取本身可能留下记录：就我们所知，PageLamp 读取的页面、你让它下载的文件，Canvas 可能会算作你已查看（见下文“Canvas 访问令牌”）。它
@@ -478,7 +484,7 @@ macOS 请先把 PageLamp **拖进「应用程序」文件夹**再打开（AI 应
 macOS 版已用 Developer ID 签名并经过 Apple 公证，可以直接打开（第一次打开时 macOS 会问是否打开从互联网下载的应用，点「打开」即可）；Windows 版的安装包、应用和其中的 `pagelamp.exe` 也已签名（Azure Artifact Signing）。新版本刚发布时 SmartScreen 仍可能提示「Windows 已保护你的电脑」（签名证书还在积累信誉）：先点「更多信息」，确认显示的发布者是维护者本人、与以往 PageLamp 版本相同（而不是「未知发布者」，核对方法见 [SECURITY.md](SECURITY.md#verifying-downloads)），再点「仍要运行」。
 Linux 请用 `.deb`/`.rpm`（会同时安装 `/usr/bin/pagelamp`）；`.AppImage` 能运行应用，但 AI 应用用不了里面的 `pagelamp`。Linux 包没有代码签名，请用 `SHA256SUMS` 核对（[方法](SECURITY.md#verifying-downloads)）；保存 Canvas 令牌或日历订阅链接需要 GNOME Keyring 或 KWallet。
 
-**预发布版本（v0.3.0-beta.1）**：从 [v0.3.0-beta.1 发布页](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.1)下载。文件和 v0.1.0 不同：macOS 只有一个 `.dmg`（`universal`，Apple 芯片和 Intel 通用），Windows 只有 `-setup.exe`（没有 `.msi`）。如果你的 v0.1.0 是用 `.msi` 安装的，覆盖安装时可能需要管理员权限；这种情况我们还没有亲手试过，请先读 [v0.3.0-alpha.1 发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.1)里的“Installing”一节，但安装包要从 v0.3.0-beta.1 的发布页下载。装好后，请从「连接 AI 应用」重新复制一次设置到你的 AI 应用。安装包文件名里写的是 `0.3.0`，应用里显示的是 `0.3.0-beta.1`。装好以后它每天自己检查一次有没有新版本（可以关闭）；在你选择安装之前不会安装任何东西。用 `.deb`/`.rpm` 安装的只会得到新版本页面的链接。想退回旧版本，请按预发布版本发布说明里的“Going back”一节操作。
+**预发布版本（v0.3.0-beta.2）**：从 [v0.3.0-beta.2 发布页](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.2)下载。文件和 v0.1.0 不同：macOS 只有一个 `.dmg`（`universal`，Apple 芯片和 Intel 通用），Windows 只有 `-setup.exe`（没有 `.msi`）。如果你的 v0.1.0 是用 `.msi` 安装的，覆盖安装时可能需要管理员权限；这种情况我们还没有亲手试过，请先读 [v0.3.0-alpha.1 发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.1)里的“Installing”一节，但安装包要从 v0.3.0-beta.2 的发布页下载。装好后，请从「连接 AI 应用」重新复制一次设置到你的 AI 应用。安装包文件名里写的是 `0.3.0`，应用里显示的是 `0.3.0-beta.2`。装好以后它每天自己检查一次有没有新版本（可以关闭）；在你选择安装之前不会安装任何东西。用 `.deb`/`.rpm` 安装的只会得到新版本页面的链接。想退回旧版本，请按预发布版本发布说明里的“Going back”一节操作。
 
 在 macOS 和 Windows 上，桌面应用不会把 `pagelamp` 加进 PATH。连接 AI 应用不需要它（「连接 AI 应用」里会显示完整路径）；要运行文中的 `pagelamp …` 命令，请用那个完整路径，例如 macOS 上的 `/Applications/PageLamp.app/Contents/MacOS/pagelamp doctor`。
 
@@ -519,7 +525,7 @@ Linux 请用 `.deb`/`.rpm`（会同时安装 `/usr/bin/pagelamp`）；`.AppImage
 - `pagelamp remind`：显示到时间的提醒，没有就什么都不显示。`--digest` 显示你这一周的概况。这里显示过的提醒，应用不会再发一次通知。
 - `pagelamp plan`、`pagelamp note`、`pagelamp explain <课程>`：写学习计划、每周笔记，讲解一周的资料。先为每项功能选一个模型，可以在应用里选，也可以用命令，例如 `pagelamp ai use study-plan <服务商> <模型>`；`pagelamp ai estimate --feature study-plan` 会显示运行一次最多花多少钱。
 
-（beta.1）在 Mac 上，你添加的令牌、链接和密钥，应用和它自带的 `pagelamp` 都能读取。早期版本保存的，以及你单独安装的 `pagelamp`，macOS 仍可能要求输入登录钥匙串的密码。在应用里重新添加一次令牌、链接或密钥，应用和它自带的 `pagelamp` 就不会再问。
+（beta.1）在 Mac 上，你添加的令牌、链接和密钥，应用和它自带的 `pagelamp` 都能读取。早期版本保存的，以及你单独安装的 `pagelamp`，macOS 仍可能要求输入登录钥匙串的密码。在应用里重新添加一次令牌、链接或密钥，应用和它自带的 `pagelamp` 就不会再问。（beta.2）PageLamp 不会自己弹出这个询问：自动同步会跳过这样的来源，并告诉你它在等你确认。
 
 **遇到问题**：在「设置 → 帮助与反馈 → 复制诊断报告…」先查看再复制报告（课程名已替换为 Course 1、Course 2，令牌和日历链接已去除；运行过 `pagelamp sync -v` 之后，报告里还可能有文件名、页面名和 Canvas 课程编号，不想公开的请先删掉），贴到 [GitHub issue](https://github.com/Euswbnix/pagelamp/issues/new/choose)。不要贴令牌、日历订阅链接或课件。
 
@@ -546,7 +552,7 @@ PageLamp 的 MCP 服务从不连接 Canvas 或互联网：它读取你电脑上�
 
 **隐私**：数据只存在你的电脑上。只有两种情况下课程内容会发到 AI 服务：你向自己的 AI 应用提问时，它读取的内容会发到你自己的 AI 账号；（alpha.3）你让 PageLamp 用云端模型读取课程大纲时，（alpha.4）或用它讲解一周的资料、写学习计划或每周笔记时（后两项只发送标题和日期，不发送资料的正文；（beta.1）每周笔记也可以在周一自动写，但要你先打开这项设置）。后一种情况需要你自己的 AI 服务商 API 密钥，费用由服务商向你收取；也可以用这台电脑上的模型（Ollama 或 LM Studio），那是免费的。只有在你回答过这门课的资料可以分享之后，云端模型才会收到资料的正文。API 密钥保存在系统钥匙串中。v0.1.0 到 v0.3.0-alpha.2 没有任何功能会调用 AI 模型；在 v0.3.0-alpha.2 中，只有命令 `pagelamp ai test` 会向模型发送内容，即一个很小的测试请求，其中没有课程内容。PageLamp 从不转售或代付 AI 用量，也从不读取、保存或发送你登录 AI 账号所用的凭据（密码或令牌）。详见 [PRIVACY.md](PRIVACY.md)。
 
-**路线图**：v0.1（2026 年 9 月发布）：AI 应用通过 MCP 读取你的课程，macOS 和 Windows 安装包已签名。v0.3.0-beta.1（预发布）：「截止日期」页，可以打勾，也可以保存为日历文件；在应用里用你自己设置的模型写学习计划、讲解和每周笔记。它做不到的事见它的[发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.1)。v0.3.0-alpha.4（预发布）：在命令行里标记完成的截止日期、导出日历文件、显示提醒，以及用你自己设置的模型写学习计划、每周笔记和讲解；你自己的 AI 应用可以提议课程日期。它做不到的事见它的[发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.4)。v0.3.0-alpha.3（预发布）：从课程大纲读取课程日期，可以不用 AI，也可以用你自己设置的模型；「课程日期」里可以填写假期、考试结束日期和第二部分。它做不到的事见它的[发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.3)。v0.3.0-alpha.2（预发布）：移除已结束的课程（可撤销）；同一学期的课程按同样的周次计算（目前只支持一所学校）；AI 应用得到的时间都是你的本地时间；修复了会丢失文件和设置的问题。v0.3.0-alpha.1（预发布）：自动更新；自动同步；按真实上课日期推算周次；已结束的课程归入「往期课程」；读取 Canvas 课程的范围更大也更谨慎，并列出没有读取的部分；新的界面。v0.3 还在计划中、预发布版本里没有的：以系统通知形式出现的提醒。通过 MCP 连接你自己的 AI 应用会继续可用。PageLamp 自己的 AI 功能使用你的 API 密钥或这台电脑上的模型，不使用 ChatGPT 套餐；想用 ChatGPT 套餐，可以把 Codex 或 ChatGPT 桌面版作为你的 AI 应用，通过 MCP 连接 PageLamp。这些功能也不提供 Claude 套餐；只有 Anthropic 书面确认允许才会提供。发布前计划可能调整，已完成的内容见 [CHANGELOG](CHANGELOG.md)。
+**路线图**：v0.1（2026 年 9 月发布）：AI 应用通过 MCP 读取你的课程，macOS 和 Windows 安装包已签名。v0.3.0-beta.2（预发布）：以系统通知形式出现的提醒；开启后 PageLamp 会留在托盘里（Mac 上是菜单栏），并在你登录时自动启动；系统的密码询问不再自己弹出。它做不到的事见它的[发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.2)。v0.3.0-beta.1（预发布）：「截止日期」页，可以打勾，也可以保存为日历文件；在应用里用你自己设置的模型写学习计划、讲解和每周笔记。它做不到的事见它的[发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-beta.1)。v0.3.0-alpha.4（预发布）：在命令行里标记完成的截止日期、导出日历文件、显示提醒，以及用你自己设置的模型写学习计划、每周笔记和讲解；你自己的 AI 应用可以提议课程日期。它做不到的事见它的[发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.4)。v0.3.0-alpha.3（预发布）：从课程大纲读取课程日期，可以不用 AI，也可以用你自己设置的模型；「课程日期」里可以填写假期、考试结束日期和第二部分。它做不到的事见它的[发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.3)。v0.3.0-alpha.2（预发布）：移除已结束的课程（可撤销）；同一学期的课程按同样的周次计算（目前只支持一所学校）；AI 应用得到的时间都是你的本地时间；修复了会丢失文件和设置的问题。v0.3.0-alpha.1（预发布）：自动更新；自动同步；按真实上课日期推算周次；已结束的课程归入「往期课程」；读取 Canvas 课程的范围更大也更谨慎，并列出没有读取的部分；新的界面。接下来到 v0.3.0 正式版之前：修复测试者在预发布版本里发现的问题。通过 MCP 连接你自己的 AI 应用会继续可用。PageLamp 自己的 AI 功能使用你的 API 密钥或这台电脑上的模型，不使用 ChatGPT 套餐；想用 ChatGPT 套餐，可以把 Codex 或 ChatGPT 桌面版作为你的 AI 应用，通过 MCP 连接 PageLamp。这些功能也不提供 Claude 套餐；只有 Anthropic 书面确认允许才会提供。发布前计划可能调整，已完成的内容见 [CHANGELOG](CHANGELOG.md)。
 
 **声明**：PageLamp 是独立的开源项目，与 OpenAI、Anthropic、Instructure（Canvas）以及任何大学都没有关联，也没有得到它们的认可或赞助。文中提到 Claude、ChatGPT、Codex、Canvas，只是为了说明 PageLamp 能配合哪些应用和服务使用；Claude 是 Anthropic 的商标，ChatGPT 和 Codex 是 OpenAI 的商标，Canvas 是 Instructure, Inc. 的商标。
 

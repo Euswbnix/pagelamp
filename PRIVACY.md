@@ -196,14 +196,15 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     for a plan), and your study plans' progress (how many of the last 7 days' items you ticked, in
     your plan and in those it replaced in these days, with the day they are counted from when all of
     these plans are newer than that, and today's items' titles and whether they're ticked).
-    You start it with `pagelamp note`, **(beta.1)** or in the app with *Write my weekly note* (*Write a
-    new note* once you have one). **(beta.1)** If you turn on *Prepare my weekly note when I open
-    PageLamp on Monday* in the app, which works only with a model you added yourself (an API key or a
-    model on this computer), PageLamp also starts it itself on Mondays while it runs (at launch, or
-    within the hour if it's already running), unless you already wrote one that day: one try a Monday
-    whatever the result, and never when its estimated cost would take you over your monthly budget (a
-    model without a known price isn't limited by the budget). If PageLamp is closed before it has
-    asked the model, nothing was sent, and it tries again at the next start that Monday.
+    You start it with `pagelamp note`, **(beta.1)** or in the app with *Write my weekly note*
+    (*Write a new note* once you have one). **(beta.1)** If you turn on *Prepare my weekly note on
+    Mondays* in the app (in v0.3.0-beta.1: *when I open PageLamp on Monday*), which works only with
+    a model you added yourself (an API key or a model on this computer), PageLamp also starts it
+    itself on Mondays while it runs (at launch, or within the hour if it's already running), unless
+    you already wrote one that day: one try a Monday whatever the result, and never when its
+    estimated cost would take you over your monthly budget (a model without a known price isn't
+    limited by the budget). If PageLamp is closed before it has asked the model, nothing was sent,
+    and it tries again at the next start that Monday.
 - **(alpha.4) Reminders** stay on your computer: PageLamp works them out from what it already has,
   with no model and no network request. `pagelamp remind` prints the reminders that are due and marks
   them shown. A reminder holds only a course code (or the course's name if it has no code) with a
