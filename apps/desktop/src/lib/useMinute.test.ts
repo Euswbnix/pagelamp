@@ -31,4 +31,29 @@ describe("useMinute", () => {
     expect(third.result.current).toBe(start + 60);
     third.unmount();
   });
+
+  it("rests while the window is hidden, and is right as it comes back", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 9, 5, 9, 0, 30));
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    let drawn = 0;
+    const reader = renderHook(() => {
+      drawn += 1;
+      return useMinute();
+    });
+    const start = reader.result.current;
+    hidden.mockReturnValue(true);
+    const before = drawn;
+    act(() => vi.advanceTimersByTime(3 * 60 * 60_000));
+    expect(drawn).toBe(before);
+    hidden.mockReturnValue(false);
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(reader.result.current).toBe(start + 180);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(reader.result.current).toBe(start + 181);
+    reader.unmount();
+    hidden.mockRestore();
+  });
 });
