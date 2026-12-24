@@ -1045,7 +1045,10 @@ fn the_nearest_unseen_deadline_comes_first() {
         ["Essay wednesday", "the week", "Essay tuesday"],
         "as they fired"
     );
-    app.mark_reminders_sent(&ids, false, now).unwrap();
+    // In two deliveries: the second keeps what the first left.
+    for sent in ids.chunks(2) {
+        app.mark_reminders_sent(sent, false, now).unwrap();
+    }
     assert_eq!(
         order(app.unseen_reminders(now).unwrap()),
         ["Essay tuesday", "Essay wednesday", "the week"]
