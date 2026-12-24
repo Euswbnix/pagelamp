@@ -364,6 +364,24 @@ mod tests {
         assert!(!again.unwrap(), "it says so already");
     }
 
+    #[test]
+    fn the_app_is_written_before_the_program_and_once() {
+        let item = agent("/Applications/PageLamp.app/Contents/MacOS/pagelamp-desktop");
+        let tied = plist_of_app(&item, "dev.pagelamp.test").unwrap();
+        let key =
+            "<key>AssociatedBundleIdentifiers</key>\n  <string>dev.pagelamp.test</string>\n  ";
+        assert_eq!(
+            tied,
+            item.replace(
+                "<key>ProgramArguments</key>",
+                &format!("{key}<key>ProgramArguments</key>")
+            )
+        );
+        assert_eq!(plist_of_app(&tied, "dev.pagelamp.test"), None);
+        // Not one of ours.
+        assert_eq!(plist_of_app("<plist><dict/></plist>", "x"), None);
+    }
+
     /// macOS then names PageLamp, not whoever signed it.
     #[test]
     #[cfg(target_os = "macos")]
@@ -384,7 +402,6 @@ mod tests {
         assert_eq!(arguments, [program.into(), "--hidden".into()]);
         assert_eq!(of("RunAtLoad"), Some(true.into()));
         assert!(!follow(&item, Path::new(program)).unwrap(), "once");
-        assert_eq!(plist_of_app("<plist><dict/></plist>", "x"), None);
     }
 
     /// The file in a folder of the test's own, never this computer's login items.
