@@ -16,6 +16,8 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
   came due shows only there.
 
 ### Changed
+- The setting for the weekly note is now called *Prepare my weekly note on Mondays*. With reminders on,
+  PageLamp also writes it on a Monday on which you don't open it.
 - On a Mac, PageLamp no longer brings up the question for your keychain's password by itself. macOS
   asks it when PageLamp reads a token, feed link or API key that another program stored, such as a
   `pagelamp` you installed on its own. Until now it could appear when PageLamp synced by itself,
