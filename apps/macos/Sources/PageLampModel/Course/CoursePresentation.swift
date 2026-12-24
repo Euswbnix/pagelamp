@@ -237,16 +237,19 @@ extension CourseDetailModel {
     }
 
     /// The page's candidates for its one tinted action, in page order (spec §3.0): the fix of
-    /// the course's source (S7), then Set Term Dates…. Course detail has no page primary; Save AI
+    /// the course's source (S7), then Accept where the Timeline shows one proposal that can be accepted
+    /// now (`proposals`), then Set Term Dates…. Course detail has no page primary; Save AI
     /// Policy (1) is M2.
     public static func primaryActionCandidates(
         source: SourceRecord?,
-        timeline: CourseTimeline
+        timeline: CourseTimeline,
+        proposals: [ProposalCardModel] = []
     ) -> [PrimaryActionCandidate] {
         var candidates: [PrimaryActionCandidate] = []
         if let source, SourceProblem(source: source)?.fix != nil {
             candidates.append(.fixSource(source.id))
         }
+        if proposals.count == 1, let card = proposals.first, card.held == nil { candidates.append(.acceptProposal(card.id)) }
         if needsTermDates(timeline) { candidates.append(.setTermDates) }
         return candidates
     }

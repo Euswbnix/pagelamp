@@ -189,6 +189,15 @@ public final class CourseDetailModel {
         deadlines = result
     }
 
+    /// The proposed dates again (Try Again on their error).
+    public func loadProposals(using model: AppModel) async {
+        calendarGeneration += 1
+        let generation = calendarGeneration
+        let result = await readCalendar(using: model)
+        guard generation == calendarGeneration else { return }
+        proposals.land(result, editing: dates.editedProposal)
+    }
+
     private func readWeek(_ requested: UInt32?, using model: AppModel) async -> CourseLoadable<WeekMaterials> {
         let service = model.service
         let courseId = self.courseId

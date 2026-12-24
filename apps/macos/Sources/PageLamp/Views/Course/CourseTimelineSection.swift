@@ -22,6 +22,7 @@ struct CourseTimelineSection: View {
             if CourseDatesModel.asksToCheck(timeline.term) {
                 CheckDatesPrompt(dates: detail.dates) { detail.showDatesForm(in: model) }
             }
+            CourseProposalsSection(detail: detail)
             VStack(alignment: .leading, spacing: PLSpace.s3) {
                 SectionHeader(title: l10n("course.timeline.title"))
                 InlineText.joined(weekParts)

@@ -1336,6 +1336,8 @@
 "mac.course.eyebrowSyncing" = "%1$@ · %2$@ · 正在同步…";
 "mac.course.noAI.body" = "你的 AI 应用仍能看到标题、日期和截止日期，用来帮你做计划，但不会读取这门课的资料。";
 "mac.course.policy.syllabusRule" = "课程大纲中的规定";
+"mac.course.proposals.quote" = "“%1$@”";
+"mac.course.proposals.readError" = "无法加载待确认的日期";
 "mac.course.readableShort" = "%2$@ 份中 %1$@ 份可读取";
 "mac.course.sections.week" = "本周";
 "mac.course.sourceAlert.expiredBody" = "这门课程目前无法更新。请到“数据来源与同步”中更换访问令牌，才能获取新的资料和截止日期。";

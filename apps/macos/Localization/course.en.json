@@ -25,6 +25,10 @@
       "edit": "Edit Dates…",
       "undoApply_one": "Apply Dates to {{count}} Course",
       "undoApply_other": "Apply Dates to {{count}} Courses"
+    },
+    "proposals": {
+      "quote": "“{{quote}}”",
+      "readError": "The proposed dates couldn't be loaded"
     }
   }
 }

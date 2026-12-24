@@ -152,10 +152,10 @@ struct CourseProposalsTests {
         await mock.decideElsewhere(proposal: card.id)
         await detail.acceptProposal(card, in: model)
         #expect(detail.proposals.cards.isEmpty)
-        #expect(detail.proposals.failure?.kind == .notFound)
+        #expect(detail.proposals.goneFailure?.kind == .notFound)
         #expect(detail.dates.outcome == nil)
-        detail.proposals.dismissFailure()
-        #expect(detail.proposals.failure == nil)
+        detail.proposals.dismissGoneFailure()
+        #expect(detail.proposals.goneFailure == nil)
     }
 
     @Test("Dismiss takes the card away and changes no dates")

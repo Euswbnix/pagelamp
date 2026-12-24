@@ -1336,6 +1336,8 @@
 "mac.course.eyebrowSyncing" = "%1$@ · %2$@ · Syncing now…";
 "mac.course.noAI.body" = "Your AI app can still see titles, dates and deadlines for planning, but it won't read this course's materials.";
 "mac.course.policy.syllabusRule" = "Rule from your syllabus";
+"mac.course.proposals.quote" = "“%1$@”";
+"mac.course.proposals.readError" = "The proposed dates couldn't be loaded";
 "mac.course.readableShort" = "%1$@ of %2$@ readable";
 "mac.course.sections.week" = "This Week";
 "mac.course.sourceAlert.expiredBody" = "This course isn't updating. Replace the token in Sources & Sync to get new materials and deadlines.";

@@ -17,7 +17,10 @@ public final class CourseProposalsModel {
     /// The calendar in force, for "The syllabus has changed" (`stale`).
     public private(set) var accepted: AcceptedCalendar?
     /// Why the proposals couldn't be read; the last ones read stay.
-    public private(set) var failure: PageLampFailure?
+    public private(set) var readFailure: PageLampFailure?
+    /// One was decided elsewhere (the command line, a newer reading) before Accept or Dismiss here:
+    /// its card went, and this says why.
+    public private(set) var goneFailure: PageLampFailure?
     /// Counts the cards that went (accepted, dismissed, decided elsewhere): focus goes on from the
     /// section's heading then.
     public private(set) var gone = 0
@@ -37,9 +40,9 @@ public final class CourseProposalsModel {
         case .loading:
             return
         case .failed(let failure):
-            if self.failure != failure { self.failure = failure }
+            if readFailure != failure { readFailure = failure }
         case .loaded(let view):
-            if failure != nil { failure = nil }
+            if readFailure != nil { readFailure = nil }
             if accepted != view.accepted { accepted = view.accepted }
             let waiting = view.proposals.filter { !decided.contains($0.id) }
             var next: [ProposalCardModel] = []
@@ -64,6 +67,7 @@ public final class CourseProposalsModel {
     /// elsewhere (the command line, a newer reading) goes too, and the failure says so.
     public func accept(_ card: ProposalCardModel, using model: AppModel) async -> Bool {
         guard card.begin(.accepting) else { return false }
+        goneFailure = nil
         do throws(PageLampFailure) {
             _ = try await model.service.acceptCalendarProposal(proposalId: card.id, edits: card.card.edits)
         } catch {
@@ -77,6 +81,7 @@ public final class CourseProposalsModel {
 
     public func dismiss(_ card: ProposalCardModel, using model: AppModel) async -> Bool {
         guard card.begin(.dismissing) else { return false }
+        goneFailure = nil
         do throws(PageLampFailure) {
             try await model.service.dismissCalendarProposal(proposalId: card.id)
         } catch {
@@ -104,16 +109,15 @@ public final class CourseProposalsModel {
     private func failed(_ card: ProposalCardModel, _ error: PageLampFailure, using model: AppModel) async {
         card.end(failure: error)
         guard error.kind == .notFound else { return }
-        failure = error
         decided.insert(card.id)
+        goneFailure = error
         await model.refresh()
         remove(card.id)
-        failure = error  // the read cleared it: this one is still to be said
     }
 
     /// The line about a proposal that was decided elsewhere goes.
-    public func dismissFailure() {
-        failure = nil
+    public func dismissGoneFailure() {
+        goneFailure = nil
     }
 
     private func remove(_ id: Int64) {

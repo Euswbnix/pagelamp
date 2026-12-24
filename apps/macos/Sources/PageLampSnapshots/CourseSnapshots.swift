@@ -26,6 +26,8 @@ enum CourseSnapshots {
         var legacyDates = false
         /// The dates form saved a last day of classes and gave the dates to the other courses.
         var givenDates = false
+        /// The student answered the questions of the course's proposal.
+        var choices = false
         var width = pageWidth
     }
 
@@ -38,6 +40,12 @@ enum CourseSnapshots {
         Case(name: "DEMO101-timeline", code: "DEMO101", section: .timeline),
         // "Check this course's dates": dates kept from version 0.1.
         Case(name: "DEMO101-timeline-check", code: "DEMO101", section: .timeline, legacyDates: true),
+        // The dates proposed for a course: with choices (two answered), without, and in force but stale.
+        Case(name: "DEMO101-timeline-proposal", code: "DEMO101", section: .timeline, setup: SnapshotSetup(scenario: .proposals)),
+        Case(name: "DEMO101-timeline-proposal-chosen", code: "DEMO101", section: .timeline, setup: SnapshotSetup(scenario: .proposals), choices: true),
+        Case(name: "DEMO101-timeline-proposal-narrow", code: "DEMO101", section: .timeline, setup: SnapshotSetup(scenario: .proposals), width: narrowWidth),
+        Case(name: "DEMO205-timeline-proposal", code: "DEMO205", section: .timeline, setup: SnapshotSetup(scenario: .proposals)),
+        Case(name: "DEMO310-timeline-stale", code: "DEMO310", section: .timeline, setup: SnapshotSetup(scenario: .proposals)),
         // After the dates form gave the dates to the other courses: the line with Undo.
         Case(name: "DEMO101-timeline-given", code: "DEMO101", section: .timeline, givenDates: true),
         // S7: the Canvas token expired (the header's Replace Token… is bordered: the capsule's fix
@@ -101,6 +109,16 @@ enum CourseSnapshots {
                 }
                 await dates.save(using: model, undoManager: nil)
                 return AnyView(CourseDatesSheet(dates: dates, draft: draft, undoManager: nil))
+            },
+            // "Edit…" on a proposal's card: its dates, its own title and Save, no other courses.
+            SnapshotPage(name: "course-DEMO101-dates-proposal", width: CourseDatesSheet.width, minHeight: 0, setup: SnapshotSetup(scenario: .proposals)) { model in
+                guard let summary = model.courses.first(where: { $0.course.code == "DEMO101" }) else { return AnyView(EmptyView()) }
+                let detail = CourseDetailModel(courseId: summary.course.id)
+                await detail.loadAll(using: model)
+                guard let card = detail.proposals.cards.first else { return AnyView(EmptyView()) }
+                detail.editProposal(card, in: model)
+                guard let draft = detail.dates.draft else { return AnyView(EmptyView()) }
+                return AnyView(CourseDatesSheet(dates: detail.dates, draft: draft, undoManager: nil))
             },
         ]
     }
@@ -170,6 +188,12 @@ enum CourseSnapshots {
         // What the save left (the course list was read again).
         let current = model.courses.first { $0.course.code == item.code } ?? summary
         await detail.loadAll(using: model)
+        if item.choices, let card = detail.proposals.cards.first {
+            for question in card.card.questions where question.options.count > 1 {
+                card.choose(question.options[1].answer, for: question, using: model)
+            }
+            while card.checking { try? await Task.sleep(for: .milliseconds(5)) }
+        }
         return (current, detail)
     }
 }

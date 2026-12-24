@@ -159,7 +159,9 @@ package struct CourseDetailPage: View {
             }
             .animation(reduceMotion ? PLMotion.reduced : PLMotion.section, value: section)
         }
-        .primaryActionCandidates(CourseDetailModel.primaryActionCandidates(source: source, timeline: timeline))
+        .primaryActionCandidates(CourseDetailModel.primaryActionCandidates(
+            source: source, timeline: timeline, proposals: section == .timeline ? detail.proposals.cards : []
+        ))
         // Explain's run belongs to the course, not to its section: it goes on while another
         // section shows, and stops when the student leaves the course (another course, another
         // page, the window closing).
