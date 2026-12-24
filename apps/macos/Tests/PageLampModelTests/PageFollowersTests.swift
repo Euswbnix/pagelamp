@@ -145,7 +145,7 @@ struct PageFollowersTests {
         var ran: [String] = []
         clock.run(20) { ran.append("first") }
         clock.run(20) { ran.append("second") }
-        for _ in 0 ..< 100 where ran.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+        _ = await eventually { !ran.isEmpty }
         #expect(ran == ["second"])
         clock.run(20) { ran.append("cancelled") }
         clock.cancel()
@@ -312,7 +312,7 @@ struct PageFollowersTests {
         var ran: [String] = []
         later.run(1) { ran.append("first") }
         later.run(1) { ran.append("second") }
-        for _ in 0 ..< 100 where ran.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+        _ = await eventually { !ran.isEmpty }
         #expect(ran == ["second"])
         later.run(1) { ran.append("cancelled") }
         later.cancel()

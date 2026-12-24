@@ -540,7 +540,7 @@ public struct NoteDays: Sendable {
         deadlines.filter { deadline in
             let event = deadline.event
             guard let when = event.dueAt ?? event.startsAt else { return false }
-            return isListedDeadline(event: event) && when >= now && when < end
+            return isListedDeadline(event: event) && deadline.done == nil && when >= now && when < end
         }
     }
 }

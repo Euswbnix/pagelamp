@@ -149,7 +149,9 @@ nonisolated struct DetailWidth: Equatable, Sendable {
         [
             width < PLLayout.measure,                                                         // reading-column gutter
             width < WindowToolbar.compactBelow,                                               // course toolbar
-            ReadingMeasure.isColumn(of: width, narrowerThan: CourseDeadlineRow.compactBelow), // compact deadline rows
+            ReadingMeasure.isColumn(of: width, narrowerThan: DeadlineRow.compactBelow), // compact deadline rows
+            ReadingMeasure.isColumn(of: width, narrowerThan: DeadlineRow.compactWithCourseBelow), // the same on the Deadlines page
+            ReadingMeasure.isColumn(of: width, narrowerThan: DeadlineDay.headingAboveBelow), // its days above their rows
             ReadingMeasure.isColumn(of: width, narrowerThan: CourseMaterialRow.compactBelow), // compact material rows
         ]
     }

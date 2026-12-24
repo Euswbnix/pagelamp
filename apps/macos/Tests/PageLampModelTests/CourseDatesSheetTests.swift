@@ -33,11 +33,10 @@ struct CourseDatesSheetTests {
         form.layoutSubtreeIfNeeded()
         #expect(datePickers(form) == 4)
         let whole = 4 + 2 * draft.breaks.count
-        for _ in 0 ..< 200 where datePickers(form) != whole {
-            try? await Task.sleep(for: .milliseconds(10))
+        #expect(await eventually {
             form.layoutSubtreeIfNeeded()
-        }
-        #expect(datePickers(form) == whole)
+            return datePickers(form) == whole
+        })
         // A break added now has its dates at once.
         _ = draft.addBreak()
         try? await Task.sleep(for: .milliseconds(20))

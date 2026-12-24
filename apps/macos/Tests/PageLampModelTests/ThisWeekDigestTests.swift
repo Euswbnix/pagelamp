@@ -101,10 +101,51 @@ struct ThisWeekDigestTests {
         #expect(none.nextUp == nil)
     }
 
+    @Test("due earlier today is still to do, a class that began isn't there any more; yesterday's isn't listed")
+    func earlierToday() {
+        let digest = ThisWeekDigest(
+            deadlines: [
+                deadline("Yesterday", .assignmentDue, day: -1, hour: 23),
+                deadline("This morning", .quizDue, day: 0, hour: 9),
+                deadline("Lecture", .classEvent, day: 0, hour: 9),
+                deadline("Tonight", .assignmentDue, day: 0, hour: 23),
+            ],
+            plan: nil, now: now, calendar: calendar
+        )
+        #expect(digest.groups.flatMap(\.deadlines).map(\.event.title) == ["This morning", "Tonight"])
+        #expect(digest.dueCount == 2 && digest.classCount == 0)
+        #expect(digest.nextUp?.event.title == "Tonight")  // what is over by the clock isn't "next"
+    }
+
+    @Test("done ones aren't listed nor counted; one ticked in this list keeps its place, and counts no more")
+    func done() {
+        func done(_ deadline: Deadline) -> Deadline {
+            Deadline(event: deadline.event, courseCode: nil, courseName: nil, done: DoneMark(by: .submitted))
+        }
+        let rows = [
+            done(deadline("Handed in", .assignmentDue, day: 0, hour: 20)),
+            deadline("Open", .assignmentDue, day: 1, hour: 9),
+        ]
+        let digest = ThisWeekDigest(deadlines: rows, plan: nil, now: now, calendar: calendar)
+        #expect(digest.groups.flatMap(\.deadlines).map(\.event.title) == ["Open"])
+        #expect(digest.dueCount == 1 && digest.nextUp?.event.title == "Open")
+        let kept = ThisWeekDigest(
+            deadlines: rows, plan: nil, now: now, calendar: calendar, kept: [KeptDeadline(eventId: rows[0].event.id, done: false)]
+        )
+        #expect(kept.groups.flatMap(\.deadlines).map(\.event.title) == ["Handed in", "Open"])
+        #expect(kept.dueCount == 1 && kept.nextUp?.event.title == "Open")
+        // The header's "Next: …" too, when nothing is due within a day.
+        let later = [done(deadline("Handed in", .assignmentDue, day: 2, hour: 9)), deadline("Open", .assignmentDue, day: 4, hour: 9)]
+        let week = ThisWeekDigest(
+            deadlines: later, plan: nil, now: now, calendar: calendar, kept: [KeptDeadline(eventId: later[0].event.id, done: false)]
+        )
+        #expect(week.nextUp == nil && week.nextDeadline(after: now)?.event.title == "Open")
+    }
+
     @Test("the mock's demo data: 3 deadlines, 1 class, 2 plan tasks today")
     func mockDigest() async throws {
         let mock = MockService(scenario: .demo, timing: .instant, calendar: calendar, now: { TestClock.now })
-        let deadlines = try await mock.listDeadlines(course: nil, daysAhead: ThisWeekDigest.fetchDaysAhead, daysBack: 0)
+        let deadlines = try await mock.listDeadlines(course: nil, daysAhead: ThisWeekDigest.fetchDaysAhead, daysBack: ThisWeekDigest.fetchDaysBack)
         let plan = try await mock.latestStudyPlan()
         let digest = ThisWeekDigest(deadlines: deadlines, plan: plan, now: now, calendar: calendar)
         // Problem Set 2 (day 2), Quiz 3 (day 5), Exercise set 3 (day 6); Lecture 9 is a class;

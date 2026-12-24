@@ -86,7 +86,7 @@ Students open PageLamp for twenty seconds at a time, often late, one lamp on: wh
 
 - **One window at launch, no flash:** `LaunchHint.needsWelcome = !UserDefaults.bool("hasSourcesOrSkipped")`, refreshed after each `status()` (a UI hint, not the disclosure acknowledgement, §13); a stale hint lands on S3 (**Set Up PageLamp…**). Finishing welcome = `openWindow(id: "main")` + `dismissWindow(id: "welcome")`; closing it = **Skip for Now**.
 - `applicationShouldTerminateAfterLastWindowClosed` returns `!showInMenuBar`; a Dock click reopens the main window.
-- **Refresh** on `NSApplication.didBecomeActiveNotification`, after each sync/download, and every 5 s while `status().sync_in_progress` is true for another process (S17). If `status()` fails: S2, sidebar collapsed.
+- **Refresh** on `NSApplication.didBecomeActiveNotification`, on a new day (`.NSCalendarDayChanged`: a window that stays open over midnight), after each sync/download, and every 5 s while `status().sync_in_progress` is true for another process (S17). If `status()` fails: S2, sidebar collapsed.
 - **Monday's weekly note [M3]** (preview builds): `startup_tasks(now).prepare_weekly_note` is asked at launch (60 s later when the login item is on: the network or a local model may not be up; a failed launch read counts as a read), every hour while the app runs, 60 s after a wake (the hour stops when the Mac goes to sleep and restarts at the wake, so an hour that passed asleep never fires then) and on activation at most every 15 minutes or on a new day. Each answer that says so starts Monday's run unless a run is going; the facade checks and records the one try a Monday in one write transaction, as the run's first request goes out or as it ends by itself before that (`MondayTry`), so asking often, and from both apps, never prepares it twice, and an app that is closed before the request leaves the Monday free.
 - **Threading:** every facade call goes through the UniFFI `PageLamp` object as `async` + `spawn_blocking`; `SyncEvent`s arrive on `pagelamp-rt` threads and reach `@MainActor` through an `AsyncStream` (bridge research §2.3–2.4).
 
@@ -94,7 +94,7 @@ Students open PageLamp for twenty seconds at a time, often late, one lamp on: wh
 
 | Section | Rows |
 |---|---|
-| — | **This Week** / 本周 · `lamp.desk` |
+| — | **This Week** / 本周 · `lamp.desk`; **Deadlines** / 截止日期 · `checklist` (§3.1.1), without a count |
 | **Courses** / 课程 | visible, active courses by code: icon `book.closed` (`hand.raised` for No AI, neutral); title = code (or name); trailing `HStack` (not `.badge`, which means a count): `exclamationmark.triangle` if its source is failing, then "Wk 4" / "第 4 周" (*new* `common.week.compact`) or "—"; full name in the `.help` tooltip and in the VoiceOver label (not as an accessibility help, which would say it twice) |
 | **Hidden** / 已隐藏 [M2] | only with View ▸ Show Hidden Courses; `eye.slash`, `.secondary` |
 | **Past Courses** / 往期课程 [M2] | `Section(isExpanded:)`, collapsed; `enrollment_active == false` |
@@ -106,7 +106,7 @@ Students open PageLamp for twenty seconds at a time, often late, one lamp on: wh
 **Selection: one glass capsule (user decision, 2026-09-26, final).**
 
 - The highlighted row sits on one Liquid Glass capsule that looks like the selected segment of the system segmented control: light, translucent, specular rim, soft depth, untinted; not the system's solid accent fill.
-- It slides to the new row whenever the selection changes: click (tap-to-click included), keyboard, type-select, ⌘1/2/3, the status capsule's fix button, any programmatic navigation.
+- It slides to the new row whenever the selection changes: click (tap-to-click included), keyboard, type-select, ⌘1 to ⌘4, the status capsule's fix button, any programmatic navigation.
 - The sidebar's own glass stays system-drawn (the split view's sidebar column).
 - Implementation: one `NSGlassEffectView` (`.regular`, radius h/2) in `Chrome/SidebarSelectionGlass.swift`, moved by an additive `CASpringAnimation` = `motion.quick` (`PLMotion.quickSpring`).
 
@@ -181,7 +181,7 @@ Every size: trailing items callout 12, ending at W − 16; headers 19 pt tall wi
 | letters, digits, symbols without ⌘ or ⌃ | type-select: searches after the highlighted row and wraps; more letters within 2 × (key-repeat delay + interval) (1.167 s by default) extend the prefix; case, diacritics and width ignored; headers never match; no match changes nothing |
 | Space | extends an active search; otherwise passed on |
 | Return, Esc, ←, → | passed on (Esc still dismisses the status capsule's attention) |
-| menu shortcuts (⌘1/2/3, Go, ⌘R …) | handled by menus first; the capsule follows after the page |
+| menu shortcuts (⌘1 to ⌘4, Go, ⌘R …) | handled by menus first; the capsule follows after the page |
 
 **Pointer:** a press selects on mouse-down, like `NSTableView`; a drag previews and commits on release, a cancel reverts; clicks on headers or gaps only focus the list; control-click selects in M1 (M2: the context menu must not select, as in native lists).
 
@@ -234,7 +234,7 @@ All screens: `.searchable(placement: .toolbar)` [M2]. The items change after the
 | PageLamp | About (standard panel via `CommandGroup(replacing: .appInfo)`) · Settings… ⌘, · Hide · Quit |
 | File | Add Source… ⇧⌘N [M2] · Sync Now ⌘R · Download Course Files… (no shortcut) [M2] · Close ⌘W |
 | Edit | Undo/Redo ⌘Z ⇧⌘Z via `UndoManager` [M2] for Hide Course, AI access, AI policy, term dates · Find ▸ Search… ⌘F (`.searchFocused`) [M2] |
-| View | Show/Hide Sidebar · Show/Hide Toolbar ⌥⌘T · Show/Hide Inspector ⌃⌘I · This Week ⌘1 · Sources & Sync ⌘2 · Connect AI App ⌘3 · Show Hidden Courses ✓ [M2] · Enter Full Screen ⌃⌘F |
+| View | Show/Hide Sidebar · Show/Hide Toolbar ⌥⌘T · Show/Hide Inspector ⌃⌘I · This Week ⌘1 · Deadlines ⌘2 · Sources & Sync ⌘3 · Connect AI App ⌘4 · Show Hidden Courses ✓ [M2] · Enter Full Screen ⌃⌘F |
 | Go | Previous Week ⌘[ · Next Week ⌘] · Current Week ⇧⌘T |
 | Course (`@FocusedValue`) | Open Course Website · Download Files… · AI Policy… · Let My AI App Read Materials ✓ (disabled for No AI) · Set Term Dates… · Hide Course / Show in Course List |
 | Window | standard · Set Up PageLamp… [M2] |
@@ -314,8 +314,9 @@ ScrollView {
 ```
 - **Header:** `Text(.now, format: .dateTime.weekday(.wide).month(.wide).day())`, Large Title; summary Callout `.secondary`, one sentence per count.
 - **Next up** (§6.5) only when the earliest real deadline is ≤ 24 h away; else "Next: Quiz 3 · Sat 9:00 AM" (`courses.card.next`) or nothing. **Day ribbon [M3]:** 7 plain buttons, today first (under the pool), dots for deadline days; a click scrolls to that day.
-- **Next 7 days** (rolling, so titled so): `Grid(alignment: .leadingFirstTextBaseline)` — day (120 pt; relative day, then date) · time (mono, right-aligned) · title (Semibold if due today) · code · kind (`.secondary`). Classes `.secondary`; undated events excluded. Rows are plain Buttons → course Deadlines; `accessibilityRotor("Deadlines")`.
+- **Next 7 days** (rolling, so titled so): `Grid(alignment: .leadingFirstTextBaseline)` — day (120 pt; relative day, then date) · time (mono, right-aligned) · title (Semibold if due today) · code · kind (`.secondary`). Classes `.secondary`; undated events excluded. Rows are plain Buttons → course Deadlines; `accessibilityRotor("Deadlines")`. Below them **All Deadlines**, a link to §3.1.1.
 - **Your study plan** (read-only): today + 2 days, **Show Full Plan** (`DisclosureGroup`); static `circle` / `checkmark.circle.fill` glyphs (values "Done" / "Not done yet"); notes callout; stale → `clock` (warning) + `courses.plan.stale`; footer `mac.plan.readOnlyAiApp`. A plan PageLamp wrote says so (`courses.plan.madeByPageLamp`, `stalePageLamp`, `mac.plan.readOnly`) and carries its AI-generated line.
+- **Ticking deadlines off** (as on the desktop; where a row stands is the core's `place_deadlines`): the system's check box in front of each row that can be done (work that is due, an exam, a to-do; a class has an empty place of the same width) here and in a course's Deadlines, and **Mark as Done** in the row's menu. A tick shows in every list at once (`DeadlineMarks`, one object a deadline: a click draws its row only), then everything is read again once: counts, "Next", the menu bar, the reminders, which leave done ones out. Ticks are saved one after the other, the last click counts, and one that can't be saved goes back with "Couldn't save that. Try again." under the row. Done: struck through, `.secondary`; in the course it says who says so in place of its kind ("Done: handed in, says Canvas"; narrow only "Done"), so that no row below moves. This Week lists only what is still to do; a row ticked there keeps its place until the page is opened again, and unticking is the undo. Work due earlier today is still to do until midnight, in both lists. VoiceOver: one stop a row, with its mark as the value; in a course the row is the check box, in This Week, where a row opens its course, **Mark as Done** is an action. (The box costs 8 ms of This Week's first frame with 21 rows; a drawn one would save 4.)
 - **Weekly note [M3]** (design §5.3, §7; the Tauri app's weekly note card), preview builds until shipped, between Next 7 days and Your study plan: a few sentences on today and the next 7 days and up to three things to focus on, from the courses' structure and the plan (no material text). The note shown (the run's new one, else the newest kept, or one picked under Earlier notes, the last 5) with the days it covers, "For Sep 28, 2026 to Oct 5, 2026" (· "Prepared on Monday"), its focus list (each item's course a link to it), what was left out as graded work, "The days this note covers are over." once its last day has passed, the AI-generated line with **Copy** (the note, the focus list with each course, the label) and **Delete…** (asked first). "≈ $x" and **Write My Weekly Note** / **Write a New Note** (plain, never tinted); the run's headline and stage with **Stop** (one cancel per press). The run belongs to the app: leaving This Week doesn't stop it. Monday's run (§2.2) never goes over the budget and never moves focus; "not due any more" and "nothing to write about" (nothing was left as the run started; Write already says so) end silently, anything else leaves one line ("Monday's note wasn't prepared: …") until a click or a note. Closed while it was being written, the note is not asked for again that Monday: "Monday's note was cut off when PageLamp closed. You can write it now." stands above Write for the rest of that day, gone while a note is written and once one is. VoiceOver hears the stages and how a run ended while the card shows, never the note as it's written.
 - **Plan with PageLamp… [M3]** (design §5.1, §7; the Tauri app's Plan page), preview builds until shipped: a sheet on the main window. The form (days to plan, hours per week, days off, the active courses, a note) with "≈ $x" and the facade's block (go over the budget this time; use a model without a price; else why, with Settings ▸ AI for a missing model or disclosure); Write My Plan; the run's headline and stage with Stop (one cancel per press); the draft by day with its warnings, courses planned from structure only, unscheduled tasks, the deadlines of these days without a task (at most five, the soonest first, then "…and 3 more") and the AI-generated line; Discard, Write Again (its own "≈ $x") and Use This Plan (saved as the study plan This Week shows). VoiceOver hears the stages and how the run ended, never the plan as it's written; a failure is read out. Closing the sheet stops a run in flight; nothing is saved until Use This Plan.
 
@@ -326,6 +327,17 @@ ScrollView {
 | section | Next 7 days (*new* `courses.thisWeek.next7`) | 未来 7 天 |
 | plan | Made by your AI app 2 days ago · covers Sep 22 – Oct 5 | 2天前由你的 AI 应用生成 · 覆盖 9月22日 至 10月5日 |
 | read-only | Read-only here. To change the plan, ask your AI app. | 这里仅供查看。想调整计划，直接跟你的 AI 应用说就行。 |
+
+#### 3.1.1 Deadlines
+
+Every deadline of the courses that show, as on the desktop's Deadlines page. The band is unlit: only this week is lit. Its summary counts what is to do ("6 open in the next 30 days"); nothing to do, nothing said.
+
+- **Open**, by day, soonest first: the day on the left as in Next 7 days, above its rows where the column is narrower than 440 pt; the rows go on two lines below 700. 30 days, or 120 after **Show the Next 120 Days**; opened again it is 30. No classes. Something due earlier today stays there and still counts: a little late is when it matters.
+- **Past and not ticked** (14 days back) and **Done**, latest first, each folded with its count, a sentence of explanation inside; folded again each time the page opens. Unfolded, the rows come four at a time, every other frame, and only those on the screen are built. An empty one isn't there.
+- **Row** (`DeadlineRow`, a course's Deadlines use it too): box · day (not under a day's heading) · time · course (88 pt, `.secondary`; a longer name is cut, `.help` says it all) · title · kind, or who says it is done · Open in Browser. The course stands before the title because what is on the right changes its width with a tick.
+- **Ticks** as in §3.1: a row ticked here keeps its place until the page is opened again, and unticking is the undo.
+- **Reading:** the page is read when it opens and with every refresh while it shows. A read that fails leaves the rows and says so under them, with **Try Again**.
+- **Empty:** no sources: **Add a Source…**; nothing in 30 days, but perhaps later: "Nothing due in the next 30 days" with the button for 120; nothing in 120: **Open Sources & Sync**.
 
 ### 3.2 Course detail [M1 read-only · M2 editing, scrubber, downloads · M3 Quick Look, Explain]
 
@@ -399,7 +411,7 @@ W3a · Deadlines section
 ╰──────────────────────────────────────────────────────────────╯
 ```
 
-**Deadlines:** the rule-4 note always first — "These are titles and dates only. PageLamp never downloads assignment instructions to solve them." / "这里只有标题和日期。PageLamp 不会下载作业要求，更不会用它们替你做作业。" Coming up / 即将截止 (14 days) · Recently past / 最近已截止 (7 days, `.secondary`); rows end with a labelled **Open in Browser** (`arrow.up.forward.app`); empty → `course.deadlines.empty.*` + Open Sources & Sync →.
+**Deadlines:** the rule-4 note always first — "These are titles and dates only. PageLamp never downloads assignment instructions to solve them." / "这里只有标题和日期。PageLamp 不会下载作业要求，更不会用它们替你做作业。" Coming up / 即将截止 (today, also earlier today, and 14 days) · Recently past / 最近已截止 (7 days, `.secondary`), done ones ticked in their place (§3.1); rows end with a labelled **Open in Browser** (`arrow.up.forward.app`); empty → `course.deadlines.empty.*` + Open Sources & Sync →.
 
 ```text
 W3b · Timeline section

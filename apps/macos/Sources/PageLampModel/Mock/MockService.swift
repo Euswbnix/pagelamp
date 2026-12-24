@@ -176,10 +176,13 @@ public actor MockService: PageLampService {
 
     func deadlines(in courses: [MockCourse], daysAhead: Int, daysBack: Int, at date: Date? = nil) -> [Deadline] {
         let t = date ?? now()
-        let from = t.addingTimeInterval(-Double(daysBack) * 86_400)
-        let to = t.addingTimeInterval(Double(daysAhead) * 86_400)
+        // Like the facade's `AsOf`: whole days of the calendar, and 0 back is now.
+        let day = calendar.startOfDay(for: t)
+        let from = daysBack == 0 ? t : calendar.date(byAdding: .day, value: -daysBack, to: day) ?? t
+        let to = calendar.date(byAdding: .day, value: daysAhead + 1, to: day).map { $0.addingTimeInterval(-1) } ?? t
         return courses
             .flatMap(\.deadlines)
+            .map(marked)
             .filter { deadline in
                 guard let when = Self.when(deadline) else { return false }
                 return when >= from && when <= to
@@ -222,7 +225,7 @@ public actor MockService: PageLampService {
     }
 
     func summary(_ course: MockCourse) -> CourseSummary {
-        let upcoming = deadlines(in: [course], daysAhead: 21, daysBack: 0).filter { $0.event.kind != .classEvent }
+        let upcoming = deadlines(in: [course], daysAhead: 21, daysBack: 0).filter { $0.event.kind != .classEvent && $0.done == nil }
         let aiMaterials = Self.aiMaterials(course.course)
         // Like the facade: "readable by your AI app" is 0 unless the AI may read materials.
         let readable = aiMaterials == .readable ? course.materials.filter { $0.textStatus == .ok }.count : 0

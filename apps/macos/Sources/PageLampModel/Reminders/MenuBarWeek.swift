@@ -40,12 +40,13 @@ public struct MenuBarWeek: Sendable {
     /// - Parameter aiLabel: the latest plan's label, read together with `digest`.
     public init(digest: WeeklyDigest, now: Date, aiLabel: AiLabel? = nil) {
         self.aiLabel = aiLabel
-        let all = digest.courses.flatMap { course in
-            course.deadlines.compactMap { deadline -> DueItem? in
-                guard let due = deadline.event.dueAt ?? deadline.event.startsAt else { return nil }
-                return DueItem(deadline: deadline, due: due, courseId: course.courseId, courseCode: course.code ?? deadline.courseCode)
-            }
+        func item(_ deadline: Deadline, _ course: DigestCourse?) -> DueItem? {
+            guard let due = deadline.event.dueAt ?? deadline.event.startsAt else { return nil }
+            return DueItem(deadline: deadline, due: due, courseId: course?.courseId, courseCode: course?.code ?? deadline.courseCode)
         }
+        // With those no course is linked to, as the Monday reminder counts them.
+        let all = (digest.courses.flatMap { course in course.deadlines.compactMap { item($0, course) } }
+            + digest.unlinkedDeadlines.compactMap { item($0, nil) })
         .sorted { ($0.due, $0.id) < ($1.due, $1.id) }
         dueSoon = Array(all.prefix(Self.maxDeadlines))
         moreDue = max(0, all.count - Self.maxDeadlines)

@@ -151,14 +151,17 @@ struct PageWidthTests {
         func settled(after change: () -> Void) async throws -> (room: CGFloat, width: CGFloat) {
             let before = try page()
             change()
-            for _ in 0 ..< 60 { await resize(window, to: 950); if try page() != before { break } }
+            _ = try await eventually {
+                await resize(window, to: 950)
+                return try page() != before
+            }
             var last = try page()
-            for _ in 0 ..< 60 {
+            _ = try await eventually {
                 await resize(window, to: 950)
                 await resize(window, to: 950)
                 let now = try page()
-                if now == last { break }
-                last = now
+                defer { last = now }
+                return now == last
             }
             return last
         }

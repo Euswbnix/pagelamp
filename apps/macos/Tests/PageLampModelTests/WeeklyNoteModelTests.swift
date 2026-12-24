@@ -300,16 +300,6 @@ private func noteModel(
     )
 }
 
-/// Waits (briefly) until `condition` holds.
-@MainActor
-private func eventually(_ condition: () async -> Bool) async -> Bool {
-    for _ in 0..<2_000 {
-        if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(1))
-    }
-    return await condition()
-}
-
 @MainActor
 private func finished(_ note: WeeklyNoteModel) -> WeeklyNote? {
     if case .finished(let written) = note.run.phase { return written }
@@ -509,6 +499,12 @@ struct WeeklyNoteModelTests {
         )
         for deadline in listed { #expect(key.contains(deadline.event.id), "\(deadline.event.title)") }
         for deadline in left { #expect(!key.contains(deadline.event.id), "\(deadline.event.title)") }
+        // Done, it is nothing to write about any more: ticking it off is a new key.
+        let done = Deadline(event: listed[0].event, courseCode: nil, courseName: nil, done: DoneMark(by: .student))
+        let after = WeeklyNoteModel.weekKey(
+            courses: [], deadlines: [done] + listed.dropFirst(), plan: nil, now: TestClock.now, calendar: TestClock.calendar
+        )
+        #expect(!after.contains(done.event.id) && after.contains(listed[1].event.id))
     }
 
     @Test("Monday's note: a read that says it's due prepares it once, marked automatic")

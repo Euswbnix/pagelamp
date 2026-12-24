@@ -1,4 +1,5 @@
-// Pure helpers for deadlines that can be ticked off.
+// Pure helpers for deadlines that can be ticked off. The core has the same rules
+// (`pagelamp_core::views::place_deadlines`), which the Mac app uses: change both together.
 
 import type { Deadline, EventKind } from "@/api/types";
 import { calendarDayDiff } from "./format";

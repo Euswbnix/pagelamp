@@ -56,6 +56,10 @@
     "reportProblemOnGitHub": "Report a Problem on GitHub",
     "reopenNow": "Reopen Now",
     "done": "Done",
+    "allDeadlines": "All Deadlines",
+    "showMoreDays": "Show the Next {{days}} Days",
+    "markDone": "Mark as Done",
+    "markNotDone": "Mark as Not Done",
     "copyTitle": "Copy Title",
     "copyLink": "Copy Link",
     "goToCourse": "Go to Course"

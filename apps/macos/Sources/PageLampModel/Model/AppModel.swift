@@ -170,8 +170,12 @@ public final class AppModel {
     /// Every course, hidden ones included; the sidebar shows `visibleCourses`.
     public private(set) var courses: [CourseSummary] = []
     public private(set) var sources: [SourceRecord] = []
-    /// The This Week inputs: `list_deadlines(nil, 8, 0)` and the latest plan.
+    /// The This Week inputs: `list_deadlines(nil, 8, 1)` and the latest plan.
     public private(set) var upcomingDeadlines: [Deadline] = []
+    /// The deadlines' ticks, for every list that shows them.
+    @ObservationIgnored public let deadlineMarks = DeadlineMarks()
+    /// The Deadlines page, read while it shows.
+    @ObservationIgnored public let deadlinesPage = DeadlinesPageModel()
     public private(set) var studyPlan: StoredStudyPlan?
     public private(set) var lastCrash: CrashReport?
     /// Set while the app runs from a temporary location (Connect warns, spec S15).
@@ -343,6 +347,7 @@ public final class AppModel {
     @ObservationIgnored public var openMainWindow: (() -> Void)?
 
     @ObservationIgnored private var activationTask: Task<Void, Never>?
+    @ObservationIgnored private var dayTask: Task<Void, Never>?
     @ObservationIgnored private var busyPoll: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
 
@@ -426,6 +431,7 @@ public final class AppModel {
 
     isolated deinit {
         activationTask?.cancel()
+        dayTask?.cancel()
         reminderTasks.forEach { $0.cancel() }
         capsuleTimer?.cancel()
         busyPoll?.cancel()
@@ -474,6 +480,13 @@ public final class AppModel {
             let center = notificationCenter
             activationTask = Task { [weak self] in
                 for await _ in center.notifications(named: NSApplication.didBecomeActiveNotification) {
+                    await self?.refresh()
+                }
+            }
+            // A window that stays open over midnight: what is over, "Today", the week, the days ahead.
+            // (Posted at the wake, if the Mac slept then.)
+            dayTask = Task { [weak self] in
+                for await _ in center.notifications(named: .NSCalendarDayChanged) {
                     await self?.refresh()
                 }
             }
@@ -527,15 +540,17 @@ public final class AppModel {
 
         async let courses = Self.load { () async throws(PageLampFailure) in try await service.listCourses() }
         async let deadlines = Self.load { () async throws(PageLampFailure) in
-            try await service.listDeadlines(course: nil, daysAhead: ThisWeekDigest.fetchDaysAhead, daysBack: 0)
+            try await service.listDeadlines(course: nil, daysAhead: ThisWeekDigest.fetchDaysAhead, daysBack: ThisWeekDigest.fetchDaysBack)
         }
         async let plan = Self.load { () async throws(PageLampFailure) in try await service.latestStudyPlan() }
         async let crash = Self.load { () async throws(PageLampFailure) in try await service.lastCrash() }
         async let launch = Self.load { () async throws(PageLampFailure) in try await service.mcpLaunch(pagelampBinary: sidecar) }
         let page = shownCourse
         async let pageParts = page?.readParts(using: self)
+        async let pageDeadlines = deadlinesPage.isShown ? deadlinesPage.read(using: self) : nil
         let loaded = await (courses, deadlines, plan, crash, launch)
         let parts = await pageParts
+        let allDeadlines = await pageDeadlines
         guard isLatestRefresh(sequence, generation) else { return }
 
         self.status = status
@@ -550,7 +565,9 @@ public final class AppModel {
         case .failure(let error): errors[.courses] = error
         }
         switch loaded.1 {
-        case .success(let value): upcomingDeadlines = value
+        case .success(let value):
+            upcomingDeadlines = value
+            deadlineMarks.landed()
         case .failure(let error): errors[.deadlines] = error
         }
         switch loaded.2 {
@@ -560,6 +577,7 @@ public final class AppModel {
         if case .success(let value) = loaded.3 { lastCrash = value }
         if case .success(let value) = loaded.4 { temporaryLocation = value.temporaryLocation }
         if let page, let parts { page.land(parts, summary: course(id: page.courseId), using: self) }
+        if let allDeadlines { deadlinesPage.land(allDeadlines, using: self) }
         sectionErrors = errors
         phase = .ready
         updateAttention()
@@ -647,18 +665,20 @@ public final class AppModel {
         courses.first { $0.course.id == id }
     }
 
-    /// Sources whose last sync failed, in list order.
+    /// Sources whose last sync failed, in list order; not one that waits for the keychain, whose error
+    /// is older than the question (`problem(of:)`, the one place that says what is wrong with a source).
     public var failingSources: [SourceRecord] {
-        sources.filter { $0.lastErrorKind != nil }
+        sources.filter { problem(of: $0) != nil }
     }
 
     public func isSourceFailing(_ sourceId: String) -> Bool {
-        sources.contains { $0.id == sourceId && $0.lastErrorKind != nil }
+        sourceInTrouble(id: sourceId) != nil
     }
 
     public var footerStatus: FooterStatus {
         if isSyncing || status?.syncInProgress == true { return .syncing }
-        if !failingSources.isEmpty { return .needsAttention }
+        // A source that waits for the keychain hasn't failed, but only the student can go on with it.
+        if !failingSources.isEmpty || !sourcesWaitingForKeychain.isEmpty { return .needsAttention }
         if let last = status?.lastSyncedAt { return .synced(last) }
         return .neverSynced
     }
@@ -1035,6 +1055,8 @@ public final class AppModel {
         sources = []
         dropRemovalCounts()
         upcomingDeadlines = []
+        deadlineMarks.reset()
+        deadlinesPage.reset()
         studyPlan = nil
         lastCrash = nil
         temporaryLocation = nil

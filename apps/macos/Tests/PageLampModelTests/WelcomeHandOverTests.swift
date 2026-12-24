@@ -17,17 +17,16 @@ struct WelcomeHandOverTests {
 
         // Closed and opened again at once: the earlier close doesn't end the guard.
         PageLampAppDelegate.welcomeClosed()
+        let earlier = try #require(PageLampAppDelegate.handOverEnd)
         PageLampAppDelegate.welcomeOpened()
-        try await Task.sleep(for: .milliseconds(2500))
-        #expect(PageLampAppDelegate.welcomeHandsOver)
+        await earlier.value
+        #expect(PageLampAppDelegate.welcomeHandsOver && PageLampAppDelegate.handOverEnd == nil)
 
         // Closed: the guard ends a little later (the main window opens in between).
         PageLampAppDelegate.welcomeClosed()
         #expect(PageLampAppDelegate.welcomeHandsOver)
-        let end = ContinuousClock.now + .seconds(5)
-        while PageLampAppDelegate.welcomeHandsOver, ContinuousClock.now < end {
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        // Waits for the end itself: on a busy machine no number of seconds is enough.
+        await PageLampAppDelegate.handOverEnd?.value
         #expect(!PageLampAppDelegate.welcomeHandsOver)
     }
 }

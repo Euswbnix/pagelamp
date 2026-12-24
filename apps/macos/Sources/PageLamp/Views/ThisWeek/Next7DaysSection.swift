@@ -31,6 +31,9 @@ struct Next7DaysSection: View {
             } else {
                 days
             }
+            Button(l10n("mac.actions.allDeadlines")) { model.destination = .deadlines }
+                .linkButtonStyle()
+                .padding(.top, PLSpace.s2)
         }
     }
 
@@ -85,11 +88,11 @@ private struct DayGroup: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(group.deadlines, id: \.event.id) { deadline in
-                    DeadlineRow(deadline: deadline, isToday: group.dayOffset == 0, text: text, columns: columns)
+                    WeekRow(deadline: deadline, isToday: group.dayOffset == 0, text: text, columns: columns)
                         .accessibilityRotorEntry(id: deadline.event.id, in: rotor)
                 }
                 ForEach(group.classes, id: \.event.id) { deadline in
-                    DeadlineRow(deadline: deadline, isToday: group.dayOffset == 0, text: text, columns: columns)
+                    WeekRow(deadline: deadline, isToday: group.dayOffset == 0, text: text, columns: columns)
                         .accessibilityRotorEntry(id: deadline.event.id, in: rotor)
                 }
             }
@@ -97,9 +100,9 @@ private struct DayGroup: View {
     }
 }
 
-/// A deadline or class. A plain button into the course's Deadlines; an event without a known
-/// course opens its link, and one with neither is plain text.
-private struct DeadlineRow: View {
+/// A deadline or class: a tick box where it can be done, then a plain button into the course's Deadlines;
+/// an event without a known course opens its link, and one with neither is plain text.
+private struct WeekRow: View {
     let deadline: Deadline
     let isToday: Bool
     let text: ThisWeekText
@@ -109,38 +112,21 @@ private struct DeadlineRow: View {
     @Environment(\.l10n) private var l10n
     @Environment(\.openURL) private var openURL
 
-    private var isClass: Bool { deadline.event.kind == .classEvent }
+    /// Context, not a to-do.
+    private var isClass: Bool { !DeadlineCodes.canBeDone(deadline) }
 
     var body: some View {
         let course = ThisWeekNavigation.course(of: deadline, in: model)
         let link = deadline.event.url
         let spoken = text.spokenDeadline(deadline)
-        Group {
-            // A button is one VoiceOver element already: only its label is replaced.
-            if let course {
-                Button {
-                    ThisWeekNavigation.open(courseId: course.course.id, section: .deadlines, model: model)
-                } label: {
-                    label
-                }
-                .buttonStyle(RowButtonStyle())
-                .accessibilityLabel(spoken)
-            } else if Links.web(link) != nil {
-                Button {
-                    Links.openWeb(link, openURL: openURL)
-                } label: {
-                    label
-                }
-                .buttonStyle(RowButtonStyle())
-                .accessibilityLabel(spoken)
-            } else {
-                label
-                    .padding(.vertical, PLSpace.s1 + 2)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(spoken)
-            }
+        let tick = model.deadlineMarks.tick(deadline)
+        HStack(alignment: .firstTextBaseline, spacing: PLSpace.s2) {
+            DeadlineTickBox(deadline: deadline, tick: tick)
+            row(course: course, link: link, spoken: spoken, tick: tick)
         }
+        .deadlineTickFailure(tick)
         .contextMenu {
+            DeadlineTickButton(deadline: deadline, tick: tick)
             if Links.web(link) != nil {
                 Button(l10n("mac.actions.openInBrowser")) { Links.openWeb(link, openURL: openURL) }
             }
@@ -155,14 +141,47 @@ private struct DeadlineRow: View {
         }
     }
 
-    private var label: some View {
+    private func row(course: CourseSummary?, link: String?, spoken: String, tick: DeadlineTick) -> some View {
+        let done = tick.isDone(deadline)
+        return Group {
+            // A button is one VoiceOver element already: only its label is replaced.
+            if let course {
+                Button {
+                    ThisWeekNavigation.open(courseId: course.course.id, section: .deadlines, model: model)
+                } label: {
+                    label(done: done)
+                }
+                .buttonStyle(RowButtonStyle())
+                .accessibilityLabel(spoken)
+                .deadlineTickAccessibility(deadline, tick, isButton: true)
+            } else if Links.web(link) != nil {
+                Button {
+                    Links.openWeb(link, openURL: openURL)
+                } label: {
+                    label(done: done)
+                }
+                .buttonStyle(RowButtonStyle())
+                .accessibilityLabel(spoken)
+                .deadlineTickAccessibility(deadline, tick, isButton: true)
+            } else {
+                label(done: done)
+                    .padding(.vertical, PLSpace.s1 + 2)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spoken)
+                    .deadlineTickAccessibility(deadline, tick)
+            }
+        }
+    }
+
+    private func label(done: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: PLSpace.s3) {
             ThisWeekColumnCell(samples: columns.times, alignment: .trailing) {
                 Text(ThisWeekDigest.time(of: deadline).map(text.time) ?? "")
             }
             .monospacedDigit()
             Text(deadline.event.title)
-                .fontWeight(isToday && !isClass ? .semibold : .regular)
+                .strikethrough(done)
+                .fontWeight(isToday && !isClass && !done ? .semibold : .regular)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -175,7 +194,7 @@ private struct DeadlineRow: View {
             }
         }
         .font(PLType.body.font)
-        // Classes are context, not to-dos: the whole row is quieter.
-        .foregroundStyle(isClass ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+        // Classes are context, not to-dos, and what is done is out of the way: the whole row is quieter.
+        .foregroundStyle(isClass || done ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
     }
 }
