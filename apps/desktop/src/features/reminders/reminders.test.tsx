@@ -84,12 +84,30 @@ describe("Settings → Reminders", () => {
       tray: true,
       tray_unavailable: false,
       login_item: false,
+      must_move: false,
     });
     renderRoute("/settings", { api });
     const section = await remindersSection();
     expect(
       await within(section).findByText(/Starting at login is turned off in your system's settings/),
     ).toBeInTheDocument();
+  });
+
+  it("asks to move PageLamp to Applications when it runs from its disk image", async () => {
+    const api = mockApi({ scenario: "reminders-from-image" });
+    const { user } = renderRoute("/settings", { api });
+    const section = await remindersSection();
+    const MOVE =
+      /hasn't been moved to your Applications folder yet, so it can't start when you log in\. Quit/;
+    const remindMe = await within(section).findByRole("switch", { name: REMIND_ME });
+    expect(within(section).queryByText(MOVE)).toBeNull();
+    await user.click(remindMe);
+    // On all the same: it reminds while it runs.
+    expect(await within(section).findByText(MOVE)).toBeInTheDocument();
+    expect(remindMe).toBeChecked();
+    expect(within(section).queryByText(/turned off in your system's settings/)).toBeNull();
+    await user.click(remindMe);
+    await waitFor(() => expect(within(section).queryByText(MOVE)).toBeNull());
   });
 
   it("says when this system can't show a tray icon", async () => {
@@ -125,6 +143,20 @@ describe("onboarding: Remind me", () => {
     const { user } = renderWithProviders(<RemindMeCard />, { api });
     await user.click(await screen.findByRole("button", { name: "Yes, remind me" }));
     expect(await screen.findByRole("alert")).toHaveFocus();
+  });
+
+  it("says to move PageLamp too, when it was opened from its disk image", async () => {
+    const { user } = renderWithProviders(<RemindMeCard />, {
+      api: mockApi({ scenario: "reminders-from-image" }),
+    });
+    await user.click(await screen.findByRole("button", { name: "Yes, remind me" }));
+    const answer = await screen.findByRole("status");
+    await waitFor(() =>
+      expect(answer).toHaveTextContent(
+        /^PageLamp will remind you\. .+Quit PageLamp, move it there and open it from there\.$/,
+      ),
+    );
+    expect(answer).toHaveFocus();
   });
 
   it("leaves it off with Not now, and sends no notification", async () => {

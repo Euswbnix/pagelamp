@@ -41,6 +41,7 @@
     },
     "problem": {
       "key_missing": "The key is missing from your keychain. Replace it to use this service again.",
+      "keychain_asks": "Your Mac asks for your password before {{product}} may read this key. It asks when you start something, never by itself, so Monday's note isn't prepared. Replace the key to end the question.",
       "server_not_running": "The model server isn't running.",
       "model_missing": "A model you chose is no longer offered. Choose another below.",
       "disclosure_changed": "The note about this service has changed since you last read it.",
@@ -222,6 +223,9 @@
     "modelsFailed": "Couldn't load the models from {{name}}.",
     "modelsLoading": "Loading the models…",
     "modelsAfterNote": "{{name}}'s models appear here once you accept its note above.",
+    "modelsAsk": "Your Mac asks for your password before {{product}} can list the models of {{name}}.",
+    "showModels": "Show models",
+    "showModelsOf": "Show models of {{name}}",
     "testAfterNote": "You can test this model once you have read and accepted {{name}}'s note above.",
     "testAfterCloudNote": "You can test this model once you have read and accepted the note about {{name}}'s cloud models above.",
     "testAfterOneNote": "You can test this model once you have read and accepted the note for it above: {{name}} has one for models on this computer and one for its cloud models.",
@@ -310,7 +314,8 @@
     "weekly_run_cap_reached": "You've reached this week's run limit.",
     "backend_disabled_in_this_build": "This service isn't available in this version of {{product}}.",
     "nothing_to_write": "There's nothing to write about yet: no active course, no deadline in the next 7 days and no study plan item.",
-    "no_course_to_plan": "There's no active course to plan for."
+    "no_course_to_plan": "There's no active course to plan for.",
+    "keychain_asks": "Your Mac asks for your password before {{product}} may read the API key. Write the note yourself and answer, or replace the key in Settings."
   },
   "modelError": {
     "not_signed_in": "You're not signed in to this service.",

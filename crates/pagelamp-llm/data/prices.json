@@ -1,6 +1,6 @@
 {
  "source": "https://models.dev/api.json (MIT licence: data/models-dev.LICENSE)",
- "fetched": "2026-12-23",
+ "fetched": "2026-12-24",
  "unit": "micro-USD per million tokens",
  "providers": {
   "openai": {
@@ -1529,13 +1529,13 @@
     "thinking_always_on": true
    },
    "~deepseek/deepseek-flash-latest": {
-    "input": 150000,
-    "output": 600000,
-    "cache_read": 3000,
+    "input": 20000,
+    "output": 120000,
+    "cache_read": 18000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 393216,
+    "max_output": 943718,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "none",
@@ -1672,7 +1672,7 @@
     "thinking_always_on": false
    },
    "~moonshotai/kimi-pro-latest": {
-    "input": 1410000,
+    "input": 300000,
     "output": 8000000,
     "cache_read": 150000,
     "cache_write": null,
@@ -2596,8 +2596,8 @@
     "thinking_always_on": false
    },
    "deepseek/deepseek-v4-pro": {
-    "input": 888188,
-    "output": 1544000,
+    "input": 890000,
+    "output": 1565200,
     "cache_read": 200000,
     "cache_write": null,
     "tiers": [],
@@ -2661,13 +2661,13 @@
     "thinking_always_on": false
    },
    "deepseek/deepseek-v4.1-flash-1214": {
-    "input": 150000,
-    "output": 600000,
-    "cache_read": 3000,
+    "input": 20000,
+    "output": 120000,
+    "cache_read": 18000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 393216,
+    "max_output": 384000,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "none",
@@ -2999,11 +2999,11 @@
    "google/gemma-3-4b-it": {
     "input": 50000,
     "output": 100000,
-    "cache_read": 50000,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
-    "max_output": 131072,
+    "max_output": 16384,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -3192,8 +3192,8 @@
     "thinking_always_on": false
    },
    "juice/juice-1": {
-    "input": 3200000,
-    "output": 17600000,
+    "input": 4000000,
+    "output": 22000000,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
@@ -3816,7 +3816,7 @@
     "thinking_always_on": false
    },
    "moonshotai/kimi-k3.1-pro": {
-    "input": 1410000,
+    "input": 300000,
     "output": 8000000,
     "cache_read": 150000,
     "cache_write": null,
@@ -3921,8 +3921,8 @@
    },
    "nvidia/nemotron-3-ultra-550b-a55b": {
     "input": 300000,
-    "output": 1200000,
-    "cache_read": 60000,
+    "output": 2000000,
+    "cache_read": 100000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
@@ -6134,6 +6134,19 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
+   "scaledown/toolcall-fast": {
+    "input": 40000,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "tiers": [],
+    "context": 100000,
+    "max_output": 90000,
+    "structured_output": false,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
    "scaledown/toolcall:free": {
     "input": 0,
     "output": 0,
@@ -6696,7 +6709,7 @@
     "cache_write": null,
     "tiers": [],
     "context": 204800,
-    "max_output": 128000,
+    "max_output": 65535,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,

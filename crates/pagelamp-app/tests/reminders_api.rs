@@ -749,3 +749,24 @@ fn a_failed_read_of_not_now_never_brings_the_offers_back() {
     .unwrap();
     assert_eq!(app.syllabus_reading_offers().unwrap().len(), 1);
 }
+
+/// The desktop app's note about a login item that waits for PageLamp to be moved.
+#[test]
+fn a_login_item_that_waits_is_remembered_until_it_is_made() {
+    let temp = tempfile::tempdir().unwrap();
+    let open = || {
+        App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new())).unwrap()
+    };
+    let app = open();
+    assert!(!app.login_item_waits().unwrap());
+    app.set_login_item_waits(true).unwrap();
+    drop(app);
+    let app = open();
+    assert!(app.login_item_waits().unwrap(), "over a restart");
+    // Apart from the reminder settings, which other saves replace.
+    app.set_reminder_settings(&ReminderSettings::default())
+        .unwrap();
+    assert!(app.login_item_waits().unwrap());
+    app.set_login_item_waits(false).unwrap();
+    assert!(!app.login_item_waits().unwrap());
+}

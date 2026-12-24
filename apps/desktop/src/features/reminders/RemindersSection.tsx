@@ -56,9 +56,11 @@ function RemindersForm({
   const status = on && background?.run_in_background ? background : null;
   const note = status?.tray_unavailable
     ? t("settings.trayUnavailable")
-    : status && !status.login_item
-      ? t("settings.loginItemOff")
-      : null;
+    : status?.must_move
+      ? t("settings.mustMove")
+      : status && !status.login_item
+        ? t("settings.loginItemOff")
+        : null;
 
   return (
     <div className="space-y-5">

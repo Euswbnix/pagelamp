@@ -46,10 +46,13 @@ pub enum BlockReason {
     /// A study plan has no course to plan for: no visible, active course, or every course the
     /// request names is hidden.
     NoCourseToPlan,
+    /// The keychain asks the student before it gives out the API key, and nobody started this run
+    /// (Monday's note): the student is not asked then. A run they start asks.
+    KeychainAsks,
 }
 
 impl BlockReason {
-    pub const ALL: [BlockReason; 17] = [
+    pub const ALL: [BlockReason; 18] = [
         BlockReason::CoursePolicyProhibited,
         BlockReason::CourseAiTurnedOff,
         BlockReason::CourseHidden,
@@ -67,6 +70,7 @@ impl BlockReason {
         BlockReason::BackendDisabledInThisBuild,
         BlockReason::NothingToWrite,
         BlockReason::NoCourseToPlan,
+        BlockReason::KeychainAsks,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -88,6 +92,7 @@ impl BlockReason {
             BlockReason::BackendDisabledInThisBuild => "backend_disabled_in_this_build",
             BlockReason::NothingToWrite => "nothing_to_write",
             BlockReason::NoCourseToPlan => "no_course_to_plan",
+            BlockReason::KeychainAsks => "keychain_asks",
         }
     }
 

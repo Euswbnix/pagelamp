@@ -7,9 +7,10 @@
 //! The webview gets no autostart permission: it changes the setting through our commands, which
 //! do the rest here. Login items: a LaunchAgent on macOS (never the AppleScript launcher, which
 //! asks for the Automation permission), the per-user Run key on Windows, an XDG autostart entry
-//! on Linux. One PageLamp runs at a time: opening it again shows the running one's window
-//! (tauri-plugin-single-instance hands a second process over; on macOS the system doesn't start
-//! one and sends the running app Reopen instead, see lib.rs).
+//! on Linux; `login_item` sees to the place it starts PageLamp from. One PageLamp runs at a time:
+//! opening it again shows the running one's window (tauri-plugin-single-instance hands a second
+//! process over; on macOS the system doesn't start one and sends the running app Reopen instead,
+//! see lib.rs).
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Mutex;
@@ -22,6 +23,9 @@ use tauri::plugin::TauriPlugin;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WindowEvent};
 use tauri_plugin_autostart::AutoLaunchManager;
+
+use crate::backend::Backend;
+use crate::login_item::{self, AtStart};
 
 /// Given by the login item: start in the tray without opening the window.
 pub const HIDDEN_ARG: &str = "--hidden";
@@ -193,6 +197,10 @@ pub struct BackgroundStatus {
     pub tray_unavailable: bool,
     /// The login item exists (the student may have removed it in the system's settings).
     pub login_item: bool,
+    /// On, and no login item could be made, because PageLamp runs from a disk image or a temporary
+    /// copy: it is to be moved to Applications and opened there, which then makes the item. (Quit
+    /// first: opening the moved one while this one runs only shows this one's window.)
+    pub must_move: bool,
 }
 
 /// Turns running in the background on or off after a save: the tray, the login item and the
@@ -200,9 +208,96 @@ pub struct BackgroundStatus {
 /// the setting did: saving another reminder setting never brings back a login item the student
 /// turned off in the system's settings (Windows would mark it enabled again). An error from the
 /// login item is logged and shows in the status; turning the setting off and on tries again.
-pub fn apply<R: Runtime>(app: &AppHandle<R>, was: bool, on: bool) -> BackgroundStatus {
-    follow(app, after_save(was, on));
-    status(app)
+/// Also whether a login item now waits for PageLamp to be moved, if that changed: to be stored
+/// (`App::set_login_item_waits`).
+pub fn apply<R: Runtime>(
+    app: &AppHandle<R>,
+    was: bool,
+    on: bool,
+) -> (BackgroundStatus, Option<bool>) {
+    let mut change = after_save(was, on);
+    let (turn, waits) = from_here(change.login_item, login_item::passing());
+    change.login_item = turn;
+    follow(app, change);
+    (status(app), waits)
+}
+
+/// What can be done about the login item from where PageLamp runs: none is made from a place that
+/// is gone after a restart. And whether it waits then, if that changes.
+fn from_here(turn: Option<bool>, passing: bool) -> (Option<bool>, Option<bool>) {
+    match turn {
+        None => (None, None),
+        Some(true) if passing => (None, Some(true)),
+        Some(on) => (Some(on), Some(false)),
+    }
+}
+
+/// At launch, after `start`: a login item that was asked for while PageLamp ran from its disk
+/// image is made now, and one that starts PageLamp from where it was before starts it from here.
+pub fn see_to_login_item<R: Runtime>(app: &AppHandle<R>) {
+    if !app.state::<Background>().is_on() {
+        return;
+    }
+    let (Ok(facade), Some(manager)) = (
+        app.state::<Backend>().app(),
+        app.try_state::<AutoLaunchManager>(),
+    ) else {
+        return;
+    };
+    let waits = facade.login_item_waits().unwrap_or(false);
+    let there = manager.is_enabled().unwrap_or(false);
+    match login_item::at_start(login_item::passing(), waits, there) {
+        AtStart::Nothing => {}
+        AtStart::Make => {
+            update_login_item(Some(&*manager), Some(true));
+            name_this_program(app);
+            if manager.is_enabled().unwrap_or(false)
+                && let Err(error) = facade.set_login_item_waits(false)
+            {
+                tracing::warn!(target: "pagelamp::background", %error, "login item note");
+            }
+        }
+        // A developer's build beside the installed app must not take its place.
+        AtStart::Follow if cfg!(debug_assertions) => {}
+        AtStart::Follow => name_this_program(app),
+    }
+}
+
+/// The login item, if there is one, starts this PageLamp.
+#[cfg(windows)]
+fn name_this_program<R: Runtime>(_app: &AppHandle<R>) {
+    let Some(program) = login_item::program() else {
+        return;
+    };
+    if let Err(error) = login_item::follow_value(&program) {
+        tracing::warn!(target: "pagelamp::background", %error, "login item: its program");
+    }
+}
+
+/// The login item, if there is one, starts this PageLamp.
+#[cfg(not(windows))]
+fn name_this_program<R: Runtime>(app: &AppHandle<R>) {
+    let Some(file) = app
+        .path()
+        .home_dir()
+        .ok()
+        .and_then(|home| login_item::file(&home, &app.config().identifier))
+        .filter(|file| file.exists())
+    else {
+        return;
+    };
+    let Some(program) = login_item::program() else {
+        return;
+    };
+    match login_item::follow(&file, &program) {
+        Ok(true) => {
+            tracing::info!(target: "pagelamp::background", "the login item names this program now");
+        }
+        Ok(false) => {}
+        Err(error) => {
+            tracing::warn!(target: "pagelamp::background", %error, "login item: its program");
+        }
+    }
 }
 
 /// Once the stored setting can be read after a launch that couldn't (the core opened later):
@@ -251,6 +346,9 @@ fn follow<R: Runtime>(app: &AppHandle<R>, change: Change) {
         login_item.as_deref().map(|item| item as &dyn LoginItem),
         change.login_item,
     );
+    if change.login_item == Some(true) {
+        name_this_program(app);
+    }
     if change.on {
         ensure_tray(app);
     } else {
@@ -265,6 +363,10 @@ trait LoginItem {
 
 impl LoginItem for AutoLaunchManager {
     fn set(&self, on: bool) -> Result<(), String> {
+        #[cfg(windows)]
+        if on {
+            login_item::make_room().map_err(|error| error.to_string())?;
+        }
         if on { self.enable() } else { self.disable() }.map_err(|error| error.to_string())
     }
 }
@@ -317,13 +419,15 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, stored_on: Option<bool>) {
 pub fn status<R: Runtime>(app: &AppHandle<R>) -> BackgroundStatus {
     let state = app.state::<Background>();
     let on = state.on.load(Ordering::SeqCst);
+    let login_item = app
+        .try_state::<AutoLaunchManager>()
+        .is_some_and(|login_item| login_item.is_enabled().unwrap_or(false));
     BackgroundStatus {
         run_in_background: on,
         tray: state.tray_shown.load(Ordering::SeqCst),
         tray_unavailable: on && state.tray_failed.load(Ordering::SeqCst),
-        login_item: app
-            .try_state::<AutoLaunchManager>()
-            .is_some_and(|login_item| login_item.is_enabled().unwrap_or(false)),
+        login_item,
+        must_move: on && !login_item && login_item::passing(),
     }
 }
 
@@ -546,8 +650,8 @@ mod tests {
     use std::cell::RefCell;
 
     use super::{
-        Change, HIDDEN_ARG, LoginItem, after_read, after_save, forget_show_window, launch_hidden,
-        show_window_marker, started_hidden, update_login_item,
+        Change, HIDDEN_ARG, LoginItem, after_read, after_save, forget_show_window, from_here,
+        launch_hidden, show_window_marker, started_hidden, update_login_item,
     };
 
     /// Records what `update_login_item` asked of the login item.
@@ -571,6 +675,19 @@ mod tests {
         update_login_item(Some(&item), after_save(false, true).login_item);
         update_login_item(Some(&item), after_save(true, false).login_item);
         assert_eq!(*item.0.borrow(), vec![true, false]);
+    }
+
+    #[test]
+    fn a_login_item_waits_while_pagelamp_runs_from_a_passing_place() {
+        let lasting = |turn| from_here(turn, false);
+        let passing = |turn| from_here(turn, true);
+        assert_eq!(lasting(Some(true)), (Some(true), Some(false)));
+        assert_eq!(passing(Some(true)), (None, Some(true)));
+        // Turned off, there is nothing to wait for, wherever it runs.
+        assert_eq!(lasting(Some(false)), (Some(false), Some(false)));
+        assert_eq!(passing(Some(false)), (Some(false), Some(false)));
+        // Another reminder setting saved changes neither.
+        assert_eq!((lasting(None), passing(None)), ((None, None), (None, None)));
     }
 
     #[test]

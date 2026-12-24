@@ -220,6 +220,8 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
   const unpricedAcks = new Set<string>();
   /** Providers whose API key the keychain won't let PageLamp delete ("ai-keychain-locked"). */
   const lockedKeys = new Set<string>();
+  /** Providers whose API key the keychain asks about before it gives it out ("keychain-asks"). */
+  const askedKeys = new Set<string>(scenario === "keychain-asks" ? ["openai"] : []);
   const features = new Map<AiFeature, ModelChoice | null>(FEATURES.map((f) => [f, null]));
   let budget: number | null = DEFAULT_BUDGET_MICRO_USD;
   const codex = createMockCodex({
@@ -240,7 +242,8 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
       wire: preset.wire,
       base_url: baseUrl,
       on_device: isLoopback(url),
-      key_last4: key ? last4(key) : null,
+      // One the keychain asks about isn't read for a list.
+      key_last4: key && !askedKeys.has(providerId) ? last4(key) : null,
       created_at: created(20),
     };
     providers.push(rec);
@@ -265,6 +268,7 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
     // Monday's weekly note (beta.2): prepared with the student's own key.
     case "weekly-note-monday":
     case "weekly-note-cut-off":
+    case "keychain-asks":
     // Calendar proposals (F3): an API key, so "Read the syllabus with AI" can run in the demo, and
     // its sharing question can be asked.
     case "proposals":
@@ -466,7 +470,10 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
         ? (!needsHere || hereOk) && (!needsCloud || cloudOk)
         : hereOk || cloudOk;
     const problems: AiBackendStatus["problems"] = [];
-    if (needsKey(preset, provider.base_url) && !provider.key_last4) problems.push("key_missing");
+    if (askedKeys.has(provider.provider_id)) problems.push("keychain_asks");
+    else if (needsKey(preset, provider.base_url) && !provider.key_last4) {
+      problems.push("key_missing");
+    }
     if (
       (acked !== null && acked !== disclosure.version) ||
       (cloud && cloudAcked !== null && cloudAcked !== cloud.version)
@@ -662,6 +669,7 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
       if (!preset.needs_key) throw new ApiError("invalid", `${preset.label} doesn't use a key.`);
       if (!apiKey.trim()) throw new ApiError("invalid", "Enter the API key.");
       validateKey(presetOf(provider.preset), provider.base_url, apiKey);
+      askedKeys.delete(providerId);
       provider.key_last4 = last4(apiKey);
       return structuredClone(provider);
     },

@@ -85,6 +85,15 @@ name: Release
 # a rehearsal builds with it (its updater reads the test channel), and with the updater on it also
 # writes the test channel's latest.json into the artifact updater-test-<commit>-attempt<n> for
 # channels.yml. It never creates, edits or uploads to a release.
+#
+# With the box "reminders" ticked as well, a rehearsal's apps show the reminders screens, which no
+# release shows yet (the frontend's switch, VITE_PAGELAMP_REMINDERS_UI): so they can be tried in a
+# signed build while main stays as it is. The app files of such a run say "rehearsal-reminders"
+# (the command line's don't: it has no such switch). `preflight` says which kind of run it is and
+# fails if the box is ticked without "rehearsal" or for a tag, and every app build, a release's
+# too, looks into the page it has just built and fails if the screens are on without being asked
+# for (.github/scripts/reminders-build.mjs).
+#
 # "Re-run failed jobs" works for a release and a rehearsal: artifact names can't repeat within a
 # run, so every name carries the attempt number. Re-run a release only from its tag
 # (`gh workflow run release.yml --ref v0.3.0-alpha.1`), never from a branch.
@@ -107,6 +116,10 @@ on:
         description: 'Rehearsal: sign and check the macOS and Windows app and CLI of the branch picked above (macOS also notarized), as workflow artifacts. No release is created or changed.'
         type: boolean
         default: false
+      reminders:
+        description: 'Only with "rehearsal": build the test build with the reminders screens on (no release has them yet). Its app files say "rehearsal-reminders".'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -124,6 +137,11 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
   # "true" only for a manual run with the rehearsal box ticked.
   REHEARSAL: ${{ inputs.rehearsal == true }}
+  # "true" when the box "reminders" is ticked. Only `preflight` lets a run with it go on, and only
+  # a rehearsal. The build steps turn it into the frontend's variable; nothing else sets that.
+  REMINDERS: ${{ inputs.reminders == true }}
+  # What the names of a rehearsal's app files say, so that none passes for a release's.
+  REHEARSAL_NAME: ${{ inputs.reminders && 'rehearsal-reminders' || 'rehearsal' }}
   # Where the app reads the update channels (D5): the files of this repo's gh-pages branch, as
   # GitHub serves them. channels.yml publishes updates/{stable,beta,test}.json there, and a
   # rehearsal's test packages.
@@ -153,6 +171,9 @@ jobs:
           package-manager-cache: false
       - name: Test the release scripts
         run: node --test .github/scripts/*.test.mjs
+      # Before anything is built: every app build needs this job.
+      - name: With the reminders screens or without
+        run: node .github/scripts/reminders-build.mjs asked
       # Strict for a release: a tauri.conf.json version that doesn't fit the Cargo version, an
       # MSI or "all" in bundle.targets (D4), and with the updater on a placeholder updater key
       # fail here instead of warning.
@@ -284,7 +305,10 @@ jobs:
         run: |
           configs=()
           if [ "$TEST_OVERLAY" = true ]; then configs+=(--config "$GITHUB_WORKSPACE/apps/desktop/src-tauri/tauri.rehearsal.conf.json"); fi
+          if [ "$REHEARSAL" = true ] && [ "$REMINDERS" = true ]; then export VITE_PAGELAMP_REMINDERS_UI=1; fi
           pnpm tauri build --target x86_64-unknown-linux-gnu --no-bundle "${configs[@]}" -- --locked
+      - name: Look for the reminders screens in what was built
+        run: node .github/scripts/reminders-build.mjs built apps/desktop/dist
       # Making the AppImage runs linuxdeploy and its AppImage plugin, and copies AppRun into the
       # AppImage (it runs on every user's machine). tauri-bundler (the Tauri CLI from the lockfile,
       # 2.12) downloads them without any check unless they are already in its tool cache
@@ -363,7 +387,7 @@ jobs:
         id: keep
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ${{ inputs.rehearsal && 'linux-packages-rehearsal' || 'linux-packages' }}-${{ github.sha }}-attempt${{ github.run_attempt }}
+          name: linux-packages${{ inputs.rehearsal && format('-{0}', env.REHEARSAL_NAME) || '' }}-${{ github.sha }}-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/linux
           compression-level: 0
           retention-days: 7
@@ -505,7 +529,7 @@ jobs:
         if: ${{ inputs.rehearsal && needs.preflight.outputs.updater == 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: updater-linux-rehearsal-${{ github.sha }}-attempt${{ github.run_attempt }}
+          name: updater-linux-${{ env.REHEARSAL_NAME }}-${{ github.sha }}-attempt${{ github.run_attempt }}
           path: |
             ${{ env.APPIMAGE_PATH }}
             ${{ env.APPIMAGE_SIG_PATH }}
@@ -617,7 +641,10 @@ jobs:
         run: |
           configs=()
           if [ "$TEST_OVERLAY" = true ]; then configs+=(--config "$GITHUB_WORKSPACE/apps/desktop/src-tauri/tauri.rehearsal.conf.json"); fi
+          if [ "$REHEARSAL" = true ] && [ "$REMINDERS" = true ]; then export VITE_PAGELAMP_REMINDERS_UI=1; fi
           pnpm tauri build --target universal-apple-darwin --no-bundle "${configs[@]}" -- --locked
+      - name: Look for the reminders screens in what was built
+        run: node .github/scripts/reminders-build.mjs built apps/desktop/dist
       - name: Write the notary API key
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
@@ -753,7 +780,7 @@ jobs:
         if: ${{ inputs.rehearsal }}
         run: |
           mkdir -p "$RUNNER_TEMP/rehearsal"
-          copy="$RUNNER_TEMP/rehearsal/$(basename "$DMG_PATH" .dmg)-rehearsal-${GITHUB_SHA:0:7}-attempt${GITHUB_RUN_ATTEMPT}.dmg"
+          copy="$RUNNER_TEMP/rehearsal/$(basename "$DMG_PATH" .dmg)-${REHEARSAL_NAME}-${GITHUB_SHA:0:7}-attempt${GITHUB_RUN_ATTEMPT}.dmg"
           cp "$DMG_PATH" "$copy"
           echo "REHEARSAL_DMG=$copy" >> "$GITHUB_ENV"
       - name: Keep the disk image (rehearsal)
@@ -770,7 +797,7 @@ jobs:
         if: ${{ inputs.rehearsal && needs.preflight.outputs.updater == 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: updater-macos-rehearsal-${{ github.sha }}-attempt${{ github.run_attempt }}
+          name: updater-macos-${{ env.REHEARSAL_NAME }}-${{ github.sha }}-attempt${{ github.run_attempt }}
           path: |
             ${{ env.UPDATER_ARCHIVE }}
             ${{ env.UPDATER_SIG }}
@@ -894,7 +921,10 @@ jobs:
         run: |
           $configs = @()
           if ($env:TEST_OVERLAY -eq 'true') { $configs += @('--config', (Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/src-tauri/tauri.rehearsal.conf.json')) }
+          if ($env:REHEARSAL -eq 'true' -and $env:REMINDERS -eq 'true') { $env:VITE_PAGELAMP_REMINDERS_UI = '1' }
           pnpm tauri build --target x86_64-pc-windows-msvc --no-bundle @configs '--' --locked
+      - name: Look for the reminders screens in what was built
+        run: node .github/scripts/reminders-build.mjs built apps/desktop/dist
       # SignTool and the Artifact Signing dlib from nuget.org, pinned and hash-checked;
       # metadata.json (account, profile, endpoint); the Tauri config with the signCommand.
       - name: Install the signing tools
@@ -1009,7 +1039,7 @@ jobs:
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'rehearsal'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $suffix = "rehearsal-$($env:GITHUB_SHA.Substring(0, 7))-attempt$($env:GITHUB_RUN_ATTEMPT)"
+          $suffix = "$($env:REHEARSAL_NAME)-$($env:GITHUB_SHA.Substring(0, 7))-attempt$($env:GITHUB_RUN_ATTEMPT)"
           $setup = Get-Item -LiteralPath $env:SETUP_PATH
           $copy = Join-Path $dir "$($setup.BaseName)-$suffix$($setup.Extension)"
           Copy-Item -LiteralPath $setup.FullName -Destination $copy
@@ -1044,7 +1074,7 @@ jobs:
         if: ${{ inputs.rehearsal && needs.preflight.outputs.updater == 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: updater-windows-rehearsal-${{ github.sha }}-attempt${{ github.run_attempt }}
+          name: updater-windows-${{ env.REHEARSAL_NAME }}-${{ github.sha }}-attempt${{ github.run_attempt }}
           path: |
             ${{ env.SETUP_PATH }}
             ${{ env.SETUP_SIG_PATH }}
@@ -1360,7 +1390,8 @@ jobs:
   # channel also reads releases/latest/download/latest.json). A rehearsal writes the test
   # channel's manifest instead (macOS and Windows only; the ~95 MB AppImage is too big to keep in
   # a branch, its signature is still checked) and keeps it with those files as the artifact
-  # updater-test-<commit>-attempt<n>. The test packages are served from the gh-pages branch too.
+  # updater-test-<commit>-attempt<n> (with the box "reminders", updater-test-reminders-…). The
+  # test packages are served from the gh-pages branch too.
   updater-manifest:
     needs: [preflight, create-release, app-macos, app-windows, app-linux]
     if: ${{ !cancelled() && needs.preflight.outputs.updater == 'true' && needs.app-macos.result == 'success' && needs.app-windows.result == 'success' && needs.app-linux.result == 'success' && (inputs.rehearsal || needs.create-release.result == 'success') }}
@@ -1406,12 +1437,14 @@ jobs:
           key=apps/desktop/src-tauri/tauri.conf.json
           if [ "$REHEARSAL" = true ]; then
             base="$CHANNELS_URL/updates/test/${GITHUB_SHA:0:7}/"
+            reminders=""
+            if [ "$REMINDERS" = true ]; then reminders=" with the reminders screens"; fi
             # All four signatures, then the test channel's manifest (the platforms it serves).
             node .github/scripts/updater-manifest.mjs build --dir "$dir" --version "$VERSION" \
               --base-url "$base" --pubkey-config "$key" --out "$RUNNER_TEMP/all-platforms.json"
             node .github/scripts/updater-manifest.mjs build --dir "$dir" --version "$VERSION" \
               --base-url "$base" --platforms darwin-aarch64-app,darwin-x86_64-app,windows-x86_64-nsis \
-              --notes "Rehearsal build ${GITHUB_SHA:0:7} (test channel)" --out "$RUNNER_TEMP/latest.json"
+              --notes "Rehearsal build ${GITHUB_SHA:0:7}$reminders (test channel)" --out "$RUNNER_TEMP/latest.json"
           else
             node .github/scripts/updater-manifest.mjs build --dir "$dir" --version "$VERSION" \
               --tag "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "docs/release-notes/$TAG.md" \
@@ -1440,7 +1473,7 @@ jobs:
         if: ${{ inputs.rehearsal }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: updater-test-${{ github.sha }}-attempt${{ github.run_attempt }}
+          name: updater-test-${{ inputs.reminders && 'reminders-' || '' }}${{ github.sha }}-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/updater-test
           compression-level: 0
           retention-days: 7

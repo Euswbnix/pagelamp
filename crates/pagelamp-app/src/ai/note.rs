@@ -25,6 +25,9 @@
 //!   is closed while it still gathers leaves the Monday free: the next start writes the note.
 //!   One closed after the request sends no second one; `WeeklyNoteSettings::cut_off_on` says
 //!   so, and the student can write the note by hand.
+//! - Nobody started an automatic run, so it never makes macOS ask for the keychain's password.
+//!   Where macOS would ask before it gives out the API key, the run is `Blocked(KeychainAsks)`
+//!   before any request, and leaves the Monday free: a note the student starts asks them.
 //! - Nothing to write about (no active course, no deadline in the next 7 days, no plan item)
 //!   is `Blocked(NothingToWrite)`, which `estimate_generation` already says before the click.
 //! - `weekly_notes`, `delete_weekly_note`; `delete_generated` covers notes too.
@@ -387,9 +390,12 @@ impl App {
                 on_event,
             )
             .await;
-        if result.is_err() {
+        match &result {
+            // Nothing was asked, neither the model nor the student: the Monday stays free.
+            Err(err) if err.blocked == Some(BlockReason::KeychainAsks) => {}
             // It ended by itself, with or without a request: that was this Monday's try.
-            self.use_up(&monday);
+            Err(_) => self.use_up(&monday),
+            Ok(_) => {}
         }
         result
     }

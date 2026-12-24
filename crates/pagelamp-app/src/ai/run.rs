@@ -496,7 +496,12 @@ impl App {
         on_event: &(dyn Fn(GenEvent) + Send + Sync),
         cancel: &CancellationToken,
     ) -> Result<RunOutcome> {
-        let provider = self.provider_for(&request.choice.backend)?;
+        // The keychain asks nobody for a run that nobody started.
+        let provider = if request.first_request.is_some() {
+            self.provider_for_unasked(&request.choice.backend)?
+        } else {
+            self.provider_for(&request.choice.backend)?
+        };
         let backend_label = provider.row.label.clone();
         let profile = provider.profile.clone();
         let on_device = request.destination == Destination::OnDevice;

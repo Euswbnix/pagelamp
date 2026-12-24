@@ -37,6 +37,23 @@ struct Later {
     }
 }
 
+/// The inspector opens by itself once: with the first course ever visited, in a window wide enough for
+/// it. After that it stays as the student leaves it.
+@MainActor
+struct FirstCourseVisit {
+    static let doneKey = "inspector.firstCourseVisitDone"
+    /// Read when the page changes, not with `@AppStorage`: that re-runs a view's body on every write to
+    /// the app's defaults.
+    var defaults = UserDefaults.standard
+
+    /// Whether the inspector opens with this page. The first course counts as visited either way.
+    func opensInspector(with destination: Destination, windowIsWide: Bool) -> Bool {
+        guard case .course = destination, !defaults.bool(forKey: Self.doneKey) else { return false }
+        defaults.set(true, forKey: Self.doneKey)
+        return windowIsWide
+    }
+}
+
 /// Shows the chosen destination's page, and its toolbar items a moment later: one display frame after
 /// the sidebar's selection started to slide, or, with no slide to wait for (Reduce Motion, a course
 /// without a row, the sidebar closed), as soon as the page has been committed.
@@ -53,12 +70,14 @@ final class PageSwitch {
     private let page = Later.displayFrames()
     private let toolbar: Later
     private let latest: Later
+    private let firstVisit: FirstCourseVisit
     /// The page is on screen, its items aren't.
     private var toolbarIsDue = false
 
-    init(toolbar: Later = .displayFrames(), latest: Later = .milliseconds()) {
+    init(toolbar: Later = .displayFrames(), latest: Later = .milliseconds(), firstVisit: FirstCourseVisit = FirstCourseVisit()) {
         self.toolbar = toolbar
         self.latest = latest
+        self.firstVisit = firstVisit
     }
 
     /// The window appears: page and toolbar at once.
@@ -71,14 +90,19 @@ final class PageSwitch {
     }
 
     /// The student chose another page. `pageAfter`: Debug, the sidebar's capsule leads the page.
-    func destinationChanged(_ model: AppModel, pageAfter frames: Int = 0) {
-        guard frames > 0 else { return show(model) }
+    func destinationChanged(_ model: AppModel, windowIsWide: Bool = false, pageAfter frames: Int = 0) {
+        guard frames > 0 else { return show(model, windowIsWide) }
         page.run(frames) { [weak self, weak model] in
-            if let model { self?.show(model) }
+            if let model { self?.show(model, windowIsWide) }
         }
     }
 
-    private func show(_ model: AppModel) {
+    private func show(_ model: AppModel, _ windowIsWide: Bool) {
+        // In one change with the page. From another view's update, whose order varies, it came after
+        // the page now and then, and slid in over it.
+        if model.restoredWindowState, firstVisit.opensInspector(with: model.destination, windowIsWide: windowIsWide) {
+            model.inspectorShown = true
+        }
         model.showDestinationPage()
         toolbarIsDue = true
         toolbar.cancel()  // count from this page, not from the one before
