@@ -6,7 +6,8 @@ import PageLampKit
 @testable import PageLampModel
 import Testing
 
-/// Over the mock: the next read of the page held (or failing), and how far each read reached.
+/// Over the mock: the next read of the page held once it has read (or failing), how far each read reached,
+/// and one deadline more in 60 days.
 private struct PageDouble: ForwardingService {
     actor Seen {
         private(set) var days: [UInt32] = []
@@ -22,8 +23,17 @@ private struct PageDouble: ForwardingService {
             return try await base.listDeadlines(course: course, daysAhead: daysAhead, daysBack: daysBack)
         }
         await seen.read(daysAhead)
+        var rows = try await base.listDeadlines(course: course, daysAhead: daysAhead, daysBack: daysBack)
+        if daysAhead > 60, let last = rows.last {
+            let due = TestClock.now.addingTimeInterval(60 * 86_400)
+            let essay = Event(
+                id: "later", sourceId: last.event.sourceId, courseId: last.event.courseId, kind: .assignmentDue, title: "Final essay",
+                startsAt: nil, endsAt: nil, dueAt: due, url: nil, updatedAt: last.event.updatedAt, courseHint: nil
+            )
+            rows.append(Deadline(event: essay, courseCode: last.courseCode, courseName: last.courseName))
+        }
         if let failure = await hold.pass() { throw failure }
-        return try await base.listDeadlines(course: course, daysAhead: daysAhead, daysBack: daysBack)
+        return rows
     }
 }
 
@@ -78,6 +88,11 @@ struct DeadlinesPageTests {
         model.deadlineMarks.set(done, done: false, in: page.kept, using: model)
         await model.deadlineMarks.settle(done)
         #expect(titles(page.content.value?.done) == ["Problem Set 2", "Reading response 3"] && page.content.value?.toDo == 6)
+        // One that was due before today never counts.
+        let earlier = try #require(page.content.value?.done.last)
+        model.deadlineMarks.set(earlier, done: false, in: page.kept, using: model)
+        await model.deadlineMarks.settle(earlier)
+        #expect(page.content.value?.done.allSatisfy { $0.done == nil } == true && page.content.value?.toDo == 6)
         // Marked elsewhere: a refresh shows it, in its place.
         await mock.markDone(title: "Quiz 3 — Sampling", by: .submitted)
         await model.refresh()
@@ -95,6 +110,7 @@ struct DeadlinesPageTests {
         await double.hold.release()
         await more.value
         #expect(!page.isLoadingMore && page.content.value?.days == 120)
+        #expect(open(model).last == "Final essay" && page.content.value?.toDo == 7)
         // A refresh reads as far as the page shows; once it is closed, not at all.
         await model.refresh()
         #expect(await double.seen.days == [30, 120, 120])
@@ -105,6 +121,7 @@ struct DeadlinesPageTests {
         let again = Task { await page.open(using: model) }
         await double.hold.waitUntilHeld()
         #expect(page.content.value?.days == 30 && !page.isLoadingMore)
+        #expect(open(model).last == "Exercise set 4" && page.content.value?.toDo == 6)
         await double.hold.release()
         await again.value
         #expect(await double.seen.days == [30, 120, 120, 30])
@@ -150,7 +167,9 @@ struct DeadlinesPageTests {
         await double.hold.release()
         await slow.value
         #expect(page.content == shown)
+        // Another data source: its rows, and none ticked among the old ones.
+        page.kept.keep(try #require(page.content.value?.open.first?.deadlines.first))
         await model.useMock(.empty)
-        #expect(page.content.value?.isEmpty != false && page.failure == nil && page.kept.rows.isEmpty)
+        #expect(page.content.value?.isEmpty == true && page.kept.rows.isEmpty)
     }
 }
