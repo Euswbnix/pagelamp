@@ -1,7 +1,7 @@
 import { CircleAlert, KeyRound, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { useStatus } from "@/api/queries";
+import { useKeychainWords, useStatus } from "@/api/queries";
 import type { SourceRecord } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/routes";
@@ -36,6 +36,7 @@ function WaitingSource({ source }: { source: SourceRecord }) {
   const { t } = useTranslation("courses");
   const startSync = useStartSync();
   const { busy } = useSyncActivity();
+  const keychainWords = useKeychainWords();
   return (
     <Notice
       icon={<KeyRound className="size-4 text-warning" aria-hidden />}
@@ -56,7 +57,7 @@ function WaitingSource({ source }: { source: SourceRecord }) {
         </Button>
       }
     >
-      {t("problems.waits")}
+      {t("problems.waits", keychainWords)}
     </Notice>
   );
 }

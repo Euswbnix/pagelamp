@@ -11,6 +11,7 @@ import {
 } from "@/api/ai";
 import { useModelProviderPresets, useRemoveModelProvider } from "@/api/ai-queries";
 import { toApiError } from "@/api/errors";
+import { useKeychainWords } from "@/api/queries";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -51,6 +52,7 @@ export function BackendRow({
 }) {
   const { t } = useTranslation("ai");
   const headingId = useId();
+  const keychainWords = useKeychainWords();
   const presets = useModelProviderPresets();
   // By the server's kind, wherever it is: a key for a service that takes one (a custom server
   // here, added without one, may get one later); none for Ollama or LM Studio, even remote.
@@ -103,7 +105,9 @@ export function BackendRow({
       {status.problems.length > 0 ? (
         <ul className="space-y-1 text-sm">
           {status.problems.map((problem) => (
-            <li key={problem}>{t(`backend.problem.${problem}`)}</li>
+            <li key={problem}>
+              {t(`backend.problem.${problem}`, problem === "keychain_asks" ? keychainWords : {})}
+            </li>
           ))}
         </ul>
       ) : null}

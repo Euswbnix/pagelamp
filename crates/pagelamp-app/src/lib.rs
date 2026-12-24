@@ -280,9 +280,9 @@ pub struct AppStatus {
     #[serde(default)]
     pub read_with_older_version: Vec<String>,
     /// Ids of the sources whose token or link the keychain gives out only after asking the
-    /// student (macOS, for one that another program stored). An automatic sync never asks, so it
-    /// left them out: Sources says so. A sync the student starts asks; entering the token or link
-    /// again ends the question.
+    /// student (macOS, for one that another program stored; Linux, while the keyring is locked).
+    /// An automatic sync never asks, so it left them out: Sources says so. A sync the student
+    /// starts asks; on macOS, entering the token or link again ends the question.
     #[serde(default)]
     pub waits_for_keychain: Vec<String>,
 }

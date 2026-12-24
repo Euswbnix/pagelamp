@@ -14,6 +14,9 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
   for you, with a button that syncs it and lets macOS ask. *Settings → AI models* says so of a key,
   and Monday's note isn't written until you have answered. Entering the token, link or key again
   ends the question.
+- On Linux, PageLamp no longer brings up the window for your keyring's password by itself while the
+  keyring is locked, as it can be after an automatic login. An automatic sync leaves out the sources
+  whose token or link is in it, and *Sync now* asks you to unlock it.
 
 ## [0.3.0-beta.1] — 2026-12-24
 
