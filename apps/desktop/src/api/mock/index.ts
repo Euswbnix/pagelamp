@@ -13,7 +13,7 @@
 // codex-edu · codex-api-key · codex-outdated-pin · codex-outdated-app · codex-free · codex-cap
 // (elsewhere the plan isn't offered, as in every build until OpenAI confirms in writing);
 // course weeks and lifecycle (M0.10): uoft-fall · phases · all-past (see courseScenarios.ts);
-// reminders (M3): reminders-due · reminders-no-tray (see reminders.ts).
+// reminders (M3): reminders-due · reminders-no-tray · reminders-from-image (see reminders.ts).
 // weekly note: weekly-note-monday (opted in, an API key, Monday) · weekly-note-cut-off (PageLamp was
 // closed while it wrote that Monday's note; see weeklyNote.ts).
 //
