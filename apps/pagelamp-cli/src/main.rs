@@ -872,16 +872,12 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     println!("    Read with an older version. Sync to read it again.");
                 }
                 if status.waits_for_keychain.contains(&source.id) {
-                    println!(
-                        "    Waits for you: the keychain asks before {} may read its {}. Sync it \
-                         in the app to answer.",
-                        brand::PRODUCT_NAME,
-                        if source.kind == SourceKind::Canvas {
-                            "token"
-                        } else {
-                            "address"
-                        }
-                    );
+                    let what = if source.kind == SourceKind::Canvas {
+                        "token"
+                    } else {
+                        "address"
+                    };
+                    println!("    {}", text::source_waits(what, text::KEYRING));
                 }
             }
             Ok(())

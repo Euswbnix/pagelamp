@@ -57,6 +57,6 @@ function when(at: string, timeZone: string, locale: string, t: TFunction<"remind
   };
   return t("notify.when", {
     weekday: format({ weekday: "long" }),
-    time: format({ hour: "2-digit", minute: "2-digit" }),
+    time: format({ hour: "numeric", minute: "2-digit" }),
   });
 }

@@ -556,6 +556,15 @@ export function useStartupTasks() {
   });
 }
 
+/**
+ * The options of a text about a secret that the system asks about before PageLamp may read it. On
+ * Linux that is a keyring that is locked, with words of its own (i18next's context: `…_linux`); on
+ * a Mac, the question for the keychain's password.
+ */
+export function useKeychainWords(): { context?: "linux" } {
+  return useUpdaterStatus().data?.platform === "linux" ? { context: "linux" } : {};
+}
+
 /** This build's version and how it updates; fixed for the whole launch. */
 export function useUpdaterStatus() {
   const api = useApi();

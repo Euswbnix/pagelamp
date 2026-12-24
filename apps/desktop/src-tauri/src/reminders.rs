@@ -7,12 +7,15 @@
 //! What is due, the catch-up window and the dedupe are the facade's; the page's own check at
 //! launch is the catch-up.
 
+#[cfg(any(target_os = "linux", test))]
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use pagelamp_app::{App, AppError, Reminder, ReminderSettings};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -272,12 +275,64 @@ pub fn open_notification_settings<R: Runtime>(app: AppHandle<R>) -> bool {
 /// Every notification PageLamp shows goes through here. On macOS the plugin delivers through
 /// NSUserNotificationCenter (deprecated): if a signed build shows no banner, the switch to
 /// UNUserNotificationCenter happens in this one place.
+#[cfg(not(target_os = "linux"))]
 fn notify<R: Runtime>(
     app: &AppHandle<R>,
     title: &str,
     body: &str,
 ) -> tauri_plugin_notification::Result<()> {
     app.notification().builder().title(title).body(body).show()
+}
+
+/// The same on Linux, where the plugin gives the program's name ("pagelamp-desktop") as the app's,
+/// and a desktop shows that.
+#[cfg(target_os = "linux")]
+fn notify<R: Runtime>(
+    _app: &AppHandle<R>,
+    title: &str,
+    body: &str,
+) -> tauri_plugin_notification::Result<()> {
+    let notification = linux_notification(title, body);
+    tauri::async_runtime::spawn_blocking(move || match notification.show() {
+        Ok(shown) => keep(&mut SHOWN.lock().unwrap_or_else(|e| e.into_inner()), shown),
+        Err(error) => {
+            tracing::warn!(target: "pagelamp::reminders", %error, "notification not shown");
+        }
+    });
+    Ok(())
+}
+
+/// What was shown last, and with it its connection to the desktop: GNOME takes the notifications
+/// of an app away as soon as the connection they came over ends, before anybody sees them, and
+/// `notify-rust` makes one for each.
+#[cfg(target_os = "linux")]
+static SHOWN: std::sync::Mutex<VecDeque<notify_rust::NotificationHandle>> =
+    std::sync::Mutex::new(VecDeque::new());
+
+/// More than are due at once; the oldest go.
+#[cfg(any(target_os = "linux", test))]
+const KEPT: usize = 8;
+
+#[cfg(any(target_os = "linux", test))]
+fn keep<T>(shown: &mut VecDeque<T>, new: T) {
+    shown.push_back(new);
+    while shown.len() > KEPT {
+        shown.pop_front();
+    }
+}
+
+/// From "PageLamp", with the app's icon; `desktop-entry` names its entry in the menu, by which a
+/// desktop knows the app (its settings for notifications, say).
+#[cfg(target_os = "linux")]
+fn linux_notification(title: &str, body: &str) -> notify_rust::Notification {
+    let name = pagelamp_core::brand::PRODUCT_NAME;
+    notify_rust::Notification::new()
+        .appname(name)
+        .summary(title)
+        .body(body)
+        .auto_icon()
+        .hint(notify_rust::Hint::DesktopEntry(name.into()))
+        .finalize()
 }
 
 /// Starts the ticker for the app's lifetime.
@@ -337,6 +392,29 @@ mod tests {
             ..on.clone()
         };
         assert!(super::save_settings(&facade, &digest).expect("save"));
+    }
+
+    #[test]
+    fn the_last_notifications_keep_their_connection() {
+        let mut shown = std::collections::VecDeque::new();
+        for n in 0..=super::KEPT {
+            super::keep(&mut shown, n);
+        }
+        assert_eq!(shown, (1..=super::KEPT).collect::<Vec<_>>());
+    }
+
+    /// What the desktop is told; nothing is shown here.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_notification_comes_from_pagelamp_not_from_its_program() {
+        let sent = super::linux_notification("DEMO101: Quiz", "Due Monday 9:05 AM");
+        assert_eq!(sent.appname, "PageLamp");
+        assert_eq!(
+            (&*sent.summary, &*sent.body),
+            ("DEMO101: Quiz", "Due Monday 9:05 AM")
+        );
+        let entry = notify_rust::Hint::DesktopEntry("PageLamp".into());
+        assert!(sent.hints.contains(&entry), "{:?}", sent.hints);
     }
 
     fn at(minutes: i64) -> DateTime<Utc> {

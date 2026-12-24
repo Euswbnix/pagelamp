@@ -40,6 +40,21 @@ describe("reminder notifications", () => {
     });
   });
 
+  it("write the time as the rest of the app does, without a leading zero", () => {
+    const early: Reminder = {
+      ...base,
+      id: "d",
+      kind: "deadline_soon",
+      title: "Quiz",
+      course_code: "DEMO101",
+      // 9:05 in Toronto on Monday 2 November 2026.
+      due_at: "2026-11-02T14:05:00Z",
+      hours_before: 24,
+    };
+    expect(text(early).body).toBe("Due Monday 9:05 AM");
+    expect(text(early, "zh-CN").body).toBe("截止时间：星期一 9:05");
+  });
+
   it("use the course name without a code, and only the title for an unlinked feed event", () => {
     const deadline: Reminder = {
       ...base,

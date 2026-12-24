@@ -45,6 +45,8 @@ tracing.workspace = true
 # Probes for an AppIndicator library before building the tray (background.rs); already in the
 # tree through the tray's libappindicator-sys.
 libloading = "0.7"
+# Notifications under the app's own name (reminders.rs); already in the tree through the plugin.
+notify-rust = "4.18"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The restart after an update reads the new bundle's executable name, as Tauri's own restart

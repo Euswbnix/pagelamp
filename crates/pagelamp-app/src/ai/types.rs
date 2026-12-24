@@ -61,9 +61,10 @@ pub enum BackendState {
 pub enum BackendProblem {
     /// The provider's key is missing from the keychain.
     KeyMissing,
-    /// There is a key, and the keychain asks the student before PageLamp may read it (macOS, for
-    /// one that another program stored). A run they start asks; Monday's note doesn't, and isn't
-    /// written. Adding the key again ends the question. The provider can be used all the same.
+    /// The keychain asks the student before PageLamp may read the key (macOS, for one that another
+    /// program stored; Linux, while the keyring is locked). A run they start asks; Monday's note
+    /// doesn't, and isn't written. On macOS, adding the key again ends the question. The provider
+    /// can be used all the same.
     KeychainAsks,
     /// The local server (Ollama, LM Studio) isn't running.
     ServerNotRunning,

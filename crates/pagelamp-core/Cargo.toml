@@ -29,6 +29,10 @@ tracing-subscriber.workspace = true
 directories = "6.0"
 keyring = "4.2"
 
+# Whether a Linux keyring is locked (`secrets::linux`); already in the tree through `keyring`.
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "5", features = ["crypto-rust"] }
+
 # The macOS keychain items that both of PageLamp's programs may read (`secrets::mac`).
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
