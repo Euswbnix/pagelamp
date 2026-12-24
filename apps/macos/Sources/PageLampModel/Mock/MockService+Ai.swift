@@ -319,7 +319,11 @@ extension MockService {
         let acked = db.features.ai.acknowledged[key]
         let needsKey = MockAiFixtures.preset(record.preset)?.needsKey ?? false
         var problems: [BackendProblem] = []
-        if needsKey, record.keyLast4 == nil { problems.append(.keyMissing) }
+        if db.features.keychainAsks.contains(record.providerId) {
+            problems.append(.keychainAsks)
+        } else if needsKey, record.keyLast4 == nil {
+            problems.append(.keyMissing)
+        }
         if let acked, acked != facts.version { problems.append(.disclosureChanged) }
         let state: BackendState = problems.contains(.keyMissing) ? .needsSetup : acked != facts.version ? .needsDisclosure : .ready
         return AiBackendStatus(

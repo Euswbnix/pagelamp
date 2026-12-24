@@ -137,7 +137,7 @@ package struct CourseDetailPage: View {
             }
         } content: {
             ReadingColumn(spacing: PLLayout.sectionGapCourse) {
-                if let source, let problem = SourceProblem(source: source) {
+                if let source, let problem = model.problem(of: source) {
                     CourseSourceAlert(source: source, problem: problem)
                 }
                 // Above the section: Save may come from This Week, the inspector or the menu.

@@ -82,6 +82,7 @@ public actor MockService: PageLampService {
             }
         }
         db.features.prepareNoteOnMonday = scenario == .weeklyNoteMonday
+        if scenario == .keychainAsks { db.features.keychainAsks = [MockIds.ical, "openai"] }
     }
 
     // MARK: - Debug controls (preview Debug menu, tests)
@@ -262,7 +263,8 @@ public actor MockService: PageLampService {
             lastSyncedAt: db.sources.compactMap(\.lastSyncedAt).max(),
             syncInProgress: syncing || db.externalSyncRunning,
             autoSync: .twiceDaily,
-            deadlinesSyncedAt: [:]
+            deadlinesSyncedAt: [:],
+            waitsForKeychain: db.sources.map(\.id).filter { db.features.keychainAsks.contains($0) }
         )
     }
 
@@ -569,6 +571,8 @@ public actor MockService: PageLampService {
                 db.sources[index].lastSyncedAt = now()
                 db.sources[index].lastError = nil
                 db.sources[index].lastErrorKind = nil
+                // The student answered the keychain's question for this sync.
+                db.features.keychainAsks.remove(source.id)
                 observer.onEvent(event: .sourceFinished(sourceId: source.id, ok: true, error: nil, errorKind: nil))
             }
             results.append(SourceSyncResult(

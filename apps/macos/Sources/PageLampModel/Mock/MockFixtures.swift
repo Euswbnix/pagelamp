@@ -36,6 +36,9 @@ public enum MockScenario: String, CaseIterable, Codable, Sendable {
     /// Like aiKey, with "prepare it on Monday" on and every day a Monday (the Tauri mock's
     /// weekly-note-monday): Monday's note is prepared once.
     case weeklyNoteMonday
+    /// The keychain asks before it gives out the calendar feed's address and the OpenAI key (the
+    /// Tauri mock's keychain-asks): an automatic sync left the feed out.
+    case keychainAsks
 
     /// What the preview app starts with: the demo plus a failing Canvas token, so the attention
     /// states are visible without setup.

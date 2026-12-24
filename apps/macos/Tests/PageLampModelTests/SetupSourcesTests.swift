@@ -50,6 +50,52 @@ struct SetupSourcesTests {
         #expect(model.canStartSync)
     }
 
+    @Test("a source the keychain asks about says so, and a sync the student starts ends it")
+    func waitsForKeychain() async throws {
+        let (model, _) = makeModel(scenario: .keychainAsks)
+        await model.refresh()
+        #expect(model.sourceRows.map(\.status) == [.ok, .waitsForKeychain, .ok])
+        #expect(model.sourceRows.allSatisfy { $0.problem == nil })
+        #expect(model.sourcesToMention.map(\.id) == ["ical:demo-calendar"] && model.failingSources.isEmpty)
+        // It is no error: nothing is tinted for it, and the capsule stays out of it.
+        #expect(SourceRow.primaryActionCandidates(model.sourceRows) == [.pagePrimary])
+        #expect(model.capsule == .hidden)
+        await model.syncSource("ical:demo-calendar")
+        #expect(model.sourceRows.map(\.status) == [.ok, .ok, .ok] && model.sourcesToMention.isEmpty)
+    }
+
+    @Test("a new feed address ends the keychain's question too")
+    func newSecretEndsTheQuestion() async throws {
+        let (model, mock) = makeModel(scenario: .keychainAsks)
+        _ = try await mock.updateSourceSecret(sourceId: "ical:demo-calendar", secret: "https://calendar.example.edu/feed/demo-0000.ics")
+        await model.refresh()
+        #expect(model.sourceRows.map(\.status) == [.ok, .ok, .ok])
+    }
+
+    @Test("the question comes before an older error: no Replace… is asked for on any screen while a source waits")
+    func waitsBeforeAnOlderError() async throws {
+        /// The rejected Canvas token of `expired`, which the keychain asks about now.
+        struct Waiting: ForwardingService {
+            let base: any PageLampService
+            func status() async throws(PageLampFailure) -> AppStatus {
+                let status = try await base.status()
+                return AppStatus(
+                    version: status.version, dataDir: status.dataDir, dbPath: status.dbPath, sources: status.sources, counts: status.counts,
+                    lastSyncedAt: status.lastSyncedAt, syncInProgress: status.syncInProgress, autoSync: status.autoSync,
+                    deadlinesSyncedAt: status.deadlinesSyncedAt, waitsForKeychain: ["canvas:canvas.demo.test"]
+                )
+            }
+        }
+        let (model, _) = makeModel(scenario: .expired) { Waiting(base: $0) }
+        await model.refresh()
+        let canvas = try #require(model.sources.first { $0.kind == .canvas })
+        #expect(canvas.lastErrorKind == .authExpiredOrRevoked)
+        #expect(model.sourceRows.map(\.status) == [.ok, .ok, .waitsForKeychain])
+        #expect(model.sourceRows.allSatisfy { $0.problem == nil } && model.problem(of: canvas) == nil)
+        #expect(model.sourcesPrimaryCandidates == [.pagePrimary] && model.capsule == .hidden)
+        #expect(model.sourcesToMention.map(\.id) == [canvas.id])
+    }
+
     @Test("with nothing to fix, Sync All is the page's primary action")
     func allFine() async {
         let (model, _) = makeModel(scenario: .demo)

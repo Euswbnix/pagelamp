@@ -1388,6 +1388,7 @@
 "mac.debug.scenario.empty" = "没有数据来源";
 "mac.debug.scenario.error" = "课程文件夹不见了";
 "mac.debug.scenario.expired" = "Canvas 访问令牌已过期";
+"mac.debug.scenario.keychainAsks" = "钥匙串要先询问";
 "mac.debug.scenario.weeklyNoteMonday" = "AI：周一的每周笔记";
 "mac.debug.systemSectionPicker" = "课程页面使用系统的分段选择器";
 "mac.diagnostics.previewTitle" = "诊断报告";

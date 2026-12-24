@@ -43,7 +43,8 @@
       "aiBudget": "AI: Budget Almost Used",
       "aiDisclosureChanged": "AI: Disclosure Changed",
       "aiErrors": "AI: Provider Errors",
-      "weeklyNoteMonday": "AI: Weekly Note on Monday"
+      "weeklyNoteMonday": "AI: Weekly Note on Monday",
+      "keychainAsks": "Keychain Asks First"
     },
     "runMockSync": "Run Mock Sync",
     "runMockSyncRejected": "Run Mock Sync with a Rejected Token",

@@ -1441,6 +1441,7 @@ nonisolated enum L10nKeys {
         "mac.debug.scenario.empty",
         "mac.debug.scenario.error",
         "mac.debug.scenario.expired",
+        "mac.debug.scenario.keychainAsks",
         "mac.debug.scenario.weeklyNoteMonday",
         "mac.debug.systemSectionPicker",
         "mac.diagnostics.previewTitle",

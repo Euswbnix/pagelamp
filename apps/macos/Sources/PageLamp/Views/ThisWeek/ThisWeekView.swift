@@ -98,7 +98,7 @@ private struct ThisWeekDocument: View {
                 if let crash = model.lastCrash {
                     CrashNotice(crash: crash)
                 }
-                if !model.failingSources.isEmpty {
+                if !model.sourcesToMention.isEmpty {
                     ThisWeekSourceProblems()
                 }
                 RemindersCatchUp()
