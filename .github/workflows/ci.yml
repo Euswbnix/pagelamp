@@ -66,7 +66,7 @@ jobs:
               codesign --verify --deep --strict /Applications/PageLamp.app
               swiftc -O .github/trial/ax.swift -o work/ax; [ "$(work/ax trusted)" = true ] ;;
             linux)
-              sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ./work/test.deb webkit2gtk-driver xvfb gnome-keyring dbus-x11 xdotool openbox scrot dunst ;;
+              sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ./work/test.deb webkit2gtk-driver xvfb gnome-keyring dbus-x11 xdotool openbox scrot dunst gcr libglib2.0-bin ;;
           esac
       - name: Try it (Windows, macOS)
         if: matrix.system != 'linux'

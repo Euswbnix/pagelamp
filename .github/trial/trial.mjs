@@ -134,6 +134,21 @@ const login = async () => {
   if (MAC) { const [pid] = pids(); log(`     menu bar: ${ax('tree', pid, 'menu').out.replaceAll('\n', ' ')}`); run('/usr/bin/open', APP); } else spawn(APP, [], { detached: true, stdio: 'ignore' }).unref();
   await sleep(4000); check('opened by the student, its window comes', pids().length === 1 && windows().length === 1, JSON.stringify([pids(), windows()])); picture('opened-after-login');
 };
+// Linux: the keyring is locked (as after a login without a password), an automatic sync is due, and PageLamp starts
+// hidden: does something come up that asks for the keyring's password?
+const everything = () => run('sh', '-c', 'for w in $(xdotool search --onlyvisible --name "." 2>/dev/null); do echo "$(xdotool getwindowname $w) [$(xdotool getwindowclassname $w 2>/dev/null)]"; done | sort -u').out;
+const locked = async () => {
+  if (!LINUX) return;
+  for (const x of pids()) run('kill', x); await until('it to end', () => !pids().length, 20000);
+  const ask = (...a) => run('gdbus', 'call', '--session', '--dest', 'org.freedesktop.secrets', ...a), state = () => ask('--object-path', '/org/freedesktop/secrets/collection/login', '--method', 'org.freedesktop.DBus.Properties.Get', 'org.freedesktop.Secret.Collection', 'Locked').all;
+  log('     keyring before:', state()); log('     locked:', ask('--object-path', '/org/freedesktop/secrets', '--method', 'org.freedesktop.Secret.Service.Lock', "[objectpath '/org/freedesktop/secrets/collection/login']").all, '· now:', state());
+  run('sudo', 'timedatectl', 'set-ntp', 'false'); log('     clock 13 hours on:', run('sudo', 'date', '-s', '+13 hours').all); log('     windows before:', everything().replaceAll('\n', ' | '));
+  spawn('sh', ['-c', loginItem().match(/Exec=(.*? --hidden)/)[1]], { detached: true, stdio: 'ignore' }).unref();
+  let came = ''; const t0 = performance.now(); while (performance.now() - t0 < 90000) { const now = everything(); if (/keyring|unlock|password|prompt|gcr/i.test(now)) { came = `${((performance.now() - t0) / 1000).toFixed(0)} s: ${now.replaceAll('\n', ' | ')}`; break; } await sleep(1500); }
+  picture('locked-keyring'); log(`note  a locked keyring and a hidden start: ${came ? `a question comes up after ${came}` : 'nothing comes up in 90 s'}`); log('     windows now:', everything().replaceAll('\n', ' | ')); log('     prompter:', run('pgrep', '-af', 'gcr|prompter').out || 'none', '· keyring:', state());
+  log('     pagelamp status:', JSON.parse(run(PROGRAM, '--json', 'status').out || '{"sources":[]}').sources.map((s) => `${s.label}: ${s.last_synced_at} ${s.last_error_kind ?? ''} ${s.last_error ?? ''}`).join(' | '));
+  for (const x of pids()) run('kill', x);
+};
 const off = async () => {
   if (LINUX) { log('note  turning it off is not tried here: the window was not started by the driver'); return; }
   await attach(); await (p.link ? p.link('Settings') : p.press('Settings')); await until('the switch', async () => (await p.text()).includes(SWITCH)); await p.press(SWITCH); await sleep(2500);
@@ -142,7 +157,7 @@ const off = async () => {
 };
 const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, 15 * 60000);
 log(SYSTEM, os.release(), process.arch, `answer: ${MAC ? ANSWER : '-'}`); let failed;
-for (const step of [seed, consent, due, tray, login, off]) {
+for (const step of [seed, consent, due, tray, login, locked, off]) {
   log(`--- ${step.name}`);
   // A step that can't go on is written down; the next ones are tried all the same.
   try { await step(); } catch (e) { failed = true; log('STOP ', step.name, e.stack?.split('\n').slice(0, 4).join(' ')); picture(`stopped-${step.name}`); if (step === seed) break; if (!pids().length) await start().catch(() => {}); }
