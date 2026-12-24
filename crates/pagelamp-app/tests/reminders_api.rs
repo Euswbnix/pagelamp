@@ -807,14 +807,14 @@ fn what_was_sent_is_listed_until_the_student_has_seen_it() {
             .map(|r| (r.title.unwrap(), r.hours_before.unwrap()))
             .collect::<Vec<_>>()
     };
-    let send = |now, in_front| {
+    let send = |now| {
         let ids: Vec<String> = app
             .due_reminders(now)
             .unwrap()
             .into_iter()
             .map(|r| r.id)
             .collect();
-        app.mark_reminders_sent(&ids, in_front, now).unwrap();
+        app.mark_reminders_sent(&ids, now).unwrap();
         assert!(app.due_reminders(now).unwrap().is_empty(), "sent once");
         ids
     };
@@ -824,12 +824,12 @@ fn what_was_sent_is_listed_until_the_student_has_seen_it() {
     // Two days before, PageLamp waits in the tray.
     let first = due - Duration::hours(47);
     assert!(listed(first).is_empty());
-    let early = send(first, false);
+    let early = send(first);
     assert_eq!(listed(first), [one(48), two(48)]);
     // A day before: only the later reminder counts, also before it is sent.
     let second = due - Duration::hours(23);
     assert!(listed(second).is_empty());
-    let late = send(second, false);
+    let late = send(second);
     assert_eq!(listed(second), [one(24), two(24)]);
 
     // One seen: the other stays, and the earlier one of it doesn't come back.
@@ -856,7 +856,7 @@ fn what_was_sent_is_listed_until_the_student_has_seen_it() {
 }
 
 #[test]
-fn a_reminder_that_came_in_time_while_the_app_was_in_front_was_seen() {
+fn what_the_command_printed_was_seen_and_only_reminders_are_marked() {
     let temp = tempfile::tempdir().unwrap();
     let app = app(&temp);
     app.set_reminder_settings(&ReminderSettings {
@@ -867,37 +867,9 @@ fn a_reminder_that_came_in_time_while_the_app_was_in_front_was_seen() {
     let course = fall_course(&app, "101");
     let due = utc(2026, 11, 10, 17, 0);
     let fires = due - Duration::hours(24);
-    // Sent 14 minutes after its time (the app looks every 15), or 2 hours after it, as PageLamp
-    // starts or the computer wakes: then nobody may have looked yet.
-    for (after, in_front, listed) in [
-        (14, true, false),
-        (14, false, true),
-        (120, true, true),
-        (120, false, true),
-    ] {
-        set_events(
-            &app,
-            &[deadline(
-                &format!("{after}-{in_front}"),
-                &course,
-                EventKind::AssignmentDue,
-                due,
-            )],
-        );
-        let now = fires + Duration::minutes(after);
-        let reminder = app.due_reminders(now).unwrap().remove(0);
-        app.mark_reminders_sent(std::slice::from_ref(&reminder.id), in_front, now)
-            .unwrap();
-        let unseen = app.unseen_reminders(now).unwrap();
-        assert_eq!(!unseen.is_empty(), listed, "{after} min, front {in_front}");
-        assert!(app.due_reminders(now).unwrap().is_empty());
-        app.mark_reminders_seen(&[reminder.id], now).unwrap();
-    }
-
-    // Printed by the command: the student read it there.
     set_events(
         &app,
-        &[deadline("cli", &course, EventKind::AssignmentDue, due)],
+        &[deadline("1", &course, EventKind::AssignmentDue, due)],
     );
     let printed = app.due_reminders(fires).unwrap().remove(0);
     app.mark_reminders_shown(&[printed.id]).unwrap();
@@ -905,7 +877,7 @@ fn a_reminder_that_came_in_time_while_the_app_was_in_front_was_seen() {
 
     // Not a reminder: nothing is stored, neither as sent nor as seen.
     for refused in [
-        app.mark_reminders_sent(&["material_sharing:x".into()], false, fires),
+        app.mark_reminders_sent(&["material_sharing:x".into()], fires),
         app.mark_reminders_seen(&["material_sharing:x".into()], fires),
     ] {
         assert_eq!(refused.unwrap_err().kind, AppErrorKind::Invalid);
@@ -949,7 +921,7 @@ fn an_unseen_digest_lasts_three_days_and_a_plan_until_midnight() {
         .map(|r| r.id)
         .collect();
     assert_eq!(ids, ["plan_today:2026-11-02", "weekly_digest:2026-11-02"]);
-    app.mark_reminders_sent(&ids, false, monday).unwrap();
+    app.mark_reminders_sent(&ids, monday).unwrap();
     let kinds = |now| {
         let unseen = app.unseen_reminders(now).unwrap();
         unseen.into_iter().map(|r| r.kind).collect::<Vec<_>>()
@@ -992,7 +964,7 @@ fn what_is_gone_is_not_listed_as_unseen() {
         .map(|r| r.id)
         .collect();
     ids.reverse();
-    app.mark_reminders_sent(&ids, false, now).unwrap();
+    app.mark_reminders_sent(&ids, now).unwrap();
     let listed = || -> Vec<String> {
         let unseen = app.unseen_reminders(now).unwrap();
         unseen.into_iter().map(|r| r.course_code.unwrap()).collect()
@@ -1047,7 +1019,7 @@ fn the_nearest_unseen_deadline_comes_first() {
     );
     // In two deliveries: the second keeps what the first left.
     for sent in ids.chunks(2) {
-        app.mark_reminders_sent(sent, false, now).unwrap();
+        app.mark_reminders_sent(sent, now).unwrap();
     }
     assert_eq!(
         order(app.unseen_reminders(now).unwrap()),

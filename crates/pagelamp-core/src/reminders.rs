@@ -29,10 +29,6 @@ pub const DEADLINE_HOURS: [u32; 2] = [48, 24];
 pub const DIGEST_MAX_AGE_DAYS: i64 = 3;
 /// How far back `due` looks: the longest maximum age of any kind.
 pub const CATCH_UP_DAYS: i64 = DIGEST_MAX_AGE_DAYS;
-/// A reminder sent within this long of its time, while the app is in front, can be seen there. One
-/// that comes later was waiting for the app to start or the computer to wake: nobody may have
-/// looked yet. (The app checks every 15 minutes.)
-pub const IN_TIME_MINUTES: i64 = 20;
 /// The id prefixes of reminders, one per kind (the only ids a UI may record as shown).
 pub const REMINDER_ID_PREFIXES: [&str; 3] = ["deadline_soon:", "weekly_digest:", "plan_today:"];
 
