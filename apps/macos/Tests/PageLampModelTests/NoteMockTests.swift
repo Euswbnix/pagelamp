@@ -1,6 +1,6 @@
 // Weekly notes in the mock, as the facade writes them: the events, the note from the week's
 // structure, the last 5 kept, Delete, the gate (Monday's run never goes over the budget), the
-// opt-in, the Monday rule with its one try a day (recorded as the run starts), Stop, and what
+// opt-in, the Monday rule with its one try a day (the mock records it as the run starts), Stop, and what
 // removing AI data or a course's generated content takes with it.
 
 import Foundation

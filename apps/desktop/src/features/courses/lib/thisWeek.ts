@@ -1,6 +1,7 @@
 // Pure helpers for the "This week" strip.
 
 import type { Deadline } from "@/api/types";
+import { canBeDone, countOpen, deadlineTime, isOver } from "@/lib/deadlines";
 import { calendarDayDiff } from "@/lib/format";
 
 export interface DayGroup {
@@ -10,13 +11,8 @@ export interface DayGroup {
   iso: string;
   /** Things that are due (assignments, quizzes, exams, to-dos). */
   deadlines: Deadline[];
-  /** Class meetings: shown, but quieter than deadlines. */
+  /** Class meetings and other events: shown, but quieter than deadlines. */
   classes: Deadline[];
-}
-
-/** When a deadline is due, or when an event starts. */
-export function deadlineTime(deadline: Deadline): string | null {
-  return deadline.due_at ?? deadline.starts_at ?? null;
 }
 
 /**
@@ -39,12 +35,24 @@ export function groupByDay(items: Deadline[], now: Date = new Date(), days?: num
       group = { dayDiff, iso, deadlines: [], classes: [] };
       groups.set(dayDiff, group);
     }
-    (deadline.kind === "class_event" ? group.classes : group.deadlines).push(deadline);
+    (canBeDone(deadline) ? group.deadlines : group.classes).push(deadline);
   }
   return [...groups.values()].sort((a, b) => a.dayDiff - b.dayDiff);
 }
 
-/** Number of real deadlines in the groups (class meetings don't count). */
-export function countDue(groups: DayGroup[]): number {
-  return groups.reduce((sum, group) => sum + group.deadlines.length, 0);
+/**
+ * What This Week shows of the backend's rows: what isn't over (`isOver`) nor done. `shownDone`: the
+ * row counts as done here (one ticked just now doesn't, and stays).
+ */
+export function forThisWeek(
+  rows: readonly Deadline[],
+  shownDone: (row: Deadline) => boolean,
+  now: Date = new Date(),
+): Deadline[] {
+  return rows.filter((row) => deadlineTime(row) !== null && !shownDone(row) && !isOver(row, now));
+}
+
+/** What is still to do in the groups: no classes, nothing done; what was due earlier today counts. */
+export function countDue(groups: DayGroup[], now: Date = new Date()): number {
+  return groups.reduce((sum, group) => sum + countOpen(group.deadlines, now), 0);
 }

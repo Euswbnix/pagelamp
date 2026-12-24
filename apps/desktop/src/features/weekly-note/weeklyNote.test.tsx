@@ -13,6 +13,11 @@ import { useNoteRunStore } from "./useWeeklyNote";
 const MONDAY = new Date(2026, 8, 28, 10, 0); // Monday 2026-09-28
 const TUESDAY = new Date(2026, 8, 29, 10, 0);
 
+const isoDate = (day: Date) =>
+  [day.getFullYear(), day.getMonth() + 1, day.getDate()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join("-");
+
 function mockApi(options: Parameters<typeof createMockApi>[0] = {}) {
   return createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key", ...options });
 }
@@ -537,6 +542,54 @@ describe("Monday's note (the opt-in)", () => {
   });
 });
 
+describe("Monday's note, cut off as PageLamp was closed", () => {
+  const LINE = "Monday's note was cut off when PageLamp closed. You can write it now.";
+
+  it("says so with the button to write it, asks for none by itself, and goes with the note", async () => {
+    const api = mockApi({ scenario: "weekly-note-cut-off" });
+    const write = vi.spyOn(api, "writeWeeklyNote");
+    const { user } = renderRoute("/courses", { api });
+    expect(await screen.findByText(LINE)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    const button = await writeButton();
+    expect(write).not.toHaveBeenCalled();
+    await user.click(button);
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
+    expect(screen.queryByText(LINE)).toBeNull();
+    expect((await api.weeklyNoteSettings()).cut_off_on).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
+  it("isn't there while a note is being written", async () => {
+    const api = mockApi({ scenario: "weekly-note-cut-off", syncStepMs: 100 });
+    const { user } = renderRoute("/courses", { api });
+    await screen.findByText(LINE);
+    await user.click(await writeButton());
+    await screen.findByRole("button", { name: "Stop" });
+    expect(screen.queryByText(LINE)).toBeNull();
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
+  });
+
+  it("goes with the day, and isn't there on a Monday that ended otherwise", async () => {
+    const api = mockApi();
+    const real = await api.weeklyNoteSettings();
+    const yesterday = isoDate(new Date(Date.now() - 24 * 3_600_000));
+    const settings = vi.spyOn(api, "weeklyNoteSettings");
+    for (const cut_off_on of [yesterday, null]) {
+      settings.mockResolvedValue({ ...real, prepare_on_monday: true, cut_off_on });
+      const page = renderRoute("/courses", { api });
+      await writeButton();
+      await waitFor(() => expect(settings).toHaveBeenCalled());
+      expect(screen.queryByText(LINE)).toBeNull();
+      page.unmount();
+    }
+    settings.mockResolvedValue({ ...real, prepare_on_monday: true, cut_off_on: todayIso() });
+    renderRoute("/courses", { api });
+    expect(await screen.findByText(LINE)).toBeInTheDocument();
+  });
+});
+
 describe("Monday's note and the automatic sync", () => {
   const DUE = { unattended: true, attended: true };
   const NOT_DUE = { unattended: false, attended: false };
@@ -673,6 +726,11 @@ describe("Monday's note and the automatic sync", () => {
 });
 
 describe("Settings → Weekly note", () => {
+  /** Before what it costs: that no click starts it, and when it runs. */
+  const WHEN =
+    "PageLamp writes it by itself, once each Monday: when you open it, or within the hour if it's already open. Not if you wrote one that day.";
+  const WHEN_ONLY = /^PageLamp writes it by itself, .* Not if you wrote one that day\.\s*$/;
+
   async function prepareSwitch() {
     return screen.findByRole("switch", {
       name: "Prepare my weekly note when I open PageLamp on Monday",
@@ -684,6 +742,9 @@ describe("Settings → Weekly note", () => {
     const set = vi.spyOn(api, "setPrepareWeeklyNoteOnMonday");
     const { user } = renderRoute("/settings", { api });
     const toggle = await prepareSwitch();
+    // Off until the student turns it on, and it says that no click starts it.
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(WHEN)).toBeVisible();
     await waitFor(() =>
       expect(toggle).toHaveAccessibleDescription(/each Monday, counted toward your monthly budget/),
     );
@@ -699,7 +760,7 @@ describe("Settings → Weekly note", () => {
     const toggle = await prepareSwitch();
     await waitFor(() =>
       expect(toggle).toHaveAccessibleDescription(
-        "With OpenAI · gpt-5.4-mini, counted toward your monthly budget (what it costs depends on the week).",
+        `${WHEN} With OpenAI · gpt-5.4-mini, counted toward your monthly budget (what it costs depends on the week).`,
       ),
     );
   });
@@ -716,7 +777,7 @@ describe("Settings → Weekly note", () => {
       const toggle = await prepareSwitch();
       await waitFor(() =>
         expect(toggle).toHaveAccessibleDescription(
-          "With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged.",
+          `${WHEN} With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged.`,
         ),
       );
     },
@@ -734,7 +795,7 @@ describe("Settings → Weekly note", () => {
       expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" });
     });
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(toggle).not.toHaveAccessibleDescription();
+    expect(toggle).toHaveAccessibleDescription(WHEN_ONLY);
   });
 
   it("says a model Ollama runs here is on this computer, and one it runs in the cloud isn't", async () => {
@@ -742,7 +803,7 @@ describe("Settings → Weekly note", () => {
     const first = renderRoute("/settings", { api });
     await waitFor(async () =>
       expect(await prepareSwitch()).toHaveAccessibleDescription(
-        "With Ollama · qwen3.5:9b, on this computer.",
+        `${WHEN} With Ollama · qwen3.5:9b, on this computer.`,
       ),
     );
     first.unmount();
@@ -754,7 +815,7 @@ describe("Settings → Weekly note", () => {
     const second = renderRoute("/settings", { api });
     await waitFor(async () =>
       expect(await prepareSwitch()).toHaveAccessibleDescription(
-        "With Ollama · gpt-oss:120b-cloud, which may run in the cloud (no cost estimate).",
+        `${WHEN} With Ollama · gpt-oss:120b-cloud, which may run in the cloud (no cost estimate).`,
       ),
     );
     second.unmount();
@@ -763,7 +824,7 @@ describe("Settings → Weekly note", () => {
     renderRoute("/settings", { api });
     await waitFor(async () =>
       expect(await prepareSwitch()).toHaveAccessibleDescription(
-        "With Ollama · gpt-oss:120b-cloud, which may run in the cloud (no cost estimate).",
+        `${WHEN} With Ollama · gpt-oss:120b-cloud, which may run in the cloud (no cost estimate).`,
       ),
     );
   });
@@ -791,7 +852,7 @@ describe("Settings → Weekly note", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     await waitFor(() =>
       expect(toggle).toHaveAccessibleDescription(
-        "With Ollama · qwen3.5:9b, which may run in the cloud (no cost estimate).",
+        `${WHEN} With Ollama · qwen3.5:9b, which may run in the cloud (no cost estimate).`,
       ),
     );
   });
@@ -801,7 +862,7 @@ describe("Settings → Weekly note", () => {
     await api.setPrepareWeeklyNoteOnMonday(true);
     const { user } = renderRoute("/settings", { api });
     const toggle = await prepareSwitch();
-    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/each Monday/));
+    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/≈.* each Monday, counted/));
     await user.click(await screen.findByRole("combobox", { name: "Model for Weekly notes" }));
     await user.click(await screen.findByRole("option", { name: "Not set" }));
     await waitFor(() => expect(toggle).toHaveAccessibleDescription(/^Paused: /));
@@ -842,7 +903,7 @@ describe("Settings → Weekly note", () => {
     await user.click(model);
     await user.click(await screen.findByRole("option", { name: /gpt-5\.4-mini/ }));
     const toggle = await prepareSwitch();
-    expect(toggle).not.toHaveAccessibleDescription();
+    expect(toggle).toHaveAccessibleDescription(WHEN_ONLY);
     act(answer);
     await waitFor(() => expect(toggle).toHaveAccessibleDescription(/each Monday, counted toward/));
   });
@@ -863,7 +924,7 @@ describe("Settings → Weekly note", () => {
     renderRoute("/settings", { api });
     await waitFor(async () =>
       expect(await prepareSwitch()).toHaveAccessibleDescription(
-        "With Ollama · qwen3.5:9b, on this computer.",
+        `${WHEN} With Ollama · qwen3.5:9b, on this computer.`,
       ),
     );
   });
@@ -885,7 +946,7 @@ describe("Settings → Weekly note", () => {
     const first = renderRoute("/settings", { api: studio });
     await waitFor(async () =>
       expect(await prepareSwitch()).toHaveAccessibleDescription(
-        "With LM Studio · qwen3.5-4b, on this computer.",
+        `${WHEN} With LM Studio · qwen3.5-4b, on this computer.`,
       ),
     );
     first.unmount();
@@ -902,7 +963,7 @@ describe("Settings → Weekly note", () => {
       expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" });
     });
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(toggle).not.toHaveAccessibleDescription();
+    expect(toggle).toHaveAccessibleDescription(WHEN_ONLY);
     second.unmount();
   });
 
@@ -928,10 +989,12 @@ describe("Settings → Weekly note", () => {
     const toggle = await prepareSwitch();
     await waitFor(() => expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" }));
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(toggle).not.toHaveAccessibleDescription();
+    expect(toggle).toHaveAccessibleDescription(WHEN_ONLY);
     act(answer);
     await waitFor(() =>
-      expect(toggle).toHaveAccessibleDescription("With Ollama · qwen3.5:9b, on this computer."),
+      expect(toggle).toHaveAccessibleDescription(
+        `${WHEN} With Ollama · qwen3.5:9b, on this computer.`,
+      ),
     );
   });
 
@@ -953,6 +1016,29 @@ describe("Settings → Weekly note", () => {
     expect(toggle).not.toHaveAccessibleDescription(/on this computer/);
   });
 
+  it("is said where the note's model is picked, only while it is on", async () => {
+    const api = mockApi();
+    const { user } = renderRoute("/settings", { api });
+    const LINE = "Also used for the note on Mondays.";
+    const model = await screen.findByRole("combobox", { name: "Model for Weekly notes" });
+    const toggle = await prepareSwitch();
+    expect(screen.queryByText(LINE)).toBeNull();
+    await user.click(toggle);
+    // Once: beside the weekly note's model, no other's.
+    expect(await screen.findByText(LINE)).toBeInTheDocument();
+    expect(model).toHaveAccessibleDescription(LINE);
+    expect(
+      screen.getByRole("combobox", { name: "Model for Study plans" }),
+    ).not.toHaveAccessibleDescription(LINE);
+    // Also when it has none: the next one that is picked will write it.
+    await user.click(model);
+    await user.click(await screen.findByRole("option", { name: "Not set" }));
+    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/^Paused: /));
+    expect(screen.getByText(LINE)).toBeInTheDocument();
+    await user.click(toggle);
+    await waitFor(() => expect(screen.queryByText(LINE)).toBeNull());
+  });
+
   it("isn't offered with the ChatGPT plan", async () => {
     const api = mockApi({ scenario: "codex-plus" });
     const settings = vi.spyOn(api, "weeklyNoteSettings");
@@ -972,6 +1058,8 @@ describe("Settings → Weekly note", () => {
     const { user } = renderRoute("/settings", { api });
     const toggle = await prepareSwitch();
     expect(toggle).toHaveAccessibleDescription(/^Paused: /);
+    // The plan's model never writes Monday's note, so nothing says it does.
+    expect(screen.queryByText("Also used for the note on Mondays.")).toBeNull();
     await user.click(toggle);
     expect(set).toHaveBeenCalledWith(false);
   });

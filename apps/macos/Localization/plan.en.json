@@ -5,6 +5,7 @@
     "useThisPlan": "Use This Plan",
     "closeHint": "Closing this stops it; nothing is saved.",
     "readOnly": "Read-only here. To change the plan, plan again with {{product}}.",
+    "readOnlyAiApp": "Read-only here. To change the plan, ask your AI app.",
     "reason": " ({{reason}})"
   }
 }

@@ -1056,6 +1056,7 @@ export type WhatsNewTopic =
   | "course_removal"
   | "term_dates"
   | "syllabus_reading"
+  | "deadlines"
   | "ai_writing"
   | "reminders";
 /**
@@ -4748,6 +4749,12 @@ export interface WeeklyNoteOptions {
  * via the `definition` "WeeklyNoteSettings".
  */
 export interface WeeklyNoteSettings {
+  /**
+   * Today (the student's date), if Monday's note was asked for today and PageLamp was closed
+   * before it was there: it isn't asked for again by itself, but can be written by hand.
+   * `None` once a note was written today, and on any other day.
+   */
+  cut_off_on?: string | null;
   /**
    * "Prepare it when I open PageLamp on Monday", as the student set it.
    */

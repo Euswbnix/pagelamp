@@ -9,7 +9,6 @@ import { OutputLanguageSection } from "@/features/explain/OutputLanguageSection"
 import { REMINDERS_UI } from "@/features/reminders/availability";
 import { RemindersSection } from "@/features/reminders/RemindersSection";
 import { WeeklyNoteSettingsSection } from "@/features/weekly-note/WeeklyNoteSettingsSection";
-import { AI_WRITING_ENABLED } from "@/lib/features";
 import { AboutSection } from "./AboutSection";
 import { AppearanceSection } from "./AppearanceSection";
 import { DataSection } from "./DataSection";
@@ -34,12 +33,8 @@ export function SettingsPage() {
         {REMINDERS_UI ? <RemindersSection /> : null}
         <PrivacySection />
         <AiModelsSection />
-        {AI_WRITING_ENABLED ? (
-          <>
-            <OutputLanguageSection />
-            <WeeklyNoteSettingsSection />
-          </>
-        ) : null}
+        <OutputLanguageSection />
+        <WeeklyNoteSettingsSection />
         <UsageSection />
         <UpdatesSection />
         <HelpSection />

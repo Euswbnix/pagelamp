@@ -3,6 +3,41 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Added
+- A Deadlines page in the app: the open deadlines of all your courses by day, for the next 30 or 120
+  days, and folded below them those that are past without a tick and those that are done, with who
+  says so (you, or Canvas). The next 30 days' exams are above them. *Save as calendar file…* writes
+  what `pagelamp export ics` writes.
+- Deadlines can be ticked off there, under *This week* and on a course's *Deadlines* tab.
+- The app's screens for what a model you set up can write, until now only on the command line: *Plan
+  with PageLamp…* beside your study plan, whose tasks can be ticked off; the *Explain* tab of a
+  course; and the *Weekly note* on the *Courses* page. *Settings* has a model for each of them and
+  the language of explanations.
+- *Settings → Weekly note → Prepare my weekly note when I open PageLamp on Monday*: off until you
+  turn it on, and only with your own API key or a model on your computer. PageLamp then writes the
+  note by itself once each Monday, also when it was open already, and never over your monthly budget
+  (which can't hold back a model that PageLamp has no price for). If you close PageLamp while it is
+  still gathering, it writes the note at the next start that Monday. If you close it after it asked
+  the model, it doesn't ask again: it says that the note was cut off, and you can write it yourself.
+
+### Changed
+- *This week* lists only what is still open. What was due earlier today stays there until midnight,
+  and on a course's *Deadlines* tab under *Coming up*.
+- On a Mac, a token, feed link or API key that you add or replace is stored so that both the app and
+  the `pagelamp` command inside it may read it. Until now each was a program of its own to the
+  keychain, and macOS could ask for its password when one read what the other had stored. What an
+  earlier version stored stays as it is, and macOS can still ask for that, as for what a `pagelamp`
+  that you installed on its own stores. The new entries have the service name `dev.pagelamp.shared`:
+  v0.3.0-alpha.4 and earlier don't find them and need the token, link or key again.
+- `pagelamp course calendar` also says on which day a model read a course's dates.
+
+### Fixed
+- A study plan that PageLamp wrote with a model, and whose label with the model's name can't be
+  read, is still called AI-generated: in the calendar file, which said that your AI app had made it,
+  and on the *Courses* page, which didn't say so.
+
 ## [0.3.0-alpha.4] — 2026-12-23
 
 The fourth pre-release of v0.3.

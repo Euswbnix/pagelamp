@@ -44,12 +44,21 @@ export function aiGeneratedLabelText(
   return parts.join(" · ");
 }
 
-/** The label under (or above) anything PageLamp wrote with AI. One line, muted. */
-export function AiGeneratedLabel({ meta, className }: { meta: AiLabelSource; className?: string }) {
+/**
+ * The label under (or above) anything PageLamp wrote with AI. One line, muted. Without `meta` (the
+ * stored label couldn't be read) it still says that it is AI-generated.
+ */
+export function AiGeneratedLabel({
+  meta,
+  className,
+}: {
+  meta: AiLabelSource | null;
+  className?: string;
+}) {
   const { t, i18n } = useTranslation("ai");
   return (
     <p className={cn("text-xs text-muted-foreground", className)}>
-      {aiGeneratedLabelText(meta, t, i18n.language)}
+      {meta ? aiGeneratedLabelText(meta, t, i18n.language) : t("aiLabel.prefix")}
     </p>
   );
 }

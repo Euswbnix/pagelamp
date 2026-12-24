@@ -102,8 +102,8 @@
     "resultTitle": "{{label}} was removed",
     "foldersNow": "Where its download folders are now:",
     "secretLeft": {
-      "canvas": "Its access token couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name is {{service}}, its account {{account}}.",
-      "ical": "Its feed address couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name is {{service}}, its account {{account}}."
+      "canvas": "Its access token couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name begins with {{service}}, its account is {{account}}.",
+      "ical": "Its feed address couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name begins with {{service}}, its account is {{account}}."
     },
     "outcome": {
       "in_trash": "in the Trash",

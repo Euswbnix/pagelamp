@@ -8,7 +8,6 @@ import { AiGeneratedLabel } from "@/components/common/AiGeneratedLabel";
 import { ErrorState } from "@/components/common/ErrorState";
 import { SentenceWithTime, WHEN } from "@/components/common/SentenceWithTime";
 import { Button } from "@/components/ui/button";
-import { AI_WRITING_ENABLED } from "@/lib/features";
 import { formatIsoDate } from "@/lib/format";
 import { paths } from "@/lib/routes";
 import { isPlanStale } from "./lib/plan";
@@ -50,11 +49,7 @@ export function StudyPlanCard() {
         <StudyPlanBody
           plan={plan.data.plan}
           courses={courses.data}
-          onToggle={
-            AI_WRITING_ENABLED
-              ? (itemIndex, done) => tick.mutate({ planId, itemIndex, done })
-              : undefined
-          }
+          onToggle={(itemIndex, done) => tick.mutate({ planId, itemIndex, done })}
         />
         {tick.isError ? (
           <p role="alert" className="mt-2 text-sm">
@@ -75,7 +70,6 @@ export function StudyPlanCard() {
 /** M3: "Plan with PageLamp…" (design §7), next to the plan the student's AI app may have saved. */
 function PlanWithPageLamp() {
   const { t } = useTranslation("plan");
-  if (!AI_WRITING_ENABLED) return null;
   return (
     <Button asChild variant="outline" size="sm">
       <Link to={paths.plan}>
@@ -103,7 +97,7 @@ function PlanMeta({ stored }: { stored: StoredStudyPlan }) {
         />
       </p>
       {/* Written by PageLamp: the AI-generated line (Canvas §2E), kept with the saved plan. */}
-      {stored.ai_label ? <AiGeneratedLabel meta={stored.ai_label} /> : null}
+      {stored.origin === "pagelamp" ? <AiGeneratedLabel meta={stored.ai_label ?? null} /> : null}
       {isPlanStale(stored) ? (
         <p className="flex items-center gap-1.5 text-foreground">
           <Clock className="size-4 shrink-0 text-warning" aria-hidden />

@@ -23,7 +23,12 @@ use super::{TokenUsage, usage};
 use crate::{App, AppError, Result};
 
 /// The outcome of a run in progress, and of one whose process ended before it did.
-const UNFINISHED: &str = "unfinished";
+pub(crate) const UNFINISHED: &str = "unfinished";
+
+/// What a run asks of the store as its first request is let go, in that very transaction, and
+/// writes there: `Some` is why the request may not go. (Monday's note takes its day.)
+pub(crate) type FirstRequest =
+    Arc<dyn Fn(&Store) -> pagelamp_core::Result<Option<AppError>> + Send + Sync>;
 
 /// How a run's cost is known, for its usage row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +53,7 @@ pub(crate) struct RunLedger {
     billing: Billing,
     estimate: Estimate,
     override_budget: bool,
+    first_request: Option<FirstRequest>,
     state: Mutex<State>,
 }
 
@@ -76,6 +82,7 @@ impl RunLedger {
                 run.max_output_tokens,
             )?,
             override_budget: run.override_budget,
+            first_request: run.first_request.clone(),
             state: Mutex::default(),
         }))
     }
@@ -108,6 +115,13 @@ impl RunLedger {
     fn reserve(&self, store: &Store, state: &mut State, used: &Usage) -> Result<NextCall> {
         if self.backend.gone(store)? {
             return Ok(NextCall::Cancel); // removed meanwhile, its key too
+        }
+        if state.row.is_none()
+            && let Some(first) = &self.first_request
+            && let Some(why) = first(store)?
+        {
+            state.refused = Some(why);
+            return Ok(NextCall::Stop);
         }
         let (at, next) = match state.row {
             None => (Utc::now(), self.estimate.micro_usd_budget),
@@ -294,6 +308,7 @@ mod tests {
             generation_id: "gen-1",
             cancel: &cancel,
             may_send: Arc::new(move || open),
+            first_request: None,
             feature: AiFeature::CourseCalendar,
             choice: &choice,
             backend: &backend,

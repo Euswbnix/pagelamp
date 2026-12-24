@@ -3,11 +3,11 @@ import { AppShell } from "@/components/layout/AppShell";
 import { ConnectPage } from "@/features/connect/ConnectPage";
 import { CourseDetailPage } from "@/features/course/CourseDetailPage";
 import { CoursesPage } from "@/features/courses/CoursesPage";
+import { DeadlinesPage } from "@/features/deadlines/DeadlinesPage";
 import { OnboardingPage } from "@/features/onboarding/OnboardingPage";
 import { PlanPage } from "@/features/plan/PlanPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { SourcesPage } from "@/features/sources/SourcesPage";
-import { AI_WRITING_ENABLED } from "@/lib/features";
 import { paths } from "@/lib/routes";
 import { RouteError } from "./RouteError";
 import { StartGate } from "./StartGate";
@@ -24,11 +24,11 @@ export const routes: RouteObject[] = [
     children: [
       { path: paths.courses, element: <CoursesPage /> },
       { path: "/courses/:courseId", element: <CourseDetailPage /> },
+      { path: paths.deadlines, element: <DeadlinesPage /> },
       { path: paths.sources, element: <SourcesPage /> },
       { path: paths.connect, element: <ConnectPage /> },
       { path: paths.settings, element: <SettingsPage /> },
-      // M3: PageLamp writes study plans (behind AI_WRITING_ENABLED until the release that ships them).
-      ...(AI_WRITING_ENABLED ? [{ path: paths.plan, element: <PlanPage /> }] : []),
+      { path: paths.plan, element: <PlanPage /> },
       { path: "*", element: <Navigate to={paths.courses} replace /> },
     ],
   },

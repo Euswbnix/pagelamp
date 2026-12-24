@@ -66,6 +66,7 @@
     "done": "Got it",
     "autoSync": "Sync automatically",
     "openCourses": "Open Courses",
+    "openDeadlines": "Open Deadlines",
     "topics": {
       "update_check": {
         "title": "{{product}} now looks for new versions",
@@ -94,6 +95,10 @@
       "syllabus_reading": {
         "title": "Course dates from the syllabus",
         "body": "On a course's Timeline tab, {{product}} now proposes the dates it finds in the syllabus, each with the words it comes from. After a sync it looks by itself, on this computer and without AI. An AI model can read the syllabus too, once you set one up in Settings → AI models: with an API key, which your provider bills you for, or on this computer, which is free. {{product}} sends text from the course's materials to the model only when you start a reading, and to a cloud model only if you said that this is allowed for the course. Nothing changes until you accept the dates, so compare them with your outline first. You can also enter breaks and the end of exams yourself, under “Course dates”."
+      },
+      "deadlines": {
+        "title": "Tick off your deadlines",
+        "body": "The new Deadlines page has every open deadline of your courses. Tick off what is done, there or under “This week”; what you handed in on Canvas is ticked by itself after a sync. The page also shows the exams ahead, and saves deadlines, exams and your study plan as a file for your calendar app."
       },
       "ai_writing": {
         "title": "Study plans and weekly explanations",

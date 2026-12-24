@@ -1,4 +1,4 @@
-import { BookOpenText, Cable, FolderSync, Settings } from "lucide-react";
+import { BookOpenText, Cable, CalendarCheck, FolderSync, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { NavLink } from "react-router";
 import { BrandMark } from "@/components/common/BrandMark";
@@ -8,6 +8,7 @@ import { SyncPill } from "./SyncPill";
 
 const NAV = [
   { to: paths.courses, icon: BookOpenText, key: "nav.courses" },
+  { to: paths.deadlines, icon: CalendarCheck, key: "nav.deadlines" },
   { to: paths.sources, icon: FolderSync, key: "nav.sources" },
   { to: paths.connect, icon: Cable, key: "nav.connect" },
   { to: paths.settings, icon: Settings, key: "nav.settings" },
