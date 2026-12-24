@@ -219,14 +219,13 @@ actor CallHold {
         failure = failing
     }
 
-    /// Until a call is held. A call that never comes fails the test after 10 s; it doesn't hang
-    /// the run.
+    /// Until a call is held. A call that never comes fails the test (`hang`); it doesn't hang the run.
     func waitUntilHeld(sourceLocation: SourceLocation = #_sourceLocation) async {
         if held != nil { return }
         waits += 1
         let wait = waits
         let limit = Task {
-            guard (try? await Task.sleep(for: .seconds(10))) != nil else { return }
+            guard (try? await Task.sleep(for: hang)) != nil else { return }
             giveUp(wait, sourceLocation)
         }
         await withCheckedContinuation { watchers[wait] = $0 }

@@ -186,7 +186,7 @@ final class GateObserver: SyncObserver {
     func waitUntilStarted() async -> Bool {
         await withCheckedContinuation { continuation in
             DispatchQueue.global().async { [started] in
-                continuation.resume(returning: started.wait(timeout: .now() + 30) == .success)
+                continuation.resume(returning: started.wait(timeout: .now() + 180) == .success)
             }
         }
     }

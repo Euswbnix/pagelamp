@@ -169,7 +169,10 @@ struct DeadlineMarksTests {
         let early = Task { await model.refresh() }
         await double.reads.waitUntilHeld()
         await double.hold.release()
-        for _ in 0 ..< 200 where await double.seen.sent.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(await eventually {
+            let stored = try? await double.base.listDeadlines(course: nil, daysAhead: 30, daysBack: 14)
+            return stored?.first { $0.event.id == essay.event.id }?.done != nil
+        })
         await double.reads.release()
         await early.value
         #expect(tick.isDone(try row("Problem Set 2", model)))
