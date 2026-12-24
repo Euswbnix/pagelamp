@@ -169,7 +169,7 @@ const hidden = async () => {
   if (MAC) { ax('quit', pids()[0]); await until('it to end', () => !pids().length, 20000); } else { for (const x of pids()) WIN ? run('taskkill', '/f', '/pid', x) : run('kill', x); await until('it to end', () => !pids().length, 20000); }
   calendar([['Reading quiz [DEMO101]', 21]]); log(cli('sync').split('\n').at(-1));
   if (MAC) log('     launchd:', run('/bin/launchctl', 'kickstart', `gui/${process.getuid()}/dev.pagelamp.desktop`).all || 'started'); else spawn(APP, ['--hidden'], { detached: true, stdio: 'ignore' }).unref();
-  const came = await look('hidden-due', /Reading quiz/, 30000); check('what comes due while PageLamp waits in the tray arrives', came, system()); check('no window came with it', !windows().length, JSON.stringify(windows()));
+  const came = await look('hidden-due', /Reading quiz/, 30000); if (MAC && ANSWER !== 'allow') log(`note  refused, and hidden: ${came ? 'it is shown all the same' : 'nothing is seen'}`); else check('what comes due while PageLamp waits in the tray arrives', came, system()); check('no window came with it', !windows().length, JSON.stringify(windows()));
   if (MAC && came && !CARD) { const r = ax('do', center(), 'Reading quiz', 'AXPress'); await sleep(3000); log(`note  a click on it (${r.out}): ${windows().length ? 'the window comes' : 'no window'}`); picture('hidden-clicked'); }
   if (MAC) run('/usr/bin/open', APP); else spawn(APP, [], { detached: true, stdio: 'ignore' }).unref(); await sleep(4000);
   if (CARD && !LINUX) { await attach(); const here = await p.text(); check('opened, the card lists what was sent meanwhile, and only that', /Since you last opened PageLamp[\s\S]*Reading quiz/.test(here) && !/Since you last opened PageLamp[\s\S]*Essay outline[\s\S]*Got it/.test(here), here.slice(0, 600)); picture('hidden-card'); }
@@ -215,6 +215,7 @@ const off = async () => {
   check('turned off, the login item is gone', !loginItem(), loginItem()); if (MAC) check('and so is the item in the menu bar', !/AXMenuBarItem/.test(ax('tree', pids()[0], 'menu').out), ax('tree', pids()[0], 'menu').out);
   if (LINUX) { await sleep(3000); const item = trayItem(); check('and so is the icon in the tray', !item || item.status === 'Passive', JSON.stringify(item)); picture('tray-off'); }
   close(); await until('it to end', () => !pids().length, 15000).catch(() => {}); check('closing the window ends PageLamp again', !pids().length, JSON.stringify(pids()));
+  log('     what is left:', WIN ? pwsh("(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run' -ErrorAction SilentlyContinue) | Select-Object PageLamp | ConvertTo-Json -Compress") : fs.existsSync(path.dirname(LOGIN)) ? fs.readdirSync(path.dirname(LOGIN)).join(' ') : 'no folder', '· stored:', CARD ? JSON.stringify(stored()) : '');
   // A new deadline whose reminder is due: no notification any more, a card in the app instead.
   if (LINUX) await Promise.resolve(p.close()).catch(() => {}); calendar([['Lab report [DEMO101]', 22]]); log(cli('sync').split('\n').at(-1)); const had = system(); await start();
   const came = await look('after-off', /Lab report/, 10000); check('turned off, no reminder comes as a notification', !came || had.includes('Lab report')); const text = await p.text(); check('the app shows it instead, "Since you last opened PageLamp"', /Since you last opened PageLamp[\s\S]*Lab report/.test(text), text.slice(0, 700)); picture('card');
@@ -226,6 +227,9 @@ const image = async () => {
   ax('quit', pids()[0]); await until('it to end', () => !pids().length, 20000); run('/usr/bin/ditto', APP, '/Applications/PageLamp.app'); APP = '/Applications/PageLamp.app'; PROGRAM = `${APP}/Contents/MacOS/pagelamp`;
   await start(); await sleep(3000); check('opened from Applications, it makes the login item, for that place', loginItem().includes('<string>/Applications/PageLamp.app/Contents/MacOS/pagelamp-desktop</string><string>--hidden</string>'), loginItem());
   await p.press('Settings'); await sleep(1500); const text = await p.text(); check('Settings says nothing of it any more', !text.includes(MOVE) && !/turned off in your system|isn't among the programs/.test(text), text); picture('image-moved');
+  // Moved later, by hand, and opened there: the item names the new place; what is in it stays.
+  const before = loginItem(), to = path.join(HOME, 'Applications', 'PageLamp.app'); ax('quit', pids()[0]); await until('it to end', () => !pids().length, 20000); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(APP, to); APP = to; PROGRAM = `${APP}/Contents/MacOS/pagelamp`;
+  await start(); await sleep(3000); check('moved again and opened there, the login item follows', loginItem() === before.replace('/Applications/PageLamp.app/', `${to}/`) && loginItem() !== before, loginItem()); check('it belongs to PageLamp', loginItem().includes('<key>AssociatedBundleIdentifiers</key> <string>dev.pagelamp.desktop</string>'), loginItem());
 };
 // macOS (#214): an automatic sync is due, and the address belongs to another program's entry: macOS isn't made to ask.
 const quiet = async () => {
