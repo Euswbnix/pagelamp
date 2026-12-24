@@ -48,8 +48,8 @@
   },
   "settings": {
     "title": "每周笔记",
-    "prepare": "周一打开 PageLamp 时自动准备我的每周笔记",
-    "when": "每周一由 {{product}} 自动写一次：打开时写；如果已经开着，会在一小时之内写。当天你已经写过的话就不会再写。",
+    "prepare": "每周一自动准备我的每周笔记",
+    "when": "每周一由 {{product}} 自动写一次：启动时写；如果已经在运行，会在一小时之内写，留在托盘里时也一样。当天你已经写过的话就不会再写。",
     "costKey": "使用 {{backend}} · {{model}}：每周一 {{cost}}，计入你的每月预算。",
     "costLocal": "使用 {{backend}} · {{model}}，在这台电脑上运行。",
     "costCloudViaLocal": "使用 {{backend}} · {{model}}，可能在云端运行（无法预估费用）。",

@@ -211,7 +211,7 @@ export function useDeleteWeeklyNote() {
   });
 }
 
-/** "Prepare it when I open PageLamp on Monday", and whether the note's model allows it. */
+/** "Prepare my weekly note on Mondays", and whether the note's model allows it. */
 export function useWeeklyNoteSettings() {
   const api = useApi();
   return useQuery({ queryKey: weeklyNoteKeys.settings(), queryFn: () => api.weeklyNoteSettings() });

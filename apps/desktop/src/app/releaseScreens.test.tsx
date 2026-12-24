@@ -83,6 +83,7 @@ it("after the first sync, a release offers to set up a model, and asks about rem
   const offer = { name: "Let PageLamp write plans and explanations" };
   expect(await screen.findByRole("region", offer, { timeout: 5000 })).toBeInTheDocument();
   const remind = within(screen.getByRole("region", { name: "Remind me" }));
+  expect(remind.getByText(/without opening its window/)).toBeInTheDocument();
   expect(remind.getByRole("button", { name: "Yes, remind me" })).toBeInTheDocument();
   expect(remind.getByRole("button", { name: "Not now" })).toBeInTheDocument();
 });
@@ -168,6 +169,9 @@ it("no notification, tray icon or login item before the student said yes", async
   renderRoute(paths.settings, { api });
   const remindMe = { name: "Keep PageLamp in the tray and start it at login" };
   expect(await screen.findByRole("switch", remindMe)).not.toBeChecked();
+  // Said before it is pressed: what then happens without a window.
+  const ALSO = /also syncs by itself, and writes your Monday note if you turned that on/;
+  expect(screen.getByText(ALSO)).toBeInTheDocument();
   // What is due shows inside PageLamp instead.
   const card = await screen.findByRole("region", { name: "Since you last opened PageLamp" });
   expect(within(card).getAllByRole("listitem").length).toBeGreaterThan(0);

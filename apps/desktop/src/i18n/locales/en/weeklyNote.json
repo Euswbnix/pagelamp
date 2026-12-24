@@ -48,8 +48,8 @@
   },
   "settings": {
     "title": "Weekly note",
-    "prepare": "Prepare my weekly note when I open PageLamp on Monday",
-    "when": "{{product}} writes it by itself, once each Monday: when you open it, or within the hour if it's already open. Not if you wrote one that day.",
+    "prepare": "Prepare my weekly note on Mondays",
+    "when": "{{product}} writes it by itself, once each Monday: when it starts, or within the hour if it's already running, also in the tray. Not if you wrote one that day.",
     "costKey": "With {{backend}} · {{model}}: {{cost}} each Monday, counted toward your monthly budget.",
     "costLocal": "With {{backend}} · {{model}}, on this computer.",
     "costCloudViaLocal": "With {{backend}} · {{model}}, which may run in the cloud (no cost estimate).",

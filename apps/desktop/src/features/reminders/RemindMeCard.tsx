@@ -38,6 +38,7 @@ export function RemindMeCard() {
           {answer === null || save.isError ? (
             <>
               <p className="text-sm">{t("remind.question")}</p>
+              <p className="text-sm text-muted-foreground">{t("remind.alsoBackground")}</p>
               <div className="flex flex-wrap gap-2">
                 <Button type="button" onClick={() => choose(true)}>
                   {t("remind.yes")}

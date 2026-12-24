@@ -728,12 +728,12 @@ describe("Monday's note and the automatic sync", () => {
 describe("Settings → Weekly note", () => {
   /** Before what it costs: that no click starts it, and when it runs. */
   const WHEN =
-    "PageLamp writes it by itself, once each Monday: when you open it, or within the hour if it's already open. Not if you wrote one that day.";
+    "PageLamp writes it by itself, once each Monday: when it starts, or within the hour if it's already running, also in the tray. Not if you wrote one that day.";
   const WHEN_ONLY = /^PageLamp writes it by itself, .* Not if you wrote one that day\.\s*$/;
 
   async function prepareSwitch() {
     return screen.findByRole("switch", {
-      name: "Prepare my weekly note when I open PageLamp on Monday",
+      name: "Prepare my weekly note on Mondays",
     });
   }
 

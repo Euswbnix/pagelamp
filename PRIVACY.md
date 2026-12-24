@@ -345,7 +345,7 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
 - **(alpha.4) Plans, explanations and weekly notes:** `pagelamp explain <course> --delete <N>` and
   `pagelamp note --delete <N>` remove one explanation or weekly note (`--saved` lists them with their
   numbers), **(beta.1)** and so does *Delete…* in the app. **(beta.1)** Turn off *Settings → Weekly note →
-  Prepare my weekly note when I open PageLamp on Monday* to stop the Monday note. A plan you chose to
+  Prepare my weekly note on Mondays* to stop the Monday note. A plan you chose to
   use (`pagelamp plan --save` or `--accept <id>`, **(beta.1)** or *Use this plan* in the app) becomes
   your study plan, and earlier ones stay: PageLamp keeps the latest 50 study plans, its own and
   those your AI app saved. *Remove all AI data* keeps them all, PageLamp's with their AI label. Removing a course or a source doesn't delete

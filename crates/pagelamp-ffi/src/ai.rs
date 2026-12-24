@@ -311,7 +311,7 @@ impl PageLamp {
         blocking(move || app.delete_weekly_note(&generation_id)).await
     }
 
-    /// "Prepare it when I open PageLamp on Monday", and whether the note's model allows it.
+    /// "Prepare my weekly note on Mondays", and whether the note's model allows it.
     pub async fn weekly_note_settings(&self) -> Result<WeeklyNoteSettings> {
         let app = self.app.clone();
         blocking(move || app.weekly_note_settings()).await

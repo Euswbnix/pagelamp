@@ -178,7 +178,7 @@
 "ai.disclosure.cost.plan_credits" = "每次运行都计入你 ChatGPT 订阅的用量限额；超出订阅额度后，运行可能会消耗你的 ChatGPT 额度点数。";
 "ai.disclosure.cost.self_hosted" = "如有费用，由运行这台服务器的一方决定。";
 "ai.disclosure.freeTier.confirm" = "我知道在免费档中，发送的内容可能被用于改进 %1$@ 的产品，并可能有人工审阅。";
-"ai.disclosure.gai.body" = "在你要求时，PageLamp 会用生成式 AI 模型从课程大纲中找出课程日期、写学习计划、讲解一周的资料或写每周笔记。如果你开启了周一的每周笔记，PageLamp 还会在每周一运行时自己写一篇，只写一次（启动时，或已经开着时在一小时内）；那天你已经写过就不写，也绝不会超出你的每月预算。它用你为每周笔记选的模型，这个模型必须使用你自己的 API 密钥或在这台电脑上运行；它收到的是每周笔记会发送的内容（见下文），不含任何资料原文。模型写出的内容都会标注“AI 生成”，并注明服务、模型和日期。";
+"ai.disclosure.gai.body" = "在你要求时，PageLamp 会用生成式 AI 模型从课程大纲中找出课程日期、写学习计划、讲解一周的资料或写每周笔记。如果你开启了周一的每周笔记，PageLamp 还会在每周一运行时自己写一篇，只写一次（启动时，或已经在运行时在一小时内）；那天你已经写过就不写，也绝不会超出你的每月预算。它用你为每周笔记选的模型，这个模型必须使用你自己的 API 密钥或在这台电脑上运行；它收到的是每周笔记会发送的内容（见下文），不含任何资料原文。模型写出的内容都会标注“AI 生成”，并注明服务、模型和日期。";
 "ai.disclosure.gai.heading" = "PageLamp 使用生成式 AI";
 "ai.disclosure.intro" = "下面是 PageLamp 使用这个服务时会发生的事。其中任何一项有变化，PageLamp 都会再问你一次。";
 "ai.disclosure.later" = "以后再说";
@@ -732,7 +732,7 @@
 "common.diagnostics.reportProblemOnGitHub" = "在 GitHub 上反馈问题";
 "common.disclosure.acknowledge" = "我已了解";
 "common.disclosure.acknowledgedOn" = "你已于 %1$@ 确认过。";
-"common.disclosure.full" = "当你向 AI 应用询问某门课时，它会从 PageLamp 读取这门课的资料，并用你自己的账号发送给 AI 服务商。PageLamp 本身不会把任何数据存到网上。只有在你设置了云端 AI 服务、回答过这门课的资料可以分享，并且自己开始读取时，它才会把课程资料发给那个服务。如果你开启了周一的每周笔记，PageLamp 还会在每周一运行时自己写一篇，只写一次（启动时，或已经开着时在一小时内）；那天你已经写过就不写，也绝不会超出你的每月预算。为此，PageLamp 会把各门课资料和截止事项的标题与日期、以及你的学习计划完成了多少，发给你为每周笔记选的模型，但不发送任何资料原文。每门课的 AI 使用规定需要你自己遵守——你也可以随时关闭任意一门课的资料共享。";
+"common.disclosure.full" = "当你向 AI 应用询问某门课时，它会从 PageLamp 读取这门课的资料，并用你自己的账号发送给 AI 服务商。PageLamp 本身不会把任何数据存到网上。只有在你设置了云端 AI 服务、回答过这门课的资料可以分享，并且自己开始读取时，它才会把课程资料发给那个服务。如果你开启了周一的每周笔记，PageLamp 还会在每周一运行时自己写一篇，只写一次（启动时，或已经在运行时在一小时内）；那天你已经写过就不写，也绝不会超出你的每月预算。为此，PageLamp 会把各门课资料和截止事项的标题与日期、以及你的学习计划完成了多少，发给你为每周笔记选的模型，但不发送任何资料原文。每门课的 AI 使用规定需要你自己遵守——你也可以随时关闭任意一门课的资料共享。";
 "common.disclosure.short" = "PageLamp 只把课程资料保存在这台电脑上，只有在你要求时，或你开启了周一的每周笔记后每周一写一次时，AI 才会读取。";
 "common.disclosure.title" = "隐私";
 "common.doneBy.done" = "已完成";
@@ -1854,6 +1854,7 @@
 "reminders.notify.onTitle" = "提醒已开启";
 "reminders.notify.planTitle" = "今天的学习计划";
 "reminders.notify.when" = "%1$@ %2$@";
+"reminders.remind.alsoBackground" = "之后它也会在不打开窗口的情况下自动同步；如果你开启了周一的笔记，也会自动写。";
 "reminders.remind.no" = "暂不";
 "reminders.remind.offDone" = "不提醒。可以在「设置 → 提醒」里开启。";
 "reminders.remind.onDone" = "PageLamp 会提醒你。可以在「设置 → 提醒」里更改。";
@@ -1861,7 +1862,7 @@
 "reminders.remind.title" = "提醒我";
 "reminders.remind.yes" = "好，提醒我";
 "reminders.settings.background" = "让 PageLamp 常驻托盘，并在登录时启动";
-"reminders.settings.backgroundHint" = "只有开启这一项、并且 PageLamp 在运行时才会提醒。关闭时，关闭窗口就会退出 PageLamp。";
+"reminders.settings.backgroundHint" = "只有开启这一项、并且 PageLamp 在运行时才会提醒。之后它也会在不打开窗口的情况下自动同步；如果你开启了周一的笔记，也会自动写。关闭时，关闭窗口就会退出 PageLamp。";
 "reminders.settings.day" = "星期";
 "reminders.settings.deadlineSoon" = "即将到来的截止日期";
 "reminders.settings.deadlineSoonHint" = "在截止前两天和前一天各提醒一次。";
@@ -2332,10 +2333,10 @@
 "weeklyNote.settings.costUnpriced" = "使用 %1$@ · %2$@。PageLamp 没有这个模型的价格，所以无法事先预估费用，每月预算也不会拦下它的运行。只有 OpenRouter 会告知实际收费，那部分会计入预算。";
 "weeklyNote.settings.costWeekEmpty" = "使用 %1$@ · %2$@，计入你的每月预算（费用取决于那一周的内容）。";
 "weeklyNote.settings.paused" = "已暂停：每周笔记用的模型不再是 API 密钥或这台电脑上的模型。";
-"weeklyNote.settings.prepare" = "周一打开 PageLamp 时自动准备我的每周笔记";
+"weeklyNote.settings.prepare" = "每周一自动准备我的每周笔记";
 "weeklyNote.settings.saveFailed" = "无法保存这项设置。";
 "weeklyNote.settings.title" = "每周笔记";
-"weeklyNote.settings.when" = "每周一由 PageLamp 自动写一次：打开时写；如果已经开着，会在一小时之内写。当天你已经写过的话就不会再写。";
+"weeklyNote.settings.when" = "每周一由 PageLamp 自动写一次：启动时写；如果已经在运行，会在一小时之内写，留在托盘里时也一样。当天你已经写过的话就不会再写。";
 "weeklyNote.title" = "每周笔记";
 "weeklyNote.write" = "写我的每周笔记";
 "weeklyNote.writeAgain" = "重新写一份";

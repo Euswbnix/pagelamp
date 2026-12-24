@@ -211,7 +211,7 @@ public final class AiSettingsModel {
         )
     }
 
-    /// "Prepare my weekly note when I open PageLamp on Monday". The facade refuses turning it on
+    /// "Prepare my weekly note on Mondays". The facade refuses turning it on
     /// unless the note's model allows it; turning it off always works. False with
     /// `noteSettingFailure` set.
     public func setPrepareOnMonday(_ on: Bool) async -> Bool {
