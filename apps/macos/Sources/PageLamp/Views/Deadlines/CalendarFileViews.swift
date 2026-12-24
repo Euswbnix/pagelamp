@@ -6,7 +6,7 @@ import PageLampModel
 import UniformTypeIdentifiers
 
 /// The file as the facade made it, for the system to write.
-private struct CalendarDocument: FileDocument {
+struct CalendarDocument: FileDocument {
     static let type = UTType(filenameExtension: "ics") ?? .calendarEvent
     static let readableContentTypes = [type]
     let ics: String
@@ -15,8 +15,11 @@ private struct CalendarDocument: FileDocument {
 
     init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
 
+    /// As the facade made it, byte for byte: iCalendar's lines end with CR LF.
+    var data: Data { Data(ics.utf8) }
+
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: Data(ics.utf8))
+        FileWrapper(regularFileWithContents: data)
     }
 }
 

@@ -2,6 +2,7 @@
 // alone, and what the page says about a file.
 
 import Foundation
+@testable import PageLamp
 import PageLampKit
 @testable import PageLampModel
 import Testing
@@ -163,6 +164,15 @@ struct ExamsAndCalendarFileTests {
         await double.file.release()
         await late.value
         #expect(file.state == .idle && file.saved == nil)
+    }
+
+    @Test("the system can write the file on a thread of its own, byte for byte as an .ics")
+    func document() async {
+        let written = await Task.detached {
+            (CalendarDocument(ics: "BEGIN:VCALENDAR\r\nSUMMARY:期末考试\r\n").data, CalendarDocument.readableContentTypes)
+        }.value
+        #expect(String(data: written.0, encoding: .utf8) == "BEGIN:VCALENDAR\r\nSUMMARY:期末考试\r\n")
+        #expect(written.1.map(\.preferredFilenameExtension) == ["ics"])
     }
 
     @Test("the menu's command opens the page and asks")
