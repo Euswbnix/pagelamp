@@ -80,7 +80,7 @@ enum Command {
         /// Skip Canvas files larger than this many MB.
         #[arg(long, default_value_t = 50)]
         max_file_mb: u32,
-        /// Set how often the PageLamp app syncs by itself while it is open, and sync nothing
+        /// Set how often the PageLamp app syncs by itself while it runs, and sync nothing
         /// now. (This command itself only ever syncs when you run it.)
         #[arg(long, value_enum, value_name = "HOW_OFTEN", conflicts_with_all = ["source", "courses", "download_files"])]
         auto: Option<AutoSyncArg>,

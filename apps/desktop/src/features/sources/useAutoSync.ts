@@ -55,7 +55,7 @@ function dialogOpen(): boolean {
 }
 
 /**
- * PageLamp syncs by itself while it is open. The facade decides when one is due
+ * PageLamp syncs by itself while it runs, in the tray too. The facade decides when one is due
  * (`startup_tasks.sync_due`: the setting, how old the data is, retries); this hook only asks and
  * starts the same sync as the Sync button, marked with what triggered it:
  *

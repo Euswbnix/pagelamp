@@ -1191,7 +1191,7 @@ fn sync_auto_sets_the_setting_and_status_shows_it() {
     let home = temp.path().join("home");
     let status = ok(&pagelamp(&home, &["status"]));
     assert!(
-        status.contains("Automatic sync: twice a day, while the PageLamp app is open."),
+        status.contains("Automatic sync: twice a day, while the PageLamp app is running."),
         "{status}"
     );
     assert_eq!(

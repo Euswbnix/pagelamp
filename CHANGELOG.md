@@ -30,6 +30,12 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
   keyring is locked, as it can be after an automatic login. An automatic sync leaves out the sources
   whose token or link is in it, and *Sync now* asks you to unlock it.
 
+### Fixed
+- On Windows, PageLamp no longer takes more memory by the minute while it is left open with many
+  deadlines.
+- "Today" and "Tomorrow" are right again within a minute after the computer slept over midnight.
+  Until now the page could go on with the day before.
+
 ## [0.3.0-beta.1] — 2026-12-24
 
 The first beta of v0.3.

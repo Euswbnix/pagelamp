@@ -2083,14 +2083,14 @@
 "sources.addErrors.token.invalid" = "That doesn't look like a Canvas access token. Copy it again from Canvas and paste it here.";
 "sources.addErrors.token.network" = "Couldn't reach Canvas. Check your internet connection and try again.";
 "sources.addErrors.token.not_found" = "Canvas can no longer be found at this source's address. Remove the source and add it again with the current address.";
-"sources.autoSync.hint" = "Runs only while PageLamp is open. When you open PageLamp or come back to it and the last full sync is as old as your choice above, it syncs everything, the same as pressing Sync; Canvas may record that as your activity in each course. In between, it only refreshes your course list, deadlines and announcements, without opening any course.";
+"sources.autoSync.hint" = "Runs only while PageLamp runs, also while it waits in the tray. When you open PageLamp or come back to it and the last full sync is as old as your choice above, it syncs everything, the same as pressing Sync; Canvas may record that as your activity in each course. In between, it only refreshes your course list, deadlines and announcements, without opening any course.";
 "sources.autoSync.label" = "Automatic sync";
 "sources.autoSync.option.daily" = "Once a day";
 "sources.autoSync.option.off" = "Off";
 "sources.autoSync.option.twice_daily" = "Twice a day";
 "sources.busy.checkAgain" = "Check again";
 "sources.busy.title" = "Another sync is running";
-"sources.canvasForm.autoSync" = "PageLamp syncs by itself while it's open. You can turn that off on Sources & sync.";
+"sources.canvasForm.autoSync" = "PageLamp syncs by itself while it runs. You can turn that off on Sources & sync.";
 "sources.canvasForm.httpWarning" = "Canvas addresses use https. Check that yours starts with https://.";
 "sources.canvasForm.missingToken" = "Paste your access token.";
 "sources.canvasForm.missingUrl" = "Enter your Canvas address.";
@@ -2254,7 +2254,7 @@
 "updates.onboarding.autoCheck" = "Check for updates automatically";
 "updates.onboarding.autoCheckHint" = "Once a day PageLamp downloads a small file from GitHub to see whether there's a new version. GitHub sees your IP address and your PageLamp version, as with any download; nothing about your courses is sent. It always asks before installing, and you can change this in Settings.";
 "updates.settings.autoCheck" = "Check for updates automatically";
-"updates.settings.autoCheckHint" = "Once a day, while PageLamp is open. GitHub sees your IP address and your PageLamp version, as with any download; nothing about your courses is sent.";
+"updates.settings.autoCheckHint" = "Once a day, while PageLamp runs. GitHub sees your IP address and your PageLamp version, as with any download; nothing about your courses is sent.";
 "updates.settings.available" = "PageLamp %1$@ is available.";
 "updates.settings.channel" = "Update channel";
 "updates.settings.channelBeta" = "Beta";
@@ -2287,7 +2287,7 @@
 "updates.whatsNew.title" = "What's new in PageLamp";
 "updates.whatsNew.topics.ai_writing.body" = "With a model you set up, PageLamp can plan your study days around your deadlines, and explain a week's materials with the pages each point comes from. Start from “Plan with PageLamp…” on Courses, or a course's Explain tab.";
 "updates.whatsNew.topics.ai_writing.title" = "Study plans and weekly explanations";
-"updates.whatsNew.topics.auto_sync.body" = "While PageLamp is open, it keeps your deadlines and announcements current by itself. When you open PageLamp or come back to it, it also refreshes your course materials, about twice a day, the same as pressing Sync. It never downloads Canvas files by itself. Canvas may record a full sync as your activity in each course. To change how often it syncs, or to turn it off, go to Sources & sync → Automatic sync.";
+"updates.whatsNew.topics.auto_sync.body" = "While PageLamp runs, it keeps your deadlines and announcements current by itself. When you open PageLamp or come back to it, it also refreshes your course materials, about twice a day, the same as pressing Sync. It never downloads Canvas files by itself. Canvas may record a full sync as your activity in each course. To change how often it syncs, or to turn it off, go to Sources & sync → Automatic sync.";
 "updates.whatsNew.topics.auto_sync.title" = "PageLamp now syncs by itself";
 "updates.whatsNew.topics.canvas_coverage.body" = "A full sync now also reads a course's Home page, and a limited number of pages of the same course that the Home page, the syllabus, other pages and announcements link to. Files they link to are listed, not downloaded. A page that a module asks you to view isn't read until you have viewed it in Canvas, because Canvas may record a page that PageLamp reads as viewed by you. In two cases PageLamp can't know this beforehand; when it has opened such a page, the sync's warnings say so. On a Canvas course's page, “What PageLamp didn't read” shows what the last full sync didn't read, and why.";
 "updates.whatsNew.topics.canvas_coverage.title" = "PageLamp reads more of each Canvas course";
