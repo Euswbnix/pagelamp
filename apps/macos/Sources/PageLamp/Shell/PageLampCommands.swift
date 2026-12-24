@@ -184,6 +184,7 @@ struct DebugCommands: Commands {
         case .aiDisclosureChanged: l10n("mac.debug.scenario.aiDisclosureChanged")
         case .aiErrors: l10n("mac.debug.scenario.aiErrors")
         case .weeklyNoteMonday: l10n("mac.debug.scenario.weeklyNoteMonday")
+        case .proposals: l10n("mac.debug.scenario.proposals")
         }
     }
 }

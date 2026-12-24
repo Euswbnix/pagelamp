@@ -320,6 +320,14 @@ extension ForwardingService {
         try await base.dismissCalendarProposal(proposalId: proposalId)
     }
 
+    public func previewCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> ProposalPreview {
+        try await base.previewCalendarProposal(proposalId: proposalId, edits: edits)
+    }
+
+    public func saveProposalDates(proposalId: Int64, dates: CourseDatesInput) async throws(PageLampFailure) -> CourseCalendarView {
+        try await base.saveProposalDates(proposalId: proposalId, dates: dates)
+    }
+
     public func syllabusReadingOffers() async throws(PageLampFailure) -> [SyllabusOffer] {
         try await base.syllabusReadingOffers()
     }

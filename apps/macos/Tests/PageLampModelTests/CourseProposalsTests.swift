@@ -1,0 +1,223 @@
+// The cards of a course's proposed dates as models: the student's answers, what accepting would
+// change with them, Accept, Dismiss and "Edit…". The rules of the card itself are tested in the core
+// (proposal_card_tests.rs).
+
+import Foundation
+import PageLampKit
+import PageLampModel
+import Testing
+
+/// Over the mock: the next preview held, or every one refused.
+private struct PreviewDouble: ForwardingService {
+    actor Seen {
+        private(set) var asked: [CourseDatesInput?] = []
+        private(set) var refuses = false
+        func ask(_ edits: CourseDatesInput?) -> Bool {
+            asked.append(edits)
+            return refuses
+        }
+        func refuse(_ refuses: Bool) { self.refuses = refuses }
+    }
+
+    let base: any PageLampService
+    let hold: CallHold
+    let seen: Seen
+
+    func previewCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> ProposalPreview {
+        let refuses = await seen.ask(edits)
+        if let failure = await hold.pass() { throw failure }
+        if refuses { throw PageLampFailure(kind: .invalid, message: "These dates don't fit together.") }
+        return try await base.previewCalendarProposal(proposalId: proposalId, edits: edits)
+    }
+}
+
+@Suite("A course's proposed dates") @MainActor
+struct CourseProposalsTests {
+    private func page(_ code: String, wrap: (MockService) -> any PageLampService = { $0 }) async throws -> (AppModel, MockService, CourseDetailModel) {
+        let (model, mock) = makeModel(scenario: .proposals, wrap: wrap)
+        await model.refresh()
+        let course = try #require(model.courses.first { $0.course.code == code })
+        let detail = CourseDetailModel(courseId: course.course.id)
+        model.shownCourse = detail
+        await detail.loadAll(using: model)
+        return (model, mock, detail)
+    }
+
+    private func settled(_ card: ProposalCardModel) async {
+        for _ in 0 ..< 200 where card.checking { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test("a proposal with nothing to choose is accepted as it is; its card goes and its dates count")
+    func acceptsAsItIs() async throws {
+        let (model, mock, detail) = try await page("DEMO205")
+        let card = try #require(detail.proposals.cards.first)
+        #expect(card.card.questions.isEmpty && card.held == nil && !card.acceptWaits)
+        #expect(card.after.changes == card.proposal.changes)
+        await detail.acceptProposal(card, in: model)
+        #expect(detail.proposals.cards.isEmpty && detail.proposals.gone == 1)
+        #expect(detail.dates.outcome == .proposalAccepted)
+        #expect(detail.proposals.accepted?.id == card.id)
+        #expect(try await mock.courseCalendar(course: detail.courseId).proposals.isEmpty)
+    }
+
+    @Test("Accept waits for each question without a default; the choices are what it sends and what the card shows")
+    func waitsForChoices() async throws {
+        let (model, _, detail) = try await page("DEMO101")
+        let card = try #require(detail.proposals.cards.first)
+        let required = card.card.questions.filter(\.required)
+        #expect(required.count == 2)  // the break, the day of the final exam
+        #expect(card.held == .chooseFirst && card.acceptWaits)
+        #expect(required.allSatisfy { card.value(of: $0) == nil })
+        await detail.acceptProposal(card, in: model)
+        #expect(detail.proposals.cards.count == 1)  // it did nothing
+
+        for question in required { card.choose(question.options[1].answer, for: question, using: model) }
+        #expect(card.checking && card.acceptWaits)
+        await settled(card)
+        #expect(card.held == nil && !card.acceptWaits)
+        #expect(card.card.edits?.finalExamOn == required.first { $0.kind == .finalExam }?.options[1].date)
+        #expect(card.after.calendar.breaks.first?.span.start == required.first { $0.kind == .breakSpan }?.options[1].date)
+        let sent = card.card.edits
+        await detail.acceptProposal(card, in: model)
+        #expect(detail.proposals.accepted?.calendar.finalExamOn == sent?.finalExamOn)
+        #expect(detail.proposals.cards.isEmpty)
+    }
+
+    @Test("what the latest choice brings counts, also when an earlier one's answer comes last")
+    func latestPreviewCounts() async throws {
+        let (hold, seen) = (CallHold(), PreviewDouble.Seen())
+        let (model, _, detail) = try await page("DEMO101") { PreviewDouble(base: $0, hold: hold, seen: seen) }
+        await hold.arm()
+        let card = try #require(detail.proposals.cards.first)
+        let first = try #require(card.card.questions.first { $0.kind == .firstClass })
+        card.choose(first.options[1].answer, for: first, using: model)
+        await hold.waitUntilHeld()
+        card.choose(first.options[2].answer, for: first, using: model)
+        await settled(card)
+        #expect(card.after.calendar.segments.first?.firstClass == first.options[2].date)
+        await hold.release()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(card.after.calendar.segments.first?.firstClass == first.options[2].date && !card.checking)
+        // Back to the proposal's own: nothing to ask, its own changes again.
+        card.choose(first.options[0].answer, for: first, using: model)
+        #expect(!card.checking && card.after.calendar == card.proposal.calendar)
+        #expect(await seen.asked.count == 2)
+    }
+
+    @Test("dates that can't stand together hold Accept back until another choice")
+    func refusedChoices() async throws {
+        let (hold, seen) = (CallHold(), PreviewDouble.Seen())
+        let (model, _, detail) = try await page("DEMO101") { PreviewDouble(base: $0, hold: hold, seen: seen) }
+        let card = try #require(detail.proposals.cards.first)
+        for question in card.card.questions where question.required { card.choose(question.options[0].answer, for: question, using: model) }
+        await settled(card)
+        #expect(card.held == nil)
+        await seen.refuse(true)
+        let first = try #require(card.card.questions.first { $0.kind == .firstClass })
+        card.choose(first.options[1].answer, for: first, using: model)
+        await settled(card)
+        #expect(card.held == .chosenDontFit && card.acceptWaits)
+        await seen.refuse(false)
+        card.choose(first.options[2].answer, for: first, using: model)
+        await settled(card)
+        #expect(card.held == nil && !card.acceptWaits)
+    }
+
+    @Test("a sync that brings another date to a question asks it again; the other answers stay")
+    func asksAgain() async throws {
+        let (model, mock, detail) = try await page("DEMO101")
+        let card = try #require(detail.proposals.cards.first)
+        for question in card.card.questions where question.required { card.choose(question.options[0].answer, for: question, using: model) }
+        await settled(card)
+        #expect(card.held == nil)
+        await mock.changeProposal(card.id) { old in
+            let more = old.conflicts.map { conflict in
+                CalendarConflict(code: conflict.code, kind: conflict.kind, segment: conflict.segment, options: conflict.options + [
+                    AlternativeDate(date: "2027-03-01", end: "2027-03-05", label: "", evidence: [], numbered: nil, firstWeekNumber: nil),
+                ])
+            }
+            return old.with(conflicts: more)
+        }
+        await model.refresh()
+        #expect(detail.proposals.cards.first === card)
+        let asked = card.card.questions.filter { $0.required && card.value(of: $0) == nil }
+        #expect(asked.map(\.kind) == [.breakSpan])
+        #expect(card.held == .chooseFirst)
+    }
+
+    @Test("one decided elsewhere goes when Accept finds out, and the page says why")
+    func decidedElsewhere() async throws {
+        let (model, mock, detail) = try await page("DEMO205")
+        let card = try #require(detail.proposals.cards.first)
+        await mock.decideElsewhere(proposal: card.id)
+        await detail.acceptProposal(card, in: model)
+        #expect(detail.proposals.cards.isEmpty)
+        #expect(detail.proposals.failure?.kind == .notFound)
+        #expect(detail.dates.outcome == nil)
+        detail.proposals.dismissFailure()
+        #expect(detail.proposals.failure == nil)
+    }
+
+    @Test("Dismiss takes the card away and changes no dates")
+    func dismisses() async throws {
+        let (model, _, detail) = try await page("DEMO101")
+        let before = model.course(id: detail.courseId)?.timeline.term
+        let card = try #require(detail.proposals.cards.first)
+        await detail.dismissProposal(card, in: model)  // also with questions open
+        #expect(detail.proposals.cards.isEmpty && detail.dates.outcome == .proposalDismissed)
+        #expect(model.course(id: detail.courseId)?.timeline.term == before)
+    }
+
+    @Test("Edit… starts from the answers; what is typed stays through a sync and is saved as the student's own")
+    func edits() async throws {
+        let (model, mock, detail) = try await page("DEMO101")
+        let card = try #require(detail.proposals.cards.first)
+        let first = try #require(card.card.questions.first { $0.kind == .firstClass })
+        card.choose(first.options[1].answer, for: first, using: model)
+        await settled(card)
+        detail.editProposal(card, in: model)
+        let draft = try #require(detail.dates.draft)
+        #expect(draft.firstClass == first.options[1].date && draft.proposal != nil)
+        #expect(draft.proposal?.examDays.count == 2)  // the day of the final exam is asked here too
+        draft.finalExamOn = draft.proposal?.examDays.first
+        // Meanwhile a sync changes the proposal, then the command line decides it.
+        await mock.changeProposal(card.id) { $0.with(conflicts: []) }
+        await model.refresh()
+        #expect(detail.dates.draft === draft && card.card.questions.contains { $0.kind == .breakSpan })
+        await mock.decideElsewhere(proposal: card.id)
+        await model.refresh()
+        #expect(detail.dates.draft === draft && detail.proposals.cards.count == 1)
+        await detail.dates.save(using: model, undoManager: nil)
+        #expect(detail.dates.draft == nil && detail.proposals.cards.isEmpty)
+        #expect(detail.dates.outcome == .proposalAccepted)
+        #expect(model.course(id: detail.courseId)?.timeline.term.studentStart == first.options[1].date)
+    }
+
+    @Test("a form closed without saving goes back to the card, or to none where it was decided meanwhile")
+    func closesTheForm() async throws {
+        let (model, mock, detail) = try await page("DEMO205")
+        let card = try #require(detail.proposals.cards.first)
+        detail.editProposal(card, in: model)
+        detail.dates.closeForm(using: model)
+        #expect(detail.dates.editedProposal == nil && detail.proposals.cards.count == 1)
+        detail.editProposal(card, in: model)
+        await mock.decideElsewhere(proposal: card.id)
+        detail.dates.closeForm(using: model)
+        for _ in 0 ..< 200 where !detail.proposals.cards.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(detail.proposals.cards.isEmpty)
+        // The course's own form after it: no proposal's.
+        await detail.dates.openForm(using: model)
+        #expect(detail.dates.draft?.proposal == nil && detail.dates.editedProposal == nil)
+    }
+}
+
+extension CalendarProposal {
+    /// The same proposal with other conflicts, as a sync brings it.
+    fileprivate func with(conflicts: [CalendarConflict]) -> CalendarProposal {
+        CalendarProposal(
+            id: id, courseId: courseId, origin: origin, calendar: calendar, dates: dates, conflicts: conflicts, notShown: notShown,
+            noFinalExam: noFinalExam, dropped: dropped, lowQuality: lowQuality, passing: passing, lostQuotesIn: lostQuotesIn,
+            aiLabel: aiLabel, resultingWeekToday: resultingWeekToday, resultingPhase: resultingPhase, changes: changes, createdAt: createdAt
+        )
+    }
+}

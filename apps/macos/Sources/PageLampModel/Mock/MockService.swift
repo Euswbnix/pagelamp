@@ -82,6 +82,9 @@ public actor MockService: PageLampService {
             }
         }
         db.features.prepareNoteOnMonday = scenario == .weeklyNoteMonday
+        if scenario == .proposals {
+            db.features.calendars = MockCalendars(courses: db.courses, now: now(), calendar: calendar)
+        }
     }
 
     // MARK: - Debug controls (preview Debug menu, tests)

@@ -19,6 +19,8 @@ public final class CourseDatesModel {
 
     /// The form's fields while its sheet is shown; nil when it is closed.
     public private(set) var draft: CourseDatesDraft?
+    /// The proposal whose dates the form edits ("Edit…" on its card); nil: the course's own dates.
+    public private(set) var editedProposal: Int64?
     /// The course's timeline is being read for the form. The form may show already, over the
     /// course list's dates; Save and Clear wait until the read is done.
     public private(set) var opening = false
@@ -56,8 +58,12 @@ public final class CourseDatesModel {
     /// The dates in force changed while a Save or a Clear was on its way: followed once it's done.
     @ObservationIgnored private var followLater = false
 
-    public init(courseId: String) {
+    private let proposals: CourseProposalsModel
+
+    /// `proposals`: the page's, whose dates the form can edit (tests of the form alone leave it out).
+    public init(courseId: String, proposals: CourseProposalsModel? = nil) {
         self.courseId = courseId
+        self.proposals = proposals ?? CourseProposalsModel(courseId: courseId)
     }
 
     /// Whether the course asks the student to check its dates: dates kept from version 0.1 never
@@ -105,6 +111,17 @@ public final class CourseDatesModel {
         startRead(using: model)
     }
 
+    /// "Edit…" on a proposal's card: the form over the proposal's dates with the student's answers
+    /// in them (`over`), at once. What is typed is the student's own from then on: neither a change
+    /// of the dates in force nor of the proposal starts it again.
+    public func showForm(editing proposal: Int64, over form: DatesFormProposal, using model: AppModel) {
+        guard draft == nil, !opening, !saving, let timeline = model.course(id: courseId)?.timeline else { return }
+        clearMessages()
+        openFailure = nil
+        editedProposal = proposal
+        draft = CourseDatesDraft(timeline: timeline, proposal: form)
+    }
+
     /// `showForm`, until the form shows with the courses listed (tests, snapshots).
     public func openForm(using model: AppModel) async {
         showForm(using: model)
@@ -121,12 +138,16 @@ public final class CourseDatesModel {
         opening = false
     }
 
-    /// Closes the form without saving.
-    public func closeForm() {
+    /// Closes the form without saving. The proposal it edited is read again: it stayed as it was
+    /// while the form was open.
+    public func closeForm(using model: AppModel? = nil) {
         guard !saving else { return }
         cancelOpen()
         draft = nil
         clearMessages()
+        guard editedProposal != nil else { return }
+        editedProposal = nil
+        if let model { Task { await model.refresh() } }
     }
 
     /// The student changed the fields: what was said about them no longer holds.
@@ -141,7 +162,7 @@ public final class CourseDatesModel {
     /// follows. While saving, it waits until the save is done. While the form's own read runs, that
     /// one starts again: begun before the change, it could bring the dates of before.
     public func follow(_ timeline: CourseTimeline, using model: AppModel) async {
-        guard let draft else { return }
+        guard let draft, editedProposal == nil else { return }
         guard !saving else {
             followLater = true
             return
@@ -162,6 +183,10 @@ public final class CourseDatesModel {
             self.problem = problem
             halfBreak = plan.halfBreak
             formSaid += 1
+            return
+        }
+        if let proposal = editedProposal {
+            if let dates = plan.dates { await save(dates, over: proposal, using: model) }
             return
         }
         guard plan.dates != nil || plan.confirm || plan.apply else { return }
@@ -214,10 +239,40 @@ public final class CourseDatesModel {
         await finish(using: model)
     }
 
+    /// Save of a proposal's form: the dates as the student's own, changed or not. Also where the
+    /// proposal was decided elsewhere while they typed: then they are saved without it.
+    private func save(_ dates: CourseDatesInput, over proposal: Int64, using model: AppModel) async {
+        saving = true
+        defer { saving = false }
+        do throws(PageLampFailure) {
+            do throws(PageLampFailure) {
+                _ = try await model.service.saveProposalDates(proposalId: proposal, dates: dates)
+            } catch {
+                guard error.kind == .notFound else { throw error }
+                _ = try await model.service.setCourseDates(course: courseId, dates: dates)
+            }
+        } catch {
+            saveFailure = error
+            formSaid += 1
+            return
+        }
+        model.datesUndo.datesChanged([courseId])
+        editedProposal = nil
+        // Settled before the read: the card goes with the new dates, in one change.
+        proposals.settle(proposal)
+        await finish(using: model)
+        say(.proposalAccepted)
+    }
+
+    /// A line about a proposal, for the page (Accept, Dismiss).
+    func said(_ outcome: DatesOutcome) {
+        say(outcome)
+    }
+
     /// "Clear my dates": back to the dates PageLamp finds. Closes the form. Nothing before the
     /// form's read is done (`opening`).
     public func clear(using model: AppModel) async {
-        guard draft != nil, !saving, !opening else { return }
+        guard draft != nil, editedProposal == nil, !saving, !opening else { return }
         clearMessages()
         saving = true
         defer {
@@ -446,6 +501,9 @@ public enum DatesOutcome: Equatable, Sendable {
     }
 
     /// Saved here, given to no other course: none ticked, or each left out (why, per reason).
+    /// A proposal was accepted (also after "Edit…"), or dismissed.
+    case proposalAccepted
+    case proposalDismissed
     case saved([Given.Skipped])
     /// Saved here and given to other courses: Undo is offered.
     case given(Given)

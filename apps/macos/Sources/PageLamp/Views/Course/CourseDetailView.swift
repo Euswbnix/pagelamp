@@ -94,7 +94,7 @@ struct CourseDetailView: View {
     private var datesFormShown: Binding<Bool> {
         Binding(
             get: { detail.dates.draft != nil },
-            set: { shown in if !shown { detail.dates.closeForm() } }
+            set: { shown in if !shown { detail.dates.closeForm(using: model) } }
         )
     }
 

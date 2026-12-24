@@ -58,6 +58,10 @@ struct DatesOutcomeLine: View {
 
     private func words(_ outcome: DatesOutcome) -> Words {
         switch outcome {
+        case .proposalAccepted:
+            return Words(tone: .success, title: l10n("proposals.card.accepted"))
+        case .proposalDismissed:
+            return Words(tone: .success, title: l10n("proposals.card.dismissed"))
         case .saved(let skipped):
             return Words(tone: .success, title: l10n("calendar.form.saved"), lines: skipped.map(skippedLine))
         case .cleared:

@@ -173,6 +173,11 @@ public protocol PageLampService: Sendable {
     /// that pass"); none when one doesn't pass (`Invalid`).
     func acceptPassingProposals(proposalIds: [Int64]) async throws(PageLampFailure) -> [CourseCalendarView]
     func dismissCalendarProposal(proposalId: Int64) async throws(PageLampFailure)
+    /// What accepting a proposal with these dates would bring; changes nothing. `Invalid`: the
+    /// dates can't stand together.
+    func previewCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> ProposalPreview
+    /// Saves dates the student edited over a proposal as their own; the proposal is settled.
+    func saveProposalDates(proposalId: Int64, dates: CourseDatesInput) async throws(PageLampFailure) -> CourseCalendarView
     /// The courses "Read syllabi for N courses" offers; empty while "Not now" covers them.
     func syllabusReadingOffers() async throws(PageLampFailure) -> [SyllabusOffer]
     /// "Not now" on the syllabus reading offers (`notNowDays()`).
