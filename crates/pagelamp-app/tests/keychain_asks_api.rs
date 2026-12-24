@@ -154,7 +154,7 @@ async fn an_automatic_sync_asks_nobody_and_says_which_source_waits() {
         let of = |id: &str| run.results.iter().find(|r| r.source_id == id).unwrap();
         // The other source is read all the same.
         assert!(of(&folder.id).ok && !of(&feed.id).ok, "{trigger:?}");
-        assert_eq!(waits(&app), [feed.id.clone()], "{trigger:?}");
+        assert_eq!(waits(&app), std::slice::from_ref(&feed.id), "{trigger:?}");
         // Nothing failed: the source has no error, and its last sync is the one it had.
         let row = |rows: &[pagelamp_core::model::SourceRecord]| {
             rows.iter().find(|s| s.id == feed.id).cloned().unwrap()
@@ -175,7 +175,7 @@ async fn an_automatic_sync_asks_nobody_and_says_which_source_waits() {
             .ok
     );
     assert_eq!((keychain.questions(), requests(&server).await), (1, 0));
-    assert_eq!(waits(&app), [feed.id.clone()]);
+    assert_eq!(waits(&app), std::slice::from_ref(&feed.id));
     // They say yes: it is read, and waits no more.
     keychain.student_says(true);
     let synced = app
@@ -192,7 +192,7 @@ async fn an_automatic_sync_asks_nobody_and_says_which_source_waits() {
         .await
         .unwrap();
     assert_eq!((keychain.questions(), requests(&server).await), (0, 0));
-    assert_eq!(waits(&app), [feed.id.clone()]);
+    assert_eq!(waits(&app), std::slice::from_ref(&feed.id));
     // Entered again, it is PageLamp's own entry: no question any more, for no run.
     app.update_source_secret(&feed.id, &format!("{}/new.ics", server.uri()))
         .await
