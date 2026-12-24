@@ -2,8 +2,8 @@
 //! reminders every 15 minutes and right after the computer wakes. The page fetches them
 //! (`due_reminders`), words them in the student's language (course code and titles only, never
 //! material text) and hands them to `show_reminders`, which shows them and marks them sent. No
-//! system says whether a notification was seen, so the page lists those again, for which nobody
-//! may have been there (`unseen_reminders`), until the student has read them there.
+//! system says whether a notification was seen, so the page lists them again
+//! (`unseen_reminders`), until the student has read them there.
 //! What is due, the catch-up window and the dedupe are the facade's; the page's own check at
 //! launch is the catch-up.
 
@@ -186,7 +186,6 @@ pub async fn show_reminders<R: Runtime>(
     if !on {
         return Ok(());
     }
-    let in_front = in_front(&app);
     let mut sent = Vec::new();
     for notification in notifications {
         match notify(&app, &notification.title, &notification.body) {
@@ -200,28 +199,8 @@ pub async fn show_reminders<R: Runtime>(
         return Ok(());
     }
     backend
-        .blocking(move |facade| facade.mark_reminders_sent(&sent, in_front, Utc::now()))
+        .blocking(move |facade| facade.mark_reminders_sent(&sent, Utc::now()))
         .await
-}
-
-/// Whether the student has PageLamp's window before them, for sure. In doubt they haven't: a
-/// reminder listed once too often costs less than one they never hear of.
-fn in_front<R: Runtime>(app: &AppHandle<R>) -> bool {
-    // Wayland doesn't tell a program all of it (a minimised window, say).
-    let wayland = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
-    !wayland
-        && app.get_webview_window("main").is_some_and(|window| {
-            surely_in_front(
-                window.is_visible().ok(),
-                window.is_focused().ok(),
-                window.is_minimized().ok(),
-            )
-        })
-}
-
-/// `None`: the system couldn't say.
-fn surely_in_front(visible: Option<bool>, focused: Option<bool>, minimized: Option<bool>) -> bool {
-    (visible, focused, minimized) == (Some(true), Some(true), Some(false))
 }
 
 /// What was sent and may not have been seen (the card above every page).
@@ -346,12 +325,27 @@ fn linux_notification(title: &str, body: &str) -> notify_rust::Notification {
         .finalize()
 }
 
-/// Starts the ticker for the app's lifetime.
-pub fn start<R: Runtime>(app: AppHandle<R>) {
-    #[cfg(target_os = "macos")]
+/// A banner also while PageLamp is in front, and a click on one shows the window: the card there
+/// says what was sent.
+#[cfg(target_os = "macos")]
+fn listen_to_banners<R: Runtime>(app: &AppHandle<R>) {
     if !crate::mac_banner::show_in_front() {
         tracing::warn!(target: "pagelamp::reminders", "no banners while PageLamp is in front");
     }
+    let clicked = app.clone();
+    let heard = crate::mac_banner::on_click(move || {
+        let app = clicked.clone();
+        let _ = clicked.run_on_main_thread(move || background::show_main(&app));
+    });
+    if !heard {
+        tracing::warn!(target: "pagelamp::reminders", "a click on a banner isn't heard");
+    }
+}
+
+/// Starts the ticker for the app's lifetime.
+pub fn start<R: Runtime>(app: AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    listen_to_banners(&app);
     let spawned = std::thread::Builder::new()
         .name("reminders".into())
         .spawn(move || {
@@ -403,22 +397,6 @@ mod tests {
             ..on.clone()
         };
         assert!(super::save_settings(&facade, &digest).expect("save"));
-    }
-
-    #[test]
-    fn a_window_that_may_not_be_in_front_isnt() {
-        let (yes, no) = (Some(true), Some(false));
-        assert!(super::surely_in_front(yes, yes, no));
-        for (visible, focused, minimized) in [
-            (no, yes, no),
-            (yes, no, no),
-            (yes, yes, yes),
-            (None, yes, no),
-            (yes, None, no),
-            (yes, yes, None),
-        ] {
-            assert!(!super::surely_in_front(visible, focused, minimized));
-        }
     }
 
     #[test]

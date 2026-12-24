@@ -557,7 +557,7 @@ export interface PageLampApi {
   markRemindersShown(ids: string[]): Promise<void>;
   /**
    * What was sent as a notification and may not have been seen (no system says whether it was),
-   * as far as it still matters: everything but what came in time while the window was in front.
+   * as far as it still matters.
    */
   unseenReminders(): Promise<Reminder[]>;
   /** The student saw them in the app: `unseenReminders` doesn't list them again. */
