@@ -1,7 +1,7 @@
 import { CircleAlert, KeyRound, LockKeyhole, RefreshCw, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useStatus } from "@/api/queries";
+import { useKeychainWords, useStatus } from "@/api/queries";
 import type { SourceRecord } from "@/api/types";
 import { ExternalLink } from "@/components/common/ExternalLink";
 import { RelativeTime } from "@/components/common/RelativeTime";
@@ -47,6 +47,7 @@ export function SourceCard({ source, onReplaceSecret, onRemove }: SourceCardProp
   // The keychain asks the student before PageLamp may read its token or address: an automatic
   // sync left it out, and a sync they start asks.
   const waits = useStatus().data?.waits_for_keychain?.includes(source.id) ?? false;
+  const keychainWords = useKeychainWords();
   const canvas = source.kind === "canvas";
   // Canvas: the account's display name from when the token was checked (never an email or id).
   const accountName = canvas ? configString(source, "account_name") : null;
@@ -87,7 +88,7 @@ export function SourceCard({ source, onReplaceSecret, onRemove }: SourceCardProp
             <KeyRound aria-hidden />
             <AlertTitle>{t("problem.waitsTitle")}</AlertTitle>
             <AlertDescription className="space-y-2">
-              <p>{t(canvas ? "problem.waitsCanvas" : "problem.waitsFeed")}</p>
+              <p>{t(canvas ? "problem.waitsCanvas" : "problem.waitsFeed", keychainWords)}</p>
               <Button
                 size="sm"
                 onClick={() => {

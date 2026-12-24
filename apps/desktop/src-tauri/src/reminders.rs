@@ -11,6 +11,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use pagelamp_app::{App, AppError, Reminder, ReminderSettings};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -235,12 +236,44 @@ pub fn open_notification_settings<R: Runtime>(app: AppHandle<R>) -> bool {
 /// Every notification PageLamp shows goes through here. On macOS the plugin delivers through
 /// NSUserNotificationCenter (deprecated): if a signed build shows no banner, the switch to
 /// UNUserNotificationCenter happens in this one place.
+#[cfg(not(target_os = "linux"))]
 fn notify<R: Runtime>(
     app: &AppHandle<R>,
     title: &str,
     body: &str,
 ) -> tauri_plugin_notification::Result<()> {
     app.notification().builder().title(title).body(body).show()
+}
+
+/// The same on Linux, where the plugin gives the program's name ("pagelamp-desktop") as the app's,
+/// and a desktop shows that.
+#[cfg(target_os = "linux")]
+fn notify<R: Runtime>(
+    _app: &AppHandle<R>,
+    title: &str,
+    body: &str,
+) -> tauri_plugin_notification::Result<()> {
+    let notification = linux_notification(title, body);
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = notification.show() {
+            tracing::warn!(target: "pagelamp::reminders", %error, "notification not shown");
+        }
+    });
+    Ok(())
+}
+
+/// From "PageLamp", with the app's icon; `desktop-entry` names its entry in the menu, by which a
+/// desktop knows the app (its settings for notifications, say).
+#[cfg(target_os = "linux")]
+fn linux_notification(title: &str, body: &str) -> notify_rust::Notification {
+    let name = pagelamp_core::brand::PRODUCT_NAME;
+    notify_rust::Notification::new()
+        .appname(name)
+        .summary(title)
+        .body(body)
+        .auto_icon()
+        .hint(notify_rust::Hint::DesktopEntry(name.into()))
+        .finalize()
 }
 
 /// Starts the ticker for the app's lifetime.
@@ -296,6 +329,20 @@ mod tests {
             ..on.clone()
         };
         assert!(super::save_settings(&facade, &digest).expect("save"));
+    }
+
+    /// What the desktop is told; nothing is shown here.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_notification_comes_from_pagelamp_not_from_its_program() {
+        let sent = super::linux_notification("DEMO101: Quiz", "Due Monday 9:05 AM");
+        assert_eq!(sent.appname, "PageLamp");
+        assert_eq!(
+            (&*sent.summary, &*sent.body),
+            ("DEMO101: Quiz", "Due Monday 9:05 AM")
+        );
+        let entry = notify_rust::Hint::DesktopEntry("PageLamp".into());
+        assert!(sent.hints.contains(&entry), "{:?}", sent.hints);
     }
 
     fn at(minutes: i64) -> DateTime<Utc> {

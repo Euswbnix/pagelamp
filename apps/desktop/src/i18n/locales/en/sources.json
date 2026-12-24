@@ -60,6 +60,8 @@
     "waitsTitle": "Waiting for you",
     "waitsCanvas": "Your Mac asks for your password before {{product}} may read this token, so {{product}} didn't sync this source by itself. Sync now and answer, or replace the token: then your Mac doesn't ask again.",
     "waitsFeed": "Your Mac asks for your password before {{product}} may read this feed address, so {{product}} didn't sync this source by itself. Sync now and answer, or replace the address: then your Mac doesn't ask again.",
+    "waitsCanvas_linux": "Your keyring is locked, so {{product}} couldn't read this token and didn't sync this source by itself. Sync now and unlock the keyring.",
+    "waitsFeed_linux": "Your keyring is locked, so {{product}} couldn't read this feed address and didn't sync this source by itself. Sync now and unlock the keyring.",
     "waitsSync": "Sync now",
     "waitsSyncFor": "Sync {{label}} now"
   },

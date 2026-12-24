@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { AiFeature } from "@/api/ai";
 import { toApiError } from "@/api/errors";
+import { useKeychainWords } from "@/api/queries";
 import { useBlockText } from "@/features/course/proposals/blockText";
 
 /**
@@ -14,6 +15,7 @@ export function useAiErrorText(feature?: AiFeature) {
   const calendarBlockText = useBlockText();
   const { t: tp } = useTranslation("proposals");
   const { t: tc } = useTranslation();
+  const keychainWords = useKeychainWords();
   const reading = feature === "course_calendar";
   return (error: unknown): string => {
     const e = toApiError(error);
@@ -22,7 +24,10 @@ export function useAiErrorText(feature?: AiFeature) {
     const fallback = tc(`errors.${e.kind}`);
     if (e.kind === "blocked" && e.blocked) {
       if (reading) return calendarBlockText(e.blocked);
-      return t(`blocked.${e.blocked}`, { defaultValue: fallback });
+      return t(`blocked.${e.blocked}`, {
+        defaultValue: fallback,
+        ...(e.blocked === "keychain_asks" ? keychainWords : {}),
+      });
     }
     if (e.kind === "model" && e.model_error) {
       // The facade's word for an answer without a first day of classes it could check, too.
