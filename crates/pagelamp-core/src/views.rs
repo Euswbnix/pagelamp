@@ -34,10 +34,12 @@ use crate::{Error, Result};
 
 mod digest;
 mod exams;
+mod places;
 mod progress;
 
 pub use digest::{DigestCourse, DigestPlan, WeeklyDigest, weekly_digest};
 pub use exams::{ExamAhead, ExamAheadKind, ExamAheadState, exams_ahead};
+pub use places::{DeadlinePlace, DeadlinePlaces, KeptDeadline, place_deadlines};
 pub(crate) use progress::{PlanProgress, plan_progress};
 
 /// Window for "recent" materials/announcements in overviews.
@@ -76,6 +78,18 @@ impl AsOf {
             None => now.with_timezone(&Local).date_naive(),
         };
         AsOf { now, today, tz }
+    }
+
+    /// `now` in the time zone of that IANA name (a list that is drawn for the student's own
+    /// calendar); a name nobody knows: the machine's zone, as `now_local`.
+    pub fn in_zone(now: Timestamp, zone: &str) -> Self {
+        let mut at = AsOf {
+            now,
+            today: now.date_naive(),
+            tz: time_zone(zone).or_else(local_time_zone),
+        };
+        at.today = at.local_date(now);
+        at
     }
 
     /// A fixed moment (tests, previews): `today` as given, UTC for courses without a zone.

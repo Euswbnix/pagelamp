@@ -33,27 +33,18 @@ struct SyncDetailsPopover: View {
     }
 
     private func state(for source: SourceRecord) -> String {
-        if let progress = model.syncProgress {
-            if let outcome = progress.outcomes[source.id] {
-                return outcome.ok ? l10n("mac.syncDetails.done") : failure(outcome.errorKind)
-            }
-            if progress.sourceId == source.id {
-                if let current = progress.current, let total = progress.total {
-                    return l10n("mac.syncDetails.syncing") + " · "
-                        + l10n("mac.syncDetails.progress", ["current": l10n.number(current), "total": l10n.number(total)])
-                }
-                return l10n("mac.syncDetails.syncing")
-            }
-            return l10n("mac.syncDetails.waiting")
+        switch model.syncDetail(of: source) {
+        case .waiting: l10n("mac.syncDetails.waiting")
+        case .syncing(let current?, let total?):
+            l10n("mac.syncDetails.syncing") + " · "
+                + l10n("mac.syncDetails.progress", ["current": l10n.number(current), "total": l10n.number(total)])
+        case .syncing: l10n("mac.syncDetails.syncing")
+        case .done: l10n("mac.syncDetails.done")
+        case .failed(let kind): failure(kind)
+        case .waitsForKeychain: l10n("sources.status.waiting")
+        case .synced(let date): l10n("common.sync.syncedAgo", ["when": l10n.relative(date, to: model.clock(), calendar: model.calendar)])
+        case .neverSynced: l10n("common.sync.never")
         }
-        if let result = model.lastRun?.result(for: source.id) {
-            return result.ok ? l10n("mac.syncDetails.done") : failure(result.errorKind)
-        }
-        if let kind = source.lastErrorKind {
-            return failure(kind)
-        }
-        return source.lastSyncedAt.map { l10n("common.sync.syncedAgo", ["when": l10n.relative($0, to: model.clock(), calendar: model.calendar)]) }
-            ?? l10n("common.sync.never")
     }
 
     private func failure(_ kind: SourceErrorKind?) -> String {

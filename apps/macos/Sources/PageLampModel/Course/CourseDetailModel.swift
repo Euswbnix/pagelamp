@@ -226,7 +226,7 @@ public final class CourseDetailModel {
                 daysAhead: CourseDeadlines.daysAhead,
                 daysBack: CourseDeadlines.daysBack
             )
-            return .loaded(CourseDeadlines(list, now: model.clock()))
+            return .loaded(CourseDeadlines(list, now: model.clock(), calendar: model.calendar))
         } catch {
             return .failed(error)
         }
@@ -291,23 +291,27 @@ public final class CourseDetailModel {
 /// A course's deadlines as the Deadlines section shows them (spec §3.2, W3a): class meetings
 /// are calendar events, not deadlines, so they are left out.
 public struct CourseDeadlines: Equatable, Sendable {
-    /// "Coming up": due in the next 14 days.
+    /// "Coming up": due today, also earlier today, and in the next 14 days.
     public static let daysAhead: UInt32 = 14
     /// "Recently past": due in the last 7 days.
     public static let daysBack: UInt32 = 7
 
+    /// The day they were placed for ("YYYY-MM-DD"): the rows say "Today" and "Tomorrow" of it.
+    public let today: String
     /// Soonest first.
     public let upcoming: [Deadline]
     /// Most recent first.
     public let past: [Deadline]
 
-    public init(_ deadlines: [Deadline], now: Date) {
-        let dated = deadlines
-            .filter { $0.event.kind != .classEvent }
-            .compactMap { deadline in Self.when(deadline).map { (deadline, $0) } }
-            .sorted { $0.1 < $1.1 }
-        upcoming = dated.filter { $0.1 >= now }.map(\.0)
-        past = dated.filter { $0.1 < now }.reversed().map(\.0)
+    /// Done ones stay in their place, ticked.
+    public init(_ deadlines: [Deadline], now: Date, calendar: Calendar) {
+        today = IsoDate.string(from: now, calendar: calendar)
+        let rows = deadlines.filter { $0.event.kind != .classEvent }
+        let dated = zip(rows, ThisWeekDigest.places(rows, now: now, calendar: calendar).rows)
+            .compactMap { row, place in place.at.map { (row: row, place: place, at: $0) } }
+            .sorted { $0.at < $1.at }
+        upcoming = dated.filter { !$0.place.over }.map(\.row)
+        past = dated.filter(\.place.over).reversed().map(\.row)
     }
 
     /// When a deadline is due (or an event starts).

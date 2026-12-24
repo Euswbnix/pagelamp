@@ -140,6 +140,8 @@ public protocol PageLampService: Sendable {
     /// Saves the draft `generationId` as the current study plan.
     func acceptStudyPlan(generationId: String) async throws(PageLampFailure) -> StoredStudyPlan
     func setStudyPlanItemDone(planId: Int64, itemIndex: UInt32, done: Bool) async throws(PageLampFailure) -> StoredStudyPlan
+    /// The student says a deadline is done, or not done after all: the row as `listDeadlines` gives it.
+    func setDeadlineDone(eventId: String, done: Bool) async throws(PageLampFailure) -> Deadline
     /// Stops a running generation or batch by the id the caller gave it; it ends with `Cancelled`.
     /// Unknown or finished ids are fine.
     func cancelGeneration(generationId: String) async throws(PageLampFailure)

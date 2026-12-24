@@ -1272,6 +1272,8 @@
 "mac.actions.goToCourse" = "Go to Course";
 "mac.actions.goToMyCourses" = "Go to My Courses";
 "mac.actions.hideResults" = "Hide Results";
+"mac.actions.markDone" = "Mark as Done";
+"mac.actions.markNotDone" = "Mark as Not Done";
 "mac.actions.nextWeek" = "Next Week";
 "mac.actions.openCourse" = "Open Course";
 "mac.actions.openCourseWebsite" = "Open Course Website";

@@ -243,6 +243,38 @@ extension SourceRow {
     }
 }
 
+// MARK: - The sync details
+
+/// What the sync details (the status capsule's popover) say of one source.
+public enum SyncDetail: Equatable, Sendable {
+    /// Its turn in the running sync hasn't come.
+    case waiting
+    case syncing(current: UInt32?, total: UInt32?)
+    /// In the running sync or the last one.
+    case done
+    /// nil: without a kind.
+    case failed(SourceErrorKind?)
+    /// The keychain asks the student first (`AppModel.waitsForKeychain`): before the last run's result
+    /// and any older error.
+    case waitsForKeychain
+    case synced(Date)
+    case neverSynced
+}
+
+extension AppModel {
+    public func syncDetail(of source: SourceRecord) -> SyncDetail {
+        if let progress = syncProgress {
+            if let outcome = progress.outcomes[source.id] { return outcome.ok ? .done : .failed(outcome.errorKind) }
+            if progress.sourceId == source.id { return .syncing(current: progress.current, total: progress.total) }
+            return .waiting
+        }
+        if waitsForKeychain(source) { return .waitsForKeychain }
+        if let result = lastRun?.result(for: source.id) { return result.ok ? .done : .failed(result.errorKind) }
+        if let kind = source.lastErrorKind { return .failed(kind) }
+        return source.lastSyncedAt.map(SyncDetail.synced) ?? .neverSynced
+    }
+}
+
 // MARK: - The page's tinted action
 
 extension SourceRow {

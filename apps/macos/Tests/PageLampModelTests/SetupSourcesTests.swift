@@ -60,8 +60,11 @@ struct SetupSourcesTests {
         // It is no error: nothing is tinted for it, and the capsule stays out of it.
         #expect(SourceRow.primaryActionCandidates(model.sourceRows) == [.pagePrimary])
         #expect(model.capsule == .hidden)
+        let feed = try #require(model.sources.first { $0.kind == .ical })
+        #expect(model.syncDetail(of: feed) == .waitsForKeychain && model.footerStatus == .needsAttention)
         await model.syncSource("ical:demo-calendar")
         #expect(model.sourceRows.map(\.status) == [.ok, .ok, .ok] && model.sourcesToMention.isEmpty)
+        #expect(model.syncDetail(of: feed) == .done && model.footerStatus == .synced(TestClock.now))
     }
 
     @Test("a new feed address ends the keychain's question too")
@@ -100,6 +103,12 @@ struct SetupSourcesTests {
         await expired.refresh()
         #expect(expired.sourceInTrouble(id: canvas.id)?.id == canvas.id)
         #expect(expired.sourceInTrouble(id: "folder:demo-courses") == nil)
+        // Nor does anything around the pages call it failing: the sidebar's count, its courses' marks, the
+        // sync details. The footer says that the student is needed.
+        #expect(model.failingSources.isEmpty && !model.isSourceFailing(canvas.id))
+        #expect(model.syncDetail(of: canvas) == .waitsForKeychain && model.footerStatus == .needsAttention)
+        #expect(expired.failingSources.map(\.id) == [canvas.id] && expired.isSourceFailing(canvas.id))
+        #expect(expired.syncDetail(of: canvas) == .failed(.authExpiredOrRevoked) && expired.footerStatus == .needsAttention)
     }
 
     @Test("with nothing to fix, Sync All is the page's primary action")

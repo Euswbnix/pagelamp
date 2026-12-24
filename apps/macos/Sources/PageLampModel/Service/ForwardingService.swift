@@ -268,6 +268,10 @@ extension ForwardingService {
         try await base.setStudyPlanItemDone(planId: planId, itemIndex: itemIndex, done: done)
     }
 
+    public func setDeadlineDone(eventId: String, done: Bool) async throws(PageLampFailure) -> Deadline {
+        try await base.setDeadlineDone(eventId: eventId, done: done)
+    }
+
     public func cancelGeneration(generationId: String) async throws(PageLampFailure) {
         try await base.cancelGeneration(generationId: generationId)
     }

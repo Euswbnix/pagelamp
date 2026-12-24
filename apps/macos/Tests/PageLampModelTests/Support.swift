@@ -68,14 +68,15 @@ func makeModel(
     preferredLanguages: [String] = ["en-US"],
     settings: InMemorySettingsStore? = nil,
     notificationCenter: NotificationCenter = NotificationCenter(),
-    wrap: (MockService) -> any PageLampService = { $0 }
+    wrap: (MockService) -> any PageLampService = { $0 },
+    clock: @escaping @Sendable () -> Date = { TestClock.now }
 ) -> (AppModel, MockService) {
     let mock = MockService(
         scenario: scenario,
         timing: MockService.Timing(latency: .zero, syncStep: .zero, gate: gate),
         sharing: sharing,
         calendar: TestClock.calendar,
-        now: { TestClock.now }
+        now: clock
     )
     let model = AppModel(
         dataMode: .mock(scenario),
@@ -86,7 +87,7 @@ func makeModel(
             busyPoll: .seconds(5), sourceHighlight: .seconds(2), sleep: timers.sleep
         ),
         calendar: TestClock.calendar,
-        clock: { TestClock.now },
+        clock: clock,
         notificationCenter: notificationCenter,
         preferredLanguages: { preferredLanguages },
         service: wrap(mock)

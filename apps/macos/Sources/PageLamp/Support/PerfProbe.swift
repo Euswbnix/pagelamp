@@ -260,6 +260,9 @@ final class PerfProbe: NSObject {
         if modes.contains("dates") {
             report["dates"] = await runDates(model: model, view: view, toggles: toggles)
         }
+        if modes.contains("marks") {
+            report["marks"] = await runMarks(model: model, toggles: toggles)
+        }
         if modes.contains("proposals") {
             report["timeline"] = await runTimeline(model: model, toggles: toggles)
             report["proposals"] = await runProposals(model: model, view: view, toggles: toggles)
