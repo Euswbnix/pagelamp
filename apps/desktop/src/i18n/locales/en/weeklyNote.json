@@ -18,6 +18,7 @@
   "deleted": "Note deleted.",
   "deleteFailed": "The note couldn't be deleted.",
   "automaticProblem": "Monday's note wasn't prepared: {{reason}}",
+  "cutOff": "Monday's note was cut off when {{product}} closed. You can write it now.",
   "serverDidntAnswer": "{{name}} on this computer didn't answer. Is it running?",
   "history": {
     "title": "Earlier notes",

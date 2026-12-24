@@ -210,6 +210,7 @@ describe("mock weekly note", () => {
     expect(await key.weeklyNoteSettings()).toEqual({
       prepare_on_monday: false,
       prepare_on_monday_allowed: true,
+      cut_off_on: null,
     });
     expect((await key.setPrepareWeeklyNoteOnMonday(true)).prepare_on_monday).toBe(true);
     const local = createMockApi({ ...fast, scenario: "ai-local" });

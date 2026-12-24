@@ -264,6 +264,7 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
     case "ai-unpriced":
     // Monday's weekly note (beta.2): prepared with the student's own key.
     case "weekly-note-monday":
+    case "weekly-note-cut-off":
     // Calendar proposals (F3): an API key, so "Read the syllabus with AI" can run in the demo, and
     // its sharing question can be asked.
     case "proposals":

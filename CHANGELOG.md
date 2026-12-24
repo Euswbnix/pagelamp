@@ -18,7 +18,9 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 - *Settings → Weekly note → Prepare my weekly note when I open PageLamp on Monday*: off until you
   turn it on, and only with your own API key or a model on your computer. PageLamp then writes the
   note by itself once each Monday, also when it was open already, and never over your monthly budget
-  (which can't hold back a model that PageLamp has no price for).
+  (which can't hold back a model that PageLamp has no price for). If you close PageLamp while it is
+  still gathering, it writes the note at the next start that Monday. If you close it after it asked
+  the model, it doesn't ask again: it says that the note was cut off, and you can write it yourself.
 
 ### Changed
 - *This week* lists only what is still open. What was due earlier today stays there until midnight,

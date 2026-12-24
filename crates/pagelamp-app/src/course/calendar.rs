@@ -869,6 +869,7 @@ impl App {
                     generation_id,
                     cancel: &cancel,
                     may_send,
+                    first_request: None,
                     feature: AiFeature::CourseCalendar,
                     choice: &choice,
                     backend: &backend,

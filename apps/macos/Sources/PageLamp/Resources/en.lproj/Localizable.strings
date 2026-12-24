@@ -2272,6 +2272,7 @@
 "weeklyNote.automaticProblem" = "Monday's note wasn't prepared: %1$@";
 "weeklyNote.copy" = "Copy";
 "weeklyNote.covers" = "For %1$@ to %2$@";
+"weeklyNote.cutOff" = "Monday's note was cut off when PageLamp closed. You can write it now.";
 "weeklyNote.delete" = "Delete…";
 "weeklyNote.deleteBody" = "The note is deleted from this computer. There is no undo.";
 "weeklyNote.deleteConfirm" = "Delete";
