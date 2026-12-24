@@ -66,7 +66,8 @@ jobs:
               codesign --verify --deep --strict /Applications/PageLamp.app
               swiftc -O .github/trial/ax.swift -o work/ax; [ "$(work/ax trusted)" = true ] ;;
             linux)
-              sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ./work/test.deb webkit2gtk-driver xvfb gnome-keyring dbus-x11 xdotool openbox scrot dunst gcr libglib2.0-bin ;;
+              sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ./work/test.deb webkit2gtk-driver xvfb gnome-keyring dbus-x11 xdotool openbox scrot dunst gcr libglib2.0-bin dbus-bin
+              if [ "$ANSWER" = gnome ]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q gnome-shell gnome-shell-extension-appindicator; gnome-shell --version | tee work/out/gnome.txt; fi ;;
           esac
       - name: Try it (Windows, macOS)
         if: matrix.system != 'linux'
@@ -80,8 +81,11 @@ jobs:
           xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- bash -c '
             # A keyring made for this run, on a machine that is thrown away.
             printf "throwaway" | gnome-keyring-daemon --unlock --components=secrets > /dev/null; sleep 1
-            openbox > /dev/null 2>&1 & sleep 1
-            dunst > work/out/dunst.txt 2>&1 & sleep 1
+            if [ "$ANSWER" = gnome ]; then
+              dbus-monitor "interface=org.freedesktop.Notifications,member=Notify" > work/out/bus.txt 2>&1 &
+              gsettings set org.gnome.shell enabled-extensions "[\"appindicatorsupport@rgcjonas.gmail.com\", \"ubuntu-appindicators@ubuntu.com\"]"; gsettings set org.gnome.shell welcome-dialog-last-shown-version 99
+              XDG_CURRENT_DESKTOP=GNOME gnome-shell --x11 > work/out/gnome-shell.txt 2>&1 & sleep 15
+            else openbox > /dev/null 2>&1 & sleep 1; dunst > work/out/dunst.txt 2>&1 & sleep 1; fi
             WebKitWebDriver --port=4444 > work/out/driver.txt 2>&1 &
             sleep 2; node .github/trial/trial.mjs'
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
