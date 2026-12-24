@@ -145,14 +145,14 @@ package struct CourseDetailPage: View {
             currentWeek: timeline.currentWeek,
             outsideTerm: timeline.outsideTerm
         )
-        let source = model.sources.first { $0.id == summary.course.sourceId }
+        let source = model.sourceInTrouble(id: summary.course.sourceId)
         ReadingPage(spacing: PLLayout.sectionGapCourse) {
             LampBand(lit: weekLine.lit) {
                 CourseHeader(summary: summary, detail: detail, weekLine: weekLine)
             }
         } content: {
             ReadingColumn(spacing: PLLayout.sectionGapCourse) {
-                if let source, let problem = SourceProblem(source: source) {
+                if let source, let problem = model.problem(of: source) {
                     CourseSourceAlert(source: source, problem: problem)
                 }
                 // Above the section: Save may come from This Week, the inspector or the menu.

@@ -1040,6 +1040,7 @@ S15 temporary location + quarantine · S16 offline · S17 busy
 | S5 first sync | 2 | This Week + capsule | footer, menu bar |
 | S6 crash recovered | 2 | first callout under each page header until dismissed | Help menu |
 | S7 token expired / feed rejected | 1 (sheet 2) | This Week, course header, Sources | badge, capsule, sidebar glyph, menu bar |
+| S7 the keychain asks first (an automatic sync left the source out) | 1 | This Week, Sources: the reason and **Sync Now**, never tinted; it stands before an older error of the source, whose fix no screen offers meanwhile | — |
 | S9 No AI | 1 (edit 2) | header, callout, rows, inspector | sidebar, Contents, Privacy table, Connect popover, menu bar |
 | S10 hidden · S13 search · S16 offline · S17 busy | 2 | header · detail · capsule + Sources rows · Sources callout | Hidden section · — · footer, menu bar · capsule, disabled buttons |
 | S11 week unknown / outside term · S12 empties · S14 errors · S15 location/quarantine | 1 | week line · sections · detail/section · Connect | "—" in sidebar and Contents · — · — · sidebar glyph |

@@ -53,6 +53,9 @@ public enum SourceStatus: Equatable, Sendable {
     case waiting
     /// Being synced now ("Syncing · 12 of 40").
     case syncing(current: UInt32?, total: UInt32?)
+    /// The keychain asks the student before it gives out the source's token or address, so an
+    /// automatic sync left it out (`AppModel.waitsForKeychain`).
+    case waitsForKeychain
     /// The last sync of this source failed.
     case failed(SourceErrorKind)
 }
@@ -107,6 +110,8 @@ public struct SourceRow: Equatable, Sendable, Identifiable {
     public var source: SourceRecord
     public var config: SourceConfig
     public var status: SourceStatus
+    /// Why its last sync failed. None while the source waits for the keychain: the question comes
+    /// before a sync can fail, so that error is older.
     public var problem: SourceProblem?
     /// Only while this source is being synced.
     public var progress: SourceLiveProgress?
@@ -123,14 +128,14 @@ public struct SourceRow: Equatable, Sendable, Identifiable {
 extension AppModel {
     /// One row per source, in the core's order, with the running one's numbers.
     public var sourceRows: [SourceRow] {
-        SourceRow.rows(sources: sources, progress: syncProgress, lastRun: isSyncing ? nil : lastRun)
+        SourceRow.rows(sources: sources, waiting: sourcesWaitingForKeychain, progress: syncProgress, lastRun: isSyncing ? nil : lastRun)
     }
 
     /// The same rows without the running source's numbers, message and warnings: they change when
     /// a source starts or ends, not at each step. The Sources page is drawn from them; the views
     /// that show the numbers read `liveProgress(of:)`.
     public var sourceOutlineRows: [SourceRow] {
-        SourceRow.rows(sources: sources, progress: syncOutline, lastRun: isSyncing ? nil : lastRun)
+        SourceRow.rows(sources: sources, waiting: sourcesWaitingForKeychain, progress: syncOutline, lastRun: isSyncing ? nil : lastRun)
     }
 
     /// The numbers and the message of a source while it is being synced; nil otherwise.
@@ -146,19 +151,50 @@ extension AppModel {
     /// The Sources page's tint candidates (`SourceRow.primaryActionCandidates`) from the sources
     /// alone: the page and the toolbar read them without following a sync's progress.
     public var sourcesPrimaryCandidates: [PrimaryActionCandidate] {
-        SourceRow.primaryActionCandidates(sources: sources)
+        SourceRow.primaryActionCandidates(sources: sources, waiting: sourcesWaitingForKeychain)
+    }
+
+    /// The sources whose token or address the keychain gives out only after asking the student. An
+    /// automatic sync never asks, so it left them out; Sync Now asks.
+    public var sourcesWaitingForKeychain: Set<String> { Set(status?.waitsForKeychain ?? []) }
+
+    public func waitsForKeychain(_ source: SourceRecord) -> Bool {
+        status?.waitsForKeychain.contains(source.id) ?? false
+    }
+
+    /// What is wrong with a source, on every screen: nothing while it waits for the keychain (see
+    /// `SourceRow.problem`).
+    public func problem(of source: SourceRecord?) -> SourceProblem? {
+        guard let source, !waitsForKeychain(source) else { return nil }
+        return SourceProblem(source: source)
+    }
+
+    /// A course's source, when its page has something to say about it: the alert, and the fix as a
+    /// candidate for the page's tint.
+    public func sourceInTrouble(id: String) -> SourceRecord? {
+        sources.first { $0.id == id && problem(of: $0) != nil }
+    }
+
+    /// The sources This Week says something about: those waiting for the keychain and those whose
+    /// last sync failed, in list order.
+    public var sourcesToMention: [SourceRecord] {
+        let waiting = sourcesWaitingForKeychain
+        return sources.filter { waiting.contains($0.id) || $0.lastErrorKind != nil }
     }
 }
 
 extension SourceRow {
     /// Derives the rows; `progress` is the running sync (nil when idle).
-    public static func rows(sources: [SourceRecord], progress: SyncProgress?, lastRun: SyncRun?) -> [SourceRow] {
+    public static func rows(
+        sources: [SourceRecord], waiting: Set<String> = [], progress: SyncProgress?, lastRun: SyncRun?
+    ) -> [SourceRow] {
         sources.map { source in
-            SourceRow(
+            let waits = waiting.contains(source.id)
+            return SourceRow(
                 source: source,
                 config: SourceConfig(json: source.config),
-                status: status(of: source, sources: sources, progress: progress),
-                problem: SourceProblem(source: source),
+                status: status(of: source, sources: sources, waits: waits, progress: progress),
+                problem: waits ? nil : SourceProblem(source: source),
                 progress: progress.flatMap { live(of: source, progress: $0) },
                 liveWarnings: unique(progress?.warnings[source.id] ?? []),
                 lastRun: lastRun?.result(for: source.id).map { result in
@@ -173,7 +209,7 @@ extension SourceRow {
         }
     }
 
-    private static func status(of source: SourceRecord, sources: [SourceRecord], progress: SyncProgress?) -> SourceStatus {
+    private static func status(of source: SourceRecord, sources: [SourceRecord], waits: Bool, progress: SyncProgress?) -> SourceStatus {
         if let progress {
             if let outcome = progress.outcomes[source.id] {
                 return outcome.ok ? .ok : .failed(outcome.errorKind ?? .other)
@@ -186,6 +222,7 @@ extension SourceRow {
                 return .waiting
             }
         }
+        if waits { return .waitsForKeychain }
         if let kind = source.lastErrorKind { return .failed(kind) }
         return source.lastSyncedAt == nil ? .neverSynced : .ok
     }
@@ -219,9 +256,9 @@ extension SourceRow {
     }
 
     /// The same candidates from the sources (a row's problem comes from its source alone).
-    public static func primaryActionCandidates(sources: [SourceRecord]) -> [PrimaryActionCandidate] {
+    public static func primaryActionCandidates(sources: [SourceRecord], waiting: Set<String> = []) -> [PrimaryActionCandidate] {
         let fixes: [PrimaryActionCandidate] = sources.compactMap { source in
-            SourceProblem(source: source)?.fix == nil ? nil : .fixSource(source.id)
+            waiting.contains(source.id) || SourceProblem(source: source)?.fix == nil ? nil : .fixSource(source.id)
         }
         return fixes + [.pagePrimary]
     }

@@ -17,6 +17,7 @@ enum ThisWeekSnapshots {
         page("default", SnapshotSetup(scenario: .preview)),
         // S6: the app crashed yesterday evening (the crash notice comes first).
         page("crashed", SnapshotSetup(scenario: .crashed)),
+        page("keychain-asks", SnapshotSetup(scenario: .keychainAsks)),
         // Next up, 58 minutes before the deadline (final stretch glyph).
         page("next-up", SnapshotSetup(
             moment: { now, calendar in at(now, calendar, days: 0, hour: 23, minute: 1) },

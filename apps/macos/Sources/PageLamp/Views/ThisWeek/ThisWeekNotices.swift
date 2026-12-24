@@ -6,7 +6,8 @@ import SwiftUI
 import PageLampKit
 import PageLampModel
 
-/// S7: one callout per source whose last sync failed, so stale courses are explained. A
+/// S7: one callout per source whose last sync failed or that waits for the keychain, so stale courses
+/// are explained. A
 /// rejected token or feed address gets its own words. The fix itself is the capsule's tinted
 /// bubble (and, from M2, the Replace sheet); here "Open Sources & Sync" leads to the source,
 /// scrolled into view and highlighted, never a second Replace button.
@@ -15,9 +16,38 @@ struct ThisWeekSourceProblems: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PLSpace.s3) {
-            ForEach(model.failingSources, id: \.id) { source in
-                SourceProblemCallout(source: source)
+            ForEach(model.sourcesToMention, id: \.id) { source in
+                if model.waitsForKeychain(source) {
+                    WaitingSourceCallout(source: source)
+                } else {
+                    SourceProblemCallout(source: source)
+                }
             }
+        }
+    }
+}
+
+/// An automatic sync left the source out, because the keychain would have asked the student: says so,
+/// with the sync that asks them.
+private struct WaitingSourceCallout: View {
+    let source: SourceRecord
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        Callout(
+            tone: .warning,
+            symbol: "key",
+            title: l10n("courses.problems.waitsTitle", ["source": source.label]),
+            message: l10n("courses.problems.waits")
+        ) {
+            Button(l10n("mac.actions.syncNow")) {
+                Task { await model.syncSource(source.id) }
+            }
+            .buttonStyle(.bordered)
+            .disabled(!model.canStartSync)
+            .accessibilityLabel(l10n("courses.problems.waitsSyncFor", ["source": source.label]))
         }
     }
 }
@@ -76,12 +106,12 @@ struct ThisWeekEmptyPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.lastCrash != nil || !model.failingSources.isEmpty || hasReminderNotes {
+            if model.lastCrash != nil || !model.sourcesToMention.isEmpty || hasReminderNotes {
                 ReadingColumn {
                     if let crash = model.lastCrash {
                         CrashNotice(crash: crash)
                     }
-                    if !model.failingSources.isEmpty {
+                    if !model.sourcesToMention.isEmpty {
                         ThisWeekSourceProblems()
                     }
                     RemindersCatchUp()

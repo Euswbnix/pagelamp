@@ -846,11 +846,12 @@ public final class AppModel {
     /// attention whose source was fixed.
     private func updateAttention() {
         if case .attention(let attention) = capsule,
-           !sources.contains(where: { $0.id == attention.sourceId && $0.lastErrorKind == .authExpiredOrRevoked }) {
+           !sources.contains(where: { $0.id == attention.sourceId && $0.lastErrorKind == .authExpiredOrRevoked && !waitsForKeychain($0) }) {
             capsule = .hidden
         }
         guard capsule == .hidden, !isSyncing else { return }
         if let attention = sources.lazy
+            .filter({ !self.waitsForKeychain($0) })
             .compactMap(CapsuleState.Attention.forSource)
             .first(where: { !dismissedAttention.contains($0.sourceId) }) {
             capsule = .attention(attention)
