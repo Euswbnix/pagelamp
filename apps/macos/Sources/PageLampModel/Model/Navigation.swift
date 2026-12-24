@@ -6,6 +6,8 @@ import Observation
 /// What the detail column shows.
 public enum Destination: Hashable, Codable, Sendable {
     case thisWeek
+    /// Every deadline, of all courses.
+    case deadlines
     /// A course by id.
     case course(String)
     case sources

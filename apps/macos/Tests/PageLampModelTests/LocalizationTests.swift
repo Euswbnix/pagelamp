@@ -130,9 +130,10 @@ struct StringTableCacheTests {
     func lookupsAreCached() {
         let l10n = L10n(locale: Locale(identifier: "zh-Hans"), table: .app)
         let keys = Array(Self.plainKeys.prefix(500))
-        let elapsed = ContinuousClock().measure {
-            for _ in 0..<10 { for key in keys { _ = l10n(key) } }
-        }
+        // This thread's own time: other work on the machine doesn't count.
+        let before = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        for _ in 0..<10 { for key in keys { _ = l10n(key) } }
+        let elapsed = Duration.nanoseconds(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - before)
         // Cached: a few ms. Re-parsing the table per lookup took well over a second here.
         #expect(elapsed < .milliseconds(250), "5,000 lookups took \(elapsed)")
     }

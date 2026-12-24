@@ -300,16 +300,6 @@ private func noteModel(
     )
 }
 
-/// Waits (briefly) until `condition` holds.
-@MainActor
-private func eventually(_ condition: () async -> Bool) async -> Bool {
-    for _ in 0..<2_000 {
-        if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(1))
-    }
-    return await condition()
-}
-
 @MainActor
 private func finished(_ note: WeeklyNoteModel) -> WeeklyNote? {
     if case .finished(let written) = note.run.phase { return written }

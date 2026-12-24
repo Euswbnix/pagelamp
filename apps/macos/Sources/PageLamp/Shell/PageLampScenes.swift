@@ -80,7 +80,8 @@ public final class PageLampAppDelegate: NSObject, NSApplicationDelegate {
     /// Set while the welcome window is open and for a moment after it closes: closing it (Skip for
     /// Now) opens the main window, and the app must not quit in between when it was the last one.
     static var welcomeHandsOver = false
-    private static var handOverEnd: Task<Void, Never>?
+    /// Ends the guard (tests wait for it).
+    private(set) static var handOverEnd: Task<Void, Never>?
 
     override public init() {
         super.init()

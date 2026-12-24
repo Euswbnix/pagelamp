@@ -95,10 +95,15 @@ func makeModel(
     return (model, mock)
 }
 
+/// After this a wait in a test is a hang. No wait needs a fraction of it: on a busy runner the tests hold
+/// the main thread for 25 s in one go, and a wait that ended after 5 or 10 s failed with nothing wrong. CI
+/// ends the whole run after 7 minutes.
+let hang: Duration = .seconds(180)
+
 /// Waits until `condition` holds, waking only when something it reads changes (Observation),
 /// never on a polling timer. `timeout` only ends a test that would otherwise hang.
 @MainActor
-func until(timeout: Duration = .seconds(10), _ condition: @escaping @MainActor () -> Bool) async -> Bool {
+func until(timeout: Duration = hang, _ condition: @escaping @MainActor () -> Bool) async -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now + timeout
     while true {
@@ -129,6 +134,19 @@ func until(timeout: Duration = .seconds(10), _ condition: @escaping @MainActor (
         continuation.finish()
         if !changed { return condition() }
     }
+}
+
+/// Waits until `condition` holds, for what no Observation tells: a mock's state, a window's views. Asks
+/// again every few milliseconds, and at least once more after the main thread was held.
+@MainActor
+func eventually(_ condition: () async throws -> Bool) async rethrows -> Bool {
+    let clock = ContinuousClock()
+    let end = clock.now + hang
+    while clock.now < end {
+        if try await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return try await condition()
 }
 
 /// The model's timers under the test's control (`AppModel.Timing.sleep`): a timer waits until
@@ -179,7 +197,7 @@ actor ManualTimers {
     /// Waits until a timer of `duration` is waiting. A timer that never comes fails the test after
     /// `timeout` instead of hanging the whole run without a word.
     func waitForTimer(
-        _ duration: Duration, timeout: Duration = .seconds(60), sourceLocation: SourceLocation = #_sourceLocation
+        _ duration: Duration, timeout: Duration = hang, sourceLocation: SourceLocation = #_sourceLocation
     ) async {
         let clock = ContinuousClock()
         let deadline = clock.now + timeout

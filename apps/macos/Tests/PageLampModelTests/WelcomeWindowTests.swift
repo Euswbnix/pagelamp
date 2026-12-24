@@ -54,16 +54,15 @@ struct WelcomeWindowTests {
         return window
     }
 
-    /// The page's scroll view once it is laid out (nil after 5 s).
+    /// The page's scroll view once it is laid out.
     private func scrollView(in window: NSWindow, otherThan old: NSScrollView? = nil) async -> NSScrollView? {
-        for _ in 0 ..< 250 {
+        var found: NSScrollView?
+        _ = await eventually {
             window.layoutIfNeeded()
-            if let found = scrollViews(in: window.contentView).first(where: { $0 !== old && ($0.documentView?.frame.height ?? 0) > 0 }) {
-                return found
-            }
-            try? await Task.sleep(for: .milliseconds(20))
+            found = scrollViews(in: window.contentView).first { $0 !== old && ($0.documentView?.frame.height ?? 0) > 0 }
+            return found != nil
         }
-        return nil
+        return found
     }
 
     private func scrollViews(in view: NSView?) -> [NSScrollView] {

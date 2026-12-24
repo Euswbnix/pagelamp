@@ -1248,6 +1248,7 @@
 "mac.actions.addSource" = "Add Source…";
 "mac.actions.addYourFirstSource" = "Add Your First Source";
 "mac.actions.aiPolicy" = "AI Policy…";
+"mac.actions.allDeadlines" = "All Deadlines";
 "mac.actions.backToThisWeek" = "Back to This Week";
 "mac.actions.checkAgain" = "Check Again";
 "mac.actions.chooseFolder" = "Choose Folder…";
@@ -1292,6 +1293,7 @@
 "mac.actions.showFullPlan" = "Show Full Plan";
 "mac.actions.showInFinder" = "Show in Finder";
 "mac.actions.showLess" = "Show Less";
+"mac.actions.showMoreDays" = "Show the Next %1$@ Days";
 "mac.actions.skipForNow" = "Skip for Now";
 "mac.actions.syncAll" = "Sync All";
 "mac.actions.syncNow" = "Sync Now";

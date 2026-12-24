@@ -35,9 +35,9 @@ public struct SidebarOutline: Equatable, Sendable {
 
     public let items: [Item]
 
-    /// Builds the M1 sidebar: This Week; Courses (only with courses); Setup: Sources & Sync, Connect.
-    public init(courses: [(id: String, title: String)], thisWeek: String, sources: String, connect: String) {
-        var items: [Item] = [.row(.thisWeek, title: thisWeek)]
+    /// Builds the sidebar: This Week, Deadlines; Courses (only with courses); Setup: Sources & Sync, Connect.
+    public init(courses: [(id: String, title: String)], thisWeek: String, deadlines: String, sources: String, connect: String) {
+        var items: [Item] = [.row(.thisWeek, title: thisWeek), .row(.deadlines, title: deadlines)]
         if !courses.isEmpty {
             items.append(.header(.courses))
             items += courses.map { .row(.course($0.id), title: $0.title) }
@@ -64,6 +64,7 @@ extension AppModel {
         SidebarOutline(
             courses: visibleCourses.map { (id: $0.course.id, title: $0.course.code ?? $0.course.name) },
             thisWeek: l10n("mac.nav.thisWeek"),
+            deadlines: l10n("deadlines.title"),
             sources: l10n("mac.nav.sources"),
             connect: l10n("mac.nav.connect")
         )

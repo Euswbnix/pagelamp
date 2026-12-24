@@ -97,14 +97,12 @@ struct AddSourceProblemTests {
         return window
     }
 
-    /// Lays the window out until `condition` holds (false after 5 s).
+    /// Lays the window out until `condition` holds.
     private func settles(_ window: NSWindow, _ condition: () -> Bool) async -> Bool {
-        for _ in 0 ..< 250 {
+        await eventually {
             window.layoutIfNeeded()
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(20))
+            return condition()
         }
-        return false
     }
 
     /// The page's scroll view once it is laid out.

@@ -33,14 +33,16 @@ struct PageLampCommands: Commands {
             .disabled(!model.canSync)
         }
 
-        // View ▸ This Week ⌘1 · Sources & Sync ⌘2 · Connect AI App ⌘3 (above the sidebar toggle)
+        // View ▸ This Week ⌘1 · Deadlines ⌘2 · Sources & Sync ⌘3 · Connect AI App ⌘4 (above the sidebar toggle)
         CommandGroup(before: .sidebar) {
             Button(l10n("mac.nav.thisWeek")) { perform(.show(.thisWeek)) }
                 .keyboardShortcut("1")
-            Button(l10n("mac.nav.sources")) { perform(.show(.sources)) }
+            Button(l10n("deadlines.title")) { perform(.show(.deadlines)) }
                 .keyboardShortcut("2")
-            Button(l10n("mac.nav.connect")) { perform(.show(.connect)) }
+            Button(l10n("mac.nav.sources")) { perform(.show(.sources)) }
                 .keyboardShortcut("3")
+            Button(l10n("mac.nav.connect")) { perform(.show(.connect)) }
+                .keyboardShortcut("4")
             Divider()
         }
 

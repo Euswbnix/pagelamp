@@ -85,7 +85,7 @@ struct CourseProposalsTests {
     }
 
     private func settled(_ card: ProposalCardModel) async {
-        for _ in 0 ..< 200 where card.checking { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(await until { !card.checking })
     }
 
     @Test("a proposal with nothing to choose is accepted as it is; its card goes and its dates count")
@@ -455,8 +455,7 @@ struct CourseProposalsTests {
         detail.editProposal(card, in: model)
         await mock.decideElsewhere(proposal: card.id)
         detail.dates.closeForm(using: model)
-        for _ in 0 ..< 200 where !detail.proposals.cards.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
-        #expect(detail.proposals.cards.isEmpty)
+        #expect(await until { detail.proposals.cards.isEmpty })
         // The course's own form after it: no proposal's.
         await detail.dates.openForm(using: model)
         #expect(detail.dates.draft?.proposal == nil && detail.dates.editedProposal == nil)

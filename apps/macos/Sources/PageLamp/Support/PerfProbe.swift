@@ -263,6 +263,9 @@ final class PerfProbe: NSObject {
         if modes.contains("marks") {
             report["marks"] = await runMarks(model: model, toggles: toggles)
         }
+        if modes.contains("deadlinesPage") {
+            report["deadlinesPage"] = await runDeadlinesPage(model: model, view: view, toggles: toggles)
+        }
         if modes.contains("proposals") {
             report["timeline"] = await runTimeline(model: model, toggles: toggles)
             report["proposals"] = await runProposals(model: model, view: view, toggles: toggles)
@@ -606,7 +609,7 @@ final class PerfProbe: NSObject {
     }
 
     /// The scroll view with the tallest document that doesn't fit in it (the page's).
-    private static func pageScrollView(in root: NSView) -> NSScrollView? {
+    static func pageScrollView(in root: NSView) -> NSScrollView? {
         var best: NSScrollView?
         var tallest: CGFloat = 0
         var stack = [root]
@@ -622,7 +625,7 @@ final class PerfProbe: NSObject {
     }
 
     /// `times` wheel events of `delta` points (precise, as a mouse wheel's) to `scroll`, 8 ms apart.
-    private static func wheel(_ scroll: NSScrollView, by delta: Int32, times: Int) async {
+    static func wheel(_ scroll: NSScrollView, by delta: Int32, times: Int) async {
         for _ in 0..<times {
             if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0)
                 .flatMap({ NSEvent(cgEvent: $0) }) {
@@ -700,7 +703,7 @@ final class PerfProbe: NSObject {
     }
 
     private static func name(_ d: Destination) -> String {
-        switch d { case .thisWeek: "thisWeek"; case .course: "course"; case .sources: "sources"; case .connect: "connect" }
+        switch d { case .thisWeek: "thisWeek"; case .deadlines: "deadlines"; case .course: "course"; case .sources: "sources"; case .connect: "connect" }
     }
 }
 

@@ -130,16 +130,6 @@ private struct RecordingPlans: ForwardingService {
     }
 }
 
-/// Waits (briefly) until `condition` holds.
-@MainActor
-private func eventually(_ condition: () async -> Bool) async -> Bool {
-    for _ in 0..<2_000 {
-        if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(1))
-    }
-    return await condition()
-}
-
 // MARK: - The mock
 
 @Suite("Study plans in the mock")
