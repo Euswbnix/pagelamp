@@ -67,8 +67,10 @@ struct DeadlinesPageTests {
         #expect(titles(page.content.value?.past) == ["Reading response 3"] && page.content.value?.done.isEmpty == true)
         #expect(page.content.value?.toDo == 5)
 
+        (page.showsPast, page.showsDone) = (true, true)
         page.close()
         await page.open(using: model)
+        #expect(!page.showsPast && !page.showsDone)
         #expect(open(model).first == "Quiz 3 — Sampling" && page.content.value?.past.isEmpty == true)
         #expect(titles(page.content.value?.done) == ["Problem Set 2", "Reading response 3"] && page.content.value?.toDo == 5)
         // Unticked among the done ones: it counts at once, and stays there.
