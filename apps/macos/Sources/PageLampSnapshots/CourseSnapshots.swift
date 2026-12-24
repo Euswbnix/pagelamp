@@ -24,6 +24,7 @@ enum CourseSnapshots {
         var inspector = false
         /// The course keeps first and last days from version 0.1, never confirmed.
         var legacyDates = false
+        var done = false
         /// The dates form saved a last day of classes and gave the dates to the other courses.
         var givenDates = false
         /// The student answered the questions of the course's proposal.
@@ -37,6 +38,9 @@ enum CourseSnapshots {
         // Stepped back two weeks: the lamp is out, "2 weeks ago".
         Case(name: "DEMO101-week2", code: "DEMO101", selectedWeek: 2),
         Case(name: "DEMO101-deadlines", code: "DEMO101", section: .deadlines),
+        // One the student ticked off, one Canvas says was handed in.
+        Case(name: "DEMO101-deadlines-done", code: "DEMO101", section: .deadlines, done: true),
+        Case(name: "DEMO101-deadlines-done-narrow", code: "DEMO101", section: .deadlines, done: true, width: narrowWidth),
         Case(name: "DEMO101-timeline", code: "DEMO101", section: .timeline),
         // "Check this course's dates": dates kept from version 0.1.
         Case(name: "DEMO101-timeline-check", code: "DEMO101", section: .timeline, legacyDates: true),
@@ -170,6 +174,11 @@ enum CourseSnapshots {
         if item.legacyDates, let mock = model.service as? MockService,
            let start = model.courses.first(where: { $0.course.code == item.code })?.course.termStart {
             try? await mock.keepLegacyDates(course: item.code, start: start, end: nil)
+            await model.refresh()
+        }
+        if item.done, let mock = model.service as? MockService {
+            await mock.markDone(title: "Problem Set 2", by: .student)
+            await mock.markDone(title: "Reading response 3", by: .submitted)
             await model.refresh()
         }
         guard let summary = model.courses.first(where: { $0.course.code == item.code }) else { return nil }

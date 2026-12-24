@@ -1320,6 +1320,8 @@ nonisolated enum L10nKeys {
         "mac.actions.goToCourse",
         "mac.actions.goToMyCourses",
         "mac.actions.hideResults",
+        "mac.actions.markDone",
+        "mac.actions.markNotDone",
         "mac.actions.nextWeek",
         "mac.actions.openCourse",
         "mac.actions.openCourseWebsite",

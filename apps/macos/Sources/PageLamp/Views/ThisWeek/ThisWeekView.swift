@@ -83,11 +83,14 @@ private struct ThisWeekDocument: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.l10n) private var l10n
+    /// The deadlines ticked here keep their place until the page is opened again.
+    @State private var kept = KeptDeadlines()
 
     var body: some View {
         let text = ThisWeekText(l10n: l10n, calendar: model.calendar, now: now)
         let digest = ThisWeekDigest(
-            deadlines: model.upcomingDeadlines, plan: model.studyPlan, now: now, calendar: model.calendar
+            deadlines: model.upcomingDeadlines, plan: model.studyPlan, now: now, calendar: model.calendar,
+            kept: kept.rows
         )
         ReadingPage {
             LampBand(lit: true) {
@@ -103,6 +106,7 @@ private struct ThisWeekDocument: View {
                 }
                 RemindersCatchUp()
                 Next7DaysSection(digest: digest, text: text)
+                    .environment(\.keptDeadlines, kept)
                 if let note = model.weeklyNote {
                     WeeklyNoteSection(note: note, now: now)
                 }

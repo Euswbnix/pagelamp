@@ -17,6 +17,8 @@ struct MockFeatures: Sendable {
     var prepareNoteOnMonday = false
     /// The day Monday's note was last tried, "YYYY-MM-DD" (the facade's `ai.weekly_note_tried_on`).
     var noteTriedOn: String?
+    /// Deadlines that are done, by event id.
+    var done: [String: DoneMark] = [:]
     /// Sources whose secret the keychain asks about, and providers whose key it does.
     var keychainAsks: Set<String> = []
     var weeklyCap: UInt32?
@@ -355,6 +357,35 @@ extension MockService {
         db.features.removed.remove(at: index)
     }
 
+    // MARK: - Done marks
+
+    public func setDeadlineDone(eventId: String, done: Bool) async throws(PageLampFailure) -> Deadline {
+        await respond("setDeadlineDone")
+        guard let deadline = db.courses.flatMap(\.deadlines).first(where: { $0.event.id == eventId }) else {
+            throw PageLampFailure(kind: .notFound, message: "No event \(eventId)")
+        }
+        guard Self.isDeadline(deadline) else {
+            throw PageLampFailure(kind: .invalid, message: "Only work that is due, an exam or a to-do can be done.")
+        }
+        db.features.done[eventId] = done ? DoneMark(by: .student, at: now()) : nil
+        return marked(deadline)
+    }
+
+    /// Says a deadline is done where another program or the course's site does (tests, snapshots).
+    public func markDone(title: String, by: DoneBy?) {
+        for deadline in db.courses.flatMap(\.deadlines) where deadline.event.title == title {
+            db.features.done[deadline.event.id] = by.map { DoneMark(by: $0) }
+        }
+    }
+
+    /// The deadline with its mark, as the facade lists it.
+    func marked(_ deadline: Deadline) -> Deadline {
+        Deadline(
+            event: deadline.event, courseCode: deadline.courseCode, courseName: deadline.courseName,
+            done: db.features.done[deadline.event.id]
+        )
+    }
+
     // MARK: - Reminders and the weekly digest (like the facade's reminders.rs and digest.rs)
 
     public func weeklyDigest() async throws(PageLampFailure) -> WeeklyDigest {
@@ -364,7 +395,7 @@ extension MockService {
         let horizon = t.addingTimeInterval(7 * 86_400)
         let courses = db.courses.filter { !$0.course.hidden }.compactMap { course -> DigestCourse? in
             let upcoming = course.deadlines
-                .filter { Self.isDeadline($0) }
+                .filter { Self.isDeadline($0) && db.features.done[$0.event.id] == nil }
                 .filter { (Self.due($0) ?? .distantPast) >= t && (Self.due($0) ?? .distantPast) < horizon }
                 .sorted { (Self.due($0) ?? .distantPast) < (Self.due($1) ?? .distantPast) }
             let active = MockCalendar.lifecycle(course.timeline, keptCurrentUntil: course.keptCurrentUntil).state == .current

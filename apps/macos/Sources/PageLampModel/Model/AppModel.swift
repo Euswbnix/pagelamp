@@ -170,8 +170,10 @@ public final class AppModel {
     /// Every course, hidden ones included; the sidebar shows `visibleCourses`.
     public private(set) var courses: [CourseSummary] = []
     public private(set) var sources: [SourceRecord] = []
-    /// The This Week inputs: `list_deadlines(nil, 8, 0)` and the latest plan.
+    /// The This Week inputs: `list_deadlines(nil, 8, 1)` and the latest plan.
     public private(set) var upcomingDeadlines: [Deadline] = []
+    /// The deadlines' ticks, for every list that shows them.
+    @ObservationIgnored public let deadlineMarks = DeadlineMarks()
     public private(set) var studyPlan: StoredStudyPlan?
     public private(set) var lastCrash: CrashReport?
     /// Set while the app runs from a temporary location (Connect warns, spec S15).
@@ -527,7 +529,7 @@ public final class AppModel {
 
         async let courses = Self.load { () async throws(PageLampFailure) in try await service.listCourses() }
         async let deadlines = Self.load { () async throws(PageLampFailure) in
-            try await service.listDeadlines(course: nil, daysAhead: ThisWeekDigest.fetchDaysAhead, daysBack: 0)
+            try await service.listDeadlines(course: nil, daysAhead: ThisWeekDigest.fetchDaysAhead, daysBack: ThisWeekDigest.fetchDaysBack)
         }
         async let plan = Self.load { () async throws(PageLampFailure) in try await service.latestStudyPlan() }
         async let crash = Self.load { () async throws(PageLampFailure) in try await service.lastCrash() }
@@ -550,7 +552,9 @@ public final class AppModel {
         case .failure(let error): errors[.courses] = error
         }
         switch loaded.1 {
-        case .success(let value): upcomingDeadlines = value
+        case .success(let value):
+            upcomingDeadlines = value
+            deadlineMarks.landed()
         case .failure(let error): errors[.deadlines] = error
         }
         switch loaded.2 {
@@ -1035,6 +1039,7 @@ public final class AppModel {
         sources = []
         dropRemovalCounts()
         upcomingDeadlines = []
+        deadlineMarks.reset()
         studyPlan = nil
         lastCrash = nil
         temporaryLocation = nil

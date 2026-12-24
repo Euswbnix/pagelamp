@@ -175,7 +175,7 @@ struct CourseMaterialStatusTests {
 
 @Suite("Course deadlines and notes") @MainActor
 struct CourseDeadlinesTests {
-    @Test("class meetings are left out; coming up soonest first, past most recent first")
+    @Test("class meetings are left out; coming up soonest first, past most recent first; due earlier today is still coming up")
     func split() {
         let deadlines = CourseDeadlines([
             deadline("Midterm", .exam, day: 12, hour: 18),
@@ -184,9 +184,9 @@ struct CourseDeadlinesTests {
             deadline("Problem Set 2", .assignmentDue, day: 2, hour: 23),
             deadline("Reading response 2", .assignmentDue, day: -6, hour: 23),
             deadline("Earlier today", .quizDue, day: 0, hour: 9),
-        ], now: TestClock.now)
-        #expect(deadlines.upcoming.map(\.event.title) == ["Problem Set 2", "Midterm"])
-        #expect(deadlines.past.map(\.event.title) == ["Earlier today", "Reading response 3", "Reading response 2"])
+        ], now: TestClock.now, calendar: TestClock.calendar)
+        #expect(deadlines.upcoming.map(\.event.title) == ["Earlier today", "Problem Set 2", "Midterm"])
+        #expect(deadlines.past.map(\.event.title) == ["Reading response 3", "Reading response 2"])
     }
 
     @Test("week notes by code; the empty week is left to the empty state")

@@ -1272,6 +1272,8 @@
 "mac.actions.goToCourse" = "前往课程";
 "mac.actions.goToMyCourses" = "查看我的课程";
 "mac.actions.hideResults" = "隐藏结果";
+"mac.actions.markDone" = "标为已完成";
+"mac.actions.markNotDone" = "标为未完成";
 "mac.actions.nextWeek" = "下一周";
 "mac.actions.openCourse" = "打开课程";
 "mac.actions.openCourseWebsite" = "打开课程网站";

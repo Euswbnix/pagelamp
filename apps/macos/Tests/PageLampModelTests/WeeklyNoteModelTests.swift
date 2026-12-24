@@ -509,6 +509,12 @@ struct WeeklyNoteModelTests {
         )
         for deadline in listed { #expect(key.contains(deadline.event.id), "\(deadline.event.title)") }
         for deadline in left { #expect(!key.contains(deadline.event.id), "\(deadline.event.title)") }
+        // Done, it is nothing to write about any more: ticking it off is a new key.
+        let done = Deadline(event: listed[0].event, courseCode: nil, courseName: nil, done: DoneMark(by: .student))
+        let after = WeeklyNoteModel.weekKey(
+            courses: [], deadlines: [done] + listed.dropFirst(), plan: nil, now: TestClock.now, calendar: TestClock.calendar
+        )
+        #expect(!after.contains(done.event.id) && after.contains(listed[1].event.id))
     }
 
     @Test("Monday's note: a read that says it's due prepares it once, marked automatic")
