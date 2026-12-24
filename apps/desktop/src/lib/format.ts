@@ -5,6 +5,27 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+// A formatter takes 10 to 30 KB outside the script's own memory, and the web view is late to give
+// that back: on Windows, rows that count the minutes made a waiting PageLamp grow by more than a
+// megabyte a minute. So one of each kind is kept, for the minute it was made in: a computer that
+// moves to another time zone is right again with the next one.
+const kept = new Map<string, unknown>();
+let keptIn = Number.NaN;
+function keep<T>(key: string, make: () => T): T {
+  const minute = Math.floor(Date.now() / MINUTE);
+  if (minute !== keptIn) {
+    kept.clear();
+    keptIn = minute;
+  }
+  if (!kept.has(key)) kept.set(key, make());
+  return kept.get(key) as T;
+}
+
+function dates(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locale} ${JSON.stringify(options)}`;
+  return keep(key, () => new Intl.DateTimeFormat(locale, options));
+}
+
 /** "A, B, and C" / "A、B和C". */
 export function formatList(items: string[], locale: string): string {
   return new Intl.ListFormat(locale, { type: "conjunction" }).format(items);
@@ -14,7 +35,10 @@ export function formatList(items: string[], locale: string): string {
 export function formatRelative(iso: string, locale: string, now: Date = new Date()): string {
   const diff = Date.parse(iso) - now.getTime();
   const abs = Math.abs(diff);
-  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const rtf = keep(
+    `${locale} relative`,
+    () => new Intl.RelativeTimeFormat(locale, { numeric: "auto" }),
+  );
   // Under a minute reads as "1 minute ago": Intl's "now" would make "Synced now" / "现在同步"
   // sound like a command.
   if (abs < MINUTE) return rtf.format(diff < 0 ? -1 : 1, "minute");
@@ -32,7 +56,7 @@ export function calendarDayDiff(iso: string, now: Date = new Date()): number {
 
 /** "Fri, Oct 3, 11:59 PM" / "10月3日周五 23:59". */
 export function formatDateTime(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, {
+  return dates(locale, {
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -43,7 +67,7 @@ export function formatDateTime(iso: string, locale: string): string {
 
 /** "Fri, Oct 3" / "10月3日周五". */
 export function formatDay(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, {
+  return dates(locale, {
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -52,7 +76,7 @@ export function formatDay(iso: string, locale: string): string {
 
 /** An instant as a plain date in local time: "Sep 25, 2026" / "2026年9月25日". */
 export function formatDate(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, {
+  return dates(locale, {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -62,7 +86,7 @@ export function formatDate(iso: string, locale: string): string {
 /** Calendar date "YYYY-MM-DD" → "Oct 3, 2026" (no timezone shift). */
 export function formatIsoDate(date: string, locale: string): string {
   const [y, m, d] = date.split("-").map(Number) as [number, number, number];
-  return new Intl.DateTimeFormat(locale, {
+  return dates(locale, {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -72,7 +96,7 @@ export function formatIsoDate(date: string, locale: string): string {
 /** Calendar date "YYYY-MM-DD" → "Fri, Oct 3" (no timezone shift). */
 export function formatIsoDay(date: string, locale: string): string {
   const [y, m, d] = date.split("-").map(Number) as [number, number, number];
-  return new Intl.DateTimeFormat(locale, {
+  return dates(locale, {
     weekday: "short",
     month: "short",
     day: "numeric",
