@@ -18,6 +18,7 @@ import {
   providerOf,
 } from "@/api/ai";
 import { useBackendModels, useSetFeatureModel, useTestModel } from "@/api/ai-queries";
+import { useKeychainWords } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -70,6 +71,7 @@ export function FeatureModels({
   const errorText = useAiErrorText();
   const headingId = useId();
   const usable = backends.filter((b) => b.state === "ready" || b.state === "needs_disclosure");
+  const keychainWords = useKeychainWords();
   // Opening this page brings up no question for the keychain's password: that takes a click.
   const [wanted, setWanted] = useState<ReadonlySet<string>>(new Set());
   const byItself = (b: AiBackendStatus) => !keychainAsks(b) || wanted.has(backendKey(b.backend));
@@ -95,7 +97,9 @@ export function FeatureModels({
   const toCome = options
     .filter((o) => o.list === "waiting")
     .map((o) => t("features.modelsAfterNote", { name: o.status.label }));
-  for (const status of held) toCome.push(t("features.modelsAsk", { name: status.label }));
+  for (const status of held) {
+    toCome.push(t("features.modelsAsk", { name: status.label, ...keychainWords }));
+  }
   if (options.some((o) => o.list === "loading")) toCome.push(t("features.modelsLoading"));
   const toComeId = useId();
 
@@ -135,7 +139,7 @@ export function FeatureModels({
               className="flex flex-wrap items-center gap-x-3 gap-y-2"
             >
               <p className="min-w-0 flex-1 text-sm text-muted-foreground">
-                {t("features.modelsAsk", { name: status.label })}
+                {t("features.modelsAsk", { name: status.label, ...keychainWords })}
               </p>
               <Button
                 type="button"
@@ -179,6 +183,7 @@ function FeatureRow({
   describedBy?: string;
 }) {
   const { t } = useTranslation("ai");
+  const keychainWords = useKeychainWords();
   const setModel = useSetFeatureModel();
   const test = useTestModel();
   const errorText = useAiErrorText();
@@ -284,7 +289,7 @@ function FeatureRow({
                     {option.list === "waiting"
                       ? t("features.modelsAfterNote", { name: option.status.label })
                       : option.list === "keychain"
-                        ? t("features.modelsAsk", { name: option.status.label })
+                        ? t("features.modelsAsk", { name: option.status.label, ...keychainWords })
                         : t("features.modelsLoading")}
                   </SelectItem>
                 )}

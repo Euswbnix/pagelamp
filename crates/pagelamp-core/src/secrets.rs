@@ -10,6 +10,8 @@
 
 use crate::{Error, Result};
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(any(target_os = "macos", test))]
@@ -74,8 +76,8 @@ fn get_secret_with(
 }
 
 /// `get_secret` for work that nobody started (an automatic sync, Monday's note, a page that only
-/// shows whether a key is there): macOS never asks the student because of it. Where it would,
-/// `Err(Error::KeychainAsks)`.
+/// shows whether a key is there): the student is never asked because of it. Where macOS would ask
+/// for the keychain's password, or a Linux keyring to be unlocked, `Err(Error::KeychainAsks)`.
 pub fn get_secret_unasked(source_id: &str) -> Result<Option<String>> {
     if let Some(secret) = env_override(source_id, |name| std::env::var(name).ok()) {
         return Ok(Some(secret));
@@ -159,8 +161,13 @@ mod keychain {
     pub(super) fn read(source_id: &str) -> keyring::Result<String> {
         keyring::Entry::new(KEYCHAIN_SERVICE, source_id)?.get_password()
     }
-    /// Windows never asks. A Linux keyring that is locked may ask to be unlocked, as for `read`:
-    /// there is no way here to look without that.
+    /// `None`: the keyring is locked and would ask first.
+    #[cfg(target_os = "linux")]
+    pub(super) fn read_unasked(source_id: &str) -> Option<keyring::Result<String>> {
+        super::linux::read_unasked(KEYCHAIN_SERVICE, source_id)
+    }
+    /// Windows never asks.
+    #[cfg(not(target_os = "linux"))]
     pub(super) fn read_unasked(source_id: &str) -> Option<keyring::Result<String>> {
         Some(read(source_id))
     }

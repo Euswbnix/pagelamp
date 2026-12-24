@@ -42,6 +42,7 @@
     "problem": {
       "key_missing": "钥匙串里找不到这个密钥。重新填写密钥后才能继续使用这个服务。",
       "keychain_asks": "你的 Mac 要先问你的密码，才让 {{product}} 读取这个密钥。只有你自己开始某项操作时它才会问，所以周一的笔记不会自动准备。更换密钥后就不会再问。",
+      "keychain_asks_linux": "你的密钥环处于锁定状态，{{product}} 现在读不到这个密钥。只有你自己开始某项操作时才会请你解锁，所以周一的笔记不会自动准备。",
       "server_not_running": "模型服务没有运行。",
       "model_missing": "你选的某个模型已经不再提供，请在下面另选一个。",
       "disclosure_changed": "自你上次查看以来，关于这个服务的说明有了变化。",
@@ -224,6 +225,7 @@
     "modelsLoading": "正在加载模型…",
     "modelsAfterNote": "在上面接受 {{name}} 的说明之后，这里才会列出它的模型。",
     "modelsAsk": "你的 Mac 要先问你的密码，{{product}} 才能列出 {{name}} 的模型。",
+    "modelsAsk_linux": "你的密钥环处于锁定状态。解锁后，{{product}} 才能列出 {{name}} 的模型。",
     "showModels": "列出模型",
     "showModelsOf": "列出模型：{{name}}",
     "testAfterNote": "先在上面阅读并接受 {{name}} 的说明，才能测试这个模型。",
@@ -315,7 +317,8 @@
     "backend_disabled_in_this_build": "这个版本的 {{product}} 不提供这个服务。",
     "nothing_to_write": "还没有可写的内容：没有进行中的课程，未来 7 天内没有截止日期，也没有学习计划项。",
     "no_course_to_plan": "没有可以规划的进行中课程。",
-    "keychain_asks": "你的 Mac 要先问你的密码，才让 {{product}} 读取 API 密钥。请自己点击写笔记并确认，或在“设置”中更换密钥。"
+    "keychain_asks": "你的 Mac 要先问你的密码，才让 {{product}} 读取 API 密钥。请自己点击写笔记并确认，或在“设置”中更换密钥。",
+    "keychain_asks_linux": "你的密钥环处于锁定状态，{{product}} 读不到 API 密钥。请自己点击写笔记，并解锁密钥环。"
   },
   "modelError": {
     "not_signed_in": "你还没有登录这个服务。",
