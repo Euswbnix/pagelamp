@@ -104,6 +104,21 @@ struct CourseDetailView: View {
     }
 }
 
+/// The page's candidates for the window's tinted action. It reads the proposals itself, so that a card
+/// that goes, or an answer that lets Accept through, doesn't run the page's body.
+private struct CoursePrimaryActions: ViewModifier {
+    let source: SourceRecord?
+    let timeline: CourseTimeline
+    /// Where the Timeline shows them.
+    let proposals: CourseProposalsModel?
+
+    func body(content: Content) -> some View {
+        content.primaryActionCandidates(
+            CourseDetailModel.primaryActionCandidates(source: source, timeline: timeline, proposals: proposals?.cards ?? [])
+        )
+    }
+}
+
 /// The page's document: rendered in the scroll view and by the snapshot harness.
 package struct CourseDetailPage: View {
     let summary: CourseSummary
@@ -159,9 +174,7 @@ package struct CourseDetailPage: View {
             }
             .animation(reduceMotion ? PLMotion.reduced : PLMotion.section, value: section)
         }
-        .primaryActionCandidates(CourseDetailModel.primaryActionCandidates(
-            source: source, timeline: timeline, proposals: section == .timeline ? detail.proposals.cards : []
-        ))
+        .modifier(CoursePrimaryActions(source: source, timeline: timeline, proposals: section == .timeline ? detail.proposals : nil))
         // Explain's run belongs to the course, not to its section: it goes on while another
         // section shows, and stops when the student leaves the course (another course, another
         // page, the window closing).

@@ -191,47 +191,81 @@ struct PageFollowersTests {
     }
 
     @Test("a closed inspector gets the course a little after the page, only the last one's, and none once the page is gone")
-    func closedInspectorFollows() {
+    func closedInspectorFollows() async {
         let frames = Frames()
         let inspector = ClosedInspector(later: frames.later)
-        let first = CourseDetailModel(courseId: "a"), second = CourseDetailModel(courseId: "b")
+        let (first, second) = await contents()
         inspector.pageShows(first, open: false)
         #expect(inspector.content(for: first, open: false) == nil)
         #expect(frames.frames == ClosedInspector.frames)
         frames.fire()
-        #expect(inspector.content(for: first, open: false) === first)
+        #expect(inspector.content(for: first, open: false) == first)
 
         // The next course: the closed column keeps what it had until then.
         inspector.pageShows(second, open: false)
-        #expect(inspector.content(for: second, open: false) === first)
+        #expect(inspector.content(for: second, open: false) == first)
         // Back to the first before that: nothing is built for the second.
         inspector.pageShows(first, open: false)
         #expect(frames.frames == nil)
         frames.fire()
-        #expect(inspector.detail === first)
+        #expect(inspector.held == first)
 
         // Left for another page before the content came: nothing comes.
         inspector.pageShows(second, open: false)
         inspector.pageGone()
         frames.fire()
-        #expect(inspector.detail === first)
+        #expect(inspector.held == first)
     }
 
     @Test("an open inspector comes with the page; opened before its content came, it has it at once and keeps it when it closes")
-    func openInspectorComesWithThePage() {
+    func openInspectorComesWithThePage() async {
         let frames = Frames()
         let inspector = ClosedInspector(later: frames.later)
-        let first = CourseDetailModel(courseId: "a"), second = CourseDetailModel(courseId: "b")
-        #expect(inspector.content(for: first, open: true) === first)
+        let (first, second) = await contents()
+        #expect(inspector.content(for: first, open: true) == first)
         inspector.pageShows(first, open: true)
-        #expect(inspector.detail === first && frames.frames == nil)
+        #expect(inspector.held == first && frames.frames == nil)
 
         inspector.pageShows(second, open: false)
-        #expect(inspector.content(for: second, open: true) === second)
+        #expect(inspector.content(for: second, open: true) == second)
         inspector.pageShows(second, open: true)
         #expect(frames.frames == nil)
         // Closing again: the same content, not an empty column sliding away.
-        #expect(inspector.content(for: second, open: false) === second)
+        #expect(inspector.content(for: second, open: false) == second)
+    }
+
+    @Test("the course read again (dates accepted, a sync): a closed inspector follows a little later, an open one at once")
+    func inspectorFollowsTheCourse() async {
+        let frames = Frames()
+        let inspector = ClosedInspector(later: frames.later)
+        let (first, second) = await contents()
+        // The same page with what the course list has now.
+        let again = ClosedInspector.Content(detail: first.detail, summary: second.summary)
+        inspector.pageShows(first, open: true)
+        inspector.pageShows(again, open: false)
+        #expect(inspector.content(for: again, open: false) == first)
+        #expect(frames.frames == ClosedInspector.frames)
+        frames.fire()
+        #expect(inspector.content(for: again, open: false) == again)
+        // Opened before it followed: what the course is now.
+        inspector.pageShows(first, open: false)
+        #expect(inspector.content(for: first, open: true) == first)
+        inspector.pageShows(first, open: true)
+        #expect(inspector.held == first && frames.frames == nil)
+        // A course that is gone leaves the column as it was.
+        inspector.pageShows(nil, open: false)
+        #expect(inspector.content(for: nil, open: false) == first && inspector.content(for: nil, open: true) == nil)
+    }
+
+    /// Two courses as the inspector holds them.
+    private func contents() async -> (ClosedInspector.Content, ClosedInspector.Content) {
+        let (model, _) = makeModel(scenario: .demo)
+        await model.refresh()
+        func content(_ index: Int) -> ClosedInspector.Content {
+            let summary = model.courses[index]
+            return ClosedInspector.Content(detail: CourseDetailModel(courseId: summary.course.id), summary: summary)
+        }
+        return (content(0), content(1))
     }
 
     @Test("display frames: the latest work runs, once; cancelled work never does")

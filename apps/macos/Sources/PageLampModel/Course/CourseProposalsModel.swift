@@ -27,6 +27,9 @@ public final class CourseProposalsModel {
 
     /// Accepted or dismissed here: a read begun before that may still bring them.
     @ObservationIgnored private var decided: Set<Int64> = []
+    /// The service the cards came from: another one (Debug ▸ Data Source) starts them over, its
+    /// proposals can have the same numbers.
+    @ObservationIgnored private var service = -1
 
     public init(courseId: String) {
         self.courseId = courseId
@@ -35,7 +38,13 @@ public final class CourseProposalsModel {
     /// Shows what a read found, all in this one change. A card keeps the student's answers; the one
     /// in the dates form stays as it was when the form opened (`editing`), because the dates there
     /// are the student's own.
-    func land(_ result: CourseLoadable<CourseCalendarView>, editing: Int64?) {
+    func land(_ result: CourseLoadable<CourseCalendarView>, editing: Int64?, service: Int) {
+        if service != self.service {
+            self.service = service
+            decided = []
+            if !cards.isEmpty { cards = [] }
+            if goneFailure != nil { goneFailure = nil }
+        }
         switch result {
         case .loading:
             return
@@ -65,31 +74,32 @@ public final class CourseProposalsModel {
 
     /// Accept: the dates count from now on, with the student's choices in them. One decided
     /// elsewhere (the command line, a newer reading) goes too, and the failure says so.
-    public func accept(_ card: ProposalCardModel, using model: AppModel) async -> Bool {
-        guard card.begin(.accepting) else { return false }
+    /// `done`: once the facade has it, before the course is read again (the page's line).
+    public func accept(_ card: ProposalCardModel, using model: AppModel, done: () -> Void = {}) async {
+        guard card.begin(.accepting) else { return }
         goneFailure = nil
         do throws(PageLampFailure) {
             _ = try await model.service.acceptCalendarProposal(proposalId: card.id, edits: card.card.edits)
         } catch {
             await failed(card, error, using: model)
-            return false
+            return
         }
         model.datesUndo.datesChanged([courseId])
+        done()
         await decide(card, using: model)
-        return true
     }
 
-    public func dismiss(_ card: ProposalCardModel, using model: AppModel) async -> Bool {
-        guard card.begin(.dismissing) else { return false }
+    public func dismiss(_ card: ProposalCardModel, using model: AppModel, done: () -> Void = {}) async {
+        guard card.begin(.dismissing) else { return }
         goneFailure = nil
         do throws(PageLampFailure) {
             try await model.service.dismissCalendarProposal(proposalId: card.id)
         } catch {
             await failed(card, error, using: model)
-            return false
+            return
         }
+        done()
         await decide(card, using: model)
-        return true
     }
 
     /// The dates form saved this proposal's dates as the student's own: the next read is without it.
@@ -98,11 +108,13 @@ public final class CourseProposalsModel {
         gone += 1
     }
 
-    /// The course is read again first, so that the card goes with the new dates in one change.
+    /// The card goes at once and the course is read again after it: the page with its new dates (the
+    /// sidebar's row, the header, the Timeline) is a change of its own, and drawing both in one held a
+    /// frame for about 40 ms.
     private func decide(_ card: ProposalCardModel, using model: AppModel) async {
         decided.insert(card.id)
-        await model.refresh()
         remove(card.id)
+        await model.refresh()
         card.end()
     }
 
@@ -111,8 +123,8 @@ public final class CourseProposalsModel {
         guard error.kind == .notFound else { return }
         decided.insert(card.id)
         goneFailure = error
-        await model.refresh()
         remove(card.id)
+        await model.refresh()
     }
 
     /// The line about a proposal that was decided elsewhere goes.

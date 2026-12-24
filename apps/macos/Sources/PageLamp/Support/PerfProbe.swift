@@ -260,6 +260,9 @@ final class PerfProbe: NSObject {
         if modes.contains("dates") {
             report["dates"] = await runDates(model: model, view: view, toggles: toggles)
         }
+        if modes.contains("proposals") {
+            report["proposals"] = await runProposals(model: model, view: view, toggles: toggles)
+        }
         if modes.contains("segment") {
             // A course whose current week is known (Go ▸ Current Week works from Deadlines).
             let segmentCourse = env["PAGELAMP_PERF_COURSE"] == nil ? model.courses.first { $0.course.code == "DEMO205" } ?? course : course
@@ -557,7 +560,7 @@ final class PerfProbe: NSObject {
     /// The page's scroll view (the tallest document that doesn't fit), scrolled by real wheel
     /// events, 40 of 24 pt 8 ms apart, down and back up; on This Week and a course's Deadlines
     /// and Timeline.
-    private func runScroll(model: AppModel, view: NSView, courseId: String, toggles: Int) async -> [String: Any] {
+    func runScroll(model: AppModel, view: NSView, courseId: String, toggles: Int) async -> [String: Any] {
         model.inspectorShown = false
         var result: [String: Any] = [:]
         let pages: [(String, @MainActor () -> Void)] = [

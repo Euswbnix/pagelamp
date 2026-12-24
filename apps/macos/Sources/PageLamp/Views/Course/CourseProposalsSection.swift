@@ -269,9 +269,10 @@ private struct QuestionView: View {
                         Text(answer.words).tag(Optional(answer.answer))
                     }
                 }
+                // Not greyed while Accept or Dismiss runs (an answer counts for nothing then): the card
+                // goes a moment later, and every button would be drawn once more for that.
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
-                .disabled(card.work != nil)
             }
             Quotes(question.options.flatMap(\.evidence), words: words)
         }

@@ -159,7 +159,7 @@ public final class CourseDetailModel {
             landed = true
         }
         if let read = parts.calendar, read.generation == calendarGeneration {
-            proposals.land(read.result, editing: dates.editedProposal)
+            proposals.land(read.result, editing: dates.editedProposal, service: model.serviceGeneration)
             for card in proposals.cards { card.catchUp(using: model.service) }
         }
         if landed { partsFor = summary }
@@ -195,7 +195,7 @@ public final class CourseDetailModel {
         let generation = calendarGeneration
         let result = await readCalendar(using: model)
         guard generation == calendarGeneration else { return }
-        proposals.land(result, editing: dates.editedProposal)
+        proposals.land(result, editing: dates.editedProposal, service: model.serviceGeneration)
     }
 
     private func readWeek(_ requested: UInt32?, using model: AppModel) async -> CourseLoadable<WeekMaterials> {
@@ -275,11 +275,11 @@ public final class CourseDetailModel {
 
     /// Accept on a proposal's card; the page's line says so.
     public func acceptProposal(_ card: ProposalCardModel, in model: AppModel) async {
-        if await proposals.accept(card, using: model) { dates.said(.proposalAccepted) }
+        await proposals.accept(card, using: model) { dates.said(.proposalAccepted) }
     }
 
     public func dismissProposal(_ card: ProposalCardModel, in model: AppModel) async {
-        if await proposals.dismiss(card, using: model) { dates.said(.proposalDismissed) }
+        await proposals.dismiss(card, using: model) { dates.said(.proposalDismissed) }
     }
 
     /// "AI Policy…", the AI status line: opens the inspector at `section`.

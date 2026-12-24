@@ -31,6 +31,17 @@ private struct PreviewDouble: ForwardingService {
     }
 }
 
+/// Over the mock: the next read of a course's proposals held.
+private struct ReadDouble: ForwardingService {
+    let base: any PageLampService
+    let hold: CallHold
+
+    func courseCalendar(course: String) async throws(PageLampFailure) -> CourseCalendarView {
+        if let failure = await hold.pass() { throw failure }
+        return try await base.courseCalendar(course: course)
+    }
+}
+
 @Suite("A course's proposed dates") @MainActor
 struct CourseProposalsTests {
     private func page(_ code: String, wrap: (MockService) -> any PageLampService = { $0 }) async throws -> (AppModel, MockService, CourseDetailModel) {
@@ -58,6 +69,24 @@ struct CourseProposalsTests {
         #expect(detail.dates.outcome == .proposalAccepted)
         #expect(detail.proposals.accepted?.id == card.id)
         #expect(try await mock.courseCalendar(course: detail.courseId).proposals.isEmpty)
+    }
+
+    @Test("the card goes and the page says so as soon as Accept is through; the course is read again after it")
+    func goesAtOnce() async throws {
+        let hold = CallHold()
+        let (model, _, detail) = try await page("DEMO205") { ReadDouble(base: $0, hold: hold) }
+        let card = try #require(detail.proposals.cards.first)
+        let before = detail.proposals.accepted
+        await hold.arm()
+        let accepting = Task { await detail.acceptProposal(card, in: model) }
+        await hold.waitUntilHeld()
+        #expect(detail.proposals.cards.isEmpty && detail.proposals.gone == 1)
+        #expect(detail.dates.outcome == .proposalAccepted)
+        #expect(detail.proposals.accepted == before)  // not read yet
+        await hold.release()
+        await accepting.value
+        #expect(detail.proposals.cards.isEmpty && detail.proposals.gone == 1)
+        #expect(detail.proposals.accepted?.id == card.id)
     }
 
     @Test("Accept waits for each question without a default; the choices are what it sends and what the card shows")
@@ -156,6 +185,19 @@ struct CourseProposalsTests {
         #expect(detail.dates.outcome == nil)
         detail.proposals.dismissGoneFailure()
         #expect(detail.proposals.goneFailure == nil)
+    }
+
+    @Test("another data source starts the cards over, also one whose proposals have the same numbers")
+    func anotherSource() async throws {
+        let (model, _, detail) = try await page("DEMO205")
+        let card = try #require(detail.proposals.cards.first)
+        await detail.acceptProposal(card, in: model)
+        #expect(detail.proposals.cards.isEmpty)
+        await model.useMock(.proposals)
+        let again = try #require(detail.proposals.cards.first)
+        #expect(again.id == card.id && again !== card)
+        await model.useMock(.demo)
+        #expect(detail.proposals.cards.isEmpty && detail.proposals.accepted == nil)
     }
 
     @Test("Dismiss takes the card away and changes no dates")
