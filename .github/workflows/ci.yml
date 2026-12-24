@@ -28,7 +28,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.jobs) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 38
     env:
       GH_TOKEN: ${{ github.token }}
       RUN: ${{ inputs.run }}

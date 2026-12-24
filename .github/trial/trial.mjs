@@ -111,7 +111,7 @@ const consent = async () => {
   // macOS: this is where it may ask. Elsewhere the notice comes at once.
   const came = await look('turned-on', MAC ? /PageLamp/ : /Reminders are on/); check(MAC ? 'macOS asks, or shows the notice' : 'the notice "Reminders are on" arrives', came);
   if (MAC && ANSWER !== 'none') {
-    const words = ANSWER === 'allow' ? ['Allow'] : ["Don’t Allow", "Don't Allow"]; let r; for (const w of words) { r = ax('do', center(), 'PageLamp', w); if (r.code === 0) break; }
+    const words = ANSWER !== 'refuse' ? ['Allow'] : ["Don’t Allow", "Don't Allow"]; let r; for (const w of words) { r = ax('do', center(), 'PageLamp', w); if (r.code === 0) break; }
     log(`     answered ${ANSWER}: ${r.out}`); await sleep(1500); await look(`answered-${ANSWER}`, /Reminders are on/, 8000);
   }
   await sleep(1500); check('the login item is there', loginItem().includes('--hidden'), loginItem()); log('     login item:', loginItem().slice(0, 700));
@@ -267,9 +267,39 @@ const quiet = async () => {
   await p.press('Sources & sync'); await sleep(2000); const there = await p.text(); check('Sources says so of the source', /Waiting for you/.test(there), there.slice(0, 900)); picture('quiet-sources'); log('     pagelamp status:', cli('status').split('\n').filter((l) => /wait|keychain/i.test(l)).join(' | '));
   await p.press('Sync Calendar feed now'); for (let i = 0; i < 20 && !came.length; i++) { await sleep(1000); came = asks(); } picture('quiet-asked'); check('"Sync now" lets macOS ask (nobody answers it here)', came.length > 0, JSON.stringify(came));
 };
-const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, 15 * 60000);
+// "In the background": PageLamp starts at a login on some day, without a window, and runs on. On the next Monday nobody
+// opens it: the automatic sync, the week's reminder and Monday's note (a stand-in model on this computer) come by themselves?
+const clockTo = (date) => {
+  const z = (n) => String(n).padStart(2, '0'), at = `${date.getFullYear()}-${z(date.getMonth() + 1)}-${z(date.getDate())} ${z(date.getHours())}:${z(date.getMinutes())}:00`;
+  if (WIN) return pwsh(`Stop-Service w32time -ErrorAction SilentlyContinue; Set-Date '${at}'`);
+  if (LINUX) { run('sudo', 'timedatectl', 'set-ntp', 'false'); return run('sudo', 'date', '-s', at).all; }
+  run('sudo', 'systemsetup', '-setusingnetworktime', 'off'); return run('sudo', 'date', `${z(date.getMonth() + 1)}${z(date.getDate())}${z(date.getHours())}${z(date.getMinutes())}${date.getFullYear()}`).all;
+};
+const monday = async () => {
+  const NOTE = 'Prepare my weekly note when I open PageLamp on Monday', file = path.join(work, 'models.jsonl'), notes = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '').split('\n').filter((l) => l.includes('"kind":"note"')).length;
+  spawn(process.execPath, [path.join('.github', 'trial', 'model.mjs'), '11434', file], { detached: true, stdio: 'ignore' }).unref(); await sleep(1500);
+  log(cli('ai', 'add', 'ollama').split('\n').at(-1)); log(cli('ai', 'use', 'weekly-note', 'ollama', 'stand-in', '--yes').split('\n').at(-1));
+  if (LINUX) await Promise.resolve(p.close()).catch(() => {}); else if (MAC) ax('quit', pids()[0]); for (const x of LINUX ? pids() : []) run('kill', x); if (WIN) await quit(); await until('it to end', () => !pids().length, 20000);
+  await start(); await (p.link ? p.link('Settings') : p.press('Settings')); await until('the switch for Mondays', async () => (await p.text()).includes(NOTE)); await p.press(NOTE); await until('it to be on', () => p.on(NOTE)); await sleep(1500); picture('monday-setting');
+  if (LINUX) await Promise.resolve(p.close()).catch(() => {}); else if (MAC) ax('quit', pids()[0]); else await quit(); for (const x of LINUX ? pids() : []) run('kill', x); await until('it to end', () => !pids().length, 20000);
+  if (MAC) log('     launchd:', run('/bin/launchctl', 'bootstrap', `gui/${process.getuid()}`, LOGIN).all || 'loaded'); else spawn(APP, ['--hidden'], { detached: true, stdio: 'ignore' }).unref();
+  await until('PageLamp', () => pids().length, 30000); await sleep(7 * 60000); const [pid] = pids(), n = notes(); check('seven minutes later it still runs, without a window', pids().length === 1 && !windows().length, JSON.stringify([pids(), windows()]));
+  const synced = () => JSON.parse(cli('--json', 'status')).sources.map((x) => `${x.label} ${x.last_synced_at}`), before = synced(); calendar([['Monday quiz [DEMO101]', 24 * 7]]);
+  const to = new Date(); to.setDate(to.getDate() + ((8 - to.getDay()) % 7 || 7)); to.setHours(10, 0, 0, 0); log('     the clock:', clockTo(to), '· synced before:', before.join(' | ')); const day = to.toISOString().slice(0, 10);
+  const t0 = performance.now(), took = {}, since = () => `${Math.round((performance.now() - t0) / 1000)} s`;
+  while (performance.now() - t0 < 12 * 60000 && !(took.sync && took.note && took.week)) { await sleep(5000);
+    if (!took.week && /Your week in PageLamp/.test(system())) { took.week = since(); picture('monday-week'); }
+    if (!took.sync && synced().every((x) => x.includes(day))) took.sync = since();
+    if (!took.note && notes() > n) { took.note = since(); picture('monday-note'); } }
+  log('     after the clock was set:', JSON.stringify(took), '· synced:', synced().join(' | ')); await sleep(3000);
+  check('it is the same PageLamp, and no window came', pids().length === 1 && pids()[0] === pid && !windows().length, JSON.stringify([pid, pids(), windows()]));
+  check('the automatic sync ran', !!took.sync); check("the week's reminder came", !!took.week, system()); check("Monday's note was written, once", !!took.note && notes() === n + 1, `${notes()} ${n}`); log('     saved notes:', cli('note', '--saved').split('\n').slice(0, 4).join(' | '));
+  if (MAC) run('/usr/bin/open', APP); else if (!LINUX) spawn(APP, [], { detached: true, stdio: 'ignore' }).unref(); else return;
+  await sleep(5000); await attach(); await until('the page', async () => /Courses/.test(await p.text()), 20000); const here = await p.text(); check('opened on that Monday, the note stands there', /Prepared on Monday|noteword/.test(here), here.slice(0, 900)); picture('monday-opened');
+};
+const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, (ANSWER === 'monday' ? 28 : 15) * 60000);
 log(SYSTEM, os.release(), process.arch, `answer: ${MAC ? ANSWER : '-'}`); let failed;
-for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, click, update, locked, off]) {
+for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'monday' ? [seed, consent, monday] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, click, update, locked, off]) {
   log(`--- ${step.name}`);
   // A step that can't go on is written down; the next ones are tried all the same.
   try { await step(); } catch (e) { failed = true; log('STOP ', step.name, e.stack?.split('\n').slice(0, 4).join(' ')); picture(`stopped-${step.name}`); if (step === seed) break; if (!pids().length) await start().catch(() => {}); }
