@@ -73,6 +73,19 @@ fn get_secret_with(
     read_result(source_id, keychain::read(source_id))
 }
 
+/// `get_secret` for work that nobody started (an automatic sync, Monday's note, a page that only
+/// shows whether a key is there): macOS never asks the student because of it. Where it would,
+/// `Err(Error::KeychainAsks)`.
+pub fn get_secret_unasked(source_id: &str) -> Result<Option<String>> {
+    if let Some(secret) = env_override(source_id, |name| std::env::var(name).ok()) {
+        return Ok(Some(secret));
+    }
+    match keychain::read_unasked(source_id) {
+        Some(result) => read_result(source_id, result),
+        None => Err(Error::KeychainAsks(source_id.to_string())),
+    }
+}
+
 /// Remove from keychain; absent is not an error.
 pub fn delete_secret(source_id: &str) -> Result<()> {
     delete_result(source_id, keychain::delete(source_id))
@@ -122,6 +135,10 @@ mod keychain {
     pub(super) fn read(source_id: &str) -> keyring::Result<String> {
         shared::read(&LoginKeychain, source_id)
     }
+    /// `None`: macOS would ask first.
+    pub(super) fn read_unasked(source_id: &str) -> Option<keyring::Result<String>> {
+        shared::read_unasked(&LoginKeychain, source_id)
+    }
     pub(super) fn delete(source_id: &str) -> keyring::Result<()> {
         shared::delete(&LoginKeychain, source_id)
     }
@@ -141,6 +158,11 @@ mod keychain {
     }
     pub(super) fn read(source_id: &str) -> keyring::Result<String> {
         keyring::Entry::new(KEYCHAIN_SERVICE, source_id)?.get_password()
+    }
+    /// Windows never asks. A Linux keyring that is locked may ask to be unlocked, as for `read`:
+    /// there is no way here to look without that.
+    pub(super) fn read_unasked(source_id: &str) -> Option<keyring::Result<String>> {
+        Some(read(source_id))
     }
     pub(super) fn delete(source_id: &str) -> keyring::Result<()> {
         keyring::Entry::new(KEYCHAIN_SERVICE, source_id)?.delete_credential()
@@ -190,6 +212,11 @@ pub trait SecretBackend: Send + Sync {
     }
     /// `Ok(None)` when absent.
     fn get(&self, source_id: &str) -> Result<Option<String>>;
+    /// `get` for work that nobody started: the student is never asked because of it. Where the
+    /// system would ask, `Err(Error::KeychainAsks)`. A backend that never asks needs no own one.
+    fn get_unasked(&self, source_id: &str) -> Result<Option<String>> {
+        self.get(source_id)
+    }
     fn set(&self, source_id: &str, secret: &str) -> Result<()>;
     /// Absent is not an error.
     fn delete(&self, source_id: &str) -> Result<()>;
@@ -209,6 +236,9 @@ impl SecretBackend for KeychainSecrets {
     }
     fn get(&self, source_id: &str) -> Result<Option<String>> {
         get_secret(source_id)
+    }
+    fn get_unasked(&self, source_id: &str) -> Result<Option<String>> {
+        get_secret_unasked(source_id)
     }
     fn set(&self, source_id: &str, secret: &str) -> Result<()> {
         set_secret(source_id, secret)

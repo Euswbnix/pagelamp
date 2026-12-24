@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { backendKey } from "@/api/ai";
+import { backendKey, keychainAsks } from "@/api/ai";
 import { useAiStatus, useCostEstimate, useModels } from "@/api/ai-queries";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -80,7 +80,9 @@ function CostLine() {
   const local = backend?.kind === "local";
   // A week with nothing to write about has no estimate: no amount, and nothing about the price.
   const weekEmpty = estimate?.would_block === "nothing_to_write";
-  const models = useModels(choice && (local || weekEmpty) ? choice.backend : null);
+  // (Not where reading the key for it brings up the keychain's question: nobody asked for one.)
+  const mayAsk = !!backend && !keychainAsks(backend);
+  const models = useModels(choice && mayAsk && (local || weekEmpty) ? choice.backend : null);
   if (!choice || !backend) return null;
   const names = { backend: backend.label, model: choice.model };
   const upper = estimate?.micro_usd_upper ?? null;

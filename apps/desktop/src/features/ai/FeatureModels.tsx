@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AI_FEATURES,
@@ -9,6 +9,7 @@ import {
   EFFORTS,
   type Effort,
   type FeatureRouting,
+  keychainAsks,
   type ModelChoice,
   type ModelInfo,
   type ModelProviderRecord,
@@ -37,8 +38,11 @@ const NONE = "none";
 
 interface Option {
   status: AiBackendStatus;
-  /** `waiting`: not asked for its models until its note is accepted. */
-  list: "waiting" | "loading" | "done";
+  /**
+   * `waiting`: not asked for its models until its note is accepted. `keychain`: not until the
+   * student says so, because the keychain will ask them for the key.
+   */
+  list: "waiting" | "keychain" | "loading" | "done";
   models: ModelInfo[];
 }
 
@@ -66,13 +70,23 @@ export function FeatureModels({
   const errorText = useAiErrorText();
   const headingId = useId();
   const usable = backends.filter((b) => b.state === "ready" || b.state === "needs_disclosure");
-  const asked = usable.filter(mayListModels);
+  // Opening this page brings up no question for the keychain's password: that takes a click.
+  const [wanted, setWanted] = useState<ReadonlySet<string>>(new Set());
+  const byItself = (b: AiBackendStatus) => !keychainAsks(b) || wanted.has(backendKey(b.backend));
+  const asked = usable.filter((b) => mayListModels(b) && byItself(b));
+  const held = usable.filter((b) => mayListModels(b) && !byItself(b));
   const lists = useBackendModels(asked.map((b) => b.backend));
   const options: Option[] = usable.map((status) => {
     const list = lists[asked.indexOf(status)];
     return {
       status,
-      list: !list ? "waiting" : list.isPending ? "loading" : "done",
+      list: held.includes(status)
+        ? "keychain"
+        : !list
+          ? "waiting"
+          : list.isPending
+            ? "loading"
+            : "done",
       models: list?.data ?? [],
     };
   });
@@ -81,6 +95,7 @@ export function FeatureModels({
   const toCome = options
     .filter((o) => o.list === "waiting")
     .map((o) => t("features.modelsAfterNote", { name: o.status.label }));
+  for (const status of held) toCome.push(t("features.modelsAsk", { name: status.label }));
   if (options.some((o) => o.list === "loading")) toCome.push(t("features.modelsLoading"));
   const toComeId = useId();
 
@@ -114,6 +129,25 @@ export function FeatureModels({
               {toCome.join(" ")}
             </p>
           ) : null}
+          {held.map((status) => (
+            <div
+              key={backendKey(status.backend)}
+              className="flex flex-wrap items-center gap-x-3 gap-y-2"
+            >
+              <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+                {t("features.modelsAsk", { name: status.label })}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setWanted((keys) => new Set([...keys, backendKey(status.backend)]))}
+                aria-label={t("features.showModelsOf", { name: status.label })}
+              >
+                {t("features.showModels")}
+              </Button>
+            </div>
+          ))}
           {asked.map((status, i) => {
             const list = lists[i];
             return list?.isError ? (
@@ -249,7 +283,9 @@ function FeatureRow({
                   >
                     {option.list === "waiting"
                       ? t("features.modelsAfterNote", { name: option.status.label })
-                      : t("features.modelsLoading")}
+                      : option.list === "keychain"
+                        ? t("features.modelsAsk", { name: option.status.label })
+                        : t("features.modelsLoading")}
                   </SelectItem>
                 )}
               </SelectGroup>

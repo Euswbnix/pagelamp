@@ -10,7 +10,8 @@ use std::os::raw::c_char;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::{PoisonError, RwLock};
+use std::sync::{PoisonError, RwLock, TryLockError};
+use std::time::{Duration, Instant};
 
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::base::{CFType, CFTypeRef, OSStatus, TCFType};
@@ -201,12 +202,37 @@ fn access(name: &str, other: &Path) -> std::result::Result<CFType, MacError> {
     }
 }
 
-/// Whether macOS may ask is one setting for the whole program. `delete_unasked` turns it off and
+/// Whether macOS may ask is one setting for the whole program. What must not ask turns it off and
 /// holds this alone meanwhile; everything else shares it, so that nobody's question is lost.
 static MAY_ASK: RwLock<()> = RwLock::new(());
 
+/// How long a quiet read waits for the others. They take a moment, unless macOS is asking the
+/// student for one of them: that can take as long as the student likes.
+const QUIET_WAIT: Duration = Duration::from_secs(2);
+
 fn asking<T>(does: impl FnOnce() -> T) -> T {
     let _shared = MAY_ASK.read().unwrap_or_else(PoisonError::into_inner);
+    does()
+}
+
+/// `does` with macOS's questions turned off: where it would ask, it fails (`is_refusal`). Fails the
+/// same way if a question is open for something else after `wait`.
+fn unasked<T>(wait: Duration, does: impl FnOnce() -> Result<T>) -> Result<T> {
+    let until = Instant::now() + wait;
+    let _alone = loop {
+        match MAY_ASK.try_write() {
+            Ok(alone) => break alone,
+            Err(TryLockError::Poisoned(alone)) => break alone.into_inner(),
+            Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(Error::NoStorageAccess("the keychain is in use".into()));
+            }
+        }
+    };
+    // Turned on again before others may go on: dropped first.
+    let _quiet = SecKeychain::disable_user_interaction().map_err(failed)?;
     does()
 }
 
@@ -317,16 +343,17 @@ impl Items for LoginKeychain {
     fn read(&self, service: &str, account: &str) -> Result<String> {
         asking(|| Entry::new(service, account)?.get_password())
     }
+    fn read_unasked(&self, service: &str, account: &str) -> Result<String> {
+        unasked(QUIET_WAIT, || Entry::new(service, account)?.get_password())
+    }
     fn delete(&self, service: &str, account: &str) -> Result<()> {
         asking(|| Entry::new(service, account)?.delete_credential())
     }
     fn delete_unasked(&self, service: &str, account: &str) -> Result<()> {
         // A question may be open for as long as the student likes: don't wait for it.
-        let Ok(_alone) = MAY_ASK.try_write() else {
-            return Err(Error::PlatformFailure("the keychain is in use".into()));
-        };
-        let _quiet = SecKeychain::disable_user_interaction().map_err(failed)?;
-        Entry::new(service, account)?.delete_credential()
+        unasked(Duration::ZERO, || {
+            Entry::new(service, account)?.delete_credential()
+        })
     }
     fn refused(&self, err: &Error) -> bool {
         match err {
@@ -421,6 +448,40 @@ mod tests {
             failed(MacError::from_code(errSecItemNotFound)),
             Error::NoEntry
         ));
+    }
+
+    /// Only macOS's setting for this program; no keychain is opened.
+    #[test]
+    fn questions_are_off_only_while_something_reads_unasked() {
+        let may_ask = || SecKeychain::user_interaction_allowed().unwrap();
+        assert!(may_ask());
+        assert!(!unasked(Duration::ZERO, || Ok(may_ask())).unwrap());
+        assert!(may_ask());
+        // Also after a failure.
+        assert!(unasked::<()>(Duration::ZERO, || Err(Error::NoEntry)).is_err());
+        assert!(may_ask());
+        // While something else may be asking the student, it waits a little, then gives up as
+        // where macOS would ask. Nothing is read, and the other one keeps its question.
+        asking(|| {
+            let started = Instant::now();
+            let wait = Duration::from_millis(60);
+            let found = unasked::<()>(wait, || panic!("read while another may be asking"));
+            assert!(LoginKeychain.refused(&found.unwrap_err()));
+            assert!(started.elapsed() >= wait);
+            assert!(may_ask());
+        });
+        // One that takes a moment only is waited for.
+        std::thread::scope(|scope| {
+            let (begun, wait_for) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                asking(|| {
+                    begun.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(50));
+                })
+            });
+            wait_for.recv().unwrap();
+            assert!(!unasked(QUIET_WAIT, || Ok(may_ask())).unwrap());
+        });
     }
 
     #[test]

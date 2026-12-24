@@ -991,6 +991,8 @@ pub struct AppStatus {
     pub backup_deletion_failed: bool,
     #[uniffi(default)]
     pub read_with_older_version: Vec<String>,
+    #[uniffi(default)]
+    pub waits_for_keychain: Vec<String>,
 }
 
 /// How often PageLamp syncs by itself while it runs.
@@ -1670,6 +1672,7 @@ pub enum BlockReason {
     BackendDisabledInThisBuild,
     NothingToWrite,
     NoCourseToPlan,
+    KeychainAsks,
 }
 
 /// Why a model call failed.
@@ -1752,6 +1755,7 @@ pub enum BackendState {
 #[uniffi::remote(Enum)]
 pub enum BackendProblem {
     KeyMissing,
+    KeychainAsks,
     ServerNotRunning,
     ModelMissing,
     DisclosureChanged,

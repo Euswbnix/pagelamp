@@ -11,6 +11,7 @@
 //! | `sync.auto_attempts` | `AutoSyncAttempts`                                           |
 //! | `sync.light`         | `LightSync`                                                  |
 //! | `ical.read_with`     | `FeedReads`                                                  |
+//! | `sync.keychain_asks` | ids of the sources whose secret waits for the student        |
 //!
 //! Two scopes, each with its own clock (`SyncScope`): a sync nobody is at the app for asks
 //! Canvas for nothing with a course in its path, since Canvas may record such a request as
@@ -36,6 +37,8 @@ pub const SYNC_PREFS_KEY: &str = "sync.prefs";
 pub const AUTO_SYNC_ATTEMPTS_KEY: &str = "sync.auto_attempts";
 /// The light sync record's key in the `settings` table.
 pub const LIGHT_SYNC_KEY: &str = "sync.light";
+/// The key of `keychain_asks` in the `settings` table.
+pub const KEYCHAIN_ASKS_KEY: &str = "sync.keychain_asks";
 /// The calendar feed reads record's key in the `settings` table.
 pub const FEED_READS_KEY: &str = "ical.read_with";
 
@@ -520,6 +523,30 @@ pub fn light_sync(store: &Store) -> Result<LightSync> {
 /// error).
 pub fn feed_reads(store: &Store) -> Result<FeedReads> {
     Ok(store.setting_or_absent(FEED_READS_KEY)?.unwrap_or_default())
+}
+
+/// The sources whose token or link the keychain gives out only after asking the student: an
+/// automatic sync couldn't read it, and asks nobody. (A setting of its own and no
+/// `SourceErrorKind`: nothing failed, and an earlier version, which can't read a kind it doesn't
+/// know, couldn't list the sources any more.)
+pub fn keychain_asks(store: &Store) -> Result<BTreeSet<String>> {
+    Ok(store
+        .setting_or_absent(KEYCHAIN_ASKS_KEY)?
+        .unwrap_or_default())
+}
+
+/// Notes whether the keychain `asks` for `source_id`; whether that is new.
+pub fn note_keychain_asks(store: &Store, source_id: &str, asks: bool) -> Result<bool> {
+    let mut waiting = keychain_asks(store)?;
+    let new = if asks {
+        waiting.insert(source_id.to_string())
+    } else {
+        waiting.remove(source_id)
+    };
+    if new {
+        store.set_setting(KEYCHAIN_ASKS_KEY, &waiting)?;
+    }
+    Ok(new)
 }
 
 /// A good read of the feed `source_id` by the reader's `version` ended at `synced_at`, the

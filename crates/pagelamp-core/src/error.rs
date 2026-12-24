@@ -54,6 +54,11 @@ pub enum Error {
     #[error("keychain error: {0}")]
     Secret(String),
 
+    /// The system would ask the student before it gives out this secret, and nobody was to be
+    /// asked (`secrets::SecretBackend::get_unasked`). Not a failure: the student can still say yes.
+    #[error("the keychain asks before {PRODUCT_NAME} may read the entry for '{0}'")]
+    KeychainAsks(String),
+
     /// The work was stopped on request (`source::CancelFlag`).
     #[error("cancelled")]
     Cancelled,

@@ -40,6 +40,8 @@ pub(super) trait Items {
     /// Replaces an item's secret, or adds an item that names this program alone.
     fn put(&self, service: &str, account: &str, secret: &str) -> Result<()>;
     fn read(&self, service: &str, account: &str) -> Result<String>;
+    /// The same, but fails where macOS would ask the student (`refused` knows that failure).
+    fn read_unasked(&self, service: &str, account: &str) -> Result<String>;
     fn delete(&self, service: &str, account: &str) -> Result<()>;
     /// The same, but fails where macOS would ask the student.
     fn delete_unasked(&self, service: &str, account: &str) -> Result<()>;
@@ -123,6 +125,19 @@ pub(super) fn read(items: &impl Items, account: &str) -> Result<String> {
     match items.read(SHARED_SERVICE, account) {
         Err(Error::NoEntry) => items.read(KEYCHAIN_SERVICE, account),
         found => found,
+    }
+}
+
+/// `read` without a question: `None` where macOS would ask the student. One item is enough for that:
+/// what lies in the earlier one is out of date if the one for both is there.
+pub(super) fn read_unasked(items: &impl Items, account: &str) -> Option<Result<String>> {
+    let found = match items.read_unasked(SHARED_SERVICE, account) {
+        Err(Error::NoEntry) => items.read_unasked(KEYCHAIN_SERVICE, account),
+        found => found,
+    };
+    match found {
+        Err(err) if items.refused(&err) => None,
+        found => Some(found),
     }
 }
 
@@ -278,6 +293,11 @@ mod tests {
         fn read(&self, service: &str, _: &str) -> Result<String> {
             let there = self.has(service).ok_or(Error::NoEntry)?;
             self.does("read", service)?;
+            Ok(there)
+        }
+        fn read_unasked(&self, service: &str, _: &str) -> Result<String> {
+            let there = self.has(service).ok_or(Error::NoEntry)?;
+            self.does("quietly read", service)?;
             Ok(there)
         }
         fn delete(&self, service: &str, _: &str) -> Result<()> {
@@ -500,6 +520,55 @@ mod tests {
         let items = Fake::with(&both, &[("read dev.pagelamp.shared", Fails::No)]);
         assert!(read(&items, ID).is_err());
         assert_eq!(items.log(), ["read dev.pagelamp.shared"]);
+    }
+
+    #[test]
+    fn a_read_nobody_started_asks_nobody() {
+        let quiet = |items: &Fake| {
+            let found = read_unasked(items, ID);
+            assert!(
+                items.log().iter().all(|op| op.starts_with("quietly read")),
+                "{:?}",
+                items.log()
+            );
+            found
+        };
+        const ASKS: [(&str, Fails); 2] = [
+            ("quietly read dev.pagelamp.shared", Fails::No),
+            ("quietly read dev.pagelamp", Fails::No),
+        ];
+        // Whatever is there and may be read, as `read` finds it.
+        for there in [
+            &[][..],
+            &[(KEYCHAIN_SERVICE, OLD)],
+            &[(SHARED_SERVICE, NEW)],
+            &[(KEYCHAIN_SERVICE, OUTDATED), (SHARED_SERVICE, NEW)],
+        ] {
+            let items = Fake::with(there, &[]);
+            let found = quiet(&items).expect("no question");
+            assert_eq!(found.ok(), read(&items, ID).ok(), "{there:?}");
+        }
+        // An item that macOS would ask about. The outdated one is no way around the question.
+        let earlier = [(KEYCHAIN_SERVICE, OLD)];
+        assert!(quiet(&Fake::with(&earlier, &ASKS)).is_none());
+        let both = Fake::with(
+            &[(KEYCHAIN_SERVICE, OUTDATED), (SHARED_SERVICE, NEW)],
+            &ASKS[..1],
+        );
+        assert!(quiet(&both).is_none());
+        assert_eq!(both.log(), ["quietly read dev.pagelamp.shared"]);
+        // Nothing stored: no question, and no secret either.
+        assert!(matches!(
+            quiet(&Fake::with(&[], &ASKS)),
+            Some(Err(Error::NoEntry))
+        ));
+        // Any other failure is one, as for `read`.
+        let broken = [("quietly read dev.pagelamp.shared", Fails::Otherwise)];
+        let items = Fake::with(&[(SHARED_SERVICE, NEW)], &broken);
+        assert!(matches!(
+            quiet(&items),
+            Some(Err(Error::PlatformFailure(_)))
+        ));
     }
 
     #[test]

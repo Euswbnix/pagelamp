@@ -14,6 +14,10 @@
     "failedTitle": "{{source}} couldn't sync: {{reason}}",
     "failedTitleGeneric": "{{source}} couldn't sync",
     "failed": "Courses from this source may be out of date.",
+    "waitsTitle": "{{source}} is waiting for you",
+    "waits": "Your Mac asks for your password before {{product}} may read what it needs to sync it. Sync now and answer to keep it up to date.",
+    "waitsSync": "Sync now",
+    "waitsSyncFor": "Sync {{source}} now",
     "replaceToken": "Replace token",
     "replaceFeed": "Replace feed address",
     "open": "Open Sources & sync"
