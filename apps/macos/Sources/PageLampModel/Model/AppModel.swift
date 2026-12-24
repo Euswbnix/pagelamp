@@ -660,18 +660,20 @@ public final class AppModel {
         courses.first { $0.course.id == id }
     }
 
-    /// Sources whose last sync failed, in list order.
+    /// Sources whose last sync failed, in list order; not one that waits for the keychain, whose error
+    /// is older than the question (`problem(of:)`, the one place that says what is wrong with a source).
     public var failingSources: [SourceRecord] {
-        sources.filter { $0.lastErrorKind != nil }
+        sources.filter { problem(of: $0) != nil }
     }
 
     public func isSourceFailing(_ sourceId: String) -> Bool {
-        sources.contains { $0.id == sourceId && $0.lastErrorKind != nil }
+        sourceInTrouble(id: sourceId) != nil
     }
 
     public var footerStatus: FooterStatus {
         if isSyncing || status?.syncInProgress == true { return .syncing }
-        if !failingSources.isEmpty { return .needsAttention }
+        // A source that waits for the keychain hasn't failed, but only the student can go on with it.
+        if !failingSources.isEmpty || !sourcesWaitingForKeychain.isEmpty { return .needsAttention }
         if let last = status?.lastSyncedAt { return .synced(last) }
         return .neverSynced
     }
