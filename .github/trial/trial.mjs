@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Ax, Cdp, Driver, sleep, until } from './page.mjs';
 
-const { SYSTEM, BUILD, ANSWER = 'allow' } = process.env, MAC = SYSTEM === 'macos', WIN = SYSTEM === 'windows', LINUX = SYSTEM === 'linux', GNOME = LINUX && ANSWER === 'gnome';
+const { SYSTEM, BUILD, ANSWER = 'allow' } = process.env, MAC = SYSTEM === 'macos', WIN = SYSTEM === 'windows', LINUX = SYSTEM === 'linux', GNOME = LINUX && ANSWER === 'gnome', QUIET = process.env.QUIET === '1';
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('only on a throwaway runner');
 const work = path.resolve('work'), out = path.join(work, 'out'); fs.mkdirSync(out, { recursive: true });
 const lines = []; let bad = 0;
@@ -114,15 +114,16 @@ const consent = async () => {
 const due = async () => {
   await quit(); await start(); const arrives = await look('due', /Problem set 1/, 20000); const both = /Essay outline/.test(system());
   if (MAC && ANSWER !== 'allow') log(`note  without permission: ${arrives ? 'it is shown all the same' : 'nothing is seen'}`); else check('what is due arrives at the start, both of them', arrives && both, system());
+  if (WIN) { run('cmd', '/c', 'start', 'ms-actioncenter:'); await sleep(3000); picture('center'); run('cmd', '/c', 'start', 'ms-actioncenter:'); await sleep(1500); }
   // Whatever became of them, PageLamp counts them as shown.
   log('     pagelamp remind says now:', JSON.stringify(cli('remind'))); await p.press('Courses'); await sleep(800); log('     Courses says:', (await p.text()).includes('Since you last opened') ? 'the card "Since you last opened PageLamp"' : 'nothing of them');
 };
 // Linux: the tray's item and its menu, over the bus, as a desktop with a tray reads them.
-const bus = (...a) => run('busctl', '--user', '--json=short', ...a).out, WATCHER = ['org.kde.StatusNotifierWatcher', '/StatusNotifierWatcher', 'org.kde.StatusNotifierWatcher'];
+const bus = (...a) => run('busctl', '--user', '--json=short', '--', ...a).out, WATCHER = ['org.kde.StatusNotifierWatcher', '/StatusNotifierWatcher', 'org.kde.StatusNotifierWatcher'];
 const trayItem = () => { try { const [item] = JSON.parse(bus('get-property', ...WATCHER, 'RegisteredStatusNotifierItems')).data; if (!item) return null; const at = item.indexOf('/'), [name, object] = at > 0 ? [item.slice(0, at).replace(/@$/, ''), item.slice(at)] : [item, '/StatusNotifierItem'];
   const get = (what) => { try { return JSON.parse(bus('get-property', name, object, 'org.kde.StatusNotifierItem', what)).data; } catch { return null; } }; return { name, object, id: get('Id'), title: get('Title'), icon: get('IconName'), status: get('Status'), menu: get('Menu') }; } catch { return undefined; } };
 const trayMenu = (item) => { const said = bus('call', item.name, item.menu, 'com.canonical.dbusmenu', 'GetLayout', 'iias', '0', '-1', '0'); try { return JSON.parse(said).data[1][2].map((x) => ({ id: x.data[0], label: x.data[1].label?.data ?? '(line)' })); } catch { return said.slice(0, 600); } };
-const trayPress = (item, id) => run('busctl', '--user', 'call', item.name, item.menu, 'com.canonical.dbusmenu', 'Event', 'isvu', String(id), 'clicked', 's', '', '0').all;
+const trayPress = (item, id) => run('busctl', '--user', '--', 'call', item.name, item.menu, 'com.canonical.dbusmenu', 'Event', 'isvu', String(id), 'clicked', 's', '', '0').all;
 const tray = async () => {
   const [pid] = pids(); check('one PageLamp, with its window', pids().length === 1 && windows().length === 1, JSON.stringify([pids(), windows()]));
   if (MAC) log(`     menu bar:\n${ax('tree', pid, 'menu').out.split('\n').map((l) => `       ${l}`).join('\n')}`);
@@ -157,16 +158,19 @@ const login = async () => {
 // hidden: does something come up that asks for the keyring's password?
 const everything = () => run('sh', '-c', 'for w in $(xdotool search --onlyvisible --name "." 2>/dev/null); do echo "$(xdotool getwindowname $w) [$(xdotool getwindowclassname $w 2>/dev/null)]"; done | sort -u').out;
 const locked = async () => {
-  if (!LINUX || GNOME) return;
+  if (!LINUX || (GNOME && !QUIET)) return;
   for (const x of pids()) run('kill', x); await until('it to end', () => !pids().length, 20000);
   const ask = (...a) => run('gdbus', 'call', '--session', '--dest', 'org.freedesktop.secrets', ...a), state = () => ask('--object-path', '/org/freedesktop/secrets/collection/login', '--method', 'org.freedesktop.DBus.Properties.Get', 'org.freedesktop.Secret.Collection', 'Locked').all;
   log('     keyring before:', state()); log('     locked:', ask('--object-path', '/org/freedesktop/secrets', '--method', 'org.freedesktop.Secret.Service.Lock', "[objectpath '/org/freedesktop/secrets/collection/login']").all, '· now:', state());
   run('sudo', 'timedatectl', 'set-ntp', 'false'); log('     clock 13 hours on:', run('sudo', 'date', '-s', '+13 hours').all); log('     windows before:', everything().replaceAll('\n', ' | '));
   spawn('sh', ['-c', loginItem().match(/Exec=(.*? --hidden)/)[1]], { detached: true, stdio: 'ignore' }).unref();
   let came = ''; const t0 = performance.now(); while (performance.now() - t0 < 90000) { const now = everything(); if (/keyring|unlock|password|prompt|gcr/i.test(now)) { came = `${((performance.now() - t0) / 1000).toFixed(0)} s: ${now.replaceAll('\n', ' | ')}`; break; } await sleep(1500); }
-  picture('locked-keyring'); log(`note  a locked keyring and a hidden start: ${came ? `a question comes up after ${came}` : 'nothing comes up in 90 s'}`); log('     windows now:', everything().replaceAll('\n', ' | ')); log('     prompter:', run('pgrep', '-af', 'gcr|prompter').out || 'none', '· keyring:', state());
+  picture('locked-keyring'); if (QUIET) check('a locked keyring and a hidden start: nobody is asked', !came, came); log(`note  a locked keyring and a hidden start: ${came ? `a question comes up after ${came}` : 'nothing comes up in 90 s'}`); log('     windows now:', everything().replaceAll('\n', ' | ')); log('     prompter:', run('pgrep', '-af', 'gcr|prompter').out || 'none', '· keyring:', state());
   log('     pagelamp status:', JSON.parse(run(PROGRAM, '--json', 'status').out || '{"sources":[]}').sources.map((s) => `${s.label}: ${s.last_synced_at} ${s.last_error_kind ?? ''} ${s.last_error ?? ''}`).join(' | '));
   for (const x of pids()) run('kill', x);
+  if (QUIET) { await until('it to end', () => !pids().length, 20000); log('     pagelamp status:', cli('status').replaceAll('\n', ' | ')); await start(); const here = await p.text(); check('Courses says that the keyring is locked', /keyring is locked/i.test(here), here.slice(0, 700)); picture('locked-courses');
+    await (p.link ? p.link('Sources & sync') : p.press('Sources & sync')); await sleep(2500); const there = await p.text(); check('Sources says so of the source', /keyring is locked/i.test(there), there.slice(0, 900)); log('     Sources says:', there.match(/[^\n]*keyring is locked[^\n]*/i)?.[0]); picture('locked-sources');
+    await p.press('Sync now'); await sleep(6000); picture('locked-asked'); log('     after "Sync now":', everything().replaceAll('\n', ' | ')); if (!GNOME) check('"Sync now" lets the keyring ask', /unlock|keyring|password/i.test(everything()), everything()); await Promise.resolve(p.close()).catch(() => {}); for (const x of pids()) run('kill', x); }
   run('sh', '-c', 'pkill -f gcr-prompter; sleep 1; printf throwaway | gnome-keyring-daemon --unlock > /dev/null'); await sleep(1500); log('     keyring for what follows:', state());
 };
 const off = async () => {

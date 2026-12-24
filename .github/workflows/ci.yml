@@ -64,7 +64,10 @@ jobs:
               mkdir work/image; hdiutil attach -nobrowse -readonly -mountpoint work/image work/test.dmg
               ditto work/image/PageLamp.app /Applications/PageLamp.app; hdiutil detach work/image
               codesign --verify --deep --strict /Applications/PageLamp.app
-              swiftc -O .github/trial/ax.swift -o work/ax; [ "$(work/ax trusted)" = true ] ;;
+              swiftc -O .github/trial/ax.swift -o work/ax; [ "$(work/ax trusted)" = true ]
+              # A runner has the program switched off that draws the notifications.
+              U=$(id -u); launchctl enable "gui/$U/com.apple.notificationcenterui.agent"; launchctl bootstrap "gui/$U" /System/Library/LaunchAgents/com.apple.notificationcenterui.plist; sleep 8
+              pgrep -lx NotificationCenter; osascript -e 'display notification "a control" with title "Control"'; sleep 2; screencapture -x work/out/control.png ;;
             linux)
               sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ./work/test.deb webkit2gtk-driver xvfb gnome-keyring dbus-x11 xdotool openbox scrot gcr libglib2.0-bin dbus-bin
               # (Not both: dunst would take the notifications from GNOME.)
