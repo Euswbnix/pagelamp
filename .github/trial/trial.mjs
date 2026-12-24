@@ -181,10 +181,12 @@ const press = async (words) => {
   if (MAC) { let r = { code: 1, out: 'not there' }; for (const t0 = Date.now(); Date.now() - t0 < 30000 && r.code !== 0;) { await sleep(150); r = ax('do', center(), words, 'AXPress'); } return r.out; }
   if (GNOME) { await until('the notice', () => system().includes(words), 30000); await sleep(900); picture('click-banner'); run('xdotool', 'mousemove', '640', '90', 'click', '1'); return 'a click where GNOME shows its banner'; }
   await until('the toast', () => system().includes(words), 30000); run('cmd', '/c', 'start', 'ms-actioncenter:'); await sleep(3000); picture('click-list');
-  return pwsh(`Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $all = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition); $hit = $all | Where-Object { $_.Current.Name -like '*${words}*' -and $_.GetSupportedPatterns().ProgrammaticName -contains 'InvokePatternIdentifiers.Pattern' } | Select-Object -First 1; if ($hit) { $hit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); 'pressed: ' + $hit.Current.ControlType.ProgrammaticName + ' ' + $hit.Current.Name } else { 'not found among ' + $all.Count + ': ' + (($all | Where-Object { $_.Current.Name -match 'DEMO|PageLamp' } | ForEach-Object { $_.Current.ControlType.ProgrammaticName + '=' + $_.Current.Name }) -join '; ') }`);
+  // The newest one stands open at the top of the list (seen in the picture); its words are no elements that automation finds.
+  return pwsh(`Add-Type -Namespace Mouse -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.IntPtr e);'; [Mouse.M]::SetCursorPos(800, 270); Start-Sleep -Milliseconds 400; [Mouse.M]::mouse_event(2, 0, 0, 0, 0); [Mouse.M]::mouse_event(4, 0, 0, 0, 0); 'a click on it in the list'`);
 };
 const click = async () => {
-  if ((MAC && ANSWER !== 'allow') || (LINUX && !GNOME)) return;
+  // (Windows 11 on arm: the runner's setup page lies over everything.)
+  if ((MAC && ANSWER !== 'allow') || (LINUX && !GNOME) || (WIN && process.arch === 'arm64')) return;
   const end = async () => { if (MAC) ax('quit', pids()[0]); else { if (LINUX) await Promise.resolve(p.close()).catch(() => {}); for (const x of pids()) WIN ? run('taskkill', '/f', '/pid', x) : run('kill', x); } await until('it to end', () => !pids().length, 20000); };
   const hiddenWith = (title, hours) => { calendar([[`${title} [DEMO101]`, hours]]); log(cli('sync').split('\n').at(-1)); if (MAC) run('/bin/launchctl', 'kickstart', `gui/${process.getuid()}/dev.pagelamp.desktop`); else spawn(APP, ['--hidden'], { detached: true, stdio: 'ignore' }).unref(); };
   await end(); hiddenWith('Field notes', 20); const how = await press('Field notes'); await sleep(4000); picture('clicked-hidden');
