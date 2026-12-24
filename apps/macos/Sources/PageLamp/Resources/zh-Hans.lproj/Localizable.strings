@@ -28,6 +28,7 @@
 "ai.backend.partlyOn.hereOff" = "这台电脑上的模型尚未启用";
 "ai.backend.problem.disclosure_changed" = "自你上次查看以来，关于这个服务的说明有了变化。";
 "ai.backend.problem.key_missing" = "钥匙串里找不到这个密钥。重新填写密钥后才能继续使用这个服务。";
+"ai.backend.problem.keychain_asks" = "你的 Mac 要先问你的密码，才让 PageLamp 读取这个密钥。只有你自己开始某项操作时它才会问，所以周一的笔记不会自动准备。更换密钥后就不会再问。";
 "ai.backend.problem.model_missing" = "你选的某个模型已经不再提供，请在下面另选一个。";
 "ai.backend.problem.not_signed_in" = "Codex 还没有登录 ChatGPT。登录后才能使用你的订阅。";
 "ai.backend.problem.runtime_missing" = "还没有安装 Codex。下载后才能使用你的 ChatGPT 订阅。";
@@ -51,6 +52,7 @@
 "ai.blocked.course_hidden" = "这门课已被隐藏。";
 "ai.blocked.course_policy_prohibited" = "这门课的规则是“禁止使用 AI”，所以 PageLamp 不会发送它的资料中的文字。";
 "ai.blocked.disclosure_not_acknowledged" = "先查看这个服务会收到哪些内容，然后启用它。";
+"ai.blocked.keychain_asks" = "你的 Mac 要先问你的密码，才让 PageLamp 读取 API 密钥。请自己点击写笔记并确认，或在“设置”中更换密钥。";
 "ai.blocked.material_sharing_not_allowed" = "你表示这门课的资料不能分享给 AI 服务，所以 PageLamp 不会把其中的文字发给云端模型。";
 "ai.blocked.material_sharing_not_sure" = "你不确定这门课的资料可不可以分享给 AI 服务，所以 PageLamp 不会把其中的文字发给云端模型。确认之后，请在这门课的“AI 使用规定”标签页中回答。";
 "ai.blocked.material_sharing_unanswered" = "你还没有回答这门课的资料可不可以分享给 AI 服务，所以 PageLamp 不会把其中的文字发给云端模型。请在这门课的“AI 使用规定”标签页中回答。";
@@ -231,6 +233,7 @@
 "ai.features.hint" = "读取课程大纲，小而便宜的模型就够了：它找到的每个日期都会和课程原文核对。讲解要读你的课程资料，用更强的模型效果更好。";
 "ai.features.model" = "%1$@使用的模型";
 "ai.features.modelsAfterNote" = "在上面接受 %1$@ 的说明之后，这里才会列出它的模型。";
+"ai.features.modelsAsk" = "你的 Mac 要先问你的密码，PageLamp 才能列出 %1$@ 的模型。";
 "ai.features.modelsFailed" = "无法从 %1$@ 获取模型列表。";
 "ai.features.modelsLoading" = "正在加载模型…";
 "ai.features.name.course_calendar" = "读取课程日历";
@@ -240,6 +243,8 @@
 "ai.features.noPriceNote" = "PageLamp 没有 %1$@ 的价格，所以无法事先预估它的费用，每月预算也不会拦下它的运行。只有 OpenRouter 会告知实际收费，那部分会计入预算。第一次使用它之前会请你确认。";
 "ai.features.notSet" = "未设置";
 "ai.features.saved" = "已保存";
+"ai.features.showModels" = "列出模型";
+"ai.features.showModelsOf" = "列出模型：%1$@";
 "ai.features.test" = "测试";
 "ai.features.testAfterCloudNote" = "先在上面阅读并接受关于 %1$@ 云端模型的说明，才能测试这个模型。";
 "ai.features.testAfterNote" = "先在上面阅读并接受 %1$@ 的说明，才能测试这个模型。";
@@ -1114,6 +1119,10 @@
 "courses.problems.replaceToken" = "更换访问令牌";
 "courses.problems.tokenExpired" = "访问令牌可能已过期或被撤销。换上新的访问令牌后，这些课程才能继续更新。";
 "courses.problems.tokenExpiredTitle" = "%1$@ 的 Canvas 访问令牌已失效";
+"courses.problems.waits" = "你的 Mac 要先问你的密码，才让 PageLamp 读取同步需要的信息。立即同步并确认后，它才能继续更新。";
+"courses.problems.waitsSync" = "立即同步";
+"courses.problems.waitsSyncFor" = "立即同步 %1$@";
+"courses.problems.waitsTitle" = "%1$@ 在等你确认";
 "courses.thisWeek.all" = "全部截止日期";
 "courses.thisWeek.emptyHint" = "课程和日历订阅里的截止日期会显示在这里。";
 "courses.thisWeek.errorTitle" = "本周的截止日期加载失败";
@@ -2120,6 +2129,11 @@
 "sources.problem.expiredFeed" = "这个日历订阅地址已经失效。请从教学平台重新复制，然后在这里更换。";
 "sources.problem.expiredTitle" = "访问权限已过期";
 "sources.problem.title" = "上次同步没有成功";
+"sources.problem.waitsCanvas" = "你的 Mac 要先问你的密码，才让 PageLamp 读取这个访问令牌，所以 PageLamp 没有自动同步这个来源。请立即同步并确认；也可以更换访问令牌，之后 Mac 就不会再问。";
+"sources.problem.waitsFeed" = "你的 Mac 要先问你的密码，才让 PageLamp 读取这个日历订阅地址，所以 PageLamp 没有自动同步这个来源。请立即同步并确认；也可以更换订阅地址，之后 Mac 就不会再问。";
+"sources.problem.waitsSync" = "立即同步";
+"sources.problem.waitsSyncFor" = "立即同步 %1$@";
+"sources.problem.waitsTitle" = "等你确认";
 "sources.progress.barLabel" = "%1$@ 的同步进度";
 "sources.progress.course.linked" = "通过链接找到：%1$@";
 "sources.progress.course.linkedBoth" = "%1$@和 %2$@";
@@ -2185,6 +2199,7 @@
 "sources.status.new" = "新添加";
 "sources.status.ok" = "正常";
 "sources.status.syncing" = "同步中";
+"sources.status.waiting" = "等你确认";
 "sources.technical.copyFor" = "复制技术详情：%1$@";
 "sources.technical.note" = "原始信息，可附在问题反馈里。";
 "sources.technical.title" = "技术详情";

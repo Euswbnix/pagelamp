@@ -1,26 +1,63 @@
-import { CircleAlert, KeyRound } from "lucide-react";
+import { CircleAlert, KeyRound, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useStatus } from "@/api/queries";
 import type { SourceRecord } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/routes";
+import { useStartSync, useSyncActivity } from "@/stores/sync";
 import { Notice } from "./parts/Notice";
 
 /**
  * One notice per source whose last sync failed, so stale courses are explained. An expired
  * or revoked secret gets its own wording (Canvas tokens expire; the limit varies by school).
+ * One that an automatic sync left out because the keychain would have asked the student says so,
+ * with the sync that asks them.
  */
 export function SourceProblems() {
   const status = useStatus();
-  const failing = (status.data?.sources ?? []).filter((s) => s.last_error_kind);
-  if (failing.length === 0) return null;
+  const waiting = new Set(status.data?.waits_for_keychain ?? []);
+  const shown = (status.data?.sources ?? []).filter((s) => waiting.has(s.id) || s.last_error_kind);
+  if (shown.length === 0) return null;
   return (
     <div className="mb-6 space-y-2">
-      {failing.map((source) => (
-        <SourceProblem key={source.id} source={source} />
-      ))}
+      {shown.map((source) =>
+        waiting.has(source.id) ? (
+          <WaitingSource key={source.id} source={source} />
+        ) : (
+          <SourceProblem key={source.id} source={source} />
+        ),
+      )}
     </div>
+  );
+}
+
+function WaitingSource({ source }: { source: SourceRecord }) {
+  const { t } = useTranslation("courses");
+  const startSync = useStartSync();
+  const { busy } = useSyncActivity();
+  return (
+    <Notice
+      icon={<KeyRound className="size-4 text-warning" aria-hidden />}
+      title={t("problems.waitsTitle", { source: source.label })}
+      action={
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            if (!busy) void startSync(source.id);
+          }}
+          aria-disabled={busy || undefined}
+          className="aria-disabled:opacity-50"
+          aria-label={t("problems.waitsSyncFor", { source: source.label })}
+        >
+          <RefreshCw aria-hidden />
+          {t("problems.waitsSync")}
+        </Button>
+      }
+    >
+      {t("problems.waits")}
+    </Notice>
   );
 }
 

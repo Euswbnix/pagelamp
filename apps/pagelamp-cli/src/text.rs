@@ -315,6 +315,11 @@ pub fn block_reason(reason: BlockReason) -> String {
              (`--course <course>` plans a course you name; `{CLI_NAME} course show <course>` \
              shows a hidden one)."
         ),
+        // Only runs that nobody started: none of the command's.
+        BlockReason::KeychainAsks => format!(
+            "the keychain asks before {PRODUCT_NAME} may read the API key, and nobody was there to \
+             answer."
+        ),
     }
 }
 

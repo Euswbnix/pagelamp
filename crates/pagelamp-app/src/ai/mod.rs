@@ -221,7 +221,9 @@ impl App {
                 notes_ok = here_ok || cloud_ok;
             }
             let mut problems = Vec::new();
-            if provider.needs_key() && provider.key.is_none() {
+            if provider.key_asks {
+                problems.push(BackendProblem::KeychainAsks);
+            } else if provider.needs_key() && provider.key.is_none() {
                 problems.push(BackendProblem::KeyMissing);
             }
             if acknowledged.is_some_and(|version| version != disclosure.version)

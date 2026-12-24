@@ -27,6 +27,7 @@ public enum AiCodes {
         case .backendDisabledInThisBuild: "backend_disabled_in_this_build"
         case .nothingToWrite: "nothing_to_write"
         case .noCourseToPlan: "no_course_to_plan"
+        case .keychainAsks: "keychain_asks"
         }
     }
 
@@ -76,6 +77,7 @@ public enum AiCodes {
     public static func name(_ problem: BackendProblem) -> String {
         switch problem {
         case .keyMissing: "key_missing"
+        case .keychainAsks: "keychain_asks"
         case .serverNotRunning: "server_not_running"
         case .modelMissing: "model_missing"
         case .disclosureChanged: "disclosure_changed"

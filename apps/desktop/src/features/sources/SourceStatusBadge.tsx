@@ -1,10 +1,22 @@
-import { CircleAlert, CircleCheck, CircleDashed, LoaderCircle } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, KeyRound, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SourceRecord } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
 
-/** Source status as icon + text (never colour alone): Syncing / error kind / New / OK. */
-export function SourceStatusBadge({ source, syncing }: { source: SourceRecord; syncing: boolean }) {
+/**
+ * Source status as icon + text (never colour alone): Syncing / waiting for the student / error
+ * kind / New / OK.
+ */
+export function SourceStatusBadge({
+  source,
+  syncing,
+  waits,
+}: {
+  source: SourceRecord;
+  syncing: boolean;
+  /** The keychain asks the student before PageLamp may read its token or address. */
+  waits: boolean;
+}) {
   const { t } = useTranslation("sources");
   const { t: tc } = useTranslation();
 
@@ -22,6 +34,13 @@ export function SourceStatusBadge({ source, syncing }: { source: SourceRecord; s
       <>
         <LoaderCircle className="animate-spin" aria-hidden />
         {t("status.syncing")}
+      </>
+    );
+  } else if (waits) {
+    content = (
+      <>
+        <KeyRound className="text-warning" aria-hidden />
+        {t("status.waiting")}
       </>
     );
   } else if (source.last_error_kind) {

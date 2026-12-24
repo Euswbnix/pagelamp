@@ -222,7 +222,7 @@ impl From<pagelamp_core::Error> for AppError {
             E::SchemaTooOld { .. } => AppErrorKind::SchemaTooOld,
             E::Invalid(_) => AppErrorKind::Invalid,
             E::Cancelled => AppErrorKind::Cancelled,
-            E::Db(_) | E::Json(_) | E::Io(_) | E::NoDataDir | E::Secret(_) => {
+            E::Db(_) | E::Json(_) | E::Io(_) | E::NoDataDir | E::Secret(_) | E::KeychainAsks(_) => {
                 AppErrorKind::Internal
             }
         };
@@ -279,6 +279,12 @@ pub struct AppStatus {
     /// With automatic sync on, the next automatic run reads them by itself.
     #[serde(default)]
     pub read_with_older_version: Vec<String>,
+    /// Ids of the sources whose token or link the keychain gives out only after asking the
+    /// student (macOS, for one that another program stored). An automatic sync never asks, so it
+    /// left them out: Sources says so. A sync the student starts asks; entering the token or link
+    /// again ends the question.
+    #[serde(default)]
+    pub waits_for_keychain: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -683,6 +689,11 @@ impl App {
                 let older = sources.iter().filter(|s| reads.says_read_with_older(s));
                 older.map(|source| source.id.clone()).collect()
             },
+            waits_for_keychain: {
+                let waiting = pagelamp_core::auto_sync::keychain_asks(&store)?;
+                let waiting = sources.iter().filter(|s| waiting.contains(&s.id));
+                waiting.map(|source| source.id.clone()).collect()
+            },
             // (Unless it is gone by now: deleted by hand, say.)
             backup_deletion_failed: store.backup_deletion()?.is_some_and(|request| {
                 request.failed
@@ -951,6 +962,7 @@ impl App {
             }
         }
         self.secrets.set(source_id, &secret)?;
+        self.note_keychain_asks(source_id, false);
         let store = self.write_store()?;
         if let Some(name) = account_name {
             let mut updated = source;
