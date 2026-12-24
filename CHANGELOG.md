@@ -5,6 +5,16 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Added
+- Reminders as notifications. They are off until you say yes, after the first sync or under *Settings
+  → Reminders*: two days and one day before a deadline, a summary of your week on the day and at the
+  time you choose, and, if you want, what your study plan has for today. PageLamp then stays in the
+  tray (on a Mac, in the menu bar) when you close its window, and starts there when you log in. The
+  automatic sync goes on in the tray, and so does Monday's note if you turned that on.
+- What was sent as a notification is also listed in the app, under *Since you last opened PageLamp*,
+  until you press *Got it*: no system tells PageLamp whether you saw it. With reminders off, what
+  came due shows only there.
+
 ### Changed
 - On a Mac, PageLamp no longer brings up the question for your keychain's password by itself. macOS
   asks it when PageLamp reads a token, feed link or API key that another program stored, such as a
