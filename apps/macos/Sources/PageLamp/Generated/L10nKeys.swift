@@ -1948,6 +1948,7 @@ nonisolated enum L10nKeys {
         "reminders.settings.fieldOf",
         "reminders.settings.invalidTime",
         "reminders.settings.loginItemOff",
+        "reminders.settings.mustMove",
         "reminders.settings.notSeeing",
         "reminders.settings.openNotificationSettings",
         "reminders.settings.planToday",

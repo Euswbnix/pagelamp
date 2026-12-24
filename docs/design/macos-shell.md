@@ -121,6 +121,17 @@ Students open PageLamp for twenty seconds at a time, often late, one lamp on: wh
 - The page switch goes first: a selection sets `AppModel.destination` at once, and the bold title moves with it.
 - The capsule starts only after the page's first frame has been drawn and the main thread has been free for a whole display frame, detected with a display link (`SidebarMotionGate`), with a cap of 0.25 s. (SwiftUI animations and the segmented control's thumb are advanced on the main thread; a slide that shares frames with a 60–126 ms page build steps 30–90 px per frame.)
 - The toolbar's items change one display frame after the capsule has started to slide, so their tiling (about 25 ms) neither delays the page nor the slide, and lies under a movement the render server draws. With no slide to wait for (Reduce Motion, a course without a row, the sidebar closed): two frames after the page; at the latest 0.25 s after it.
+- **The toolbar's change stays in one piece** (decided 2026-12-23, for 60 Hz): 26 ms on the way to a course, over the 16.6 ms one piece of main-thread work may take. It lies under the slide, which the render server draws by itself: recorded frame by frame, the capsule moves on while the toolbar changes. Splitting it was measured and dropped, because every step tiles the whole toolbar again:
+
+  | This Week to a course | longest piece, median / worst | items complete | instructions |
+  |---|---|---|---|
+  | in one piece | 26 / 28 ms | 131 / 159 ms | 928 M |
+  | the old items go, then the new ones come | 28 / 30 | 172 / 195 | 1007 M |
+  | the items beside the title, then the trailing ones | 25 / 28 | 168 / 193 | 1009 M |
+  | the new ones come, then the old ones go | 30 / 33 | 163 / 192 | 1074 M |
+  | three steps | 21 / 30 | 221 / 247 | 1043 M |
+
+  A measurement on a 120 Hz display can reopen this: 26 ms are three frames there.
 - Selections made while a page is building are coalesced: the latest wins, and at most one page waits.
 - Holding ↑/↓, or dragging, glides the capsule without building pages; release commits once the capsule is within 1 pt, at most 0.2 s.
 - Retargets add to the running spring (the velocity carries over). Reduce Motion: the capsule jumps. `scripts/perf-probe.sh capsule` measures it with real input events.

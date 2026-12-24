@@ -48,7 +48,15 @@ export function RemindMeCard() {
               </div>
             </>
           ) : (
-            <Answered text={answer ? t("remind.onDone") : t("remind.offDone")} />
+            <Answered
+              text={
+                !answer
+                  ? t("remind.offDone")
+                  : save.data?.must_move
+                    ? `${t("remind.onDone")} ${t("settings.mustMove")}`
+                    : t("remind.onDone")
+              }
+            />
           )}
           {save.isError ? <SaveFailed text={t("settings.saveFailed")} /> : null}
         </CardContent>
