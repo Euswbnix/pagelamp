@@ -284,7 +284,8 @@ pub fn due(
 }
 
 /// Which of the reminders that were sent, but may not have been seen (`unseen`), still matter at
-/// `now`: as in `due`, except that a deadline's stays until the end of the day it was due.
+/// `now`: as in `due`, except that a deadline's stays until the end of the day it was due. The
+/// nearest deadline first, then what has none.
 pub fn unseen(
     scheduled: Vec<Reminder>,
     now: Timestamp,
@@ -292,14 +293,17 @@ pub fn unseen(
     unseen: &HashSet<String>,
 ) -> Vec<Reminder> {
     let day = |at: Timestamp| at.with_timezone(&tz).date_naive();
-    latest_fired(scheduled, now)
+    let mut left: Vec<Reminder> = latest_fired(scheduled, now)
         .into_iter()
         .filter(|r| unseen.contains(&r.id))
         .filter(|r| match r.due_at {
             Some(due) => now < due || day(due) == day(now),
             None => still_new(r, now, tz),
         })
-        .collect()
+        .collect();
+    // (A stable sort: the rest stays as it fired.)
+    left.sort_by_key(|r| (r.due_at.is_none(), r.due_at));
+    left
 }
 
 /// A digest or today's plan that isn't too old.

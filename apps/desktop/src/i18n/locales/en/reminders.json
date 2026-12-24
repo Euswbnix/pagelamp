@@ -51,6 +51,8 @@
   "catchUp": {
     "title": "Since you last opened {{product}}",
     "open": "Open",
+    "more_one": "and {{count}} more, under Deadlines",
+    "more_other": "and {{count}} more, under Deadlines",
     "gotIt": "Got it",
     "turnOn": "Get these as notifications",
     "notSeeing": "Not seeing these as notifications?"

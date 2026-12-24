@@ -362,6 +362,42 @@ describe("reminders while they're on: the card with what may not have been seen"
     expect(within(await card()).getByText("DEMO101: Quiz 4")).toBeInTheDocument();
   });
 
+  it("shows the five nearest and says how many more; Got it takes all of them away", async () => {
+    const api = await on({});
+    const digest: Reminder = {
+      id: "weekly_digest:2026-10-05",
+      kind: "weekly_digest",
+      local_time: "2026-10-05T09:00",
+      time_zone: "UTC",
+      fire_at: "2026-10-05T09:00:00Z",
+      count: 7,
+    };
+    const quiz = (n: number): Reminder => ({
+      ...QUIZ,
+      id: `deadline_soon:24h:quiz-${n}@${n}`,
+      title: `Quiz ${n}`,
+      due_at: `2026-10-0${n}T12:00:00Z`,
+    });
+    // As they were sent, not as they are due.
+    const all = [digest, ...[7, 2, 5, 1, 4, 3, 6].map(quiz)];
+    vi.spyOn(api, "unseenReminders").mockResolvedValue(all);
+    const seen = vi.spyOn(api, "markRemindersSeen").mockResolvedValue();
+    const { user } = renderRoute("/courses", { api });
+    const region = await card();
+    expect(
+      within(region)
+        .getAllByText(/^DEMO101: Quiz/)
+        .map((e) => e.textContent),
+    ).toEqual([1, 2, 3, 4, 5].map((n) => `DEMO101: Quiz ${n}`));
+    expect(within(region).queryByText("Your week in PageLamp")).toBeNull();
+    expect(
+      within(region).getByRole("link", { name: "and 3 more, under Deadlines" }),
+    ).toHaveAttribute("href", "/deadlines");
+    await user.click(within(region).getByRole("button", { name: "Got it" }));
+    expect([...(seen.mock.calls[0]?.[0] ?? [])].sort()).toEqual(all.map((r) => r.id).sort());
+    noCard();
+  });
+
   it("looks again when a deadline is ticked off", async () => {
     const api = await on({});
     const unseen = vi.spyOn(api, "unseenReminders");

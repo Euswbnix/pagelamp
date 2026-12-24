@@ -14,6 +14,15 @@ import { REMINDERS_UI } from "./availability";
 import { useReminderSettings, useUnseenReminders } from "./queries";
 import { reminderText } from "./reminderText";
 
+/** The most rows; the rest is on the Deadlines page. */
+const ROWS = 5;
+
+/** The nearest deadline first, then what has none (the week, today's plan). */
+function nearestFirst(a: Reminder, b: Reminder): number {
+  const due = (r: Reminder) => (r.due_at ? Date.parse(r.due_at) : Number.MAX_VALUE);
+  return due(a) - due(b);
+}
+
 /**
  * What the student may not know of yet (design §5.3): the course code, title and due time.
  * - Reminders on: what was sent as a notification while nobody may have looked. No system says
@@ -50,8 +59,9 @@ function CatchUp() {
     offAtLaunch && on === false
       ? (tasks.data?.due_reminders ?? []).filter((r) => !wasSent(r.id))
       : [];
-  const listed = [...sent, ...due].filter((r) => !seen.has(r.id));
+  const listed = [...sent, ...due].filter((r) => !seen.has(r.id)).sort(nearestFirst);
   if (listed.length === 0) return null;
+  const more = listed.length - ROWS;
 
   function markSeen(ids: string[]) {
     setSeen((before) => new Set([...before, ...ids]));
@@ -78,7 +88,7 @@ function CatchUp() {
       </AlertTitle>
       <div className="col-start-2 space-y-3">
         <ul className="divide-y text-sm">
-          {listed.map((reminder) => {
+          {listed.slice(0, ROWS).map((reminder) => {
             const text = reminderText(reminder, t, i18n.language);
             return (
               <li key={reminder.id} className="flex items-baseline justify-between gap-3 py-1.5">
@@ -99,6 +109,13 @@ function CatchUp() {
               </li>
             );
           })}
+          {more > 0 ? (
+            <li className="py-1.5">
+              <Link to={paths.deadlines} className="underline underline-offset-2">
+                {t("catchUp.more", { count: more })}
+              </Link>
+            </li>
+          ) : null}
         </ul>
         <div className="flex flex-wrap items-center gap-3">
           <Button

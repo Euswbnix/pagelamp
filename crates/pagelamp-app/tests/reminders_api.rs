@@ -957,3 +957,59 @@ fn an_unseen_digest_lasts_three_days_and_a_plan_until_midnight() {
     assert_eq!(kinds(utc(2026, 11, 5, 13, 59)), [WeeklyDigest]);
     assert!(kinds(utc(2026, 11, 5, 14, 1)).is_empty());
 }
+
+/// A course that is hidden or removed, or a deadline that is gone from its feed: out of the card,
+/// as out of the reminders.
+#[test]
+fn what_is_gone_is_not_listed_as_unseen() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app(&temp);
+    app.set_reminder_settings(&ReminderSettings {
+        weekly_digest: false,
+        ..ReminderSettings::default()
+    })
+    .unwrap();
+    let due = utc(2026, 11, 10, 17, 0);
+    let now = due - Duration::hours(23);
+    let courses = ["101", "202", "303", "404"].map(|external| fall_course(&app, external));
+    // The nearest one was sent last.
+    let events: Vec<Event> = courses
+        .iter()
+        .enumerate()
+        .map(|(n, course)| {
+            let due = due - Duration::minutes(10 * i64::try_from(n).unwrap());
+            deadline(&n.to_string(), course, EventKind::AssignmentDue, due)
+        })
+        .collect();
+    set_events(&app, &events);
+    let mut ids: Vec<String> = app
+        .due_reminders(now)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    ids.reverse();
+    app.mark_reminders_sent(&ids, false, now).unwrap();
+    let listed = || -> Vec<String> {
+        let unseen = app.unseen_reminders(now).unwrap();
+        unseen.into_iter().map(|r| r.course_code.unwrap()).collect()
+    };
+    assert_eq!(listed(), ["DEMO404", "DEMO303", "DEMO202", "DEMO101"]);
+
+    app.set_course_hidden(&courses[3], true).unwrap();
+    assert_eq!(listed(), ["DEMO303", "DEMO202", "DEMO101"], "hidden");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(app.remove_courses(
+        vec!["DEMO303".into()],
+        RemoveOptions {
+            reason: None,
+            keep_downloaded_files: false,
+            purge_now: false,
+            delete_pre_update_backup: false,
+        },
+    ))
+    .unwrap();
+    assert_eq!(listed(), ["DEMO202", "DEMO101"], "removed");
+    set_events(&app, &events[..1]);
+    assert_eq!(listed(), ["DEMO101"], "gone from its feed");
+}

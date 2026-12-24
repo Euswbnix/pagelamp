@@ -204,13 +204,24 @@ pub async fn show_reminders<R: Runtime>(
         .await
 }
 
-/// Whether the student has PageLamp's window before them.
+/// Whether the student has PageLamp's window before them, for sure. In doubt they haven't: a
+/// reminder listed once too often costs less than one they never hear of.
 fn in_front<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.get_webview_window("main").is_some_and(|window| {
-        window.is_focused().unwrap_or(false)
-            && window.is_visible().unwrap_or(false)
-            && !window.is_minimized().unwrap_or(false)
-    })
+    // Wayland doesn't tell a program all of it (a minimised window, say).
+    let wayland = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
+    !wayland
+        && app.get_webview_window("main").is_some_and(|window| {
+            surely_in_front(
+                window.is_visible().ok(),
+                window.is_focused().ok(),
+                window.is_minimized().ok(),
+            )
+        })
+}
+
+/// `None`: the system couldn't say.
+fn surely_in_front(visible: Option<bool>, focused: Option<bool>, minimized: Option<bool>) -> bool {
+    (visible, focused, minimized) == (Some(true), Some(true), Some(false))
 }
 
 /// What was sent and may not have been seen (the card above every page).
@@ -392,6 +403,22 @@ mod tests {
             ..on.clone()
         };
         assert!(super::save_settings(&facade, &digest).expect("save"));
+    }
+
+    #[test]
+    fn a_window_that_may_not_be_in_front_isnt() {
+        let (yes, no) = (Some(true), Some(false));
+        assert!(super::surely_in_front(yes, yes, no));
+        for (visible, focused, minimized) in [
+            (no, yes, no),
+            (yes, no, no),
+            (yes, yes, yes),
+            (None, yes, no),
+            (yes, None, no),
+            (yes, yes, None),
+        ] {
+            assert!(!super::surely_in_front(visible, focused, minimized));
+        }
     }
 
     #[test]

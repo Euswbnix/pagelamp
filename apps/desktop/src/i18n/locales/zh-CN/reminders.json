@@ -51,6 +51,8 @@
   "catchUp": {
     "title": "自你上次打开 {{product}} 以来",
     "open": "打开",
+    "more_one": "还有 {{count}} 条，见“截止日期”",
+    "more_other": "还有 {{count}} 条，见“截止日期”",
     "gotIt": "知道了",
     "turnOn": "改为用通知提醒",
     "notSeeing": "没有收到这些通知？"
