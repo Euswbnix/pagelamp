@@ -56,6 +56,8 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 # The build number gates Mica (window.rs); already in the tree through Tauri.
 windows-version = "0.1"
+# The login item's value in the registry (login_item.rs); already in the tree.
+windows-registry = "0.6"
 
 [dev-dependencies]
 # `test` enables tauri::test (mock runtime) for the IPC contract test.

@@ -98,7 +98,7 @@ describe("Settings → Reminders", () => {
     const { user } = renderRoute("/settings", { api });
     const section = await remindersSection();
     const MOVE =
-      /runs from its disk image, so it can't start when you log in\. Quit PageLamp, move it to your App/;
+      /hasn't been moved to your Applications folder yet, so it can't start when you log in\. Quit/;
     const remindMe = await within(section).findByRole("switch", { name: REMIND_ME });
     expect(within(section).queryByText(MOVE)).toBeNull();
     await user.click(remindMe);
@@ -153,7 +153,7 @@ describe("onboarding: Remind me", () => {
     const answer = await screen.findByRole("status");
     await waitFor(() =>
       expect(answer).toHaveTextContent(
-        /^PageLamp will remind you\. .+Quit PageLamp, move it to your Applications folder and open it from there\.$/,
+        /^PageLamp will remind you\. .+Quit PageLamp, move it there and open it from there\.$/,
       ),
     );
     expect(answer).toHaveFocus();
