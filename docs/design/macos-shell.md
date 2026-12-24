@@ -252,7 +252,7 @@ All screens: `.searchable(placement: .toolbar)` [M2]. The items change after the
 ### 3.0 Shared rules
 
 - **Backgrounds:** pages keep the system background; callouts, code and row fills use `.fill.tertiary` / `.quaternary` / `.secondary`; settings-like surfaces use `Form(.grouped)`. The system then handles Increase Contrast, the 27 tint slider and both appearances.
-- **ReadingColumn:** `.frame(maxWidth: 760, alignment: .leading)`, centred, 40 pt gutters (24 below a 760 pt detail). **LampBand** (§6.1) is the first view of every reading page.
+- **ReadingColumn:** `.frame(maxWidth: 760, alignment: .leading)`, centred, 40 pt gutters (24 below a 760 pt detail). Where the detail column has room for all of it (840 pt), the page is exactly that wide and only moves while a side column does (`PageWidth`); in a narrower one it is as wide as the column. **LampBand** (§6.1) is the first view of every reading page.
 - **Callout** (never glass): glyph + Headline title + body + actions on `.fill.tertiary` in `.rect(cornerRadius: 12)` + `.containerShape(.rect(cornerRadius: 12))`; 1 pt `.separator` border only under Increase Contrast / Show Borders. Tone = glyph only (`info.circle`, `exclamationmark.triangle` warning, `key`/`xmark.octagon` danger, `lock.shield` privacy); text stays `.primary`.
 - **CodeBlock:** `.callout.monospaced()`, `.textSelection(.enabled)`, in `ConcentricRectangle(corners: .concentric(minimum: .fixed(6)), isUniform: true)` on `.fill.quaternary`; Copy (`.bordered .controlSize(.small)`) shows "Copied" / 已复制 for 2 s (`.contentTransition(.symbolEffect(.replace))`), announced.
 - **Primary-action arbiter** (one tinted action per window): the first present of (1) **Save AI Policy** with a dirty draft, (2) the fix for the first failing source (**Replace Token…** / **Replace Feed Address…**), (3) **Set Term Dates…** when the course's phase is unknown (M0.10; exam period, break, not started and ended have known dates, so the button stays on the page but isn't tinted), (4) the page primary (Sync All; Add a Source… in S3; Sync Now in S4; Try Again in S2) renders `.borderedProminent` / `.glassProminent`; every other candidate `.bordered`. Sheets keep their own default button.
@@ -1144,17 +1144,14 @@ struct LampBand<Content: View>: View {
       .padding(.leading, flat && lit ? 12 : 0)
       .overlay(alignment: .leading) { if flat && lit { Rectangle().fill(PLColor.lampRule).frame(width: 3) } }
       .frame(maxWidth: 760, alignment: .leading).padding(.horizontal, 40).padding(.vertical, 24)  // text: reading column
-      .frame(maxWidth: .infinity)                                                                  // band: FULL-BLEED
-      .background(alignment: .topLeading) {
-        LampWash(lit: lit && !flat)
-          .backgroundExtensionEffect(isEnabled: !flat)   // [26] on the wash only, never on the text
-          .ignoresSafeArea(edges: .top)                  // under the toolbar
-          .accessibilityHidden(true)
-      }
+      .frame(maxWidth: .infinity)                                                                  // band: as wide as the page
+      .anchorPreference(key: LampLight.self, value: .bounds) { flat ? nil : .init(band: $0, lit: lit) }
       .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: lit)
   }
 }
 ```
+The page draws the light behind itself, FULL-BLEED across the detail column and as high as the band, because the page itself keeps one width while the column's changes (§3.0): `LampWash(lit:).backgroundExtensionEffect().ignoresSafeArea(edges: .top)`, on the wash only, never on the text.
+
 One pool per screen by construction; always next to a word ("Today", "This week" / 今天, 本周); dark peak raised from 10 % to 17 %. [verify on 26 and 27: the wash reaches under the toolbar and mirrors under sidebar and inspector; fallback: move `.ignoresSafeArea(edges: .top)` to the `ScrollView` and pad the band's text by the top safe-area inset.]
 
 ### 6.2 One floating accessory bar: the lamp switch [M1; fuse/split M2]

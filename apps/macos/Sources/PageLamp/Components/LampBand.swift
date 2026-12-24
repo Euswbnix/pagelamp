@@ -22,9 +22,38 @@ struct LampWash: View {
     }
 }
 
-/// The first view of every reading page: full-bleed across the detail column, its text in the
-/// reading column. The wash alone gets `backgroundExtensionEffect`, so the light spills under
-/// the glass sidebar and inspector and reaches under the toolbar.
+/// What the page needs to draw a band's light: where the band is, and whether it is lit. nil: no light
+/// (none under Reduce Transparency or Increase Contrast).
+nonisolated struct LampLight: PreferenceKey {
+    struct Light {
+        var band: Anchor<CGRect>
+        var lit: Bool
+    }
+
+    static var defaultValue: Light? { nil }
+
+    static func reduce(value: inout Light?, nextValue: () -> Light?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// A band's light, full-bleed across the detail column (`ReadingPage` draws it behind the page). It
+/// alone gets `backgroundExtensionEffect`, so the light spills under the glass sidebar and inspector
+/// and reaches under the toolbar.
+struct LampLightView: View {
+    var lit: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        LampWash(lit: lit)
+            .backgroundExtensionEffect()
+            .ignoresSafeArea(edges: .top)
+            .accessibilityHidden(true)
+            .animation(reduceMotion ? nil : PLMotion.calm, value: lit)
+    }
+}
+
+/// The first view of every reading page, its text in the reading column. The page draws its light.
 ///
 /// Under Reduce Transparency or Increase Contrast the pool becomes a 3 pt lamp rule beside the
 /// text (spec §7.2). One band per screen, lit only for *now*.
@@ -44,7 +73,6 @@ struct LampBand<Content: View>: View {
     private var flat: Bool { reduceTransparency || contrast == .increased }
 
     var body: some View {
-        // Text: the reading column. Band: full-bleed.
         VStack(alignment: .leading, spacing: PLSpace.s2) { content }
             .padding(.leading, flat && lit ? PLSpace.s3 : 0)
             .overlay(alignment: .leading) {
@@ -55,12 +83,7 @@ struct LampBand<Content: View>: View {
             .readingMeasure()
             .padding(.vertical, PLSpace.s6)
             .frame(maxWidth: .infinity)
-            .background(alignment: .topLeading) {
-                LampWash(lit: lit && !flat)
-                    .backgroundExtensionEffect(isEnabled: !flat)
-                    .ignoresSafeArea(edges: .top)
-                    .accessibilityHidden(true)
-            }
+            .anchorPreference(key: LampLight.self, value: .bounds) { flat ? nil : LampLight.Light(band: $0, lit: lit) }
             .animation(reduceMotion ? nil : PLMotion.calm, value: lit)
     }
 }
