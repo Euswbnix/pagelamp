@@ -76,21 +76,30 @@ describe("Settings → Reminders", () => {
     expect((await api.reminderSettings()).digest_time).toBe("07:30");
   });
 
-  it("says when the student removed the login item in the system's settings", async () => {
-    const api = mockApi();
-    await api.setReminderSettings({ ...(await api.reminderSettings()), run_in_background: true });
-    api.backgroundStatus = async () => ({
-      run_in_background: true,
-      tray: true,
-      tray_unavailable: false,
-      login_item: false,
-      must_move: false,
-    });
-    renderRoute("/settings", { api });
-    const section = await remindersSection();
-    expect(
-      await within(section).findByText(/Starting at login is turned off in your system's settings/),
-    ).toBeInTheDocument();
+  it("tells a login item that is turned off in the system's settings from one that isn't there", async () => {
+    const OFF = /Starting at login is turned off in your system's settings/;
+    const MISSING =
+      /isn't among the programs that start when you log in.+turn this off and on again/;
+    for (const [missing, says, not] of [
+      [false, OFF, MISSING],
+      [true, MISSING, OFF],
+    ] as const) {
+      const api = mockApi();
+      await api.setReminderSettings({ ...(await api.reminderSettings()), run_in_background: true });
+      api.backgroundStatus = async () => ({
+        run_in_background: true,
+        tray: true,
+        tray_unavailable: false,
+        login_item: false,
+        must_move: false,
+        login_item_missing: missing,
+      });
+      const { unmount } = renderRoute("/settings", { api });
+      const section = await remindersSection();
+      expect(await within(section).findByText(says)).toBeInTheDocument();
+      expect(within(section).queryByText(not)).toBeNull();
+      unmount();
+    }
   });
 
   it("asks to move PageLamp to Applications when it runs from its disk image", async () => {

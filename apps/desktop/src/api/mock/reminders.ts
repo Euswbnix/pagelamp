@@ -61,6 +61,7 @@ export function createRemindersMock(deps: {
       tray_unavailable: on && noTray,
       login_item: on && !fromImage,
       must_move: on && fromImage,
+      login_item_missing: false,
     };
   }
 

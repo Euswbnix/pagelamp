@@ -102,6 +102,15 @@ pub fn make_room() -> windows_registry::Result<()> {
     windows_registry::CURRENT_USER.create(RUN_KEY).map(drop)
 }
 
+/// Whether the value is there, whatever Windows keeps beside it.
+#[cfg(windows)]
+pub fn value_there() -> bool {
+    windows_registry::CURRENT_USER
+        .open(RUN_KEY)
+        .and_then(|key| key.get_string(pagelamp_core::brand::PRODUCT_NAME))
+        .is_ok()
+}
+
 /// Windows: `follow` for the value the plugin writes. What Windows keeps beside it (whether the
 /// student turned the item off in the Task Manager) isn't touched.
 #[cfg(windows)]
