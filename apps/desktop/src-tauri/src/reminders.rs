@@ -325,12 +325,27 @@ fn linux_notification(title: &str, body: &str) -> notify_rust::Notification {
         .finalize()
 }
 
-/// Starts the ticker for the app's lifetime.
-pub fn start<R: Runtime>(app: AppHandle<R>) {
-    #[cfg(target_os = "macos")]
+/// A banner also while PageLamp is in front, and a click on one shows the window: the card there
+/// says what was sent.
+#[cfg(target_os = "macos")]
+fn listen_to_banners<R: Runtime>(app: &AppHandle<R>) {
     if !crate::mac_banner::show_in_front() {
         tracing::warn!(target: "pagelamp::reminders", "no banners while PageLamp is in front");
     }
+    let clicked = app.clone();
+    let heard = crate::mac_banner::on_click(move || {
+        let app = clicked.clone();
+        let _ = clicked.run_on_main_thread(move || background::show_main(&app));
+    });
+    if !heard {
+        tracing::warn!(target: "pagelamp::reminders", "a click on a banner isn't heard");
+    }
+}
+
+/// Starts the ticker for the app's lifetime.
+pub fn start<R: Runtime>(app: AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    listen_to_banners(&app);
     let spawned = std::thread::Builder::new()
         .name("reminders".into())
         .spawn(move || {
