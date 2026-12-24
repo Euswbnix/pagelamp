@@ -128,7 +128,9 @@ package struct DeadlinesPage: View {
 }
 
 /// One day: its heading on the left as in Next 7 Days, or above its rows where the column is narrow.
-private struct DeadlineDay: View {
+struct DeadlineDay: View {
+    nonisolated static let headingAboveBelow: CGFloat = 440
+
     let day: ThisWeekDigest.DayGroup
     let today: String
 
@@ -137,7 +139,7 @@ private struct DeadlineDay: View {
     @Environment(\.detailColumnWidth) private var detailWidth
 
     var body: some View {
-        let compact = ReadingMeasure.isColumn(of: detailWidth, narrowerThan: DeadlineRow.compactBelow)
+        let compact = ReadingMeasure.isColumn(of: detailWidth, narrowerThan: Self.headingAboveBelow)
         let text = ThisWeekText(l10n: l10n, calendar: model.calendar, now: model.clock())
         let layout = compact
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: PLSpace.s1))

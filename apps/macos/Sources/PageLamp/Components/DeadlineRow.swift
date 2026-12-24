@@ -54,11 +54,11 @@ struct DeadlineList: View {
 /// right-aligned), across courses the course (88 pt), title (Semibold when due today), kind (secondary),
 /// Open in Browser. One stop for VoiceOver: a check box with the whole row as its name.
 struct DeadlineRow: View {
-    /// Below this list width the day and time move under the title (the 760 pt minimum window
-    /// with the inspector open leaves a ~250 pt reading column).
-    nonisolated static let compactBelow: CGFloat = 440
-    /// The same with the course's column and the day beside the rows (the Deadlines page): the minimum
-    /// window leaves 480 pt, and a title there was a column of letters.
+    /// Below this list width the day and time move under the title. On one line the title needs what the
+    /// longest text on the right leaves it ("Done: handed in, says Canvas"): in the 480 pt of the minimum
+    /// window that was a column of letters.
+    nonisolated static let compactBelow: CGFloat = 600
+    /// The same with the course's column, the day beside the rows or in them (the Deadlines page).
     nonisolated static let compactWithCourseBelow: CGFloat = 700
     /// The time column's minimum, so "11:59 PM" and "9:00 AM" right-align.
     private static let timeColumn: CGFloat = 64

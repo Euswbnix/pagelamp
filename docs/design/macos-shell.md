@@ -332,8 +332,8 @@ ScrollView {
 
 Every deadline of the courses that show, as on the desktop's Deadlines page. The band is unlit: only this week is lit. Its summary counts what is to do ("6 open in the next 30 days"); nothing to do, nothing said.
 
-- **Open**, by day, soonest first: the day on the left as in Next 7 days, above its rows where the column is narrower than 440 pt. 30 days, or 120 after **Show the Next 120 Days**; opened again it is 30. No classes. Something due earlier today stays there and still counts: a little late is when it matters.
-- **Past and not ticked** (14 days back) and **Done**, latest first, each folded with its count, a sentence of explanation inside; folded again each time the page opens. An empty one isn't there.
+- **Open**, by day, soonest first: the day on the left as in Next 7 days, above its rows where the column is narrower than 440 pt; the rows go on two lines below 700. 30 days, or 120 after **Show the Next 120 Days**; opened again it is 30. No classes. Something due earlier today stays there and still counts: a little late is when it matters.
+- **Past and not ticked** (14 days back) and **Done**, latest first, each folded with its count, a sentence of explanation inside; folded again each time the page opens. Unfolded, the rows come four at a time, every other frame, and only those on the screen are built. An empty one isn't there.
 - **Row** (`DeadlineRow`, a course's Deadlines use it too): box · day (not under a day's heading) · time · course (88 pt, `.secondary`; a longer name is cut, `.help` says it all) · title · kind, or who says it is done · Open in Browser. The course stands before the title because what is on the right changes its width with a tick.
 - **Ticks** as in §3.1: a row ticked here keeps its place until the page is opened again, and unticking is the undo.
 - **Reading:** the page is read when it opens and with every refresh while it shows. A read that fails leaves the rows and says so under them, with **Try Again**.
