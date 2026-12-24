@@ -134,6 +134,12 @@ struct ThisWeekDigestTests {
         )
         #expect(kept.groups.flatMap(\.deadlines).map(\.event.title) == ["Handed in", "Open"])
         #expect(kept.dueCount == 1 && kept.nextUp?.event.title == "Open")
+        // The header's "Next: …" too, when nothing is due within a day.
+        let later = [done(deadline("Handed in", .assignmentDue, day: 2, hour: 9)), deadline("Open", .assignmentDue, day: 4, hour: 9)]
+        let week = ThisWeekDigest(
+            deadlines: later, plan: nil, now: now, calendar: calendar, kept: [KeptDeadline(eventId: later[0].event.id, done: false)]
+        )
+        #expect(week.nextUp == nil && week.nextDeadline(after: now)?.event.title == "Open")
     }
 
     @Test("the mock's demo data: 3 deadlines, 1 class, 2 plan tasks today")

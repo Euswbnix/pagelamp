@@ -33,13 +33,13 @@ struct CourseDeadlinesSection: View {
                     Task { await detail.loadDeadlines(using: model) }
                 }
             case .loaded(let deadlines):
-                upcoming(deadlines.upcoming)
-                past(deadlines.past)
+                upcoming(deadlines.upcoming, today: deadlines.today)
+                past(deadlines.past, today: deadlines.today)
             }
         }
     }
 
-    private func upcoming(_ deadlines: [Deadline]) -> some View {
+    private func upcoming(_ deadlines: [Deadline], today: String) -> some View {
         let days = l10n.number(CourseDeadlines.daysAhead)
         return VStack(alignment: .leading, spacing: PLSpace.s2) {
             SectionHeader(
@@ -57,12 +57,12 @@ struct CourseDeadlinesSection: View {
                 }
                 .padding(.top, PLSpace.s2)
             } else {
-                DeadlineList(deadlines: deadlines, isPast: false)
+                DeadlineList(deadlines: deadlines, today: today, isPast: false)
             }
         }
     }
 
-    private func past(_ deadlines: [Deadline]) -> some View {
+    private func past(_ deadlines: [Deadline], today: String) -> some View {
         let days = l10n.number(CourseDeadlines.daysBack)
         return VStack(alignment: .leading, spacing: PLSpace.s2) {
             SectionHeader(
@@ -75,7 +75,7 @@ struct CourseDeadlinesSection: View {
                     .foregroundStyle(.secondary)
                     .padding(.top, PLSpace.s1)
             } else {
-                DeadlineList(deadlines: deadlines, isPast: true)
+                DeadlineList(deadlines: deadlines, today: today, isPast: true)
             }
         }
     }

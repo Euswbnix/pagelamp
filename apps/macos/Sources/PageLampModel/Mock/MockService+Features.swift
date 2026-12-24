@@ -17,8 +17,9 @@ struct MockFeatures: Sendable {
     var prepareNoteOnMonday = false
     /// The day Monday's note was last tried, "YYYY-MM-DD" (the facade's `ai.weekly_note_tried_on`).
     var noteTriedOn: String?
-    /// Deadlines that are done, by event id.
-    var done: [String: DoneMark] = [:]
+    /// What the student said of a deadline, and what its course's site says, by event id.
+    var studentMarks: [String: DoneMark?] = [:]
+    var siteDone: [String: DoneBy] = [:]
     /// Sources whose secret the keychain asks about, and providers whose key it does.
     var keychainAsks: Set<String> = []
     var weeklyCap: UInt32?
@@ -367,14 +368,31 @@ extension MockService {
         guard Self.isDeadline(deadline) else {
             throw PageLampFailure(kind: .invalid, message: "Only work that is due, an exam or a to-do can be done.")
         }
-        db.features.done[eventId] = done ? DoneMark(by: .student, at: now()) : nil
+        // As the facade: saying what the site says only follows the site again.
+        if done == (db.features.siteDone[eventId] != nil) {
+            db.features.studentMarks[eventId] = nil
+        } else {
+            db.features.studentMarks.updateValue(done ? DoneMark(by: .student, at: now()) : nil, forKey: eventId)
+        }
         return marked(deadline)
     }
 
-    /// Says a deadline is done where another program or the course's site does (tests, snapshots).
+    func doneMark(_ eventId: String) -> DoneMark? {
+        if let said = db.features.studentMarks[eventId] { return said }
+        return db.features.siteDone[eventId].map { DoneMark(by: $0) }
+    }
+
+    /// Another program ticks a deadline off (`.student`), or its course's site says that it is done, or
+    /// says so no longer (tests, snapshots).
     public func markDone(title: String, by: DoneBy?) {
         for deadline in db.courses.flatMap(\.deadlines) where deadline.event.title == title {
-            db.features.done[deadline.event.id] = by.map { DoneMark(by: $0) }
+            if by == .student {
+                db.features.studentMarks.updateValue(DoneMark(by: .student), forKey: deadline.event.id)
+            } else {
+                // As the facade: the student's word lasts until the site changes its answer.
+                if db.features.siteDone[deadline.event.id] != by { db.features.studentMarks[deadline.event.id] = nil }
+                db.features.siteDone[deadline.event.id] = by
+            }
         }
     }
 
@@ -382,7 +400,7 @@ extension MockService {
     func marked(_ deadline: Deadline) -> Deadline {
         Deadline(
             event: deadline.event, courseCode: deadline.courseCode, courseName: deadline.courseName,
-            done: db.features.done[deadline.event.id]
+            done: doneMark(deadline.event.id)
         )
     }
 
@@ -395,7 +413,7 @@ extension MockService {
         let horizon = t.addingTimeInterval(7 * 86_400)
         let courses = db.courses.filter { !$0.course.hidden }.compactMap { course -> DigestCourse? in
             let upcoming = course.deadlines
-                .filter { Self.isDeadline($0) && db.features.done[$0.event.id] == nil }
+                .filter { Self.isDeadline($0) && doneMark($0.event.id) == nil }
                 .filter { (Self.due($0) ?? .distantPast) >= t && (Self.due($0) ?? .distantPast) < horizon }
                 .sorted { (Self.due($0) ?? .distantPast) < (Self.due($1) ?? .distantPast) }
             let active = MockCalendar.lifecycle(course.timeline, keptCurrentUntil: course.keptCurrentUntil).state == .current

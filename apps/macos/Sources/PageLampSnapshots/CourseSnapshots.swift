@@ -25,6 +25,8 @@ enum CourseSnapshots {
         /// The course keeps first and last days from version 0.1, never confirmed.
         var legacyDates = false
         var done = false
+        /// Ticked off as the page shows it.
+        var ticks: String?
         /// The dates form saved a last day of classes and gave the dates to the other courses.
         var givenDates = false
         /// The student answered the questions of the course's proposal.
@@ -38,6 +40,11 @@ enum CourseSnapshots {
         // Stepped back two weeks: the lamp is out, "2 weeks ago".
         Case(name: "DEMO101-week2", code: "DEMO101", selectedWeek: 2),
         Case(name: "DEMO101-deadlines", code: "DEMO101", section: .deadlines),
+        // A tick that couldn't be saved: it went back, and says so.
+        Case(
+            name: "DEMO101-deadlines-notsaved", code: "DEMO101", section: .deadlines,
+            setup: SnapshotSetup(service: { mock, _, _ in UnsavedMarks(base: mock) }), ticks: "Problem Set 2"
+        ),
         // One the student ticked off, one Canvas says was handed in.
         Case(name: "DEMO101-deadlines-done", code: "DEMO101", section: .deadlines, done: true),
         Case(name: "DEMO101-deadlines-done-narrow", code: "DEMO101", section: .deadlines, done: true, width: narrowWidth),
@@ -203,6 +210,19 @@ enum CourseSnapshots {
             }
             while card.checking { try? await Task.sleep(for: .milliseconds(5)) }
         }
+        if let title = item.ticks, let row = detail.deadlines.value?.upcoming.first(where: { $0.event.title == title }) {
+            model.deadlineMarks.set(row, done: true, in: nil, using: model)
+            await model.deadlineMarks.settle(row)
+        }
         return (current, detail)
+    }
+}
+
+/// No tick can be saved.
+private struct UnsavedMarks: ForwardingService {
+    let base: any PageLampService
+
+    func setDeadlineDone(eventId: String, done: Bool) async throws(PageLampFailure) -> Deadline {
+        throw PageLampFailure(kind: .internal, message: "The database is locked.")
     }
 }

@@ -9,6 +9,8 @@ import PageLampModel
 /// Rows of deadlines with hairlines between them, and a Deadlines rotor.
 struct DeadlineList: View {
     let deadlines: [Deadline]
+    /// The day the rows were placed for: a new one draws them again ("Tomorrow" is "Today" then).
+    let today: String
     let isPast: Bool
     @Environment(\.l10n) private var l10n
     @Environment(\.detailColumnWidth) private var detailWidth
@@ -16,7 +18,7 @@ struct DeadlineList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(deadlines.enumerated()), id: \.element.event.id) { index, deadline in
-                DeadlineRow(deadline: deadline, isPast: isPast, compact: ReadingMeasure.isColumn(of: detailWidth, narrowerThan: DeadlineRow.compactBelow))
+                DeadlineRow(deadline: deadline, today: today, isPast: isPast, compact: ReadingMeasure.isColumn(of: detailWidth, narrowerThan: DeadlineRow.compactBelow))
                 if index < deadlines.count - 1 {
                     Divider().padding(.leading, PLLayout.rowPadding)
                 }
@@ -42,6 +44,7 @@ struct DeadlineRow: View {
     private static let timeColumn: CGFloat = 64
 
     let deadline: Deadline
+    let today: String
     let isPast: Bool
     var compact = false
 

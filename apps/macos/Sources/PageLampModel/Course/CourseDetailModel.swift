@@ -296,6 +296,8 @@ public struct CourseDeadlines: Equatable, Sendable {
     /// "Recently past": due in the last 7 days.
     public static let daysBack: UInt32 = 7
 
+    /// The day they were placed for ("YYYY-MM-DD"): the rows say "Today" and "Tomorrow" of it.
+    public let today: String
     /// Soonest first.
     public let upcoming: [Deadline]
     /// Most recent first.
@@ -303,6 +305,7 @@ public struct CourseDeadlines: Equatable, Sendable {
 
     /// Done ones stay in their place, ticked.
     public init(_ deadlines: [Deadline], now: Date, calendar: Calendar) {
+        today = IsoDate.string(from: now, calendar: calendar)
         let rows = deadlines.filter { $0.event.kind != .classEvent }
         let dated = zip(rows, ThisWeekDigest.places(rows, now: now, calendar: calendar).rows)
             .compactMap { row, place in place.at.map { (row: row, place: place, at: $0) } }

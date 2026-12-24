@@ -107,12 +107,9 @@ public struct ThisWeekDigest: Equatable, Sendable {
         dueCount = Self.countDue(groups)
         classCount = groups.reduce(0) { $0 + $1.classes.count }
         let horizon = now.addingTimeInterval(24 * 60 * 60)
-        nextUp = groups
-            .flatMap(\.deadlines)
-            .first { deadline in
-                guard deadline.done == nil, let time = Self.time(of: deadline) else { return false }
-                return time >= now && time <= horizon
-            }
+        nextUp = Self.next(in: groups, after: now).flatMap { next in
+            Self.time(of: next).map { $0 <= horizon } ?? false ? next : nil
+        }
         let today = IsoDate.string(from: now, calendar: calendar)
         let soon = Set((0 ... 2).compactMap { offset in
             calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: now))

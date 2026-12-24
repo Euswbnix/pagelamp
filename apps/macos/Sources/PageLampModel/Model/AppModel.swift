@@ -345,6 +345,7 @@ public final class AppModel {
     @ObservationIgnored public var openMainWindow: (() -> Void)?
 
     @ObservationIgnored private var activationTask: Task<Void, Never>?
+    @ObservationIgnored private var dayTask: Task<Void, Never>?
     @ObservationIgnored private var busyPoll: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
 
@@ -428,6 +429,7 @@ public final class AppModel {
 
     isolated deinit {
         activationTask?.cancel()
+        dayTask?.cancel()
         reminderTasks.forEach { $0.cancel() }
         capsuleTimer?.cancel()
         busyPoll?.cancel()
@@ -476,6 +478,13 @@ public final class AppModel {
             let center = notificationCenter
             activationTask = Task { [weak self] in
                 for await _ in center.notifications(named: NSApplication.didBecomeActiveNotification) {
+                    await self?.refresh()
+                }
+            }
+            // A window that stays open over midnight: what is over, "Today", the week, the days ahead.
+            // (Posted at the wake, if the Mac slept then.)
+            dayTask = Task { [weak self] in
+                for await _ in center.notifications(named: .NSCalendarDayChanged) {
                     await self?.refresh()
                 }
             }

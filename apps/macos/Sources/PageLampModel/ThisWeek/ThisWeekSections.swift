@@ -54,12 +54,14 @@ extension AppModel {
 // MARK: - Next up
 
 extension ThisWeekDigest {
-    /// The earliest real deadline still ahead of `now`, for the header's "Next: …" line when
-    /// nothing is due within 24 hours. (The page re-renders every minute between refreshes, so
-    /// a deadline that passed earlier today can still be in the groups.)
-    public func nextDeadline(after now: Date) -> Deadline? {
+    /// The earliest deadline still to do and ahead of `now`, for the header's "Next: …" line when
+    /// nothing is due within 24 hours. (The groups also have what was due earlier today, and what was
+    /// ticked off here and keeps its place.)
+    public func nextDeadline(after now: Date) -> Deadline? { Self.next(in: groups, after: now) }
+
+    static func next(in groups: [DayGroup], after now: Date) -> Deadline? {
         groups.lazy.flatMap(\.deadlines).first { deadline in
-            Self.time(of: deadline).map { $0 >= now } ?? false
+            deadline.done == nil && time(of: deadline).map { $0 >= now } ?? false
         }
     }
 }
