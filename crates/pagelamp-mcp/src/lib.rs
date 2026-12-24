@@ -1410,71 +1410,6 @@ impl PageLampServer {
 
 // ----- helpers --------------------------------------------------------------------------------
 
-#[cfg(test)]
-mod tests {
-    use super::clip;
-    use pagelamp_core::store::Store;
-
-    /// The server cleans the text an earlier version stored when it starts: once, and never
-    /// creating a database.
-    #[tokio::test]
-    async fn the_stored_text_is_cleaned_when_the_server_starts() {
-        let temp = tempfile::tempdir().unwrap();
-        let db = temp.path().join("pagelamp.db");
-        super::clean_stored_text(&db).await;
-        assert!(!db.exists(), "no database is created");
-
-        let syllabus = |db: &std::path::Path| -> String {
-            Store::open_read_only(db)
-                .unwrap()
-                .conn()
-                .query_row("SELECT syllabus_text FROM courses", [], |row| row.get(0))
-                .unwrap()
-        };
-        Store::open(&db)
-            .unwrap()
-            .conn()
-            .execute_batch(
-                "INSERT INTO sources (id, kind, label) VALUES ('canvas:demo', 'canvas', 'Demo');
-                 INSERT INTO courses (id, source_id, external_id, code, name, syllabus_text, updated_at)
-                 VALUES ('canvas:demo/course/1', 'canvas:demo', '1', 'DEMO101', 'Intro',
-                         'Outline: https://lms.example.edu/files/9/download?verifier=Ab12Cd34Zz',
-                         '2026-09-20T00:00:00Z');",
-            )
-            .unwrap();
-        super::clean_stored_text(&db).await;
-        assert_eq!(
-            syllabus(&db),
-            "Outline: https://lms.example.edu/files/9/download"
-        );
-        let store = Store::open(&db).unwrap();
-        assert_eq!(
-            store.scrubbed_text_version().unwrap(),
-            pagelamp_core::scrub::VERSION
-        );
-        // Recorded: a later start reads the record and writes nothing.
-        store
-            .conn()
-            .execute(
-                "UPDATE courses SET syllabus_text = 'https://lms.example.edu/files/9/download?verifier=Later'",
-                [],
-            )
-            .unwrap();
-        drop(store);
-        super::clean_stored_text(&db).await;
-        assert!(syllabus(&db).contains("verifier=Later"));
-    }
-
-    #[test]
-    fn client_text_is_redacted_flattened_and_clipped() {
-        assert_eq!(
-            clip("demo\u{202E}\tBearer\txyzSECRET\u{2028}next\nline"),
-            "demo Bearer <redacted> next line"
-        );
-        assert_eq!(clip(&"x".repeat(100)).chars().count(), 64);
-    }
-}
-
 /// A course as a prompt names it.
 struct PromptCourse {
     /// For the prose ("DEMO101 — Intro to Demo Studies").
@@ -2138,4 +2073,69 @@ struct SourceInfo {
     /// A calendar feed last read by an older version of PageLamp: a sync reads its entries anew.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     read_with_older_version: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clip;
+    use pagelamp_core::store::Store;
+
+    /// The server cleans the text an earlier version stored when it starts: once, and never
+    /// creating a database.
+    #[tokio::test]
+    async fn the_stored_text_is_cleaned_when_the_server_starts() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join("pagelamp.db");
+        super::clean_stored_text(&db).await;
+        assert!(!db.exists(), "no database is created");
+
+        let syllabus = |db: &std::path::Path| -> String {
+            Store::open_read_only(db)
+                .unwrap()
+                .conn()
+                .query_row("SELECT syllabus_text FROM courses", [], |row| row.get(0))
+                .unwrap()
+        };
+        Store::open(&db)
+            .unwrap()
+            .conn()
+            .execute_batch(
+                "INSERT INTO sources (id, kind, label) VALUES ('canvas:demo', 'canvas', 'Demo');
+                 INSERT INTO courses (id, source_id, external_id, code, name, syllabus_text, updated_at)
+                 VALUES ('canvas:demo/course/1', 'canvas:demo', '1', 'DEMO101', 'Intro',
+                         'Outline: https://lms.example.edu/files/9/download?verifier=Ab12Cd34Zz',
+                         '2026-09-20T00:00:00Z');",
+            )
+            .unwrap();
+        super::clean_stored_text(&db).await;
+        assert_eq!(
+            syllabus(&db),
+            "Outline: https://lms.example.edu/files/9/download"
+        );
+        let store = Store::open(&db).unwrap();
+        assert_eq!(
+            store.scrubbed_text_version().unwrap(),
+            pagelamp_core::scrub::VERSION
+        );
+        // Recorded: a later start reads the record and writes nothing.
+        store
+            .conn()
+            .execute(
+                "UPDATE courses SET syllabus_text = 'https://lms.example.edu/files/9/download?verifier=Later'",
+                [],
+            )
+            .unwrap();
+        drop(store);
+        super::clean_stored_text(&db).await;
+        assert!(syllabus(&db).contains("verifier=Later"));
+    }
+
+    #[test]
+    fn client_text_is_redacted_flattened_and_clipped() {
+        assert_eq!(
+            clip("demo\u{202E}\tBearer\txyzSECRET\u{2028}next\nline"),
+            "demo Bearer <redacted> next line"
+        );
+        assert_eq!(clip(&"x".repeat(100)).chars().count(), 64);
+    }
 }
