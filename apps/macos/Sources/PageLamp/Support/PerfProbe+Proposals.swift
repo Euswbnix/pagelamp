@@ -9,6 +9,24 @@ import PageLampKit
 import PageLampModel
 
 extension PerfProbe {
+    /// The Timeline without a proposal, to compare with: a course of the usual mock data.
+    func runTimeline(model: AppModel, toggles: Int) async -> [String: Any] {
+        guard case .mock = model.dataMode else { return ["error": "needs mock data"] }
+        await model.useMock(.demo)
+        guard let course = model.courses.first?.course.id else { return ["error": "no course"] }
+        model.inspectorShown = false
+        model.ui(for: course).section = .week
+        model.destination = .course(course)
+        await sleep(1.5)
+        var shown: [[String: Double]] = []
+        var left: [[String: Double]] = []
+        for _ in 0 ..< toggles {
+            shown.append(await measure { model.ui(for: course).section = .timeline })
+            left.append(await measure { model.ui(for: course).section = .week })
+        }
+        return ["show": Self.summarise(shown), "leave": Self.summarise(left)]
+    }
+
     func runProposals(model: AppModel, view: NSView, toggles: Int) async -> [String: Any] {
         guard case .mock = model.dataMode else { return ["error": "needs mock data"] }
         var shown: [[String: Double]] = []

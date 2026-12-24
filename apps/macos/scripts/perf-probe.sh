@@ -13,7 +13,7 @@
 # Source sheet opened and closed; scroll = This Week and a course's Deadlines and Timeline
 # scrolled by wheel events; idle = 30 s in front and 30 s hidden (CPU, run-loop wake-ups, body
 # passes); dates = the course dates sheet opened and closed, Save with a copy and its Undo (mock
-# data); proposals = the Timeline with a proposal's card, a question answered, Edit… and Accept (on
+# data); proposals = the Timeline without and with a proposal's card, a question answered, Edit… and Accept (on
 # the mock's proposals); noop = nothing changing (the counters' noise). None is part of all; several can run in
 # one launch ("sheet,scroll,idle"). Opens a window for up to a minute (don't touch it; an inactive app may be capped at 60 fps) and prints
 # one JSON line: per scenario the median first-frame delay, longest frame and hitch time per
