@@ -23,10 +23,13 @@
     },
     "dates": {
       "edit": "Edit Dates…",
+      "skippedOwnCalendar_one": "Not used in {{courses}}: it counts its weeks from a calendar of its own. Change that calendar with Set Term Dates…, on that course's Timeline.",
+      "skippedOwnCalendar_other": "Not used in {{courses}}: they count their weeks from calendars of their own. Change those calendars with Set Term Dates…, on each course's Timeline.",
       "undoApply_one": "Apply Dates to {{count}} Course",
       "undoApply_other": "Apply Dates to {{count}} Courses"
     },
     "proposals": {
+      "compareEstimate": "If you accept them as they are, the weeks count as an estimate until you save the dates yourself under “Set Term Dates…”.",
       "quote": "“{{quote}}”",
       "readError": "The proposed dates couldn't be loaded"
     }

@@ -535,6 +535,20 @@
 			<string>还有 %1$ld 分钟</string>
 		</dict>
 	</dict>
+	<key>mac.course.dates.skippedOwnCalendar</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>未用于 %1$@：按自己的日历计算周数。请在相应课程的“教学进度”里，用“设置学期日期…”修改它的日历。</string>
+		</dict>
+	</dict>
 	<key>mac.course.dates.undoApply</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

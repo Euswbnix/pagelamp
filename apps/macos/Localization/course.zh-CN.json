@@ -23,10 +23,13 @@
     },
     "dates": {
       "edit": "编辑日期…",
+      "skippedOwnCalendar_one": "未用于 {{courses}}：按自己的日历计算周数。请在相应课程的“教学进度”里，用“设置学期日期…”修改它的日历。",
+      "skippedOwnCalendar_other": "未用于 {{courses}}：按自己的日历计算周数。请在相应课程的“教学进度”里，用“设置学期日期…”修改它的日历。",
       "undoApply_one": "将日期用于 {{count}} 门课程",
       "undoApply_other": "将日期用于 {{count}} 门课程"
     },
     "proposals": {
+      "compareEstimate": "如果直接接受，周数会先按估计显示，直到你在“设置学期日期…”里自己保存这些日期。",
       "quote": "“{{quote}}”",
       "readError": "无法加载待确认的日期"
     }

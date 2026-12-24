@@ -58,7 +58,7 @@ final class PerfProbe: NSObject {
     static var longFrames: [[Double]] = []
     private var stamps: [CFTimeInterval] = []
     private var interval: CFTimeInterval = 1.0 / 60.0
-    private var link: CADisplayLink?
+    var link: CADisplayLink?
     /// The capsule mode's per-frame record while a change is measured (nil otherwise).
     private var capsuleSamples: [CapsuleSample]?
     /// The segment mode's per-frame record while a change is measured (nil otherwise).
@@ -660,7 +660,7 @@ final class PerfProbe: NSObject {
     static var trace: [String] = []
     static var lastStalls: [String] = []
 
-    private func idle(seconds: Double) async -> [String: Any] {
+    func idle(seconds: Double) async -> [String: Any] {
         nonisolated final class Count: @unchecked Sendable { var value = 0 }  // main run loop only
         let wakeups = Count()
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue, true, 0) { _, _ in

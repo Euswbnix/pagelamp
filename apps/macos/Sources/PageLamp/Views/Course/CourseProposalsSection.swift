@@ -138,7 +138,7 @@ struct ProposalCardView: View {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     BulletRow(line.text) { Quotes(line.evidence, words: words) }
                 }
-                Text(l10n("proposals.card.compareEstimate"))
+                Text(l10n("mac.course.proposals.compareEstimate"))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

@@ -27,6 +27,15 @@ extension PerfProbe {
         return ["show": Self.summarise(shown), "leave": Self.summarise(left)]
     }
 
+    /// The page as it is with nobody touching it (the probe's own display link would wake the main
+    /// thread every frame).
+    private func rest() async -> [String: Any] {
+        link?.isPaused = true
+        defer { link?.isPaused = false }
+        await sleep(2)
+        return await idle(seconds: 30)
+    }
+
     func runProposals(model: AppModel, view: NSView, toggles: Int) async -> [String: Any] {
         guard case .mock = model.dataMode else { return ["error": "needs mock data"] }
         var shown: [[String: Double]] = []
@@ -68,6 +77,7 @@ extension PerfProbe {
             "editOpen": Self.summarise(opened), "editClose": Self.summarise(closed),
             "accept": Self.summarise(accepted), "ownDatesOpen": Self.summarise(ownOpened),
             "scroll": await runScroll(model: model, view: view, courseId: course, toggles: toggles),
+            "idle": await rest(),
         ]
     }
 }

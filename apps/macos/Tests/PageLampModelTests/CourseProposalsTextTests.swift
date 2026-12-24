@@ -34,6 +34,18 @@ struct CourseProposalsTextTests {
         }
     }
 
+    @Test("the sentences that send the student to the dates form call it what its button says")
+    func namesTheForm() {
+        for language in [AppLanguage.english, .simplifiedChinese] {
+            let l10n = makeModel(language: language).0.l10n
+            let button = l10n("mac.actions.setTermDates")
+            #expect(l10n("mac.course.proposals.compareEstimate").contains(button))
+            for count in [1, 2] {
+                #expect(l10n.plural("mac.course.dates.skippedOwnCalendar", count: count, ["courses": "DEMO205"]).contains(button))
+            }
+        }
+    }
+
     @Test("what the materials don't show says the date and the week where it knows them; one kind is one line")
     func notShown() throws {
         func line(_ code: NotShownCode, segment: UInt32 = 0, date: String? = nil, end: String? = nil, week: UInt32? = nil, _ quotes: Int = 0) -> NotShown {
