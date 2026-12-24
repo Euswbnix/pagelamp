@@ -81,7 +81,8 @@ public actor MockService: PageLampService {
                 db.features.sharing[course.course.id] = answer
             }
         }
-        db.features.prepareNoteOnMonday = scenario == .weeklyNoteMonday
+        db.features.prepareNoteOnMonday = scenario == .weeklyNoteMonday || scenario == .weeklyNoteCutOff
+        if scenario == .weeklyNoteCutOff { db.features.noteTriedOn = IsoDate.string(from: now(), calendar: calendar) }
     }
 
     // MARK: - Debug controls (preview Debug menu, tests)

@@ -3,7 +3,7 @@
 // things to focus on, from the courses' structure and the plan (no material text is sent). The note
 // shown (the run's new one, the newest kept, or one picked from the earlier notes) with the days it
 // covers, the AI-generated line, Copy and Delete…; "≈ $x" and Write My Weekly Note; the run's headline and stage with Stop; how it
-// ended; and Monday's line when Monday's note wasn't prepared.
+// ended; and Monday's line when Monday's note wasn't prepared, or was cut off as PageLamp closed.
 //
 // The run belongs to the app (WeeklyNoteModel): leaving This Week doesn't stop it. VoiceOver hears
 // the stages and how a run ended while the card shows, never the note as it's written; a click's
@@ -53,6 +53,13 @@ struct WeeklyNoteSection: View {
                 }
                 if let problem = note.automaticProblem, !note.run.isRunning {
                     Text(l10n("weeklyNote.automaticProblem", ["reason": text.failure(problem, server: note.automaticServer)]))
+                        .font(PLType.callout.font)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if note.wasCutOff(at: now) {
+                    // Write is right below.
+                    Text(l10n("weeklyNote.cutOff"))
                         .font(PLType.callout.font)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
