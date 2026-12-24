@@ -67,7 +67,7 @@ struct CourseTimelineSection: View {
             }
             DatesUsedList(rows: words.datesUsed(timeline.term, evidence: timeline.evidenceItems))
             DatesNotUsedList(items: words.datesNotUsed(timeline.term.notUsed))
-            HStack(alignment: .firstTextBaseline, spacing: PLSpace.s3) {
+            ChipFlow(spacing: PLSpace.s3) {
                 Text(l10n("mac.course.timeline.wrongWeek"))
                     .font(PLType.body.font)
                 Button(l10n("mac.actions.setTermDates")) { detail.showDatesForm(in: model) }

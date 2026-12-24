@@ -220,7 +220,7 @@ struct ProposalCardView: View {
                 .onAppear { AccessibilityNotification.Announcement(text).post() }
                 .onChange(of: card.failures) { AccessibilityNotification.Announcement(text).post() }
             }
-            HStack(spacing: PLSpace.s2) {
+            ChipFlow(spacing: PLSpace.s2) {
                 // Not greyed for the moment in which a choice is worked out: a click then does nothing.
                 Button(l10n(card.card.chose ? "proposals.card.acceptChoices" : "proposals.card.accept")) {
                     Task { await detail.acceptProposal(card, in: model) }
@@ -345,7 +345,7 @@ private struct Quotes: View {
                     Text(l10n("mac.course.proposals.quote", ["quote": quote]))
                         .textSelection(.enabled)
                 }
-                HStack(alignment: .firstTextBaseline, spacing: PLSpace.s2) {
+                ChipFlow(spacing: PLSpace.s2) {
                     Text(source(item))
                         .foregroundStyle(.secondary)
                     Button(l10n("proposals.card.open", ["title": item.title])) {
