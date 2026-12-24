@@ -23,6 +23,11 @@ enum SetupSnapshots {
             model.destination = .sources
             return AnyView(SourcesPage())
         },
+        // The keychain asks before it gives out the feed's address: an automatic sync left it out.
+        SnapshotPage(name: "sources-keychain-asks", width: SnapshotCatalog.detailWidth, setup: SnapshotSetup(scenario: .keychainAsks)) { model in
+            model.destination = .sources
+            return AnyView(SourcesPage())
+        },
         // The capsule's fix bubble (or "Open Sources & Sync") led here: the source is outlined for
         // a moment (the scroll itself needs a window).
         SnapshotPage(name: "sources-highlighted", width: SnapshotCatalog.detailWidth, setup: SnapshotSetup(scenario: .expired)) { model in

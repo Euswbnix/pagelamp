@@ -17,6 +17,8 @@ struct MockFeatures: Sendable {
     var prepareNoteOnMonday = false
     /// The day Monday's note was last tried, "YYYY-MM-DD" (the facade's `ai.weekly_note_tried_on`).
     var noteTriedOn: String?
+    /// Sources whose secret the keychain asks about, and providers whose key it does.
+    var keychainAsks: Set<String> = []
     var weeklyCap: UInt32?
     var codexSource: CodexSource = .managed
     var reminderSettings = ReminderSettings(

@@ -41,6 +41,9 @@ public enum MockScenario: String, CaseIterable, Codable, Sendable {
     case weeklyNoteCutOff
     /// The demo with dates proposed for its courses (the Tauri mock's "proposals").
     case proposals
+    /// The keychain asks before it gives out the calendar feed's address and the OpenAI key (the
+    /// Tauri mock's keychain-asks): an automatic sync left the feed out.
+    case keychainAsks
 
     /// What the preview app starts with: the demo plus a failing Canvas token, so the attention
     /// states are visible without setup.

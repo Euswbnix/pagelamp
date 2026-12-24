@@ -186,6 +186,7 @@ struct DebugCommands: Commands {
         case .weeklyNoteMonday: l10n("mac.debug.scenario.weeklyNoteMonday")
         case .weeklyNoteCutOff: l10n("mac.debug.scenario.weeklyNoteCutOff")
         case .proposals: l10n("mac.debug.scenario.proposals")
+        case .keychainAsks: l10n("mac.debug.scenario.keychainAsks")
         }
     }
 }

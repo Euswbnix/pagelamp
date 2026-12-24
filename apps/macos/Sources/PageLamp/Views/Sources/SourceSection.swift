@@ -32,6 +32,11 @@ struct SourceSection: View {
                     .padding(.horizontal, PLSpace.s4)
                     .padding(.bottom, PLSpace.s4)
             }
+            if row.status == .waitsForKeychain {
+                Divider().padding(.horizontal, PLSpace.s4)
+                KeychainWaitBlock(source: row.source)
+                    .padding(PLSpace.s4)
+            }
             if let problem = row.problem {
                 Divider().padding(.horizontal, PLSpace.s4)
                 SourceProblemBlock(row: row, problem: problem)
@@ -181,7 +186,7 @@ struct SourceStatusLabel: View {
         case .neverSynced: "circle.dashed"
         case .waiting: "hourglass"
         case .syncing: "arrow.triangle.2.circlepath"
-        case .failed(.authExpiredOrRevoked): "key"
+        case .failed(.authExpiredOrRevoked), .waitsForKeychain: "key"
         case .failed(.network): "wifi.slash"
         case .failed: "exclamationmark.triangle"
         }
@@ -192,7 +197,7 @@ struct SourceStatusLabel: View {
         case .ok: AnyShapeStyle(PLColor.success)
         case .neverSynced, .waiting, .syncing: AnyShapeStyle(.secondary)
         case .failed(.authExpiredOrRevoked): AnyShapeStyle(PLColor.danger)
-        case .failed: AnyShapeStyle(PLColor.warning)
+        case .failed, .waitsForKeychain: AnyShapeStyle(PLColor.warning)
         }
     }
 
@@ -202,6 +207,7 @@ struct SourceStatusLabel: View {
         case .neverSynced: l10n("common.sync.never")
         case .waiting: l10n("mac.syncDetails.waiting")
         case .syncing: l10n("sources.status.syncing")
+        case .waitsForKeychain: l10n("sources.status.waiting")
         case .failed(let kind): l10n.sourceError(kind)
         }
     }
@@ -286,6 +292,40 @@ struct WarningsDisclosure: View {
             }
             .font(PLType.callout.font)
         }
+    }
+}
+
+/// The keychain asks before it gives out this source's token or address, so an automatic sync left the
+/// source out: Sync Now asks, and replacing it (the button below) ends the question.
+private struct KeychainWaitBlock: View {
+    let source: SourceRecord
+    @Environment(AppModel.self) private var model
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: PLSpace.s3) {
+            Image(systemName: "key")
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(PLColor.warning)
+                .font(PLType.headline.font)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: PLSpace.s1) {
+                Text(l10n("sources.problem.waitsTitle"))
+                    .font(PLType.headline.font)
+                Text(l10n(source.kind == .canvas ? "sources.problem.waitsCanvas" : "sources.problem.waitsFeed"))
+                    .font(PLType.body.font)
+                    .paragraphLineSpacing()
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(l10n("mac.actions.syncNow")) {
+                    Task { await model.syncSource(source.id) }
+                }
+                .buttonStyle(.bordered)
+                .disabled(!model.canStartSync)
+                .accessibilityLabel(l10n("sources.problem.waitsSyncFor", ["label": source.label]))
+                .padding(.top, PLSpace.s2)
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 

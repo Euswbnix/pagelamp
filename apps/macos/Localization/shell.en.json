@@ -45,7 +45,8 @@
       "aiErrors": "AI: Provider Errors",
       "weeklyNoteMonday": "AI: Weekly Note on Monday",
       "weeklyNoteCutOff": "AI: Weekly Note Cut Off",
-      "proposals": "Dates proposed"
+      "proposals": "Dates proposed",
+      "keychainAsks": "Keychain Asks First"
     },
     "runMockSync": "Run Mock Sync",
     "runMockSyncRejected": "Run Mock Sync with a Rejected Token",

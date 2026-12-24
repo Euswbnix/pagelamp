@@ -1393,6 +1393,7 @@
 "mac.debug.scenario.empty" = "No Sources";
 "mac.debug.scenario.error" = "Missing Course Folder";
 "mac.debug.scenario.expired" = "Expired Canvas Token";
+"mac.debug.scenario.keychainAsks" = "Keychain Asks First";
 "mac.debug.scenario.proposals" = "Dates proposed";
 "mac.debug.scenario.weeklyNoteCutOff" = "AI: Weekly Note Cut Off";
 "mac.debug.scenario.weeklyNoteMonday" = "AI: Weekly Note on Monday";

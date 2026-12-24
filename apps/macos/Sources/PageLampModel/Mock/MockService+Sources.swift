@@ -106,6 +106,7 @@ extension MockService {
         }
         db.sources[index].lastError = nil
         db.sources[index].lastErrorKind = nil
+        db.features.keychainAsks.remove(sourceId)
         return db.sources[index].record
     }
 
