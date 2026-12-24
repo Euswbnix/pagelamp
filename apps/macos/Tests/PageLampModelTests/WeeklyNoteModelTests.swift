@@ -99,6 +99,17 @@ private actor NotesSwitch {
     func set(_ on: Bool) { failing = on }
 }
 
+/// Reads of the note's settings fail while the switch is on.
+private struct FailingSettings: ForwardingService {
+    let base: any PageLampService
+    let settings: NotesSwitch
+
+    func weeklyNoteSettings() async throws(PageLampFailure) -> WeeklyNoteSettings {
+        if await settings.failing { throw PageLampFailure(kind: .internal, message: "unreadable") }
+        return try await base.weeklyNoteSettings()
+    }
+}
+
 private struct FailingNotes: ForwardingService {
     let base: any PageLampService
     let notes: NotesSwitch
@@ -574,6 +585,22 @@ struct WeeklyNoteModelTests {
         await gate.open()
         await run.value
         #expect(finished(note) != nil && !note.wasCutOff(at: time.now) && note.cutOffOn == nil)
+    }
+
+    @Test("once a note is written the line is gone, also when the settings can't be read then")
+    func cutOffGoesWithTheNote() async throws {
+        let time = TestTime()
+        let settings = NotesSwitch()
+        let note = noteModel(FailingSettings(base: mock(.weeklyNoteCutOff, time: time), settings: settings), time: time)
+        await note.load()
+        await note.estimate.settle()
+        #expect(note.wasCutOff(at: time.now))
+        await settings.set(true)
+        await note.load()
+        #expect(note.wasCutOff(at: time.now))  // unread: what was read before stays
+        await note.estimate.settle()
+        await note.write(uiLanguage: "en")
+        #expect(finished(note) != nil && note.cutOffOn != nil && !note.wasCutOff(at: time.now))
     }
 
     @Test("a stopped click leaves the line about the note that was cut off; another data source doesn't")
