@@ -9,6 +9,9 @@ on:
       build:
         description: Its version
         required: true
+      quiet:
+        description: '1: a build that asks no locked keyring by itself'
+        default: ''
       jobs:
         default: '[{"os":"macos-15-intel","system":"macos","answer":"allow"},{"os":"macos-latest","system":"macos","answer":"allow"},{"os":"xcode-27","system":"macos","answer":"allow"},{"os":"macos-latest","system":"macos","answer":"refuse"},{"os":"windows-latest","system":"windows","answer":"-"},{"os":"windows-11-arm","system":"windows","answer":"-"},{"os":"ubuntu-24.04","system":"linux","answer":"-"}]'
 permissions:
@@ -26,6 +29,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RUN: ${{ inputs.run }}
+      QUIET: ${{ inputs.quiet }}
       BUILD: ${{ inputs.build }}
       SYSTEM: ${{ matrix.system }}
       ANSWER: ${{ matrix.answer }}
@@ -71,7 +75,7 @@ jobs:
             linux)
               sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ./work/test.deb webkit2gtk-driver xvfb gnome-keyring dbus-x11 xdotool openbox scrot gcr libglib2.0-bin dbus-bin
               # (Not both: dunst would take the notifications from GNOME.)
-              if [ "$ANSWER" != gnome ]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q dunst; else sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q gnome-shell gnome-shell-extension-appindicator; gnome-shell --version | tee work/out/gnome.txt; fi ;;
+              if [ "$ANSWER" != gnome ]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q dunst; else sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q gnome-shell gjs gnome-shell-extension-appindicator; gnome-shell --version | tee work/out/gnome.txt; fi ;;
           esac
       - name: Try it (Windows, macOS)
         if: matrix.system != 'linux'
