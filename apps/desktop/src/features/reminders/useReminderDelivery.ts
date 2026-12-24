@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { useApi } from "@/api/context";
 import { queryKeys } from "@/api/queries";
 import type { NotificationText } from "@/api/reminders";
-import { REMINDERS_UI } from "./availability";
 import { reminderText } from "./reminderText";
 
 /**
@@ -17,19 +16,17 @@ import { reminderText } from "./reminderText";
  * the system asks whether PageLamp may notify, and that must follow their choice, never a launch.
  * Also keeps the tray menu in the student's language. Mount once, in the app shell.
  */
-export function useReminderDelivery(enabled: boolean = REMINDERS_UI) {
+export function useReminderDelivery() {
   const api = useApi();
   const client = useQueryClient();
   const { t, i18n } = useTranslation("reminders");
   const locale = i18n.language;
 
   useEffect(() => {
-    if (!enabled) return;
     api.setTrayLabels({ open: t("tray.open"), quit: t("tray.quit") }).catch(() => {});
-  }, [api, enabled, t]);
+  }, [api, t]);
 
   useEffect(() => {
-    if (!enabled) return;
     let stopped = false;
     let running: Promise<void> | null = null;
     let again = false;
@@ -65,5 +62,5 @@ export function useReminderDelivery(enabled: boolean = REMINDERS_UI) {
       stopped = true;
       stop();
     };
-  }, [api, client, enabled, t, locale]);
+  }, [api, client, t, locale]);
 }

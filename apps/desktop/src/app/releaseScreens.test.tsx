@@ -1,19 +1,13 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createMockApi } from "@/api/mock";
 import { DEMO101 } from "@/features/course/testing";
-import { REMINDERS_UI } from "@/features/reminders/availability";
 import i18n from "@/i18n";
 import { paths } from "@/lib/routes";
 import { renderRoute } from "@/test/render";
 
-// The other tests run with every mock-only screen on, so they can't tell a screen that ships from
-// one behind a switch. This file runs as the release ships (the mock's ?shipped): what is listed
-// here must show without any switch.
-vi.hoisted(() => vi.stubEnv("VITE_PAGELAMP_SHIPPED", "1"));
-afterAll(() => {
-  vi.unstubAllEnvs();
-});
+// What a release shows. A screen that isn't finished may hide behind a switch that only the mock
+// turns on; then this file has to run with that switch off. No screen has one now.
 
 // Course 332 of the "proposals" scenario has dates to decide.
 const WITH_PROPOSAL = "canvas:canvas.demo.test/course/332";
@@ -46,8 +40,8 @@ it.each([
   ["the weekly note on the Courses page", paths.courses, "ai-key", "Weekly note"],
   ["Settings: language of explanations", paths.settings, "ai-key", "Language of AI explanations"],
   ["Settings: Weekly note", paths.settings, "ai-key", "Weekly note"],
+  ["Settings: Reminders", paths.settings, "demo", "Reminders"],
 ] as const)("a release shows %s", async (_, path, scenario, heading) => {
-  expect(REMINDERS_UI).toBe(false);
   renderRoute(path, { scenario });
   expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
 });
@@ -80,7 +74,7 @@ it("Settings: AI models has a row for each thing a model does", async () => {
   expect(screen.getByText(i18n.t("ai:features.hint"))).toBeInTheDocument();
 });
 
-it("after the first sync, a release offers to set up a model", async () => {
+it("after the first sync, a release offers to set up a model, and asks about reminders", async () => {
   const { user } = renderRoute(paths.welcome, { scenario: "empty" });
   await user.click(await screen.findByRole("checkbox", { name: "I understand" }));
   await user.click(screen.getByRole("button", { name: "Get started" }));
@@ -88,7 +82,9 @@ it("after the first sync, a release offers to set up a model", async () => {
   await user.click(screen.getByRole("button", { name: "Add and continue" }));
   const offer = { name: "Let PageLamp write plans and explanations" };
   expect(await screen.findByRole("region", offer, { timeout: 5000 })).toBeInTheDocument();
-  expect(screen.queryByText(/remind me/i)).toBeNull();
+  const remind = within(screen.getByRole("region", { name: "Remind me" }));
+  expect(remind.getByRole("button", { name: "Yes, remind me" })).toBeInTheDocument();
+  expect(remind.getByRole("button", { name: "Not now" })).toBeInTheDocument();
 });
 
 describe("Monday's note, which no click starts", () => {
@@ -138,8 +134,7 @@ it.each([
   expect(text).toHaveTextContent(/on a Monday for the weekly note|weekly note for Mondays/);
 });
 
-it("Deadlines can be ticked off and saved as a file, with no word of reminders", async () => {
-  expect(REMINDERS_UI).toBe(false);
+it("Deadlines can be ticked off and saved as a file", async () => {
   const { user } = renderRoute(paths.courses, { scenario: "demo" });
   const nav = await screen.findByRole("navigation", { name: "Main" });
   await user.click(within(nav).getByRole("link", { name: "Deadlines" }));
@@ -147,7 +142,6 @@ it("Deadlines can be ticked off and saved as a file, with no word of reminders",
   await user.click(box);
   await waitFor(() => expect(box).toBeChecked());
   expect(screen.getByRole("button", { name: "Save as calendar file…" })).toBeEnabled();
-  expect(document.body).not.toHaveTextContent(/remind/i);
 });
 
 it("What's new names only what the release has", async () => {
@@ -163,5 +157,20 @@ it("What's new names only what the release has", async () => {
     "Course dates from the syllabus",
     "Tick off your deadlines",
     "Study plans and weekly explanations",
+    "Reminders",
   ]);
+});
+
+it("no notification, tray icon or login item before the student said yes", async () => {
+  const api = createMockApi({ scenario: "reminders-due", latencyMs: 0, syncStepMs: 0 });
+  const show = vi.spyOn(api, "showReminders");
+  const save = vi.spyOn(api, "setReminderSettings");
+  renderRoute(paths.settings, { api });
+  const remindMe = { name: "Keep PageLamp in the tray and start it at login" };
+  expect(await screen.findByRole("switch", remindMe)).not.toBeChecked();
+  // What is due shows inside PageLamp instead.
+  const card = await screen.findByRole("region", { name: "Since you last opened PageLamp" });
+  expect(within(card).getAllByRole("listitem").length).toBeGreaterThan(0);
+  expect(show).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
 });

@@ -6,7 +6,6 @@ import type { SyncSummary } from "@/api/types";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/button";
 import { TemporaryLocationWarning } from "@/features/connect/TemporaryLocationWarning";
-import { REMINDERS_UI } from "@/features/reminders/availability";
 import { RemindMeCard } from "@/features/reminders/RemindMeCard";
 import { SyncProgressPanel } from "@/features/sources/SyncProgressPanel";
 import { useSyncOutcome } from "@/features/sources/useSyncOutcome";
@@ -71,7 +70,7 @@ export function FirstSyncStep({ onBack }: { onBack: () => void }) {
       <div className="space-y-6">
         <SyncProgressPanel onRetry={run} showFixLink />
 
-        {REMINDERS_UI ? <RemindMeCard /> : null}
+        <RemindMeCard />
 
         {/* Once the courses are in: what PageLamp could write about them. */}
         {view === "done" || view === "doneWithErrors" ? <AiOfferCard /> : null}

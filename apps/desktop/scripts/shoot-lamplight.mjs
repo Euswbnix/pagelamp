@@ -4,10 +4,7 @@
 // only (mock mode). Run it before and after a change and compare the folders.
 //
 //   pnpm exec vite --mode mock --port 1531          # in another terminal
-//   node scripts/shoot-lamplight.mjs <out-dir> [--shots courses,timeline,settings,syncing] [--unreleased]
-//
-// The mock as the release ships it (?shipped, lib/features.ts): screens that aren't released yet
-// only appear with --unreleased, or on the screens that exist to show them.
+//   node scripts/shoot-lamplight.mjs <out-dir> [--shots courses,timeline,settings,syncing]
 //
 // Drives Chrome/Chromium over the DevTools protocol, like record-demo.mjs (no npm packages).
 // Browser: $CHROME, else Google Chrome. Base URL: $SHOOT_URL, else http://localhost:1531.
@@ -24,7 +21,6 @@ const only = process.argv.includes("--shots")
   ? (process.argv[process.argv.indexOf("--shots") + 1] ?? "").split(",")
   : null;
 const BASE = process.env.SHOOT_URL ?? "http://localhost:1531";
-const unreleased = process.argv.includes("--unreleased");
 const WIDTH = 1280;
 const HEIGHT = 800;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,8 +40,7 @@ function scrollToHeading(en, zh) {
 }
 
 /**
- * Screens: a route (hash), a mock scenario and, optionally, steps to reach a state. `unreleased`:
- * the screen shows UI the release doesn't have yet.
+ * Screens: a route (hash), a mock scenario and, optionally, steps to reach a state.
  */
 const SCREENS = {
   courses: { hash: "#/courses", scenario: "demo" },
@@ -101,7 +96,7 @@ const SCREENS = {
     act: `document.querySelector("main").scrollTop = 320; await wait(400);`,
   },
   // AI settings (M1): the local and API-key rows, feature routing, budget, usage, and the
-  // disclosure sheet. The ChatGPT-plan card (M2) is `unreleased`: no release offers the plan.
+  // disclosure sheet. No release offers the ChatGPT plan (M2) of "ai-codex-setup".
   "ai-models": {
     hash: "#/settings",
     scenario: "ai-local",
@@ -124,7 +119,6 @@ const SCREENS = {
   },
   "ai-codex-setup": {
     hash: "#/settings",
-    unreleased: true,
     scenario: "codex-outdated-app",
     act: scrollToHeading("AI models", "AI 模型"),
   },
@@ -243,7 +237,6 @@ try {
       const [platform, backdrop] = ctx.platform.split("-");
       const params = new URLSearchParams({ scenario: screen.scenario, platform });
       if (backdrop) params.set("backdrop", backdrop);
-      if (!unreleased && !screen.unreleased) params.set("shipped", "");
       // Preferences live in localStorage (stores/ui.ts); set them, then load the screen.
       await send("Page.navigate", { url: `${BASE}/?${params}` });
       await sleep(300);
