@@ -93,6 +93,10 @@ public final class DeadlineMarks {
                 tick.saved = row.done
                 tick.isSaved = true
             } catch {
+                // It goes back to what is stored, which an earlier click may have changed since the last
+                // read: that is read first, so that the row doesn't show the state from before both.
+                guard tick.clicks == click else { return }
+                await model.refresh()
                 guard tick.clicks == click else { return }
                 tick.pending = nil
                 tick.failed = true

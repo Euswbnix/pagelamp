@@ -130,6 +130,27 @@ struct DeadlineMarksTests {
         #expect(!model.deadlineMarks.tick(essay).isDone(essay))
     }
 
+    @Test("the first of two quick clicks is saved and the second isn't: the row shows what is stored, and says so")
+    func secondClickFails() async throws {
+        let double = MarksDouble(base: MockService(scenario: .demo, timing: .instant, calendar: TestClock.calendar, now: { TestClock.now }))
+        let (model, _) = makeModel(scenario: .demo) { _ in double }
+        await model.refresh()
+        let essay = try row("Problem Set 2", model)
+        let tick = model.deadlineMarks.tick(essay)
+        await double.hold.arm()
+        model.deadlineMarks.set(essay, done: true, in: nil, using: model)
+        await double.hold.waitUntilHeld()
+        model.deadlineMarks.set(essay, done: false, in: nil, using: model)
+        await double.hold.arm(failing: PageLampFailure(kind: .internal, message: "The database is locked."))
+        await double.hold.release()
+        await double.hold.waitUntilHeld()
+        await double.hold.release()
+        await model.deadlineMarks.settle(essay)
+        #expect(await double.seen.sent == [true, false])
+        let shown = try row("Problem Set 2", model)
+        #expect(shown.done?.by == .student && tick.isDone(shown) && tick.failed)
+    }
+
     @Test("a read that began before the tick was saved doesn't untick it")
     func earlierRead() async throws {
         let double = MarksDouble(base: MockService(scenario: .demo, timing: .instant, calendar: TestClock.calendar, now: { TestClock.now }))
