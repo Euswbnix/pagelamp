@@ -1,365 +1,92 @@
+# Temporary branch, never merged: the reminders in a signed test build, on throwaway runners.
 name: CI
-
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
     inputs:
-      test_installers:
-        description: 'Also build UNSIGNED test installers of this branch (Windows NSIS, Linux AppImage and .deb) as 7-day workflow artifacts, for trying it on a real machine. Never signed, never published.'
-        type: boolean
-        default: false
-
+      run:
+        description: The rehearsal's run ID (one with the reminders screens on)
+        required: true
+      build:
+        description: Its version
+        required: true
+      jobs:
+        default: '[{"os":"macos-15-intel","system":"macos","answer":"allow"},{"os":"macos-latest","system":"macos","answer":"allow"},{"os":"xcode-27","system":"macos","answer":"allow"},{"os":"macos-latest","system":"macos","answer":"refuse"},{"os":"windows-latest","system":"windows","answer":"-"},{"os":"windows-11-arm","system":"windows","answer":"-"},{"os":"ubuntu-24.04","system":"linux","answer":"-"}]'
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-  # aws-lc-sys (rustls backend) needs NASM on Windows; use its prebuilt objects instead.
-  AWS_LC_SYS_PREBUILT_NASM: 1
-  RUST_BACKTRACE: 1
-
-# Every action is pinned to a full commit SHA (the release-config job fails otherwise). To update
-# one, take the commit its version tag points at and keep the version in the comment.
+  actions: read
 jobs:
-  # What a pull request changes decides how much runs for it (.github/scripts/ci-scope.mjs):
-  # only documentation skips the builds; only tests (and documentation) runs the Rust and desktop
-  # jobs on Linux alone; anything else, a push to main and a manual run get every job on every OS.
-  # A change to tests that depends on the OS can be run in full before it is merged:
-  #   gh workflow run ci.yml --ref <branch>
-  changes:
-    name: Changes
-    runs-on: ubuntu-22.04
-    outputs:
-      scope: ${{ steps.scope.outputs.scope }}
-      oses: ${{ steps.scope.outputs.oses }}
-      macos_app: ${{ steps.scope.outputs.macos_app }}
+  trial:
+    name: Reminders (${{ matrix.os }}, ${{ matrix.answer }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.jobs) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run }}
+      BUILD: ${{ inputs.build }}
+      SYSTEM: ${{ matrix.system }}
+      ANSWER: ${{ matrix.answer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A pull request is checked out as its merge commit: the base is its first parent.
-          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
           package-manager-cache: false
-      - name: What this run needs
-        id: scope
-        run: node .github/scripts/ci-scope.mjs
-
-  # Rust core, sources, MCP server and CLI on every desktop OS we ship to.
-  rust:
-    name: Rust (${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.scope != 'docs'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.oses) }}
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable branch as of 2026-09-27
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - name: Linux system libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libdbus-1-dev
-      - name: Format
-        if: runner.os == 'Linux'
-        run: cargo fmt --all --check
-      - name: Clippy
-        run: cargo clippy --workspace --exclude pagelamp-desktop --all-targets -- -D warnings
-      - name: Test
-        run: cargo test --workspace --exclude pagelamp-desktop
-
-  # Desktop app: frontend checks, then the Tauri crate (needs the built frontend and the sidecar).
-  # Unsigned; the release builds are signed in release.yml. Windows too, since the app ships there.
-  desktop:
-    name: Desktop (${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.scope != 'docs'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.oses) }}
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: apps/desktop
-    steps:
-      # Windows runners check out with CRLF line endings, which Biome's formatter check rejects.
-      - name: Check out with LF line endings
-        if: runner.os == 'Windows'
-        working-directory: ${{ github.workspace }}
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6 as of 2026-09-27
-        with:
-          package_json_file: apps/desktop/package.json
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: apps/desktop/pnpm-lock.yaml
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable branch as of 2026-09-27
-        with:
-          toolchain: stable
-          components: clippy
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - name: Linux system libraries (Tauri)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev librsvg2-dev patchelf
-      - run: pnpm install --frozen-lockfile
-      # THIRD-PARTY-NOTICES.txt names the licences of everything the installers and archives
-      # contain; cargo and pnpm say what that is. It fails when a dependency changed and the
-      # file wasn't regenerated (`node .github/scripts/third-party-notices.mjs`).
-      - name: Third-party notices are current
-        if: runner.os == 'Linux'
-        working-directory: ${{ github.workspace }}
-        run: node .github/scripts/third-party-notices.mjs --check
-      - name: Typecheck
-        run: pnpm run typecheck
-      - name: Lint
-        run: pnpm run lint
-      - name: Test
-        run: pnpm run test
-      - name: Build frontend
-        run: pnpm run build
-      - name: Build CLI sidecar (if configured)
-        run: pnpm run --if-present build:sidecar
-      - name: Generated types match the Rust facade
-        if: runner.os == 'Linux'
-        run: |
-          "$(ls src-tauri/binaries/pagelamp-* | head -n 1)" schema > "$RUNNER_TEMP/schema.json"
-          pnpm run gen:types --from "$RUNNER_TEMP/schema.json"
-          git diff --exit-code -- src/api/generated.ts
-      - name: Clippy (desktop crate)
-        run: cargo clippy -p pagelamp-desktop --all-targets -- -D warnings
-      - name: Test (desktop crate)
-        run: cargo test -p pagelamp-desktop
-
-  # Unsigned installers of any branch for testing on real machines (e.g. the owner's Windows 11 and
-  # Linux checks). Manual only; no environment, no secrets, nothing published. The signed builds
-  # come from release.yml (tags and rehearsals from main).
-  test-installers:
-    name: Test installers (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' && inputs.test_installers
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            bundles: nsis
-          - os: ubuntu-22.04
-            bundles: appimage,deb
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: apps/desktop
+      - name: Get the test build
         shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6 as of 2026-09-27
-        with:
-          package_json_file: apps/desktop/package.json
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable branch as of 2026-09-27
-        with:
-          toolchain: stable
-      - name: Linux system libraries (Tauri)
-        if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev librsvg2-dev patchelf
-      - run: pnpm install --frozen-lockfile
-      - name: Build the unsigned installers (the sidecar is built by beforeBuildCommand)
-        # With the tray, the Tauri CLI adds the appindicator library to the .deb Depends and the
-        # AppImage; the ayatana one, which Debian 12 and Ubuntu 22.04+ ship (libappindicator3-1
-        # is gone from Debian 12).
-        env:
-          TAURI_LINUX_AYATANA_APPINDICATOR: 'true'
-        run: pnpm tauri build --bundles ${{ matrix.bundles }} --config "$GITHUB_WORKSPACE/.github/tauri/updater-off.json" -- --locked
+          set -euo pipefail
+          mkdir -p work/out
+          get() { # an artifact of its own, not zipped
+            local id; id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?per_page=100" --jq "[.artifacts[] | select(.name | test(\"$1\"))] | sort_by(.id) | last | .id")
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$2"
+          }
+          case $SYSTEM in
+            windows) get 'setup-rehearsal-reminders-.*[.]exe$' work/setup.exe; [ "$(head -c 2 work/setup.exe)" = MZ ] ;;
+            macos) get 'universal-rehearsal-reminders-.*[.]dmg$' work/test.dmg; hdiutil verify -quiet work/test.dmg ;;
+            linux) # all Linux packages in one zip
+              get '^linux-packages-rehearsal-reminders-' work/linux.zip; unzip -q work/linux.zip -d work/linux
+              cp "$(find work/linux -name '*.deb' | head -n 1)" work/test.deb; dpkg-deb -I work/test.deb > /dev/null ;;
+          esac
+          ls -la work
+      - name: Install it
+        shell: bash
+        run: |
+          set -euo pipefail
+          case $SYSTEM in
+            windows) MSYS_NO_PATHCONV=1 work/setup.exe /S ;;
+            macos)
+              mkdir work/image; hdiutil attach -nobrowse -readonly -mountpoint work/image work/test.dmg
+              ditto work/image/PageLamp.app /Applications/PageLamp.app; hdiutil detach work/image
+              codesign --verify --deep --strict /Applications/PageLamp.app
+              swiftc -O .github/trial/ax.swift -o work/ax; [ "$(work/ax trusted)" = true ] ;;
+            linux)
+              sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ./work/test.deb webkit2gtk-driver xvfb gnome-keyring dbus-x11 xdotool openbox scrot dunst ;;
+          esac
+      - name: Try it (Windows, macOS)
+        if: matrix.system != 'linux'
+        shell: bash
+        run: node .github/trial/trial.mjs
+      - name: Try it (Linux)
+        if: matrix.system == 'linux'
+        run: |
+          # A screen, a session and a keyring of their own; the app allows a driver only when it is told to.
+          export TAURI_WEBVIEW_AUTOMATION=true
+          xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- bash -c '
+            # A keyring made for this run, on a machine that is thrown away.
+            printf "throwaway" | gnome-keyring-daemon --unlock --components=secrets > /dev/null; sleep 1
+            openbox > /dev/null 2>&1 & sleep 1
+            dunst > work/out/dunst.txt 2>&1 & sleep 1
+            WebKitWebDriver --port=4444 > work/out/driver.txt 2>&1 &
+            sleep 2; node .github/trial/trial.mjs'
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
         with:
-          name: test-installers-${{ runner.os }}-${{ github.sha }}
-          path: |
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/appimage/*.AppImage
-            target/release/bundle/deb/*.deb
-          if-no-files-found: error
-          retention-days: 7
-
-  # The native macOS app (apps/macos, preview): the Rust core as an xcframework, then the Swift
-  # package's build and tests (including a small headless snapshot render), the Mac lint (glass
-  # only in Chrome/, generated tokens and strings current, string keys exist) and the
-  # generators' tests. Needs an Apple silicon runner on macOS 26 or later with Xcode 27.
-  #
-  # Runner: GitHub's `xcode-27` image (arm64, public preview since 2026-09-10; `macos-latest` is
-  # still macOS 26 with an older Xcode, and the app needs the macOS 27 SDK to compile). The
-  # repository variable MACOS_APP_RUNNER overrides it, e.g. once Xcode 27 reaches a GA image. The
-  # first step picks Xcode 27 from the image (/Applications/Xcode_27.0.app, else the newest
-  # /Applications/Xcode_27*.app, else the selected Xcode if it is 27) and fails with the list of
-  # installed Xcodes when there is none, instead of building with an older toolchain.
-  macos-app:
-    name: macOS app
-    needs: changes
-    if: needs.changes.outputs.macos_app == 'true'
-    runs-on: ${{ vars.MACOS_APP_RUNNER || 'xcode-27' }}
-    # Usually 6 to 15 minutes; without a limit a hang would run for 6 hours.
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Select Xcode 27
-        run: |
-          os_version="$(sw_vers -productVersion)"
-          echo "Runner: macOS $os_version ($(uname -m)), image ${ImageOS:-unknown} ${ImageVersion:-}"
-          if [[ "$(uname -m)" != "arm64" ]]; then
-            echo "::error::The macOS app builds on Apple silicon only; this runner is $(uname -m)."
-            exit 1
-          fi
-          if (( ${os_version%%.*} < 26 )); then
-            echo "::error::The macOS app needs macOS 26 or later to build and run its tests; this runner has $os_version. Set the repository variable MACOS_APP_RUNNER to a newer image."
-            exit 1
-          fi
-          xcode=""
-          if [[ -d /Applications/Xcode_27.0.app ]]; then
-            xcode=/Applications/Xcode_27.0.app
-          else
-            xcode="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
-          fi
-          if [[ -z "$xcode" ]]; then
-            # The image's selected Xcode, if that one is 27.
-            selected="$(xcode-select -p 2>/dev/null || true)"
-            if [[ "$selected" == */Contents/Developer ]] \
-              && [[ "$(DEVELOPER_DIR="$selected" xcodebuild -version 2>/dev/null | awk 'NR == 1 { print $2 }')" == 27.* ]]; then
-              xcode="${selected%/Contents/Developer}"
-            fi
-          fi
-          if [[ -z "$xcode" ]]; then
-            installed="$(ls -d /Applications/Xcode*.app 2>/dev/null | xargs -n 1 basename | tr '\n' ' ')"
-            echo "::error::Xcode 27 is not installed on this runner (found: ${installed:-none}). Set the repository variable MACOS_APP_RUNNER to an image with Xcode 27."
-            exit 1
-          fi
-          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >>"$GITHUB_ENV"
-          DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -version
-          DEVELOPER_DIR="$xcode/Contents/Developer" swift --version
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable branch as of 2026-09-27
-        with:
-          toolchain: stable
-          targets: aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-      - name: Rust core for Swift (xcframework + bindings)
-        run: apps/macos/scripts/build-ffi.sh
-      - name: Swift build
-        working-directory: apps/macos
-        run: swift build
-      # About a minute. `swift test` holds back up to 16 KB of its output until it ends, so a log cut
-      # off by a timeout misses the last results and points at the wrong tests. After 7 minutes this
-      # prints where the test process stands and ends it: the results so far come out, and a test
-      # that started but has no result is the one that hung.
-      - name: Swift test
-        working-directory: apps/macos
-        timeout-minutes: 10
-        run: |
-          (
-            sleep 420
-            for pid in $(pgrep -f "swiftpm-testing-helper.* $PWD/"); do
-              printf '\n%s\n' "::error::The tests hang: below, a sample of the test process, then the results so far. The tests that started and have no result are the ones to look at."
-              sample "$pid" 5 -file "$RUNNER_TEMP/hang.txt" >/dev/null 2>&1 && sed '/^Binary Images:/,$d' "$RUNNER_TEMP/hang.txt" || true
-              kill "$pid" || true
-            done
-          ) &
-          watchdog=$!
-          trap 'kill "$watchdog" $(pgrep -P "$watchdog") 2>/dev/null || true' EXIT
-          swift test
-      - name: Lint (glass, generated files, string keys)
-        run: apps/macos/scripts/lint.sh
-      - name: Generator tests (strings, tokens)
-        run: node --test apps/macos/scripts/test/*.test.mjs design/tokens/test/*.test.mjs
-
-  # Dependency licences must stay compatible with Apache-2.0 (docs/ARCHITECTURE.md §7).
-  # release.yml checks advisories too, before a release.
-  licenses:
-    name: Licences
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
-        with:
-          # The action's image has Rust 1.85; the workspace needs 1.90.
-          rust-version: stable
-          command: check licenses
-
-  # The release configuration, on every push and pull request (.github/scripts/release-config.mjs):
-  # errors for secrets (or github.token) outside a step's env/with in any workflow, unpinned
-  # actions, macOS entitlements, a beforeBundleCommand, a Cargo.lock that doesn't carry the
-  # workspace version, and failing tests of the release scripts; warnings only for what
-  # release.yml enforces on a tag (a tauri.conf.json version that doesn't fit the Cargo version, an
-  # MSI or "all" in bundle.targets, and with the updater on a placeholder updater key).
-  release-config:
-    name: Release config
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Release script tests
-        run: node --test .github/scripts/*.test.mjs
-      - name: Check the release configuration
-        run: node .github/scripts/release-config.mjs
-
-  # The pinned, unmodified Codex runs with the config.toml PageLamp writes (v0.3 plan M2, leader):
-  # size + SHA-256 of the pinned asset, --strict-config, no MCP servers, every feature PageLamp
-  # sets has that state in Codex's own view. No sign-in and no model call. Linux x64 only.
-  codex-contract:
-    name: Codex contract (Linux x64)
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: read
-    # (No job-level env: the runner context isn't available there; the script uses $RUNNER_TEMP.)
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable branch as of 2026-09-27
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - name: PageLamp's Codex config
-        run: .github/scripts/codex-contract.sh config
-      - name: The pinned Codex (size, SHA-256, version)
-        run: .github/scripts/codex-contract.sh download
-      - name: Codex accepts the config strictly, with no MCP servers and PageLamp's feature states
-        run: .github/scripts/codex-contract.sh check
-      # Informational until A7 item 8 settles whether the read-only sandbox needs bwrap here.
-      - name: The read-only sandbox with the bare binary (informational)
-        continue-on-error: true
-        run: .github/scripts/codex-contract.sh sandbox
+          name: reminders-${{ matrix.os }}-${{ matrix.answer }}
+          path: work/out
+          retention-days: 3
