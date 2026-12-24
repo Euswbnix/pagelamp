@@ -71,6 +71,13 @@ final class PerfProbe: NSObject {
         capsuleHost = host
     }
 
+    /// The toolbar's items are about to change (`PageSwitch`); when they are complete is measured from it.
+    static func toolbarChanges() {
+        guard isRequested else { return }
+        toolbarChangedAt = CACurrentMediaTime()
+    }
+    private static var toolbarChangedAt: CFTimeInterval?
+
     /// The section picker registers itself when it enters a window; kept only for the segment mode.
     static func register(segmentedControl control: GlassSegmentedControl) {
         guard requestedMode == "segment" else { return }
@@ -106,6 +113,17 @@ final class PerfProbe: NSObject {
     private static func refuse() {
         print(PerfProbeGate.refusal)
         fflush(stdout)
+    }
+
+    /// What the process has done so far, in instructions and cycles. A stall's length depends on the
+    /// clock the processor happens to run at (the same launch can stall once or six times per sidebar
+    /// toggle); the instructions of a change don't, so two builds compare by them.
+    nonisolated static func processWork() -> (instructions: UInt64, cycles: UInt64) {
+        var info = rusage_info_v4()
+        let failed = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+        }
+        return failed == 0 ? (info.ri_instructions, info.ri_cycles) : (0, 0)
     }
 
     private var cpuStamps: [(CFTimeInterval, Double)] = []
@@ -251,13 +269,13 @@ final class PerfProbe: NSObject {
             model.inspectorShown = false
             let stops: [Destination] = [.thisWeek, .course(course.course.id), .sources, .connect]
             var perStop: [String: [[String: Double]]] = [:]
-            for round in 0..<max(toggles, 3) {
+            for _ in 0..<max(toggles, 3) {
                 for stop in stops {
                     let r = await measure { model.destination = stop }
-                    if round > 0 { perStop[Self.name(stop), default: []].append(r) }  // round 0 = warm-up
+                    perStop[Self.name(stop), default: []].append(r)
                 }
             }
-            report["navigate"] = perStop.mapValues { Self.summarise($0, skip: 0) }
+            report["navigate"] = perStop.mapValues { Self.summarise($0, skip: 1) }
         }
         link.invalidate()
         report["longFramesAtMs"] = Self.longFrames
@@ -374,6 +392,8 @@ final class PerfProbe: NSObject {
         cpuStamps.removeAll()
         let watch = watchWindows ? WindowServerWatch() : nil
         if watch != nil { await sleep(0.05) }  // its first samples: the windows before the change
+        Self.toolbarChangedAt = nil
+        let workBefore = Self.processWork()
         let cpuStart = Self.threadCPUms()
         let start = CACurrentMediaTime()
         change()
@@ -386,6 +406,7 @@ final class PerfProbe: NSObject {
         await sleep(seconds)
         stallTimer.invalidate()
         let times = fires.times
+        let work = Self.processWork()
         var stalls: [Double] = []
         // Those that start after the change's first display frame (its build is allowed time).
         var stallsAfterFirst = 0
@@ -402,6 +423,26 @@ final class PerfProbe: NSObject {
                 }
             }
         }
+        // The change's own work: from the click until the main thread is first free again (stalls one
+        // right after the other count as one). The first display tick can come before it, and the
+        // change is on screen after it.
+        var workUntil = 0.0
+        for j in 1..<max(times.count, 1) where times[j] - times[j - 1] > 1.0 / 120 {
+            let begins = (times[j - 1] - start) * 1000
+            guard begins <= (workUntil == 0 ? 5 : workUntil + 3) else { break }
+            workUntil = (times[j] - start) * 1000
+        }
+        // The longest piece of main-thread work, whatever its length (2 ms is the timer's own step):
+        // from the first display frame on, and from when the change's own work was done as well.
+        let pieces = times.indices.dropFirst().map { (begins: times[$0 - 1], length: (times[$0] - times[$0 - 1]) * 1000) }
+        let longestPiece = pieces.filter { $0.begins >= firstFrame }.map(\.length).max() ?? 0
+        let longestAfterWork = pieces.filter { $0.begins >= max(firstFrame, start + workUntil / 1000) }.map(\.length).max() ?? 0
+        // When the toolbar's items were complete: the end of the piece that changed them, or of the
+        // change's own work where they came with it.
+        let toolbarPiece = Self.toolbarChangedAt.flatMap { changed in
+            pieces.filter { $0.begins + $0.length / 1000 > changed && $0.begins <= changed + interval }.max { $0.length < $1.length }
+        }
+        let toolbarDone = toolbarPiece.map { ($0.begins - start) * 1000 + $0.length } ?? workUntil
         let window = stamps.filter { $0 >= start - 0.001 }
         var gaps: [Double] = []
         if window.count > 1 { for j in 1..<window.count { gaps.append(window[j] - window[j - 1]) } }
@@ -417,6 +458,12 @@ final class PerfProbe: NSObject {
         let cpuFirst = (cpuStamps.first { $0.0 >= start }?.1 ?? cpuStart) - cpuStart
         let cpuTotal = (cpuStamps.last?.1 ?? cpuStart) - cpuStart
         var result: [String: Double] = [
+            "workUntilMs": workUntil,
+            "toolbarDoneMs": toolbarDone,
+            "longestPieceMs": longestPiece,
+            "longestAfterWorkMs": longestAfterWork,
+            "instructionsM": Double(work.instructions &- workBefore.instructions) / 1e6,
+            "cyclesM": Double(work.cycles &- workBefore.cycles) / 1e6,
             "cpuFirstMs": cpuFirst,
             "cpuTotalMs": cpuTotal,
             "syncMs": (afterChange - start) * 1000,
@@ -439,6 +486,17 @@ final class PerfProbe: NSObject {
         return result
     }
 
+    /// Which clock these runs had: the process's cycles per nanosecond of main-thread CPU time. Not the
+    /// frequency itself (the other threads' cycles count in it), but a launch at the processor's low
+    /// clock and one at its high clock are far apart in it (about 3 and over 4 on an M5 Max). Lengths
+    /// in milliseconds compare only between runs at the same clock; the low one is the strict case.
+    static func clock(of runs: [[String: Double]]) -> Double {
+        let cpu = runs.map { $0["cpuTotalMs"] ?? 0 }.reduce(0, +)
+        return cpu > 0 ? runs.map { $0["cyclesM"] ?? 0 }.reduce(0, +) / cpu : 0
+    }
+
+    /// Medians and the worst of `runs`, without the first `skip`: the first use after a start builds
+    /// things once. Those are reported by themselves (`round1…`, `round2…`), not left out silently.
     static func summarise(_ runs: [[String: Double]], skip: Int = 2) -> [String: Double] {
         let r = runs.dropFirst(skip)
         func mean(_ k: String) -> Double { r.map { $0[k] ?? 0 }.reduce(0, +) / Double(max(r.count, 1)) }
@@ -452,7 +510,18 @@ final class PerfProbe: NSObject {
                 "medStallsAfterFirst": median("stallsAfterFirstFrame"), "worstStallsAfterFirst": worst("stallsAfterFirstFrame"),
                 "worstStallAfterFirstMs": worst("longestStallAfterFirstMs"), "worstFirstFrameMs": worst("firstFrameMs"),
                 "medHitchAfterFirstMsPerS": median("hitchAfterFirstMsPerS"), "worstHitchAfterFirstMsPerS": worst("hitchAfterFirstMsPerS"),
+                "medInstructionsM": median("instructionsM"), "medCyclesM": median("cyclesM"), "clock": Self.clock(of: Array(r)),
+                "medToolbarDoneMs": median("toolbarDoneMs"), "worstToolbarDoneMs": worst("toolbarDoneMs"),
+                "medLongestPieceMs": median("longestPieceMs"), "worstLongestPieceMs": worst("longestPieceMs"),
+                "medLongestAfterWorkMs": median("longestAfterWorkMs"), "worstLongestAfterWorkMs": worst("longestAfterWorkMs"),
+                "medWorkUntilMs": median("workUntilMs"), "worstWorkUntilMs": worst("workUntilMs"),
                 "n": Double(r.count)]
+        for (index, run) in runs.prefix(skip).enumerated() {
+            for (key, name) in [("workUntilMs", "WorkUntilMs"), ("firstFrameMs", "FirstFrameMs"), ("stallsAfterFirstFrame", "Stalls"),
+                                ("longestStallAfterFirstMs", "LongestStallMs"), ("hitchAfterFirstMsPerS", "HitchMsPerS"), ("windowCameOrWentMs", "WindowMs")] {
+                if let value = run[key] { summary["round\(index + 1)\(name)"] = value }
+            }
+        }
         // Sheets: what the window server showed (only where it was watched).
         if r.contains(where: { $0["windowCameOrWentMs"] != nil }) {
             summary.merge([

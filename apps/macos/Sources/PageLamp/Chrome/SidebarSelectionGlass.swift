@@ -59,6 +59,9 @@ struct SidebarSelectionGlass: NSViewRepresentable {
     var onPageDrawn: () -> Void
     /// A released preview's capsule reached its row (`SidebarEvent.previewSettled`).
     var onPreviewSettled: () -> Void
+    /// A slide starts to wait (true), or it starts or is dropped (false). Called in view updates:
+    /// it must change nothing a view reads.
+    var onSlideWaits: (Bool) -> Void
 
     func makeNSView(context: Context) -> SidebarCapsuleHostView {
         let view = SidebarCapsuleHostView()
@@ -70,6 +73,7 @@ struct SidebarSelectionGlass: NSViewRepresentable {
         handle.host = view
         view.onPageDrawn = onPageDrawn
         view.onPreviewSettled = onPreviewSettled
+        view.onSlideWaits = onSlideWaits
         view.update(
             target: target, committed: committed,
             animates: animates && !context.transaction.disablesAnimations, leadsPage: leadsPage, style: style
@@ -87,6 +91,7 @@ struct SidebarSelectionGlass: NSViewRepresentable {
 final class SidebarCapsuleHostView: NSView {
     var onPageDrawn: (() -> Void)?
     var onPreviewSettled: (() -> Void)?
+    var onSlideWaits: ((Bool) -> Void)?
 
     /// Off: the glass is untinted, like the segmented control's selected segment. If on-device
     /// review finds it too faint on the sidebar glass in light mode, a neutral tint (never the
@@ -97,7 +102,12 @@ final class SidebarCapsuleHostView: NSView {
         view: GlassThumbView(shape: .capsule, outline: true, ring: true, neutralTint: SidebarCapsuleHostView.usesNeutralTint)
     )
     private var capsule: GlassThumbView { mover.view }
-    private var gate = SidebarMotionGate()
+    private var gate = SidebarMotionGate() {
+        didSet {
+            let waits = gate.slideArmedAt != nil
+            if waits != (oldValue.slideArmedAt != nil) { onSlideWaits?(waits) }
+        }
+    }
     private var link: CADisplayLink?
     /// The latest target (a slide always goes to it, however often it changed while waiting).
     private var target: SidebarCapsuleTarget?
@@ -138,7 +148,9 @@ final class SidebarCapsuleHostView: NSView {
     func update(target new: SidebarCapsuleTarget?, committed: Destination, animates: Bool, leadsPage: Bool, style: SidebarCapsuleStyle) {
         // Slides need animation in this update and the last: the update that restores the
         // destination at launch (the one that turns `animates` on) jumps.
-        let canAnimate = animates && animatedBefore && window != nil
+        // Nor does it slide where nobody sees it (the sidebar is closed): it is in its place when
+        // the sidebar opens, and nothing waits for a slide that no display frame would start.
+        let canAnimate = animates && animatedBefore && window != nil && !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
         animatedBefore = animates
         capsule.showsRing = style.focusRing
         capsule.showsOutline = style.border
