@@ -297,9 +297,37 @@ const monday = async () => {
   if (MAC) run('/usr/bin/open', APP); else if (!LINUX) spawn(APP, [], { detached: true, stdio: 'ignore' }).unref(); else return;
   await sleep(5000); await attach(); await until('the page', async () => /Courses/.test(await p.text()), 20000); const here = await p.text(); check('opened on that Monday, the note stands there', /Prepared on Monday|noteword/.test(here), here.slice(0, 900)); picture('monday-opened');
 };
-const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, (ANSWER === 'monday' ? 28 : 15) * 60000);
+// Hours in the tray (HOURS, by default 5): every hour the clock goes 13 hours on, so an automatic sync and some reminders
+// come due. What PageLamp and its page take, all processes together, every ten minutes; wake-ups while nothing is due.
+const soak = async () => {
+  const hours = Number(process.env.HOURS || 5), MIN = 60000 * Number(process.env.SCALE || 1), table = path.join(out, 'soak.tsv'); fs.writeFileSync(table, 'min\tprocesses\tmemory MB\tof PageLamp itself\tCPU s\twake-ups/s\thandles\tevent\n');
+  const family = () => { // [pid, name] of PageLamp and of the page's processes
+    if (LINUX) return run('sh', '-c', "ps -eo pid=,args= | grep -E 'pagelamp-desktop|WebKit(Web|Network)Process' | grep -vE 'grep|WebDriver'").out.split('\n').filter(Boolean).map((l) => l.trim().split(/\s+/, 2));
+    if (MAC) return run('sh', '-c', "ps -axo pid=,comm= | grep -E 'pagelamp-desktop$|com.apple.WebKit.(WebContent|Networking|GPU)$'").out.split('\n').filter(Boolean).map((l) => { const [id] = l.trim().split(/\s+/); return [id, l.trim().slice(id.length + 1).split('/').at(-1)]; });
+    return JSON.parse(pwsh("@(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'pagelamp-desktop.exe' -or ($_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine -match 'pagelamp') } | ForEach-Object { ,@([string]$_.ProcessId, $_.Name) }) | ConvertTo-Json -Compress -Depth 3") || '[]').map((x) => (Array.isArray(x) ? x : x.value)); };
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+  /** Memory in MB, CPU seconds, times woken so far, open handles; of one process. */
+  const of = (pid) => {
+    if (LINUX) { const stat = read(`/proc/${pid}/stat`).split(') ').at(-1).split(' '); let woken = 0; try { for (const t of fs.readdirSync(`/proc/${pid}/task`)) woken += Number(read(`/proc/${pid}/task/${t}/status`).match(/^voluntary_ctxt_switches:\s+(\d+)/m)?.[1] ?? 0); } catch { /* gone */ }
+      let handles = 0; try { handles = fs.readdirSync(`/proc/${pid}/fd`).length; } catch { /* gone */ } return [Number(run('sudo', 'cat', `/proc/${pid}/smaps_rollup`).out.match(/^Pss:\s+(\d+)/m)?.[1] ?? 0) / 1024, (Number(stat[11]) + Number(stat[12])) / 100, woken, handles]; }
+    if (MAC) { const o = run('sudo', 'footprint', '-p', pid).out.match(/Footprint: ([\d.]+) (KB|MB|GB)/), t = run('ps', '-o', 'time=', '-p', pid).out.trim().split(/[:.]/).map(Number), top = run('top', '-l', '1', '-pid', pid, '-stats', 'pid,idlew').out.split('\n').at(-1).trim().split(/\s+/); return [o ? Number(o[1]) * { KB: 1 / 1024, MB: 1, GB: 1024 }[o[2]] : 0, (t.at(-3) || 0) * 60 + (t.at(-2) || 0) + (t.at(-1) || 0) / 100, parseInt(top[1], 10) || 0, Number(run('sh', '-c', `lsof -p ${pid} 2>/dev/null | wc -l`).out)]; }
+    const x = JSON.parse(pwsh(`$p = Get-Process -Id ${pid}; $c = (Get-CimInstance Win32_PerfRawData_PerfProc_Thread -Filter "IDProcess=${pid}" | Measure-Object ContextSwitchesPersec -Sum).Sum; ConvertTo-Json -Compress @($p.PrivateMemorySize64, $p.TotalProcessorTime.TotalSeconds, $c, $p.HandleCount)`) || '[0,0,0,0]'); return [x[0] / 1048576, x[1], x[2], x[3]]; };
+  const all = () => family().map(([pid, name]) => ({ pid, name, v: of(pid) })), sum = (list, i) => list.reduce((n, x) => n + x.v[i], 0), began = performance.now(), minutes = () => Math.round((performance.now() - began) / 60000);
+  const measure = async (event) => { const a = all(), t = performance.now(); await sleep(MIN); const b = all(), secs = (performance.now() - t) / 1000, rate = b.reduce((n, x) => n + Math.max(0, x.v[2] - (a.find((y) => y.pid === x.pid)?.v[2] ?? x.v[2])), 0) / secs, self = b.filter((x) => /pagelamp/.test(x.name));
+    const row = [minutes(), b.length, sum(b, 0).toFixed(0), sum(self, 0).toFixed(0), sum(b, 1).toFixed(1), rate.toFixed(1), sum(b, 3), event]; fs.appendFileSync(table, `${row.join('\t')}\n`); log(`     ${row.join('\t')}`); return row; };
+  // A deadline every three hours for a fortnight: reminders after each step of the clock, and some between.
+  calendar(Array.from({ length: 110 }, (_, i) => [`Task ${i + 1} [DEMO101]`, 26 + i * 3])); log(cli('sync').split('\n').at(-1));
+  if (LINUX) await Promise.resolve(p.close()).catch(() => {}); if (MAC) ax('quit', pids()[0]); else for (const x of pids()) WIN ? run('taskkill', '/f', '/pid', x) : run('kill', x); await until('it to end', () => !pids().length, 20000); if (WIN) { run('taskkill', '/f', '/im', 'msedgewebview2.exe'); await sleep(1500); }
+  if (MAC) run('/bin/launchctl', 'bootstrap', `gui/${process.getuid()}`, LOGIN); else spawn(APP, ['--hidden'], { detached: true, stdio: 'ignore' }).unref(); await until('PageLamp', () => pids().length, 30000); const [pid] = pids();
+  log('     min\tprocesses\tmemory MB\tof PageLamp itself\tCPU s\twake-ups/s\thandles\tevent'); await sleep(5 * MIN); const first = await measure('begins'); let last = first; const synced = () => JSON.parse(cli('--json', 'status')).sources.map((x) => x.last_synced_at).sort()[0], times = new Set([synced()]);
+  for (let h = 0; h < hours; h++) { for (let i = 0; i < 5; i++) { await sleep(9 * MIN); times.add(synced()); last = await measure('quiet'); if (pids()[0] !== pid) break; }
+    if (h < hours - 1) { clockTo(new Date(Date.now() + 13 * 3600000)); await sleep(5 * MIN); await measure('after 13 hours'); } }
+  check('the same PageLamp runs, without a window', pids().length === 1 && pids()[0] === pid && !windows().length, JSON.stringify([pid, pids(), windows()])); log(`     automatic syncs seen: ${times.size - 1} · reminders that the system has: ${(system().match(/Task \d+/g) ?? []).length}`);
+  log(`     from ${first[2]} to ${last[2]} MB, ${first[5]} to ${last[5]} wake-ups a second, ${first[6]} to ${last[6]} handles, in ${last[0]} minutes, ${last[4]} s of CPU`);
+};
+const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, (ANSWER === 'soak' ? 345 : ANSWER === 'monday' ? 28 : 15) * 60000);
 log(SYSTEM, os.release(), process.arch, `answer: ${MAC ? ANSWER : '-'}`); let failed;
-for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'monday' ? [seed, consent, monday] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, click, update, locked, off]) {
+for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'soak' ? [seed, consent, soak] : ANSWER === 'monday' ? [seed, consent, monday] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, click, update, locked, off]) {
   log(`--- ${step.name}`);
   // A step that can't go on is written down; the next ones are tried all the same.
   try { await step(); } catch (e) { failed = true; log('STOP ', step.name, e.stack?.split('\n').slice(0, 4).join(' ')); picture(`stopped-${step.name}`); if (step === seed) break; if (!pids().length) await start().catch(() => {}); }
