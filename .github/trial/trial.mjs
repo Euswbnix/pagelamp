@@ -157,7 +157,8 @@ const login = async () => {
   if (MAC) { ax('quit', pids()[0]); await until('it to end', () => !pids().length, 20000); } else { for (const x of pids()) WIN ? run('taskkill', '/f', '/pid', x) : run('kill', x); await until('it to end', () => !pids().length, 20000); }
   // As a login does it: launchd loads the agent; elsewhere the entry's own command is run.
   if (MAC) log('     launchd:', run('/bin/launchctl', 'bootstrap', `gui/${process.getuid()}`, LOGIN).all || 'loaded');
-  if (WIN) pwsh(`Start-Process cmd -ArgumentList '/c', 'start "" ${loginItem().replaceAll('"', '\\"')}' -WindowStyle Hidden`);
+  // The value's own words, as a command line: that is what Windows runs at a login.
+  if (WIN) log('     started:', pwsh("(Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').PageLamp }).ReturnValue"));
   if (LINUX) spawn('sh', ['-c', loginItem().match(/Exec=(.*? --hidden)/)[1]], { detached: true, stdio: 'ignore' }).unref();
   await until('PageLamp to start', () => pids().length, 30000).catch(() => {}); await sleep(8000); picture('hidden-start');
   check('the login item starts PageLamp without a window', pids().length === 1 && windows().length === 0, JSON.stringify([pids(), windows()]));
@@ -172,8 +173,15 @@ const hidden = async () => {
   const came = await look('hidden-due', /Reading quiz/, 30000); if (MAC && ANSWER !== 'allow') log(`note  refused, and hidden: ${came ? 'it is shown all the same' : 'nothing is seen'}`); else check('what comes due while PageLamp waits in the tray arrives', came, system()); check('no window came with it', !windows().length, JSON.stringify(windows()));
   if (MAC && came && !CARD) { const r = ax('do', center(), 'Reading quiz', 'AXPress'); await sleep(3000); log(`note  a click on it (${r.out}): ${windows().length ? 'the window comes' : 'no window'}`); picture('hidden-clicked'); }
   if (MAC) run('/usr/bin/open', APP); else spawn(APP, [], { detached: true, stdio: 'ignore' }).unref(); await sleep(4000);
-  if (CARD && !LINUX) { await attach(); const here = await p.text(); check('opened, the card lists what was sent meanwhile, and only that', /Since you last opened PageLamp[\s\S]*Reading quiz/.test(here) && !/Since you last opened PageLamp[\s\S]*Essay outline[\s\S]*Got it/.test(here), here.slice(0, 600)); picture('hidden-card'); }
+  if (CARD && !LINUX) { await attach(); await until('the page', async () => /Courses/.test(await p.text()), 20000); await sleep(1500); const here = await p.text(); check('opened, the card lists what was sent meanwhile, and only that', /Since you last opened PageLamp[\s\S]*Reading quiz/.test(here) && !/Since you last opened PageLamp[\s\S]*Essay outline[\s\S]*Got it/.test(here), here.slice(0, 600)); picture('hidden-card'); }
   if (CARD) log('     stored:', JSON.stringify(stored()));
+};
+// macOS: a click on the banner while PageLamp has no window.
+const click = async () => {
+  if (!MAC || ANSWER !== 'allow') return;
+  ax('quit', pids()[0]); await until('it to end', () => !pids().length, 20000); calendar([['Field notes [DEMO101]', 20]]); log(cli('sync').split('\n').at(-1)); run('/bin/launchctl', 'kickstart', `gui/${process.getuid()}/dev.pagelamp.desktop`);
+  let r = { code: 1, out: '' }; for (const t0 = Date.now(); Date.now() - t0 < 30000 && r.code !== 0;) { await sleep(150); r = ax('do', center(), 'Field notes', 'AXPress'); }
+  await sleep(3000); picture('clicked-hidden'); log(`note  a click on a banner while no window is there (${r.out}): ${windows().length ? 'the window comes' : 'NO window'}`); run('/usr/bin/open', APP); await sleep(4000);
 };
 // An update of a PageLamp that a login started, without a window, and that waited in the tray (NEXT: the version on
 // the test channel; not for the .deb, which doesn't update itself). Right after `hidden`: the student opened the window.
@@ -242,7 +250,7 @@ const quiet = async () => {
 };
 const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, 15 * 60000);
 log(SYSTEM, os.release(), process.arch, `answer: ${MAC ? ANSWER : '-'}`); let failed;
-for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, update, locked, off]) {
+for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, click, update, locked, off]) {
   log(`--- ${step.name}`);
   // A step that can't go on is written down; the next ones are tried all the same.
   try { await step(); } catch (e) { failed = true; log('STOP ', step.name, e.stack?.split('\n').slice(0, 4).join(' ')); picture(`stopped-${step.name}`); if (step === seed) break; if (!pids().length) await start().catch(() => {}); }
