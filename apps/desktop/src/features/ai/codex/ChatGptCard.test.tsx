@@ -142,10 +142,24 @@ describe("Use my ChatGPT plan (Codex)", () => {
   });
 
   it("installs the pinned Codex on its own when the installed one is older", async () => {
-    renderRoute("/settings", { scenario: "codex-outdated-pin" });
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "codex-outdated-pin" });
+    // It takes as long as the test needs to see it.
+    const install = api.installCodex;
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.spyOn(api, "installCodex").mockImplementation(async (...args) => {
+      await held;
+      return install(...args);
+    });
+    renderRoute("/settings", { api });
     const region = await card();
     expect(await within(region).findByText("Codex 0.157.1 is installed.")).toBeInTheDocument();
-    expect(within(region).getByText("PageLamp needs a newer Codex; updating…")).toBeInTheDocument();
+    expect(
+      await within(region).findByText("PageLamp needs a newer Codex; updating…"),
+    ).toBeInTheDocument();
+    finish();
     expect(await within(region).findByText("Codex 0.158.0 is installed.")).toBeInTheDocument();
     expect(within(region).queryByText(/needs a newer Codex/)).toBeNull();
   });
