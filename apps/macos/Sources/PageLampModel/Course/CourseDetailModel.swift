@@ -63,18 +63,22 @@ public final class CourseDetailModel {
     public private(set) var explain: ExplainModel?
     /// The course's dates as the student sets them (the dates form, and the page's line about it).
     public let dates: CourseDatesModel
+    /// The dates proposed for the course, waiting on its Timeline (`course_calendar`).
+    public let proposals: CourseProposalsModel
     @ObservationIgnored private var explainService = -1
 
     @ObservationIgnored private var weekGeneration = 0
     @ObservationIgnored private var overviewGeneration = 0
     @ObservationIgnored private var deadlinesGeneration = 0
+    @ObservationIgnored private var calendarGeneration = 0
     /// The course list's summary the overview and deadlines on screen were read with: the page
     /// reads them again when it changes.
     @ObservationIgnored private var partsFor: CourseSummary?
 
     public init(courseId: String) {
         self.courseId = courseId
-        self.dates = CourseDatesModel(courseId: courseId)
+        self.proposals = CourseProposalsModel(courseId: courseId)
+        self.dates = CourseDatesModel(courseId: courseId, proposals: proposals)
     }
 
     /// What one read of the page's parts found, for `land`. Each part keeps the generation it was
@@ -84,6 +88,7 @@ public final class CourseDetailModel {
         fileprivate var overview: (generation: Int, result: CourseLoadable<CourseOverview>)?
         fileprivate var deadlines: (generation: Int, result: CourseLoadable<CourseDeadlines>)?
         fileprivate var week: (generation: Int, result: CourseLoadable<WeekMaterials>)?
+        fileprivate var calendar: (generation: Int, result: CourseLoadable<CourseCalendarView>)?
     }
 
     /// The page's task (the course's summary and the displayed week): reads what is out of date
@@ -119,15 +124,18 @@ public final class CourseDetailModel {
         }
         overviewGeneration += 1
         deadlinesGeneration += 1
-        let generations = (overview: overviewGeneration, deadlines: deadlinesGeneration)
+        calendarGeneration += 1
+        let generations = (overview: overviewGeneration, deadlines: deadlinesGeneration, calendar: calendarGeneration)
         async let week = readWeek(requested, using: model)
         async let overview = readOverview(using: model)
         async let deadlines = readDeadlines(using: model)
-        let read = await (week, overview, deadlines)
+        async let calendar = readCalendar(using: model)
+        let read = await (week, overview, deadlines, calendar)
         return Parts(
             overview: (generations.overview, read.1),
             deadlines: (generations.deadlines, read.2),
-            week: (weekGeneration, read.0)
+            week: (weekGeneration, read.0),
+            calendar: (generations.calendar, read.3)
         )
     }
 
@@ -149,6 +157,9 @@ public final class CourseDetailModel {
         if let read = parts.deadlines, read.generation == deadlinesGeneration {
             deadlines = read.result
             landed = true
+        }
+        if let read = parts.calendar, read.generation == calendarGeneration {
+            proposals.land(read.result, editing: dates.editedProposal, using: model)
         }
         if landed { partsFor = summary }
     }
@@ -175,6 +186,15 @@ public final class CourseDetailModel {
         let result = await readDeadlines(using: model)
         guard generation == deadlinesGeneration else { return }
         deadlines = result
+    }
+
+    /// The proposed dates again (Try Again on their error).
+    public func loadProposals(using model: AppModel) async {
+        calendarGeneration += 1
+        let generation = calendarGeneration
+        let result = await readCalendar(using: model)
+        guard generation == calendarGeneration else { return }
+        proposals.land(result, editing: dates.editedProposal, using: model)
     }
 
     private func readWeek(_ requested: UInt32?, using model: AppModel) async -> CourseLoadable<WeekMaterials> {
@@ -212,6 +232,16 @@ public final class CourseDetailModel {
         }
     }
 
+    private func readCalendar(using model: AppModel) async -> CourseLoadable<CourseCalendarView> {
+        let service = model.service
+        let courseId = self.courseId
+        do throws(PageLampFailure) {
+            return .loaded(try await service.courseCalendar(course: courseId))
+        } catch {
+            return .failed(error)
+        }
+    }
+
     /// The Explain section's model, made on first use (and again for a new service: Debug ▸
     /// Data Source, the live facade opening).
     public func explainModel(using model: AppModel) -> ExplainModel {
@@ -234,6 +264,21 @@ public final class CourseDetailModel {
     /// inspector's Term Dates): the dates form, as a sheet.
     public func showDatesForm(in model: AppModel) {
         dates.showForm(using: model)
+    }
+
+    /// "Edit…" on a proposal's card: the dates form over the proposal, with the answers in it.
+    public func editProposal(_ card: ProposalCardModel, in model: AppModel) {
+        guard card.work == nil else { return }
+        dates.showForm(editing: card.id, over: card.card.form, using: model)
+    }
+
+    /// Accept on a proposal's card; the page's line says so.
+    public func acceptProposal(_ card: ProposalCardModel, in model: AppModel) async {
+        await proposals.accept(card, using: model) { dates.said(.proposalAccepted) }
+    }
+
+    public func dismissProposal(_ card: ProposalCardModel, in model: AppModel) async {
+        await proposals.dismiss(card, using: model) { dates.said(.proposalDismissed) }
     }
 
     /// "AI Policy…", the AI status line: opens the inspector at `section`.

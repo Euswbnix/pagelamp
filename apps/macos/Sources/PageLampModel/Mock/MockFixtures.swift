@@ -39,6 +39,8 @@ public enum MockScenario: String, CaseIterable, Codable, Sendable {
     /// Like weeklyNoteMonday, but PageLamp was closed while today's note was being written (the
     /// Tauri mock's weekly-note-cut-off): the try is used up, and the card says so.
     case weeklyNoteCutOff
+    /// The demo with dates proposed for its courses (the Tauri mock's "proposals").
+    case proposals
 
     /// What the preview app starts with: the demo plus a failing Canvas token, so the attention
     /// states are visible without setup.

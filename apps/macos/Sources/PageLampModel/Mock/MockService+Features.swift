@@ -29,6 +29,8 @@ struct MockFeatures: Sendable {
     /// Model runs in flight, the ones asked to stop, the study plan drafts, the explanations and
     /// the weekly notes.
     var runs = MockRuns()
+    /// The calendars proposed and in force (scenario "proposals").
+    var calendars = MockCalendars()
 }
 
 struct MockRuns: Sendable {
@@ -188,7 +190,7 @@ extension MockService {
         }
     }
 
-    // MARK: - Course calendars (none read or proposed in the mock)
+    // MARK: - Course calendars (none read in the mock; the proposals are in MockService+Proposals)
 
     public func courseCalendar(course reference: String) async throws(PageLampFailure) -> CourseCalendarView {
         await respond("courseCalendar")
@@ -228,20 +230,10 @@ extension MockService {
         return calendarView(db.courses[index])
     }
 
-    public func acceptCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView {
-        await respond("acceptCalendarProposal")
-        throw Self.noProposal(proposalId)
-    }
-
     public func acceptPassingProposals(proposalIds: [Int64]) async throws(PageLampFailure) -> [CourseCalendarView] {
         await respond("acceptPassingProposals")
         if let first = proposalIds.first { throw Self.noProposal(first) }
         return []
-    }
-
-    public func dismissCalendarProposal(proposalId: Int64) async throws(PageLampFailure) {
-        await respond("dismissCalendarProposal")
-        throw Self.noProposal(proposalId)
     }
 
     public func syllabusReadingOffers() async throws(PageLampFailure) -> [SyllabusOffer] {
@@ -266,13 +258,6 @@ extension MockService {
     ) async throws(PageLampFailure) -> [CalendarRunOutcome] {
         await respond("readCourseCalendars")
         throw Self.noModel
-    }
-
-    private func calendarView(_ course: MockCourse) -> CourseCalendarView {
-        CourseCalendarView(
-            courseId: course.course.id, accepted: nil, proposals: [], status: course.timeline.calendar,
-            candidates: [], blocked: nil
-        )
     }
 
     private static func noProposal(_ id: Int64) -> PageLampFailure {

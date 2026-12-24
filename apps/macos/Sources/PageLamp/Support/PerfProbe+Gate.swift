@@ -20,7 +20,7 @@ package nonisolated enum PerfProbeGate {
     /// The main window's modes (several in one launch: "sidebar,inspector,idle").
     package static let mainModes: Set<String> = [
         "inspector", "navigate", "sidebar", "courses", "enter", "capsule", "segment", "status", "noop",
-        "sheet", "scroll", "idle", "dates", "all",
+        "sheet", "scroll", "idle", "dates", "proposals", "all",
     ]
     /// The welcome window's mode (alone).
     package static let welcomeModes: Set<String> = ["welcome"]

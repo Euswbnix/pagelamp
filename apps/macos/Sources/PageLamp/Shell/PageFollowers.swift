@@ -6,6 +6,7 @@
 
 import AppKit
 import Observation
+import PageLampKit
 import PageLampModel
 
 /// Work for a few display frames (or milliseconds) from now; the latest request wins and runs once.
@@ -141,26 +142,38 @@ final class ClosedInspector {
     /// After the toolbar's items (`PageSwitch`), not in the same frame.
     static let frames = 8
 
-    private(set) var detail: CourseDetailModel?
+    /// A course's model and its summary, as the course list had it.
+    struct Content: Equatable {
+        let detail: CourseDetailModel
+        let summary: CourseSummary
+
+        static func == (lhs: Content, rhs: Content) -> Bool {
+            lhs.detail === rhs.detail && lhs.summary == rhs.summary
+        }
+    }
+
+    private(set) var held: Content?
     @ObservationIgnored private let later: Later
 
     init(later: Later = .displayFrames()) {
         self.later = later
     }
 
-    /// What the column holds for the page's course.
-    func content(for page: CourseDetailModel, open: Bool) -> CourseDetailModel? {
-        open ? page : detail
+    /// What the column holds for the page's course as it is now.
+    func content(for page: Content?, open: Bool) -> Content? {
+        open ? page : held
     }
 
-    /// The page shows this course (or the column opened or closed on it).
-    func pageShows(_ page: CourseDetailModel, open: Bool) {
-        guard detail !== page else { return later.cancel() }
+    /// The page shows this course as it is now (or the column opened or closed on it). Closed, the
+    /// column follows a little later: another course, or the same one read again (a sync, dates
+    /// saved or accepted), which redraws the whole page in one change already.
+    func pageShows(_ page: Content?, open: Bool) {
+        guard let page, held != page else { return later.cancel() }
         if open {
             later.cancel()
-            detail = page
+            held = page
         } else {
-            later.run(Self.frames) { [weak self] in self?.detail = page }
+            later.run(Self.frames) { [weak self] in self?.held = page }
         }
     }
 

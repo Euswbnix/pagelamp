@@ -38,7 +38,9 @@ package struct CourseDatesSheet: View {
             breaks(status)
             secondPart(status)
             weekZero
-            SameSessionList(draft: draft, givesCalendar: status.givesCalendar, disabled: dates.saving)
+            if !editsProposal {
+                SameSessionList(draft: draft, givesCalendar: status.givesCalendar, disabled: dates.saving)
+            }
             message(status)
         }
         .padding(PLSpace.s5)
@@ -71,11 +73,14 @@ package struct CourseDatesSheet: View {
         }
     }
 
+    /// "Edit…" on a proposal's card: its dates, not the course's own.
+    private var editsProposal: Bool { draft.proposal != nil }
+
     // MARK: Header
 
     private func header(_ status: DatesFormStatus) -> some View {
         VStack(alignment: .leading, spacing: PLSpace.s2) {
-            Text(l10n("calendar.form.title"))
+            Text(l10n(editsProposal ? "proposals.card.editTitle" : "calendar.form.title"))
                 .font(PLType.title3.font)
                 .accessibilityAddTraits(.isHeader)
             Text(l10n("calendar.form2.description"))
@@ -320,17 +325,17 @@ package struct CourseDatesSheet: View {
 
     private func buttons(_ status: DatesFormStatus) -> some View {
         HStack(spacing: PLSpace.s2) {
-            if status.ownDates {
+            if status.ownDates, !editsProposal {
                 Button(l10n("calendar.form.clear")) {
                     Task { await dates.clear(using: model) }
                 }
                 .disabled(dates.saving || dates.opening)
             }
             Spacer()
-            Button(l10n("common.actions.cancel"), role: .cancel) { dates.closeForm() }
+            Button(l10n("common.actions.cancel"), role: .cancel) { dates.closeForm(using: model) }
                 .keyboardShortcut(.cancelAction)
                 .disabled(dates.saving)
-            Button(dates.saving ? l10n("common.actions.saving") : l10n("calendar.form.save")) {
+            Button(dates.saving ? l10n("common.actions.saving") : l10n(editsProposal ? "proposals.card.editSave" : "calendar.form.save")) {
                 Task { await dates.save(using: model, undoManager: undoManager) }
             }
             .keyboardShortcut(.defaultAction)

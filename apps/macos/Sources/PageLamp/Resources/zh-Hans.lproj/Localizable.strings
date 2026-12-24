@@ -1349,6 +1349,11 @@
 "mac.course.eyebrowSyncing" = "%1$@ · %2$@ · 正在同步…";
 "mac.course.noAI.body" = "你的 AI 应用仍能看到标题、日期和截止日期，用来帮你做计划，但不会读取这门课的资料。";
 "mac.course.policy.syllabusRule" = "课程大纲中的规定";
+"mac.course.proposals.compareEstimate" = "如果直接接受，周数会先按估计显示，直到你在“设置学期日期…”里自己保存这些日期。";
+"mac.course.proposals.quote" = "“%1$@”";
+"mac.course.proposals.readError" = "无法加载待确认的日期";
+"mac.course.proposals.stale" = "%1$@ 里已经找不到部分引用的原文。在你用“设置学期日期…”修改之前，这些日期仍然有效。";
+"mac.course.proposals.staleNoNames" = "课程资料里已经找不到部分引用的原文。在你用“设置学期日期…”修改之前，这些日期仍然有效。";
 "mac.course.readableShort" = "%2$@ 份中 %1$@ 份可读取";
 "mac.course.sections.week" = "本周";
 "mac.course.sourceAlert.expiredBody" = "这门课程目前无法更新。请到“数据来源与同步”中更换访问令牌，才能获取新的资料和截止日期。";
@@ -1388,6 +1393,7 @@
 "mac.debug.scenario.empty" = "没有数据来源";
 "mac.debug.scenario.error" = "课程文件夹不见了";
 "mac.debug.scenario.expired" = "Canvas 访问令牌已过期";
+"mac.debug.scenario.proposals" = "有待确认的日期";
 "mac.debug.scenario.weeklyNoteCutOff" = "AI：没写完的每周笔记";
 "mac.debug.scenario.weeklyNoteMonday" = "AI：周一的每周笔记";
 "mac.debug.systemSectionPicker" = "课程页面使用系统的分段选择器";

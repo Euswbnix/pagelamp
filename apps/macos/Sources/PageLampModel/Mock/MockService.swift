@@ -83,6 +83,9 @@ public actor MockService: PageLampService {
         }
         db.features.prepareNoteOnMonday = scenario == .weeklyNoteMonday || scenario == .weeklyNoteCutOff
         if scenario == .weeklyNoteCutOff { db.features.noteTriedOn = IsoDate.string(from: now(), calendar: calendar) }
+        if scenario == .proposals {
+            db.features.calendars = MockCalendars(courses: db.courses, now: now(), calendar: calendar)
+        }
     }
 
     // MARK: - Debug controls (preview Debug menu, tests)
