@@ -58,10 +58,10 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$2"
           }
           case $SYSTEM in
-            windows) get 'setup-rehearsal-reminders-.*[.]exe$' work/setup.exe; [ "$(head -c 2 work/setup.exe)" = MZ ] ;;
-            macos) gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n branch-dmg -D work 2> /dev/null || get 'universal-rehearsal-reminders-.*[.]dmg$' work/test.dmg; hdiutil verify -quiet work/test.dmg ;;
+            windows) [ "$ANSWER" != back ] || gh release download v0.3.0-beta.1 -R "$GITHUB_REPOSITORY" -p '*-setup.exe' -O work/old-setup.exe; get 'setup-rehearsal-(reminders-)?.*[.]exe$' work/setup.exe; [ "$(head -c 2 work/setup.exe)" = MZ ] ;;
+            macos) [ "$ANSWER" != back ] || gh release download v0.3.0-beta.1 -R "$GITHUB_REPOSITORY" -p '*.dmg' -O work/old.dmg; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n branch-dmg -D work 2> /dev/null || get 'universal-rehearsal-(reminders-)?.*[.]dmg$' work/test.dmg; hdiutil verify -quiet work/test.dmg ;;
             linux) # all Linux packages in one zip
-              get '^linux-packages-rehearsal-reminders-' work/linux.zip; unzip -q work/linux.zip -d work/linux
+              get '^linux-packages-rehearsal-(reminders-)?' work/linux.zip; unzip -q work/linux.zip -d work/linux
               cp "$(find work/linux -name '*.deb' | head -n 1)" work/test.deb; dpkg-deb -I work/test.deb > /dev/null ;;
           esac
           ls -la work
@@ -70,9 +70,9 @@ jobs:
         run: |
           set -euo pipefail
           case $SYSTEM in
-            windows) MSYS_NO_PATHCONV=1 work/setup.exe /S ;;
+            windows) S=work/setup.exe; [ "$ANSWER" != back ] || S=work/old-setup.exe; MSYS_NO_PATHCONV=1 "$S" /S ;;
             macos)
-              mkdir work/image; hdiutil attach -nobrowse -readonly -mountpoint work/image work/test.dmg
+              mkdir work/image; D=work/test.dmg; [ "$ANSWER" != back ] || D=work/old.dmg; hdiutil attach -nobrowse -readonly -mountpoint work/image "$D"
               if [ "$ANSWER" != image ]; then ditto work/image/PageLamp.app /Applications/PageLamp.app; hdiutil detach work/image; fi
               if [ "$ANSWER" != image ]; then codesign --verify --deep --strict /Applications/PageLamp.app; fi
               swiftc -O .github/trial/ax.swift -o work/ax; swiftc -O .github/trial/cover.swift -o work/cover; [ "$(work/ax trusted)" = true ]

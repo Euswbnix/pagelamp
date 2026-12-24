@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Ax, Cdp, Driver, sleep, until } from './page.mjs';
 
-const { SYSTEM, BUILD, ANSWER = 'allow' } = process.env, MAC = SYSTEM === 'macos', WIN = SYSTEM === 'windows', LINUX = SYSTEM === 'linux', GNOME = LINUX && ANSWER.startsWith('gnome'), QUIET = process.env.QUIET === '1', NEXT = process.env.NEXT ?? '', CARD = Number(BUILD.split('.').at(-1)) >= 2, CLICKS = Number(BUILD.split('.').at(-1)) >= 3; // CARD: from 0.3.0-beta.1.2 on, with the card for what may not have been seen
+const { SYSTEM, BUILD, ANSWER = 'allow' } = process.env, MAC = SYSTEM === 'macos', WIN = SYSTEM === 'windows', LINUX = SYSTEM === 'linux', GNOME = LINUX && ANSWER.startsWith('gnome'), QUIET = process.env.QUIET === '1', NEXT = process.env.NEXT ?? '', TRY = Number(BUILD.match(/^0[.]3[.]0-beta[.]1[.](\d+)$/)?.[1] ?? 99), CARD = TRY >= 2, CLICKS = TRY >= 3, OLD = '0.3.0-beta.1'; // CARD: from 0.3.0-beta.1.2 on, with the card for what may not have been seen
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('only on a throwaway runner');
 const work = path.resolve('work'), out = path.join(work, 'out'); fs.mkdirSync(out, { recursive: true });
 const lines = []; let bad = 0;
@@ -32,11 +32,15 @@ const pids = () => (WIN ? run('tasklist', '/fi', 'imagename eq pagelamp-desktop.
 const PORT = 9333, ax = (...args) => run(path.join(work, 'ax'), ...args);
 let p;
 const attach = async () => { p = WIN ? await Cdp.open(PORT) : new Ax(path.join(work, 'ax'), pids()[0]); return p; };
-const start = async () => {
+/** Started, and its page is there (What's new too, if it comes). */
+const start0 = async () => {
   if (WIN) spawn(APP, [], { detached: true, stdio: 'ignore' }).unref();
   if (MAC) { run('/usr/bin/open', APP); await until('the app', () => pids().length, 60000); }
   if (LINUX) p = await Driver.open('http://127.0.0.1:4444', APP); else await attach();
   await until('its text', async () => /Settings|What's new in/.test(await p.text()), 60000); await sleep(2500);
+};
+const start = async () => {
+  await start0();
   if (/What's new in/.test(await p.text())) { log('     What\'s new:', (await p.text()).match(/Since version[^\n]*|Reminders\n[^\n]*/g)?.join(' · ')); await p.press('Got it'); }
 };
 const quit = async () => { if (MAC) ax('quit', pids()[0]); else if (LINUX) await p.close(); else run('taskkill', '/f', '/im', 'pagelamp-desktop.exe'); await until('the app to quit', () => !pids().length, 20000); if (WIN) { run('taskkill', '/f', '/im', 'msedgewebview2.exe'); await sleep(1500); } };
@@ -100,7 +104,7 @@ const seed = async () => {
   fs.writeFileSync(path.join(work, 'feed.mjs'), `import http from 'node:http'; import fs from 'node:fs'; http.createServer((q, r) => { r.setHeader('content-type', 'text/calendar'); r.end(fs.readFileSync(${JSON.stringify(path.join(work, 'cal.ics'))})); }).listen(18765, '127.0.0.1');`);
   spawn(process.execPath, [path.join(work, 'feed.mjs')], { detached: true, stdio: 'ignore' }).unref(); await until('the feed', async () => (await fetch('http://127.0.0.1:18765/')).ok);
   if (WIN) for (const root of ['HKCU', 'HKLM']) run('reg', 'add', `${root}\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments`, '/v', 'pagelamp-desktop.exe', '/t', 'REG_SZ', '/d', `--remote-debugging-port=${PORT} --remote-allow-origins=*`, '/f');
-  check('the test build is installed', cli('--version') === `pagelamp ${BUILD}`, cli('--version')); log(cli('folder', 'add', courses).split('\n')[0]);
+  { const is = ANSWER === 'back' ? OLD : BUILD; check(`${is} is installed`, cli('--version') === `pagelamp ${is}`, cli('--version')); } log(cli('folder', 'add', courses).split('\n')[0]);
   // ANSWER=quiet: the address is stored by a command on its own, another program to macOS.
   if (MAC && ANSWER === 'quiet') run('/usr/bin/ditto', PROGRAM, path.join(work, 'alone', 'pagelamp'));
   const r = spawnSync(MAC && ANSWER === 'quiet' ? path.join(work, 'alone', 'pagelamp') : PROGRAM, ['ical', 'add'], { encoding: 'utf8', input: 'http://127.0.0.1:18765/cal.ics\n', timeout: 60000 }); log(`${r.stdout}${r.stderr}`.trim().split('\n')[0]); if (MAC && ANSWER === 'quiet') log(run(path.join(work, 'alone', 'pagelamp'), 'sync').all.split('\n').at(-1)); else log(cli('sync').split('\n').at(-1));
@@ -276,7 +280,7 @@ const clockTo = (date) => {
   run('sudo', 'systemsetup', '-setusingnetworktime', 'off'); return run('sudo', 'date', `${z(date.getMonth() + 1)}${z(date.getDate())}${z(date.getHours())}${z(date.getMinutes())}${date.getFullYear()}`).all;
 };
 const monday = async () => {
-  const NOTE = 'Prepare my weekly note when I open PageLamp on Monday', file = path.join(work, 'models.jsonl'), notes = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '').split('\n').filter((l) => l.includes('"kind":"note"')).length;
+  const NOTE = TRY === 99 ? 'Prepare my weekly note on Mondays' : 'Prepare my weekly note when I open PageLamp on Monday', file = path.join(work, 'models.jsonl'), notes = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '').split('\n').filter((l) => l.includes('"kind":"note"')).length;
   spawn(process.execPath, [path.join('.github', 'trial', 'model.mjs'), '11434', file], { detached: true, stdio: 'ignore' }).unref(); await sleep(1500);
   log(cli('ai', 'add', 'ollama').split('\n').at(-1)); log(cli('ai', 'use', 'weekly-note', 'ollama', 'stand-in', '--yes').split('\n').at(-1));
   if (LINUX) await Promise.resolve(p.close()).catch(() => {}); else if (MAC) ax('quit', pids()[0]); for (const x of LINUX ? pids() : []) run('kill', x); if (WIN) await quit(); await until('it to end', () => !pids().length, 20000);
@@ -296,6 +300,48 @@ const monday = async () => {
   check('the automatic sync ran', !!took.sync); check("the week's reminder came", !!took.week, system()); check("Monday's note was written, once", !!took.note && notes() === n + 1, `${notes()} ${n}`); log('     saved notes:', cli('note', '--saved').split('\n').slice(0, 4).join(' | '));
   if (MAC) run('/usr/bin/open', APP); else if (!LINUX) spawn(APP, [], { detached: true, stdio: 'ignore' }).unref(); else return;
   await sleep(5000); await attach(); await until('the page', async () => /Courses/.test(await p.text()), 20000); const here = await p.text(); check('opened on that Monday, the note stands there', /Prepared on Monday|noteword/.test(here), here.slice(0, 900)); picture('monday-opened');
+};
+// ----- there and back: the published beta.1, this build over it (What's new), reminders on, beta.1 over it again, a
+// login, and this build once more to turn them off. Installed as a student does it: on Windows page by page.
+const install = async (which) => {
+  if (MAC) { const at = path.join(work, 'image2'); fs.mkdirSync(at, { recursive: true }); run('/usr/bin/hdiutil', 'attach', '-nobrowse', '-readonly', '-mountpoint', at, path.join(work, which === 'old' ? 'old.dmg' : 'test.dmg')); fs.rmSync(APP, { recursive: true }); run('/usr/bin/ditto', path.join(at, 'PageLamp.app'), APP); run('/usr/bin/hdiutil', 'detach', at); }
+  if (WIN) {
+    const file = which === 'old' ? 'old-setup' : 'setup', script = path.join(work, 'installer.ps1');
+    fs.writeFileSync(script, `param([string]$Name)
+Add-Type @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class I { delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l); [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, Each e, IntPtr l); [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr h, int id); [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static string Next(uint of) { string said = ""; EnumWindows((h, l) => { uint q; GetWindowThreadProcessId(h, out q); if (q != of || !IsWindowVisible(h)) return true; var b = GetDlgItem(h, 1); if (b == IntPtr.Zero) return true;
+    EnumChildWindows(h, (c, m) => { if (IsWindowVisible(c)) { var s = new StringBuilder(400); GetWindowTextW(c, s, 400); if (s.Length > 0) said += s + (SendMessageW(c, 0xF0, IntPtr.Zero, IntPtr.Zero) == (IntPtr)1 ? " (x)" : "") + " | "; } return true; }, IntPtr.Zero);
+    if (IsWindowEnabled(b)) { PostMessageW(b, 0xF5, IntPtr.Zero, IntPtr.Zero); said += "-> pressed"; } return true; }, IntPtr.Zero); return said; } }
+'@
+Get-Process $Name -ErrorAction SilentlyContinue | ForEach-Object { [I]::Next($_.Id) }`);
+    spawn(path.join(work, `${file}.exe`), [], { detached: true, stdio: 'ignore' }).unref(); await sleep(2500); let last = '';
+    for (let i = 0; i < 60; i++) { picture(`install-${which}-${i % 8}`); const said = pwsh(`& '${script}' -Name '${file}'`); if (said && said !== last) log(`       ${which}: ${said.replace(/\s+/g, ' ').slice(0, 420)}`); last = said; if (!run('tasklist', '/fi', `imagename eq ${file}.exe`, '/fo', 'csv', '/nh').out.includes(file)) break; await sleep(1200); }
+    // Its last page has "Run PageLamp" ticked.
+    await sleep(6000); log('       the installer started PageLamp:', String(!!pids().length)); if (pids().length) await quit();
+  }
+  const is = which === 'old' ? OLD : BUILD; check(`${is} is installed over it`, cli('--version') === `pagelamp ${is}`, cli('--version'));
+};
+const back = async () => {
+  const settings = async () => { await (p.link ? p.link('Settings') : p.press('Settings')); await sleep(2000); return p.text(); };
+  await start(); check('beta.1 has no switch for reminders', !(await settings()).includes(SWITCH)); await quit();
+  await install('new'); await start0(); const news = await p.text(); log('     What\'s new, in full:', news.match(/What's new in[\s\S]*/)?.[0].replace(/\s*\n\s*/g, ' | ').slice(0, 1800) ?? 'NOT SHOWN'); picture('whats-new'); check("What's new names the reminders", /What's new in[\s\S]*Reminders/.test(news), news.slice(0, 400)); if (/What's new in/.test(news)) await p.press('Got it');
+  await settings(); await p.press(SWITCH); await until('it to be on', () => p.on(SWITCH)); await sleep(3000); if (MAC) log('     answered:', ax('do', center(), 'PageLamp', 'Allow').out); check('reminders are on, the login item is there', loginItem().includes('--hidden'), loginItem()); await quit();
+  await install('old'); const item = loginItem(); log('     the login item after going back:', item || 'NONE');
+  // 13 hours later, a new deadline whose reminder is due: what does the login bring, what does it do by itself?
+  log('     clock 13 hours on:', clockTo(new Date(Date.now() + 13 * 36e5))); calendar([['Reading quiz [DEMO101]', 21]]);
+  if (item) { if (MAC) log('     launchd:', run('/bin/launchctl', 'bootstrap', `gui/${process.getuid()}`, LOGIN).all || 'loaded'); else log('     started:', pwsh("(Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').PageLamp }).ReturnValue"));
+    await until('PageLamp', () => pids().length, 30000).catch(() => {}); await sleep(8000); picture('back-login'); log(`note  beta.1 started by the login item: ${pids().length} running, ${windows().length} windows`); }
+  else { log('note  nothing starts at a login any more; the student opens beta.1'); await start(); close(); await sleep(2500); picture('back-closed'); log(`note  its window closed: ${pids().length} running, ${windows().length} windows`); }
+  if (MAC && pids().length) log(`     its menu bar: ${ax('tree', pids()[0], 'menu').out.replaceAll('\n', ' ').slice(0, 600)}`);
+  const came = await look('back-due', /Reading quiz/, 40000); log(`note  beta.1 ${came ? 'SENDS' : 'does not send'} what is due`); let synced = false; for (let i = 0; i < 12 && !synced; i++) { synced = cli('deadlines').includes('Reading quiz'); if (!synced) await sleep(5000); } log(`note  beta.1 ${synced ? 'synced' : 'did NOT sync'} by itself without a window`);
+  if (pids().length) { const [pid] = pids(); if (MAC) run('/usr/bin/open', APP); else spawn(APP, [], { detached: true, stdio: 'ignore' }).unref(); await sleep(4000); log(`note  opened by the student: ${windows().length} windows, the same PageLamp: ${pids()[0] === pid}`); await attach(); await sleep(1500); if (/What's new in/.test(await p.text())) await p.press('Got it'); log(`note  a switch for reminders in beta.1's Settings: ${(await settings()).includes(SWITCH)}`); picture('back-settings'); close(); await sleep(2500); log(`note  closed again: ${pids().length} running, ${windows().length} windows`); if (pids().length) await quit(); }
+  await install('new'); log('     the login item after installing this build again:', loginItem() || 'NONE'); await start(); log('     Settings says:', (await settings()).split('\n').filter((l) => /tray|log in|login/i.test(l)).join(' | ')); check('reminders are still on', await p.on(SWITCH)); picture('again-settings'); await p.press(SWITCH); await sleep(2500);
+  check('turned off there, the login item is gone', !loginItem(), loginItem()); close(); await until('it to end', () => !pids().length, 15000).catch(() => {}); check('and closing the window ends PageLamp', !pids().length, JSON.stringify(pids()));
 };
 // ----- what PageLamp costs
 const family = () => { // [pid, name] of PageLamp and of the page's processes
@@ -361,9 +407,9 @@ const heap = async () => {
   await one('at first'); for (let i = 1; i <= Number(process.env.HOURS || 1) * 6; i++) { await sleep(10 * 60000); await one(`${i * 10} min`); }
   await p.ask('HeapProfiler.collectGarbage'); await sleep(5000); await one('after the garbage was collected'); picture('heap');
 };
-const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, (['soak', 'rest', 'heap'].includes(ANSWER) ? 345 : ANSWER === 'monday' ? 28 : 15) * 60000);
+const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, (['soak', 'rest', 'heap'].includes(ANSWER) ? 345 : ['monday', 'back'].includes(ANSWER) ? 28 : 15) * 60000);
 log(SYSTEM, os.release(), process.arch, `answer: ${MAC ? ANSWER : '-'}`); let failed;
-for (const step of ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'heap' ? [seed, consent, heap] : ANSWER === 'soak' ? [seed, consent, soak] : ANSWER === 'rest' ? (process.env.HOW && process.env.HOW !== 'tray' ? [seed, start, rest] : [seed, consent, rest]) : ANSWER === 'monday' ? [seed, consent, monday] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, click, update, locked, off]) {
+for (const step of ANSWER === 'back' ? [seed, back] : ANSWER === 'image' ? [seed, image] : ANSWER === 'quiet' ? [seed, quiet] : ANSWER === 'heap' ? [seed, consent, heap] : ANSWER === 'soak' ? [seed, consent, soak] : ANSWER === 'rest' ? (process.env.HOW && process.env.HOW !== 'tray' ? [seed, start, rest] : [seed, consent, rest]) : ANSWER === 'monday' ? [seed, consent, monday] : ANSWER === 'gnome-locked' ? [seed, consent, locked] : [seed, consent, due, tray, login, hidden, click, update, locked, off]) {
   log(`--- ${step.name}`);
   // A step that can't go on is written down; the next ones are tried all the same.
   try { await step(); } catch (e) { failed = true; log('STOP ', step.name, e.stack?.split('\n').slice(0, 4).join(' ')); picture(`stopped-${step.name}`); if (step === seed) break; if (!pids().length) await start().catch(() => {}); }
