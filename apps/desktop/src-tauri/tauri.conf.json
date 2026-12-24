@@ -20,7 +20,8 @@
         "minHeight": 600,
         "center": true,
         "visible": false,
-        "create": false
+        "create": false,
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {

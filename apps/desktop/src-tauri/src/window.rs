@@ -318,6 +318,19 @@ mod tests {
         }
     }
 
+    /// The page works while PageLamp waits in the tray: it words and sends the reminders, asks for
+    /// the automatic sync and writes Monday's note. macOS otherwise freezes a hidden page some
+    /// seconds after its last work, wherever it is; frozen in the middle of drawing, WebKit's
+    /// clock for the display goes on ticking for it, 60 and more times a second (seen on macOS 26,
+    /// after a sync in the tray). Not frozen, it finishes and is quiet. (Tauri's setting; macOS 14
+    /// and later.)
+    #[test]
+    fn a_page_in_the_tray_is_not_frozen() {
+        let config = shipped_config();
+        let main = &config["app"]["windows"][0];
+        assert_eq!(main["backgroundThrottling"], "disabled");
+    }
+
     /// A JSON merge patch replaces arrays whole: `app.windows` in the rehearsal overlay would
     /// drop `"create": false` (and the rest) from the main window.
     #[test]
