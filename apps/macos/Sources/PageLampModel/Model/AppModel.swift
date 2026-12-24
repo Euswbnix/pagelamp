@@ -186,10 +186,16 @@ public final class AppModel {
     // MARK: Navigation (spec §2.4)
 
     public var destination: Destination = .thisWeek
-    /// The destination whose page (and toolbar) the detail column shows. DetailColumn moves it to
-    /// `destination` at once, or two display frames later while the sidebar capsule leads (a
-    /// Debug comparison, spec §2.3 "Motion order").
+    /// The destination whose page the detail column shows. DetailColumn moves it to `destination`
+    /// at once, or two display frames later while the sidebar capsule leads (a Debug comparison,
+    /// spec §2.3 "Motion order").
     public private(set) var pageDestination: Destination = .thisWeek
+    /// The destination whose items the toolbar shows: the page's, a moment after it (tiling the
+    /// toolbar in the page's first frame made every page come later). What an item does, and the
+    /// menus, follow the page at once.
+    public private(set) var toolbarDestination: Destination = .thisWeek
+    /// Whether the sidebar's selection waits to slide (its capsule says so; the toolbar waits for it).
+    @ObservationIgnored public let sidebarSlide = SidebarSlide()
     public var inspectorShown = false
     /// Whether a main window restored its stored destination and inspector in this run. Only the
     /// first one does: a window reopened later (say by ⌘2 with only Settings open) shows where
@@ -207,6 +213,11 @@ public final class AppModel {
     /// The detail column caught up with `destination`.
     public func showDestinationPage() {
         if pageDestination != destination { pageDestination = destination }
+    }
+
+    /// The toolbar catches up with the page on screen.
+    public func showDestinationToolbar() {
+        if toolbarDestination != pageDestination { toolbarDestination = pageDestination }
     }
 
     // MARK: Sync and the capsule (spec §6.2)

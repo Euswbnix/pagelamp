@@ -42,7 +42,7 @@ struct CourseDetailView: View {
             // their content for a minimum size on every frame of a sidebar/inspector animation.
             .minimumSizeShield()
             .inspector(isPresented: $bindable.inspectorShown) {
-                CourseInspector(summary: summary, detail: detail)
+                InspectorColumn(page: detail)
                     .minimumSizeShield()
                     .inspectorColumnWidth(min: PLSize.inspectorMin, ideal: PLSize.inspectorIdeal, max: PLSize.inspectorMax)
             }

@@ -33,6 +33,9 @@ struct SyncNowButton: View {
 ///   thumb slide); Open Course Website and the inspector toggle on the trailing side. (Download
 ///   Files… is M2.)
 /// - Sources & Sync: Add Source… and Sync All, prominent (glass) only when it wins the arbiter.
+///
+/// The items follow `toolbarDestination`, two display frames after the page (`PageSwitch`); what
+/// they do follows the page on screen.
 struct WindowToolbar: ToolbarContent {
     /// Below this detail-column width a course drops the website item on macOS 26.0.
     nonisolated static let compactBelow: CGFloat = 900
@@ -47,10 +50,10 @@ struct WindowToolbar: ToolbarContent {
     // every item (re-tiling the toolbar and rebuilding its overflow menu) instead of only the
     // items whose `hidden` state changed.
     var body: some ToolbarContent {
-        let courseId: String? = { if case .course(let id) = model.pageDestination { id } else { nil } }()
+        let courseId: String? = { if case .course(let id) = model.toolbarDestination { id } else { nil } }()
         let awayFromNow = courseId.map { model.ui(for: $0).isAwayFromDefault } ?? false
         let hasWebsite = courseId.flatMap { model.course(id: $0) }.flatMap { Links.web($0.course.url) } != nil
-        let prominent = model.pageDestination == .sources
+        let prominent = model.toolbarDestination == .sources
             && model.primaryActionWinner(for: model.sourcesPrimaryCandidates) == .page(.pagePrimary)
 
         // Never reads the course section: the items disable themselves outside This Week.
@@ -59,7 +62,7 @@ struct WindowToolbar: ToolbarContent {
         ToolbarItem(placement: .navigation) { BackToCurrentWeekButton() }
             .hidden(!awayFromNow)
         ToolbarItem(placement: .primaryAction) { SyncNowButton() }
-            .hidden(model.pageDestination != .thisWeek)
+            .hidden(model.toolbarDestination != .thisWeek)
         if #available(macOS 26.1, *) {
             ToolbarItem(placement: .primaryAction) { CourseWebsiteButton() }
                 .visibilityPriority(.low)
@@ -73,12 +76,12 @@ struct WindowToolbar: ToolbarContent {
         ToolbarItem(placement: .primaryAction) { InspectorToggleButton() }
             .hidden(courseId == nil)
         ToolbarItem(placement: .primaryAction) { AddSourceToolbarButton() }
-            .hidden(model.pageDestination != .sources)
+            .hidden(model.toolbarDestination != .sources)
         ToolbarSpacer(.fixed, placement: .primaryAction)
-            .hidden(model.pageDestination != .sources)
+            .hidden(model.toolbarDestination != .sources)
         ToolbarItem(placement: .primaryAction) { SyncAllToolbarButton(prominent: prominent) }
             .sharedBackgroundVisibility(prominent ? .hidden : .automatic)
-            .hidden(model.pageDestination != .sources)
+            .hidden(model.toolbarDestination != .sources)
     }
 }
 
@@ -88,7 +91,7 @@ private struct WeekStepperControl: View {
     @Environment(\.l10n) private var l10n
 
     var body: some View {
-        let ui: CourseUIState? = { if case .course(let id) = model.pageDestination { model.ui(for: id) } else { nil } }()
+        let ui: CourseUIState? = { if case .course(let id) = model.toolbarDestination { model.ui(for: id) } else { nil } }()
         ControlGroup {
             Button {
                 model.stepWeek(by: -1)
@@ -114,7 +117,7 @@ private struct BackToCurrentWeekButton: View {
     @Environment(\.l10n) private var l10n
 
     var body: some View {
-        let ui: CourseUIState? = { if case .course(let id) = model.pageDestination { model.ui(for: id) } else { nil } }()
+        let ui: CourseUIState? = { if case .course(let id) = model.toolbarDestination { model.ui(for: id) } else { nil } }()
         let known = ui.map { $0.currentWeek != nil } ?? true
         let title = known ? l10n("mac.toolbar.backToCurrentWeek") : l10n("mac.toolbar.showRecentMaterials")
         Button {

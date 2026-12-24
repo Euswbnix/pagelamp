@@ -113,7 +113,7 @@ struct DetailColumn: View {
     /// One detail model per course visited in this window (the course page and its inspector
     /// share them; going back to a course shows its data at once).
     @State private var details = CourseDetailStore()
-    @State private var nextFrame = NextFrame()
+    @State private var pageSwitch = PageSwitch()
     /// Debug: the capsule leads the page (see `SidebarList`; read from `DebugSwitches` for the same reason).
     private var capsuleLeads: Bool { DebugSwitches.shared.sidebarCapsuleLeads }
 
@@ -138,16 +138,13 @@ struct DetailColumn: View {
         .onDetailWidthChange { width = $0 }
         .minimumSizeShield()
         .toolbar { WindowToolbar(compact: (width ?? .infinity) < WindowToolbar.compactBelow) }
-        // The page and its toolbar follow the choice at once, or (Debug: the capsule leads) two
-        // display frames later, once the capsule's slide is with the render server.
+        // The page follows the choice at once (its toolbar items right after it: `PageSwitch`), or
+        // (Debug: the capsule leads) two display frames later, once the capsule's slide is with the
+        // render server.
         .onChange(of: model.destination) { _, _ in
-            if capsuleLeads {
-                nextFrame.run(afterFrames: 2) { model.showDestinationPage() }
-            } else {
-                model.showDestinationPage()
-            }
+            pageSwitch.destinationChanged(model, pageAfter: capsuleLeads ? 2 : 0)
         }
-        .onAppear { model.showDestinationPage() }
+        .onAppear { pageSwitch.start(model) }
     }
 }
 
@@ -166,12 +163,20 @@ final class NextFrame: NSObject {
         self.frames = frames
         guard link == nil else { return }
         guard let screen = NSScreen.main else {
-            DispatchQueue.main.async { self.fire() }
+            DispatchQueue.main.async { if self.work != nil { self.fire() } }
             return
         }
         let link = screen.displayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
+    }
+
+    /// Drops the work not run yet.
+    func cancel() {
+        link?.invalidate()
+        link = nil
+        ticks = 0
+        work = nil
     }
 
     @objc private func tick(_ link: CADisplayLink) {
