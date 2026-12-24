@@ -3,7 +3,9 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
-## [Unreleased]
+## [0.3.0-beta.1] — 2026-12-24
+
+The first beta of v0.3.
 
 ### Added
 - A Deadlines page in the app: the open deadlines of all your courses by day, for the next 30 or 120

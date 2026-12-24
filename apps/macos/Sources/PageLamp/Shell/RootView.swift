@@ -12,13 +12,9 @@ public struct RootView: View {
     /// Restored per window (spec §2.4): the destination and whether the inspector is open.
     @SceneStorage("destination") private var storedDestination = ""
     @SceneStorage("inspectorShown") private var storedInspector = false
-    /// The inspector opens by itself only on the first course visit, on a wide window. Read from
-    /// the defaults when the destination changes, not with `@AppStorage`: that re-runs the root
-    /// body on every write to the app's defaults.
-    private static let firstCourseVisitDoneKey = "inspector.firstCourseVisitDone"
-
     @State private var columns: NavigationSplitViewVisibility = .all
-    @State private var width: CGFloat = PLSize.windowMainWidth
+    /// Wide enough for the inspector to open by itself (`FirstCourseVisit`).
+    @State private var isWide = PLSize.windowMainWidth >= PLSize.inspectorOpenAt
     @State private var restored = false
 
     public init() {}
@@ -31,10 +27,10 @@ public struct RootView: View {
                 .minimumSizeShield()
                 .navigationSplitViewColumnWidth(min: PLSize.sidebarMin, ideal: PLSize.sidebarIdeal, max: PLSize.sidebarMax)
         } detail: {
-            DetailColumn()
+            DetailColumn(windowIsWide: isWide)
         }
         .frame(minWidth: PLSize.windowMainMinWidth, minHeight: PLSize.windowMainMinHeight)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= PLSize.inspectorOpenAt } action: { isWide = $0 }
         .diagnosticReportSheet(host: .main)
         .whatsNewSheet()
         .alert(l10n("mac.debug.live.title"), isPresented: $model.confirmingLiveData) {
@@ -65,10 +61,6 @@ public struct RootView: View {
         .onChange(of: model.destination) { _, destination in
             guard restored else { return }
             storedDestination = Self.encode(destination)
-            if case .course = destination, !UserDefaults.standard.bool(forKey: Self.firstCourseVisitDoneKey) {
-                UserDefaults.standard.set(true, forKey: Self.firstCourseVisitDoneKey)
-                if width >= PLSize.inspectorOpenAt { model.inspectorShown = true }
-            }
         }
         .onChange(of: model.inspectorShown) { _, shown in
             if restored { storedInspector = shown }
@@ -108,6 +100,9 @@ public struct RootView: View {
 /// `detailColumnWidth` (rows with a compact layout read it; the course page measures its own,
 /// beside the inspector).
 struct DetailColumn: View {
+    /// The window has room for the inspector (see `FirstCourseVisit`).
+    let windowIsWide: Bool
+
     @Environment(AppModel.self) private var model
     @State private var width: CGFloat?
     /// One detail model per course visited in this window (the course page and its inspector
@@ -142,7 +137,7 @@ struct DetailColumn: View {
         // (Debug: the capsule leads) two display frames later, once the capsule's slide is with the
         // render server.
         .onChange(of: model.destination) { _, _ in
-            pageSwitch.destinationChanged(model, pageAfter: capsuleLeads ? 2 : 0)
+            pageSwitch.destinationChanged(model, windowIsWide: windowIsWide, pageAfter: capsuleLeads ? 2 : 0)
         }
         .onAppear { pageSwitch.start(model) }
     }
