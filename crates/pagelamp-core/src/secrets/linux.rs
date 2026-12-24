@@ -28,8 +28,6 @@ enum Looks {
     Missing,
     /// It is locked, or this keyring can't say: reading may bring up the question.
     MayAsk,
-    /// There is no keyring at all.
-    None(ServiceError),
 }
 
 fn looks(found: std::result::Result<Found, ServiceError>) -> Looks {
@@ -39,30 +37,16 @@ fn looks(found: std::result::Result<Found, ServiceError>) -> Looks {
         Ok(found) if found.open > 0 => Looks::Open,
         Ok(found) if found.keyring_locked => Looks::MayAsk,
         Ok(_) => Looks::Missing,
-        Err(err) if no_keyring(&err) => Looks::None(err),
         Err(_) => Looks::MayAsk,
     }
 }
 
-/// Nobody is there to ask: no session bus, or no program on it that keeps secrets. (The bus has an
-/// error of its own for the latter, which the library passes on as it is.)
-fn no_keyring(err: &ServiceError) -> bool {
-    matches!(err, ServiceError::Unavailable) || names_no_service(&err.to_string())
-}
-
-fn names_no_service(error: &str) -> bool {
-    [
-        "org.freedesktop.DBus.Error.ServiceUnknown",
-        "org.freedesktop.DBus.Error.NameHasNoOwner",
-    ]
-    .iter()
-    .any(|name| error.contains(name))
-}
-
 /// By the attributes that `keyring` stores an entry with.
-fn look(service: &str, account: &str) -> std::result::Result<Found, ServiceError> {
-    // No secret is sent on this connection.
-    let keyring = SecretService::connect(EncryptionType::Plain)?;
+fn look(
+    keyring: &SecretService,
+    service: &str,
+    account: &str,
+) -> std::result::Result<Found, ServiceError> {
     let entries =
         keyring.search_items(HashMap::from([("service", service), ("username", account)]))?;
     let mut found = Found {
@@ -83,11 +67,17 @@ fn look(service: &str, account: &str) -> std::result::Result<Found, ServiceError
 
 /// `None` where the keyring would ask the student.
 pub(super) fn read_unasked(service: &str, account: &str) -> Option<Result<String>> {
-    match looks(look(service, account)) {
+    // Without a session bus, or with no program on it that keeps secrets, there is nobody to wait
+    // for: the same error as for a read that may ask. (A locked keyring takes a connection. No
+    // secret is sent on this one.)
+    let keyring = match SecretService::connect(EncryptionType::Plain) {
+        Ok(keyring) => keyring,
+        Err(err) => return Some(Err(Error::NoStorageAccess(Box::new(err)))),
+    };
+    match looks(look(&keyring, service, account)) {
         Looks::Open => Some(Entry::new(service, account).and_then(|entry| entry.get_password())),
         Looks::Missing => Some(Err(Error::NoEntry)),
         Looks::MayAsk => None,
-        Looks::None(err) => Some(Err(Error::NoStorageAccess(Box::new(err)))),
     }
 }
 
@@ -112,21 +102,8 @@ mod tests {
         assert!(matches!(found(0, 0, false), Looks::Missing));
         // A locked keyring that finds nothing doesn't know.
         assert!(matches!(found(0, 0, true), Looks::MayAsk));
-        // Nor does one that can't answer. Without any there is nothing to wait for: an error, as
-        // for a read that may ask.
+        // Nor does one that can't answer.
         assert!(matches!(looks(Err(ServiceError::Locked)), Looks::MayAsk));
         assert!(matches!(looks(Err(ServiceError::NoResult)), Looks::MayAsk));
-        assert!(matches!(
-            looks(Err(ServiceError::Unavailable)),
-            Looks::None(_)
-        ));
-        // As the bus words it.
-        assert!(names_no_service(
-            "zbus error: org.freedesktop.DBus.Error.ServiceUnknown: The name \
-             org.freedesktop.secrets was not provided by any .service files"
-        ));
-        assert!(!names_no_service(
-            "zbus error: org.freedesktop.DBus.Error.NoReply: Did not receive a reply"
-        ));
     }
 }
