@@ -65,13 +65,14 @@ struct ExamsAndCalendarFileTests {
         #expect(rows.map(\.courseCode) == ["DEMO101", "DEMO205"] && rows.map(\.daysLeft) == [10, 12])
         #expect(rows.last?.kind == .finalExam)
 
+        // What changed among the deadlines is shown all the same.
+        await mock.markDone(title: "Problem Set 2", by: .submitted)
         await double.exams.arm(failing: failure)
         let refresh = Task { await model.refresh() }
         await double.exams.waitUntilHeld()
         await double.exams.release()
         await refresh.value
-        #expect(page.exams.failure == failure && page.content.value?.toDo == 6 && page.failure == nil)
-        #expect(page.content.value?.isEmpty == false)
+        #expect(page.exams.failure == failure && page.content.value?.toDo == 5 && page.failure == nil)
         await page.load(using: model)
         #expect(page.exams.value == rows)
         // Another data source has none of them.
