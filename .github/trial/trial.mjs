@@ -316,13 +316,16 @@ public static class I { delegate bool Each(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr h, int id); [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   public static string Next(uint of) { string said = ""; EnumWindows((h, l) => { uint q; GetWindowThreadProcessId(h, out q); if (q != of || !IsWindowVisible(h)) return true; var b = GetDlgItem(h, 1); if (b == IntPtr.Zero) return true;
     EnumChildWindows(h, (c, m) => { if (IsWindowVisible(c)) { var s = new StringBuilder(400); GetWindowTextW(c, s, 400); if (s.Length > 0) said += s + (SendMessageW(c, 0xF0, IntPtr.Zero, IntPtr.Zero) == (IntPtr)1 ? " (x)" : "") + " | "; } return true; }, IntPtr.Zero);
-    if (IsWindowEnabled(b)) { PostMessageW(b, 0xF5, IntPtr.Zero, IntPtr.Zero); said += "-> pressed"; } return true; }, IntPtr.Zero); return said; } }
+    if (IsWindowEnabled(b)) { if (said.Contains("&Finish")) { // The last page takes no such message: the mouse.
+        SetForegroundWindow(h); System.Threading.Thread.Sleep(400); R r; GetWindowRect(b, out r); SetCursorPos((r.L + r.Ri) / 2, (r.T + r.B) / 2); System.Threading.Thread.Sleep(300); mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(4, 0, 0, 0, IntPtr.Zero); said += "-> clicked at " + (r.L + r.Ri) / 2 + "," + (r.T + r.B) / 2; }
+      else { PostMessageW(b, 0xF5, IntPtr.Zero, IntPtr.Zero); said += "-> pressed"; } } return true; }, IntPtr.Zero); return said; }
+  [StructLayout(LayoutKind.Sequential)] struct R { public int L, T, Ri, B; } [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); }
 '@
 Get-Process $Name -ErrorAction SilentlyContinue | ForEach-Object { [I]::Next($_.Id) }`);
     spawn(path.join(work, `${file}.exe`), [], { detached: true, stdio: 'ignore' }).unref(); await sleep(2500); let last = '';
-    for (let i = 0; i < 60; i++) { picture(`install-${which}-${i % 8}`); const said = pwsh(`& '${script}' -Name '${file}'`); if (said && said !== last) log(`       ${which}: ${said.replace(/\s+/g, ' ').slice(0, 420)}`); last = said; if (!run('tasklist', '/fi', `imagename eq ${file}.exe`, '/fo', 'csv', '/nh').out.includes(file)) break; await sleep(1200); }
+    for (let i = 0; i < 30; i++) { picture(`install-${which}-${i % 8}`); const said = pwsh(`& '${script}' -Name '${file}'`); if (said && said !== last) log(`       ${which}: ${said.replace(/\s+/g, ' ').slice(0, 420)}`); last = said; if (!run('tasklist', '/fi', `imagename eq ${file}.exe`, '/fo', 'csv', '/nh').out.includes(file)) break; await sleep(1200); }
     // Its last page has "Run PageLamp" ticked.
-    await sleep(6000); log('       the installer started PageLamp:', String(!!pids().length)); if (pids().length) await quit();
+    check('"Finish" ends the installer', !run('tasklist', '/fi', `imagename eq ${file}.exe`, '/fo', 'csv', '/nh').out.includes(file), last); await sleep(6000); picture(`installed-${which}`); log('       the installer started PageLamp:', String(!!pids().length)); if (pids().length) await quit();
   }
   const is = which === 'old' ? OLD : BUILD; check(`${is} is installed over it`, cli('--version') === `pagelamp ${is}`, cli('--version'));
 };
