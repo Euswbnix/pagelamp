@@ -165,11 +165,11 @@ const locked = async () => {
   picture('locked-keyring'); log(`note  a locked keyring and a hidden start: ${came ? `a question comes up after ${came}` : 'nothing comes up in 90 s'}`); log('     windows now:', everything().replaceAll('\n', ' | ')); log('     prompter:', run('pgrep', '-af', 'gcr|prompter').out || 'none', '· keyring:', state());
   log('     pagelamp status:', JSON.parse(run(PROGRAM, '--json', 'status').out || '{"sources":[]}').sources.map((s) => `${s.label}: ${s.last_synced_at} ${s.last_error_kind ?? ''} ${s.last_error ?? ''}`).join(' | '));
   for (const x of pids()) run('kill', x);
-  run('sh', '-c', 'pkill -f gcr-prompter; printf throwaway | gnome-keyring-daemon --replace --unlock --components=secrets > /dev/null'); await sleep(1500); log('     keyring for what follows:', state());
+  run('sh', '-c', 'pkill -f gcr-prompter; sleep 1; printf throwaway | gnome-keyring-daemon --unlock > /dev/null'); await sleep(1500); log('     keyring for what follows:', state());
 };
 const off = async () => {
   // (Linux: only a window that the driver has started can be pressed.)
-  if (LINUX) { for (const x of pids()) run('kill', x); await until('it to end', () => !pids().length, 20000); await start(); } else await attach();
+  if (LINUX) { await Promise.resolve(p.close()).catch(() => {}); for (const x of pids()) run('kill', x); await until('it to end', () => !pids().length, 20000); await start(); } else await attach();
   await (p.link ? p.link('Settings') : p.press('Settings')); await until('the switch', async () => (await p.text()).includes(SWITCH)); await p.press(SWITCH); await sleep(2500);
   check('turned off, the login item is gone', !loginItem(), loginItem()); if (MAC) check('and so is the item in the menu bar', !/AXMenuBarItem/.test(ax('tree', pids()[0], 'menu').out), ax('tree', pids()[0], 'menu').out);
   if (LINUX) check('and so is the icon in the tray', !trayItem(), JSON.stringify(trayItem()));
