@@ -49,13 +49,19 @@
     "label": "Status",
     "ok": "OK",
     "syncing": "Syncing",
+    "waiting": "Waiting",
     "new": "New"
   },
   "problem": {
     "title": "The last sync didn't work",
     "expiredTitle": "Access expired",
     "expiredCanvas": "Your Canvas token has expired or was revoked. Create a new one in Canvas (Account → Settings → Approved Integrations → + New Access Token) and replace it here.",
-    "expiredFeed": "The calendar no longer accepts this feed address. Copy the address again from your LMS and replace it here."
+    "expiredFeed": "The calendar no longer accepts this feed address. Copy the address again from your LMS and replace it here.",
+    "waitsTitle": "Waiting for you",
+    "waitsCanvas": "Your Mac asks for your password before {{product}} may read this token, so {{product}} didn't sync this source by itself. Sync now and answer, or replace the token: then your Mac doesn't ask again.",
+    "waitsFeed": "Your Mac asks for your password before {{product}} may read this feed address, so {{product}} didn't sync this source by itself. Sync now and answer, or replace the address: then your Mac doesn't ask again.",
+    "waitsSync": "Sync now",
+    "waitsSyncFor": "Sync {{label}} now"
   },
   "technical": {
     "title": "Technical details",

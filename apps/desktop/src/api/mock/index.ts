@@ -16,6 +16,7 @@
 // reminders (M3): reminders-due · reminders-no-tray (see reminders.ts).
 // weekly note: weekly-note-monday (opted in, an API key, Monday) · weekly-note-cut-off (PageLamp was
 // closed while it wrote that Monday's note; see weeklyNote.ts).
+// keychain-asks: macOS asks before PageLamp may read the calendar's address and the API key.
 //
 // Secrets passed to this mock (tokens, feed URLs) are validated and then dropped — never stored,
 // never logged.
@@ -300,6 +301,32 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
           : (db.deadlinesSyncedAt[s.id] ?? s.last_synced_at),
       ),
     );
+  }
+
+  /** An automatic run and a source whose secret the keychain asks about: it isn't read. */
+  function leftOut(source: SourceRecord, onEvent: (event: SyncEvent) => void): SourceSyncResult {
+    const at = now().toISOString();
+    const error = `The keychain asks before PageLamp may read '${source.label}'.`;
+    const failed = { ok: false, error, error_kind: "network" } as const;
+    onEvent({ type: "source_started", source_id: source.id, label: source.label });
+    onEvent({ type: "source_finished", source_id: source.id, ...failed });
+    return {
+      source_id: source.id,
+      label: source.label,
+      kind: source.kind,
+      ...failed,
+      started_at: at,
+      finished_at: at,
+      courses: 0,
+      modules: 0,
+      materials: 0,
+      files_downloaded: 0,
+      files_indexed: 0,
+      events: 0,
+      warnings: [],
+      course_summaries: [],
+      requests: null,
+    };
   }
 
   /** What the timer's run does to Canvas: its deadlines and announcements, nothing per course. */
@@ -708,6 +735,10 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       if (!choice) return null;
       return status.backends.find((b) => sameBackend(b.backend, choice.backend))?.kind ?? null;
     },
+    keyAsks: async () => {
+      const status = await ai.aiStatus();
+      return status.backends.some((b) => b.problems.includes("keychain_asks"));
+    },
   });
 
   /**
@@ -849,6 +880,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       backup_deletion_failed: false,
       // The mock's feeds are read by this version.
       read_with_older_version: [],
+      waits_for_keychain: db.sources.map((s) => s.id).filter((id) => db.keychainAsks?.has(id)),
     };
   }
 
@@ -994,6 +1026,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
             error_kind: failure.kind,
           });
         } else {
+          // The student answered the keychain's question for this sync.
+          db.keychainAsks?.delete(source.id);
           if (wholeSource) {
             source.last_synced_at = now().toISOString();
             source.last_error = null;
@@ -1349,6 +1383,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       if (source.kind === "canvas") validateCanvasToken(secret);
       else if (source.kind === "ical") validateFeedUrl(secret);
       else throw new ApiError("invalid", "Folder sources have no secret.");
+      db.keychainAsks?.delete(sourceId);
       source.last_error = null;
       source.last_error_kind = null;
       return clone(source);
@@ -1395,9 +1430,14 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         autoSync.retryAt = now().getTime() + 60 * 60 * 1000;
         // Only the sources that are due. From the timer, Canvas is only read lightly;
         // everything else syncs in full.
-        const due = dueSources(req.automatic);
+        const asks = (s: SourceRecord) => db.keychainAsks?.has(s.id) ?? false;
+        const due = dueSources(req.automatic).filter((s) => !asks(s));
         const light = req.automatic === "unattended" ? due.filter((s) => s.kind === "canvas") : [];
         const tried = [
+          // Nobody is asked for a run they didn't start: such a source goes on waiting.
+          ...dueSources(req.automatic)
+            .filter(asks)
+            .map((s) => leftOut(s, onEvent)),
           ...(await runSync(
             due.filter((s) => !light.includes(s)).map((s) => s.id),
             onEvent,

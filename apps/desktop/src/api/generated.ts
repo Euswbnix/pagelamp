@@ -87,6 +87,7 @@ export type BackendKind = "api_key" | "local" | "codex" | "claude_code";
  */
 export type BackendProblem =
   | "key_missing"
+  | "keychain_asks"
   | "server_not_running"
   | "model_missing"
   | "disclosure_changed"
@@ -163,7 +164,8 @@ export type BlockReason =
   | "price_unknown_not_acknowledged"
   | "weekly_run_cap_reached"
   | "nothing_to_write"
-  | "no_course_to_plan";
+  | "no_course_to_plan"
+  | "keychain_asks";
 /**
  * Where a folder of downloads is after its source was removed.
  *
@@ -1575,6 +1577,13 @@ export interface AppStatus {
    * Version of this PageLamp build.
    */
   version: string;
+  /**
+   * Ids of the sources whose token or link the keychain gives out only after asking the
+   * student (macOS, for one that another program stored). An automatic sync never asks, so it
+   * left them out: Sources says so. A sync the student starts asks; entering the token or link
+   * again ends the question.
+   */
+  waits_for_keychain?: string[];
 }
 /**
  * Row counts for status screens / `sync_status`.

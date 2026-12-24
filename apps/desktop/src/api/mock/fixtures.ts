@@ -108,6 +108,10 @@ export type MockScenario =
   | "reminders-due"
   | "weekly-note-monday"
   | "weekly-note-cut-off"
+  // macOS asks for the keychain's password before PageLamp may read the calendar's address and the
+  // API key (another program stored them): an automatic sync left the calendar out, and Monday's
+  // note isn't written by itself.
+  | "keychain-asks"
   | "reminders-no-tray"
   // The sharing question before a cloud reading (D37).
   | SharingScenario;
@@ -171,6 +175,7 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "reminders-due",
   "weekly-note-monday",
   "weekly-note-cut-off",
+  "keychain-asks",
   "reminders-no-tray",
   ...SHARING_SCENARIOS,
 ];
@@ -240,6 +245,8 @@ export interface MockDb {
    * that was after its last full sync (`last_synced_at`).
    */
   deadlinesSyncedAt: Record<string, string>;
+  /** Ids of the sources whose secret the keychain asks about (`AppStatus.waits_for_keychain`). */
+  keychainAsks?: Set<string>;
   courses: MockCourse[];
   studyPlan: StoredStudyPlan | null;
   /** Simulates another process (the CLI) holding sync.lock. */
@@ -300,7 +307,7 @@ function sources(now: Date, scenario: MockScenario): SourceRecord[] {
       kind: "ical",
       label: "Course calendar",
       config: {},
-      last_synced_at: ok,
+      last_synced_at: scenario === "keychain-asks" ? at(now, -3, 18) : ok,
       last_error: null,
       last_error_kind: null,
     },
@@ -1120,6 +1127,7 @@ export function buildMockDb(now: Date, scenario: MockScenario): MockDb {
     deadlinesSyncedAt: light
       ? { [SOURCE_CANVAS]: new Date(now.getTime() - 60 * 60 * 1000).toISOString() }
       : {},
+    keychainAsks: new Set(scenario === "keychain-asks" ? [SOURCE_ICAL] : []),
     courses,
     studyPlan: studyPlan(now, courses),
     externalSyncRunning: scenario === "busy",

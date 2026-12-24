@@ -14,6 +14,10 @@
     "failedTitle": "{{source}} 同步失败：{{reason}}",
     "failedTitleGeneric": "{{source}} 同步失败",
     "failed": "这个数据来源的课程信息可能已经过时。",
+    "waitsTitle": "{{source}} 在等你确认",
+    "waits": "你的 Mac 要先问你的密码，才让 {{product}} 读取同步需要的信息。立即同步并确认后，它才能继续更新。",
+    "waitsSync": "立即同步",
+    "waitsSyncFor": "立即同步 {{source}}",
     "replaceToken": "更换访问令牌",
     "replaceFeed": "更换日历订阅地址",
     "open": "前往“数据来源与同步”"

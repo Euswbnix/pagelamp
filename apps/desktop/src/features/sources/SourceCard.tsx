@@ -44,6 +44,9 @@ export function SourceCard({ source, onReplaceSecret, onRemove }: SourceCardProp
   const syncing = running && live !== undefined && live.result === null && !live.stopped;
   const Icon = SOURCE_ICON[source.kind];
   const expired = source.last_error_kind === "auth_expired_or_revoked";
+  // The keychain asks the student before PageLamp may read its token or address: an automatic
+  // sync left it out, and a sync they start asks.
+  const waits = useStatus().data?.waits_for_keychain?.includes(source.id) ?? false;
   const canvas = source.kind === "canvas";
   // Canvas: the account's display name from when the token was checked (never an email or id).
   const accountName = canvas ? configString(source, "account_name") : null;
@@ -71,14 +74,35 @@ export function SourceCard({ source, onReplaceSecret, onRemove }: SourceCardProp
             : tc(`sourceKind.${source.kind}`)}
         </CardDescription>
         <CardAction>
-          <SourceStatusBadge source={source} syncing={syncing} />
+          <SourceStatusBadge source={source} syncing={syncing} waits={waits} />
         </CardAction>
       </CardHeader>
 
       <CardContent className="space-y-4">
         <SourceDetails source={source} />
 
-        {source.last_error_kind ? (
+        {/* Its last error, if any, is older: the question comes before a sync can fail. */}
+        {waits ? (
+          <Alert role="status">
+            <KeyRound aria-hidden />
+            <AlertTitle>{t("problem.waitsTitle")}</AlertTitle>
+            <AlertDescription className="space-y-2">
+              <p>{t(canvas ? "problem.waitsCanvas" : "problem.waitsFeed")}</p>
+              <Button
+                size="sm"
+                onClick={() => {
+                  if (!busy) void startSync(source.id);
+                }}
+                aria-disabled={busy || undefined}
+                className="aria-disabled:opacity-50"
+                aria-label={t("problem.waitsSyncFor", { label: source.label })}
+              >
+                <RefreshCw aria-hidden />
+                {t("problem.waitsSync")}
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : source.last_error_kind ? (
           <Alert role="status" variant="destructive">
             {expired ? <KeyRound aria-hidden /> : <CircleAlert aria-hidden />}
             <AlertTitle>{expired ? t("problem.expiredTitle") : t("problem.title")}</AlertTitle>

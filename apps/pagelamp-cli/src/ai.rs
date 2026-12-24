@@ -785,6 +785,9 @@ fn status(app: &App, json: bool) -> anyhow::Result<()> {
         );
         if let Some(backend) = status.backends.iter().find(|b| b.backend == id) {
             facts.push(state_text(backend));
+            if backend.problems.contains(&BackendProblem::KeychainAsks) {
+                facts.push("the keychain asks before its key is read".into());
+            }
             // Ollama has a note for the models it runs here and one for those it runs in the
             // cloud: say which were accepted.
             if record.preset == "ollama" && backend.cloud_disclosure.is_some() {

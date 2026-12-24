@@ -333,7 +333,7 @@ impl App {
         let waited = creates_courses.then(|| self.courses_whose_text_waits(&source.id));
         let outcome = match source.kind {
             SourceKind::Folder => self.run_folder(source, extractor, &progress).await,
-            SourceKind::Ical => self.run_ical(source, &progress).await,
+            SourceKind::Ical => self.run_ical(source, req, &progress).await,
             SourceKind::Canvas => {
                 self.run_canvas(source, req, only_files, extractor, &progress)
                     .await
@@ -606,9 +606,10 @@ impl App {
     async fn run_ical(
         &self,
         source: &SourceRecord,
+        req: &SyncRequest,
         progress: &(dyn Fn(SyncProgress) + Send + Sync),
     ) -> std::result::Result<Counts, SourceError> {
-        let feed_url = self.stored_secret(source, "calendar feed URL")?;
+        let feed_url = self.stored_secret(source, req, "calendar feed URL")?;
         let report =
             pagelamp_local::sync_ical(&self.db_path(), &source.id, &feed_url, progress).await?;
         Ok(Counts {
@@ -629,7 +630,7 @@ impl App {
         let base_url = crate::canvas_base_url(source).map_err(|e| SourceError::other(e.message))?;
         let config = CanvasConfig {
             base_url,
-            token: self.stored_secret(source, "Canvas access token")?,
+            token: self.stored_secret(source, req, "Canvas access token")?,
         };
         let trash = self.state.trash.get();
         let options = SyncOptions {
@@ -701,14 +702,35 @@ impl App {
         }
     }
 
-    /// The source's secret, or an auth error telling the student to enter it again.
+    /// The source's secret, or an auth error telling the student to enter it again. For an
+    /// automatic run nobody is asked: where the keychain would, the source waits for the student
+    /// (`note_keychain_asks`). That is reported like a network failure, which an automatic run
+    /// keeps quiet.
     fn stored_secret(
         &self,
         source: &SourceRecord,
+        req: &SyncRequest,
         what: &str,
     ) -> std::result::Result<String, SourceError> {
-        match self.secrets.get(&source.id) {
-            Ok(Some(secret)) => Ok(secret),
+        let found = if req.automatic.is_some() {
+            self.secrets.get_unasked(&source.id)
+        } else {
+            self.secrets.get(&source.id)
+        };
+        match found {
+            Ok(Some(secret)) => {
+                self.note_keychain_asks(&source.id, false);
+                Ok(secret)
+            }
+            Err(pagelamp_core::Error::KeychainAsks(_)) => {
+                self.note_keychain_asks(&source.id, true);
+                Err(SourceError::network(format!(
+                    "The keychain asks before {} may read the {what} of '{}'. Sync it yourself \
+                     to answer.",
+                    pagelamp_core::brand::PRODUCT_NAME,
+                    source.label
+                )))
+            }
             Ok(None) => Err(SourceError::auth(format!(
                 "No {what} is stored for '{}' — enter it again.",
                 source.label

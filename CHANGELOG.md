@@ -3,6 +3,17 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Changed
+- On a Mac, PageLamp no longer brings up the question for your keychain's password by itself. macOS
+  asks it when PageLamp reads a token, feed link or API key that another program stored, such as a
+  `pagelamp` you installed on its own. Until now it could appear when PageLamp synced by itself, when
+  you only opened the *Courses* page, or on Mondays before the weekly note. Now an automatic sync
+  leaves such a source out: *Sources & sync* and *Courses* say that it is waiting for you, with a
+  button that syncs it and lets macOS ask. *Settings → AI models* says so of a key, and Monday's note
+  isn't written until you have answered. Entering the token, link or key again ends the question.
+
 ## [0.3.0-beta.1] — 2026-12-24
 
 The first beta of v0.3.

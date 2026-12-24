@@ -1,0 +1,121 @@
+// macOS asks for the keychain's password before PageLamp may read what another program stored.
+// Nobody is asked for something they didn't start: an automatic sync leaves the source out, and the
+// app says that it waits, with the sync that asks. The same for an API key and Monday's note.
+
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { createMockApi } from "@/api/mock";
+import { SOURCE_ICAL } from "@/api/mock/fixtures";
+import { renderRoute } from "@/test/render";
+
+const SCENARIO = "keychain-asks";
+const mock = (options = {}) =>
+  createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: SCENARIO, ...options });
+
+async function card(name: string): Promise<HTMLElement> {
+  const item = (await screen.findByRole("heading", { name })).closest("li");
+  if (!item) throw new Error(`no card for ${name}`);
+  return item;
+}
+
+describe("a source the keychain asks about", () => {
+  it("waits on Sources & sync, with the sync that asks; the others don't", async () => {
+    const api = mock();
+    const sync = vi.spyOn(api, "syncSource");
+    const { user } = renderRoute("/sources", { api });
+    const feed = await card("Course calendar");
+    const note = await within(feed).findByRole("status");
+    expect(note).toHaveTextContent("Waiting for you");
+    expect(note).toHaveTextContent("Your Mac asks for your password before PageLamp may read this");
+    expect(note).toHaveTextContent("or replace the address: then your Mac doesn't ask again");
+    // In words beside the name too, and no "OK" there.
+    expect(within(feed).getByText("Waiting")).toBeInTheDocument();
+    expect(within(feed).queryByText("OK")).toBeNull();
+    expect(await card("Demo Canvas")).not.toHaveTextContent("Waiting");
+    expect(sync).not.toHaveBeenCalled();
+
+    // It is the student's own sync of this source, which asks them as before.
+    await user.click(within(feed).getByRole("button", { name: "Sync Course calendar now" }));
+    await waitFor(() => expect(feed).not.toHaveTextContent("Waiting"));
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(sync.mock.calls[0]?.[0]).toBe(SOURCE_ICAL);
+    expect(within(feed).getByText("OK")).toBeInTheDocument();
+  });
+
+  it("speaks of the token for Canvas, and hides an older error meanwhile", async () => {
+    const api = mock();
+    const status = api.status.bind(api);
+    const sources = api.listSources.bind(api);
+    const failed = { last_error: "It said no.", last_error_kind: "other" } as const;
+    const canvas = (await sources()).find((s) => s.kind === "canvas");
+    if (!canvas) throw new Error("no Canvas source");
+    api.listSources = async () =>
+      (await sources()).map((s) => (s.id === canvas.id ? { ...s, ...failed } : s));
+    api.status = async () => ({ ...(await status()), waits_for_keychain: [canvas.id] });
+    renderRoute("/sources", { api });
+    const item = await card("Demo Canvas");
+    await waitFor(() => expect(item).toHaveTextContent("before PageLamp may read this token"));
+    expect(item).not.toHaveTextContent("The last sync didn't work");
+    expect(item).not.toHaveTextContent("It said no.");
+  });
+
+  it("is named on Courses, with the same sync", async () => {
+    const api = mock();
+    const sync = vi.spyOn(api, "syncSource");
+    const { user } = renderRoute("/courses", { api });
+    expect(await screen.findByText("Course calendar is waiting for you")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sync Course calendar now" }));
+    await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+    expect(sync.mock.calls[0]?.[0]).toBe(SOURCE_ICAL);
+    await waitFor(() => expect(screen.queryByText(/is waiting for you/)).toBeNull());
+  });
+
+  it("is still there after an automatic sync, which says nothing else about it", async () => {
+    const api = mock();
+    renderRoute("/courses", { api });
+    await screen.findByText("Course calendar is waiting for you");
+    const run = await act(() => api.syncAll({ automatic: "unattended" }, () => {}));
+    expect(run.results.find((r) => r.source_id === SOURCE_ICAL)?.ok ?? false).toBe(false);
+    expect((await api.status()).waits_for_keychain).toEqual([SOURCE_ICAL]);
+    expect((await api.listSources()).every((s) => !s.last_error_kind)).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("isn't there when nothing waits", async () => {
+    renderRoute("/courses", { scenario: "demo" });
+    await screen.findByRole("heading", { name: "Your courses" });
+    expect(screen.queryByText(/is waiting for you/)).toBeNull();
+  });
+});
+
+describe("an API key the keychain asks about", () => {
+  it("is said on its row in Settings; the provider stays ready, and a new key ends it", async () => {
+    const api = mock();
+    renderRoute("/settings", { api });
+    const row = (await screen.findByRole("heading", { name: "OpenAI" })).closest("li");
+    if (!row) throw new Error("no row");
+    expect(row).toHaveTextContent(
+      "Your Mac asks for your password before PageLamp may read this key",
+    );
+    expect(row).toHaveTextContent("Ready");
+    expect(row).not.toHaveTextContent("Key ending in");
+    await api.updateModelProviderKey("openai", "sk-demo-111111111111118Rw4");
+    expect((await api.aiStatus()).backends[0]?.problems).toEqual([]);
+  });
+
+  it("leaves Monday's note unwritten with one quiet line, and a click writes it", async () => {
+    const api = mock();
+    const write = vi.spyOn(api, "writeWeeklyNote");
+    const { user } = renderRoute("/courses", { api });
+    expect(
+      await screen.findByText(/^Monday's note wasn't prepared: Your Mac asks for your password/),
+    ).toBeInTheDocument();
+    expect(write.mock.calls.map((call) => call[1].automatic)).toEqual([true]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // Nothing was asked: the Monday is still free.
+    expect((await api.startupTasks()).prepare_weekly_note).toBe(true);
+    await user.click(await screen.findByRole("button", { name: /^Write my weekly note/ }));
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
+    expect(screen.queryByText(/^Monday's note wasn't prepared/)).toBeNull();
+  });
+});

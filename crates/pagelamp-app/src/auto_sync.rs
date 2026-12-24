@@ -33,6 +33,10 @@
 //!   failed, so nothing asks for the student's attention. Any other failure is recorded as
 //!   always and shows on Sources; a source only the student can fix (an expired or revoked
 //!   token or link, a missing folder) is then left alone until it is fixed.
+//! - It never makes macOS ask the student for their keychain's password: nobody started it, so
+//!   the question would come out of nowhere. Where macOS would ask, the source isn't read, nothing
+//!   is recorded as a failure, and it waits (`note_keychain_asks`) until a sync the student starts
+//!   has asked, or they enter the token or link again. A later automatic run looks again.
 
 use pagelamp_core::auto_sync::{
     self as rule, AUTO_SYNC_ATTEMPTS_KEY, AutoSyncTrigger, Clocks, FEED_READS_KEY, LIGHT_SYNC_KEY,
@@ -240,8 +244,28 @@ impl App {
         }
     }
 
+    /// The keychain asks the student before it gives out this source's secret (an automatic run
+    /// just found that out, and asked nobody), or it doesn't any more: a run read it, or the
+    /// student entered it again. `AppStatus::waits_for_keychain` shows it.
+    pub(crate) fn note_keychain_asks(&self, source_id: &str, asks: bool) {
+        let noted = self.read_store().and_then(|store| {
+            // Every sync comes by here, and almost none has anything to write.
+            if rule::keychain_asks(&store)?.contains(source_id) == asks {
+                return Ok(());
+            }
+            drop(store);
+            let store = self.write_store()?;
+            store.in_transaction(|store| rule::note_keychain_asks(store, source_id, asks))?;
+            Ok(())
+        });
+        if let Err(err) = noted {
+            tracing::warn!("could not note that a source waits for the keychain: {err}");
+        }
+    }
+
     /// A source was removed: what the automatic sync remembers of it goes too (the light runs'
-    /// record, its retry wait and its attempts, and which reader read a feed).
+    /// record, its retry wait and its attempts, which reader read a feed, and that it waits for
+    /// the keychain).
     pub(crate) fn forget_light_sync(&self, store: &Store, source_id: &str) -> Result<()> {
         Ok(store.in_transaction(|store| {
             let mut light = rule::light_sync(store)?;
@@ -256,6 +280,7 @@ impl App {
             if reads.forget_source(source_id) {
                 store.set_setting(FEED_READS_KEY, &reads)?;
             }
+            rule::note_keychain_asks(store, source_id, false)?;
             Ok(())
         })?)
     }

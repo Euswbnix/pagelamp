@@ -21,6 +21,18 @@ pub(crate) struct Provider {
     pub row: ProviderRow,
     pub profile: ProviderProfile,
     pub key: Option<ApiKey>,
+    /// There is a key, but the keychain asks the student before it gives it out, and this was
+    /// read without asking (`Reading::Unasked`): `key` is `None`.
+    pub key_asks: bool,
+}
+
+/// How a provider's key is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reading {
+    /// For something the student started: the keychain may ask them.
+    MayAsk,
+    /// For a page that only shows the providers, and for a run that nobody started: it never asks.
+    Unasked,
 }
 
 impl Provider {
@@ -260,13 +272,31 @@ impl App {
     pub(crate) fn provider(&self, provider_id: &str) -> Result<Provider> {
         let row = self.provider_row(provider_id)?;
         let keyless = super::settings::keyless(&self.read_store()?)?.contains(provider_id);
-        provider_from_row(row, &*self.secrets, keyless)
+        provider_from_row(row, &*self.secrets, keyless, Reading::MayAsk)
     }
 
     /// The provider behind `backend`, with its key: for calls that reach the provider
     /// (Codex and Claude Code arrive with M2 and M4).
     pub(crate) fn provider_for(&self, backend: &BackendRef) -> Result<Provider> {
         self.provider(provider_id_of(backend)?)
+    }
+
+    /// `provider_for` for a run that nobody started: `Blocked(KeychainAsks)` where the keychain
+    /// would ask the student for the key.
+    pub(crate) fn provider_for_unasked(&self, backend: &BackendRef) -> Result<Provider> {
+        let row = self.provider_row(provider_id_of(backend)?)?;
+        let keyless = super::settings::keyless(&self.read_store()?)?.contains(&row.id);
+        let provider = provider_from_row(row, &*self.secrets, keyless, Reading::Unasked)?;
+        if provider.key_asks {
+            return Err(AppError::blocked(
+                BlockReason::KeychainAsks,
+                format!(
+                    "The keychain asks before PageLamp may read the API key of {}.",
+                    provider.row.label
+                ),
+            ));
+        }
+        Ok(provider)
     }
 
     /// The provider behind `backend` without its key: for local work (routing, acknowledgements,
@@ -281,7 +311,8 @@ impl App {
             .ok_or_else(|| unknown_provider(provider_id))
     }
 
-    /// Every provider as the settings page shows it.
+    /// Every provider as the settings page shows it. Pages ask for it as they open, so the student
+    /// is never asked for a key because of it.
     pub(crate) fn provider_records(
         &self,
         store: &Store,
@@ -290,7 +321,7 @@ impl App {
         let keyless = super::settings::keyless(store)?;
         for row in store.model_providers()? {
             let keyless = keyless.contains(&row.id);
-            let provider = provider_from_row(row, &*self.secrets, keyless)?;
+            let provider = provider_from_row(row, &*self.secrets, keyless, Reading::Unasked)?;
             let last4 = provider.key.as_ref().map(ApiKey::last4);
             records.push((record(&provider.row, &provider.profile, last4), provider));
         }
@@ -331,13 +362,24 @@ fn provider_from_row(
     row: ProviderRow,
     secrets: &dyn pagelamp_core::secrets::SecretBackend,
     keyless: bool,
+    reading: Reading,
 ) -> Result<Provider> {
     let profile = profile_from_row(&row)?;
+    let mut key_asks = false;
     let key = if profile.auth == Auth::None || keyless {
         None
     } else {
-        match secrets.get(&key_account(&row.id)) {
+        let account = key_account(&row.id);
+        let found = match reading {
+            Reading::MayAsk => secrets.get(&account),
+            Reading::Unasked => secrets.get_unasked(&account),
+        };
+        match found {
             Ok(key) => key.map(|k| ApiKey::new(&k)),
+            Err(pagelamp_core::Error::KeychainAsks(_)) => {
+                key_asks = true;
+                None
+            }
             // A custom server here may take no key: where the keychain can't be read, it is
             // used without one (a server that wants one says so).
             Err(err) if key_optional(&profile) => {
@@ -347,7 +389,12 @@ fn provider_from_row(
             Err(err) => return Err(err.into()),
         }
     };
-    Ok(Provider { row, profile, key })
+    Ok(Provider {
+        row,
+        profile,
+        key,
+        key_asks,
+    })
 }
 
 /// Delete a provider's key from the keychain. A failed delete counts only when no key is

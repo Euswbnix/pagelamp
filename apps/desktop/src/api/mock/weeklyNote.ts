@@ -119,6 +119,8 @@ export function createWeeklyNoteMock(deps: {
   backendExists: (backend: BackendRef) => Promise<boolean>;
   /** Who runs the note's model now (null: no model chosen). */
   noteBackend: () => Promise<BackendKind | null>;
+  /** The keychain asks the student before it gives out the key of the note's model. */
+  keyAsks: () => Promise<boolean>;
 }): WeeklyNoteApi & {
   cancel: (generationId: string) => void;
   codexRuns: () => boolean;
@@ -129,7 +131,9 @@ export function createWeeklyNoteMock(deps: {
   let notes: WeeklyNote[] = [];
   // On this Monday PageLamp was closed while the model wrote the note.
   const cutOff = deps.scenario === "weekly-note-cut-off";
-  let prepareOnMonday = cutOff || deps.scenario === "weekly-note-monday";
+  // macOS asks before PageLamp may read the API key: nobody is asked for an automatic note.
+  const keyAsks = deps.scenario === "keychain-asks";
+  let prepareOnMonday = cutOff || keyAsks || deps.scenario === "weekly-note-monday";
   /**
    * The day of the last automatic try. The facade takes the day as the first request goes out, or
    * at the run's end; a mock can't be closed in between, so here it is taken as the run starts.
@@ -144,9 +148,9 @@ export function createWeeklyNoteMock(deps: {
     return kind === "api_key" || kind === "local";
   }
 
-  /** It's Monday (both scenarios of Monday's note pretend so), in the mock's clock. */
+  /** It's Monday (the scenarios of Monday's note pretend so), in the mock's clock. */
   function isMonday(): boolean {
-    return cutOff || deps.scenario === "weekly-note-monday" || now().getDay() === 1;
+    return cutOff || keyAsks || deps.scenario === "weekly-note-monday" || now().getDay() === 1;
   }
 
   const writtenOn = (day: string) => notes.some((n) => isoOf(new Date(n.meta.created_at)) === day);
@@ -174,6 +178,12 @@ export function createWeeklyNoteMock(deps: {
     if (automatic) {
       if (!(await prepareNow())) {
         throw new ApiError("invalid", "The weekly note isn't due.");
+      }
+      if (keyAsks && (await deps.keyAsks())) {
+        // Before anything is asked: the Monday stays free.
+        throw new ApiError("blocked", "The keychain asks before PageLamp may read the API key.", {
+          blocked: "keychain_asks",
+        });
       }
       triedOn = isoOf(now());
     }

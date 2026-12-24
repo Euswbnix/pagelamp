@@ -41,6 +41,7 @@
     },
     "problem": {
       "key_missing": "钥匙串里找不到这个密钥。重新填写密钥后才能继续使用这个服务。",
+      "keychain_asks": "你的 Mac 要先问你的密码，才让 {{product}} 读取这个密钥。只有你自己开始某项操作时它才会问，所以周一的笔记不会自动准备。更换密钥后就不会再问。",
       "server_not_running": "模型服务没有运行。",
       "model_missing": "你选的某个模型已经不再提供，请在下面另选一个。",
       "disclosure_changed": "自你上次查看以来，关于这个服务的说明有了变化。",
@@ -310,7 +311,8 @@
     "weekly_run_cap_reached": "已达到本周的运行次数上限。",
     "backend_disabled_in_this_build": "这个版本的 {{product}} 不提供这个服务。",
     "nothing_to_write": "还没有可写的内容：没有进行中的课程，未来 7 天内没有截止日期，也没有学习计划项。",
-    "no_course_to_plan": "没有可以规划的进行中课程。"
+    "no_course_to_plan": "没有可以规划的进行中课程。",
+    "keychain_asks": "你的 Mac 要先问你的密码，才让 {{product}} 读取 API 密钥。请自己点击写笔记并确认，或在“设置”中更换密钥。"
   },
   "modelError": {
     "not_signed_in": "你还没有登录这个服务。",
