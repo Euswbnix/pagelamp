@@ -154,6 +154,15 @@ const login = async () => {
   if (MAC) { const [pid] = pids(); log(`     menu bar: ${ax('tree', pid, 'menu').out.replaceAll('\n', ' ')}`); run('/usr/bin/open', APP); } else spawn(APP, [], { detached: true, stdio: 'ignore' }).unref();
   await sleep(4000); check('opened by the student, its window comes', pids().length === 1 && windows().length === 1, JSON.stringify([pids(), windows()])); picture('opened-after-login');
 };
+// The usual case: PageLamp waits in the tray without a window, and something comes due.
+const hidden = async () => {
+  if (MAC) { ax('quit', pids()[0]); await until('it to end', () => !pids().length, 20000); } else { for (const x of pids()) WIN ? run('taskkill', '/f', '/pid', x) : run('kill', x); await until('it to end', () => !pids().length, 20000); }
+  calendar([['Reading quiz [DEMO101]', 21]]); log(cli('sync').split('\n').at(-1));
+  if (MAC) log('     launchd:', run('/bin/launchctl', 'kickstart', `gui/${process.getuid()}/dev.pagelamp.desktop`).all || 'started'); else spawn(APP, ['--hidden'], { detached: true, stdio: 'ignore' }).unref();
+  const came = await look('hidden-due', /Reading quiz/, 30000); check('what comes due while PageLamp waits in the tray arrives', came, system()); check('no window came with it', !windows().length, JSON.stringify(windows()));
+  if (MAC && came) { const r = ax('do', center(), 'Reading quiz', 'AXPress'); await sleep(3000); log(`note  a click on it (${r.out}): ${windows().length ? 'the window comes' : 'no window'}`); picture('hidden-clicked'); }
+  if (MAC) run('/usr/bin/open', APP); else spawn(APP, [], { detached: true, stdio: 'ignore' }).unref(); await sleep(4000);
+};
 // Linux: the keyring is locked (as after a login without a password), an automatic sync is due, and PageLamp starts
 // hidden: does something come up that asks for the keyring's password?
 const everything = () => run('sh', '-c', 'for w in $(xdotool search --onlyvisible --name "." 2>/dev/null); do echo "$(xdotool getwindowname $w) [$(xdotool getwindowclassname $w 2>/dev/null)]"; done | sort -u').out;
@@ -187,7 +196,7 @@ const off = async () => {
 };
 const limit = setTimeout(() => { log('STOP  the time is up'); picture('stopped'); process.exit(1); }, 15 * 60000);
 log(SYSTEM, os.release(), process.arch, `answer: ${MAC ? ANSWER : '-'}`); let failed;
-for (const step of [seed, consent, due, tray, login, locked, off]) {
+for (const step of [seed, consent, due, tray, login, hidden, locked, off]) {
   log(`--- ${step.name}`);
   // A step that can't go on is written down; the next ones are tried all the same.
   try { await step(); } catch (e) { failed = true; log('STOP ', step.name, e.stack?.split('\n').slice(0, 4).join(' ')); picture(`stopped-${step.name}`); if (step === seed) break; if (!pids().length) await start().catch(() => {}); }
