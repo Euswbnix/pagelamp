@@ -121,7 +121,9 @@ describe("Sources & sync → Automatic sync", () => {
         .getAllByRole("radio")
         .map((r) => r.textContent),
     ).toEqual(["关闭", "每天一次", "每天两次"]);
-    expect(setting).toHaveAccessibleDescription(/^只有 PageLamp 在运行时才会自动同步，留在托盘里时也会。/);
+    expect(setting).toHaveAccessibleDescription(
+      /^只有 PageLamp 在运行时才会自动同步，留在托盘里时也会。/,
+    );
     expect(setting).toHaveAccessibleDescription(/Canvas 可能会把这记为你在各门课里的活动。/);
     expect(setting).toHaveAccessibleDescription(/如果上次完整同步已经超过上面选的间隔/);
   });
